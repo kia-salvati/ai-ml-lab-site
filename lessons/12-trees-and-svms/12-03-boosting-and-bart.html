@@ -1,0 +1,1433 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>12-03 · Boosting and BART</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Boosting's λ. ONE place for its color: it scales the update, like η → purple (the ridge / lasso penalty λ of 02-05 and 11-02 stays gray).
+       Every λ on this page (text, sliders, SVG, explainers, scenes) follows --lam. */
+    :root { --lam: var(--grad); }
+    .s-lam { color: var(--lam); }
+    .c-lam { --c: var(--lam); }
+
+    .truth-line { stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 7 6; fill: none; }
+    .step-line { fill: none; stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
+    .step-line.fit { stroke: var(--pred); }
+    .step-line.tree { stroke: var(--param); stroke-width: 2; stroke-dasharray: 6 4; }
+    .step-line.shrunk { stroke: var(--grad); }
+    .step-line.draw { stroke: var(--pred); stroke-width: 1.4; opacity: .55; }
+    .zero-line { stroke: var(--neutral); stroke-width: 1.2; stroke-dasharray: 3 5; }
+    .res-dot { fill: var(--loss); stroke: var(--bg-sunken); stroke-width: 1.2; }
+    .res-stick { stroke: var(--loss); stroke-width: 1.3; opacity: .55; }
+    .mark-pt { fill: none; stroke: var(--text); stroke-width: 2; }
+    .band { fill: color-mix(in srgb, var(--pred) 22%, transparent); stroke: none; }
+    .burn { fill: color-mix(in srgb, var(--neutral) 22%, transparent); }
+    .burn-text, .chart-note { font: 600 12.5px var(--sans); fill: var(--text-dim); }
+    .ln { fill: none; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+    .ln.train { stroke: var(--train); } .ln.test { stroke: var(--test); }
+    .cursor { stroke: var(--text); stroke-width: 1.5; opacity: .6; }
+    .star { fill: var(--text); font: 700 15px var(--sans); }
+    .floor { stroke: var(--neutral); stroke-width: 1.5; stroke-dasharray: 4 5; }
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .readout.tight { gap: 4px 18px; }
+    @media (max-width: 640px) { .burn-text, .chart-note { font-size: 16px; } .star { font-size: 19px; } }
+
+    /* Algorithm box */
+    .algo { counter-reset: algo; list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 8px; }
+    .algo > li { counter-increment: algo; display: grid; grid-template-columns: 30px 1fr; gap: 10px; align-items: start;
+      background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
+    .algo > li::before { content: counter(algo); font: 700 14px var(--mono); color: var(--text-dim); border: 1.5px solid var(--line);
+      border-radius: 50%; width: 26px; height: 26px; display: grid; place-items: center; }
+    .algo ul { margin: 6px 0 0; padding-left: 18px; }
+
+    /* Heat panels (additive vs interaction) */
+    .heats { display: grid; gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 10px 0; }
+    .heats figure { margin: 0; text-align: center; font-size: 13.5px; color: var(--text-dim); line-height: 1.35; }
+    .heats svg { width: 100%; height: auto; display: block; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-sunken); }
+    .heats b { display: block; color: var(--text); }
+    .heat-axis { font: 12px var(--mono); fill: var(--text-dim); }
+    @media (max-width: 640px) { .heats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .heat-axis { font-size: 17px; } }
+
+    /* Mini trees (perturbations) */
+    .minis { display: grid; gap: 12px; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 10px 0; }
+    .minis figure { margin: 0; text-align: center; font-size: 13px; color: var(--text-dim); line-height: 1.35;
+      background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 6px; }
+    .minis svg { width: 100%; height: auto; display: block; }
+    .minis b { display: block; color: var(--text); }
+    .mt-edge { stroke: var(--line); stroke-width: 2; }
+    .mt-rule { font: 700 13px var(--mono); fill: var(--param); text-anchor: middle; }
+    .mt-leaf { font: 700 13px var(--mono); fill: var(--pred); text-anchor: middle; }
+    .mt-new { fill: var(--text); }
+    .mt-box { fill: var(--bg-raised); stroke: var(--line); }
+    .mt-box.changed { stroke: var(--text); stroke-width: 2; }
+    @media (max-width: 760px) { .minis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 640px) { .mt-rule, .mt-leaf { font-size: 15px; } }
+
+    .sym { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin: 12px 0; }
+    .sym .card { margin: 0; }
+    .sym .big-emoji { font-size: 1.6rem; line-height: 1; }
+    td .s-lam, th .s-lam { font-weight: 700; }
+    .table-scroll table.w560 { min-width: 560px; } .table-scroll table.w720 { min-width: 720px; }
+    /* Σ with its limits stacked under and over it */
+    .sig { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; line-height: 1.05; margin: 0 .15em; }
+    .sig > small { font-size: .5em; font-family: var(--math); white-space: nowrap; }
+    .formula .sig > .big { font-size: 1.5em; }
+    /* Explainer dictionary on a phone: a slightly smaller symbol (the symbol column itself is sized by style.css). */
+    @media (max-width: 640px) { .ex-word .ex-sym { font-size: 1.15rem; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="12-01-decision-trees.html">12-01 Decision trees</a>
+  <a href="12-02-bagging-and-random-forests.html">12-02 Bagging &amp; forests</a>
+  <a href="12-03-boosting-and-bart.html">12-03 Boosting &amp; BART</a>
+  <a href="12-04-support-vector-classifiers.html">12-04 Support vector classifiers</a>
+  <a href="12-05-kernels-and-svms.html">12-05 Kernels &amp; SVMs</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 12 · Lesson 03 · ~40 min</span>
+  <h1>Boosting and BART</h1>
+  <p class="lede">A random forest grows its trees <b>side by side</b> and averages them. <b>Boosting</b> grows them <b>one after another</b>:
+    each small tree fixes a little of what the trees before it still get wrong. <b>BART</b> mixes both ideas. The lesson ends with all four tree ensembles side by side.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: x, true y</span>
+    <span class="chip c-param">what a tree learned: cuts, leaf values</span>
+    <span class="chip c-pred">prediction: the model f̂, a tree's output</span>
+    <span class="chip c-loss">error: residual r, MSE</span>
+    <span class="chip c-grad">the update: <span class="s-lam">λ</span> · tree, and its step size <span class="s-lam">λ</span></span>
+    <span class="chip c-neutral">other settings you pick: B, d, K, L · hidden truth</span>
+    <span class="chip c-train">this page: measured on training data</span>
+    <span class="chip c-test">this page: on test data</span>
+  </div>
+
+  <div class="callout warn">
+    <strong>Letters that mean something else here</strong>
+    ISLP reuses letters. Read them by context.
+    <div class="table-scroll"><table class="w560 calls">
+      <tr><th>Letter</th><th>On this page (ISLP ch 8)</th><th>Elsewhere in the course</th></tr>
+      <tr><td><span class="s-lam">λ</span></td><td><b>shrinkage</b>: how much of each new tree is added. Boosting's step size. scikit-learn: <code>learning_rate</code></td>
+        <td>the ridge / lasso penalty (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#regularization">02-05 §4</a>, ISLP ch 6). A different thing with the same letter</td></tr>
+      <tr><td><span class="s-neutral">B</span></td><td>boosting: the number of <b>trees</b>. BART: the number of <b>iterations</b></td><td>batch size (<a href="../02-classic-ml/02-03-gradient-descent-deep-dive.html">02-03</a>); bootstrap samples (12-02)</td></tr>
+      <tr><td><span class="s-neutral">d</span></td><td>the number of <b>splits</b> in each tree (the interaction depth)</td><td>number of features (02-01), polynomial degree (02-05)</td></tr>
+      <tr><td><span class="s-neutral">K</span></td><td>BART: the number of trees</td><td>folds, classes, neighbors, clusters</td></tr>
+      <tr><td><span class="s-neutral">L</span></td><td>BART: burn-in iterations that are thrown away</td><td>the loss, in Modules 01–03</td></tr>
+      <tr><td><span class="s-loss">r</span></td><td>residual = <span class="s-data">y</span> − <span class="s-pred">f̂</span>: what is left to explain</td><td>error = <span class="s-pred">ŷ</span> − <span class="s-data">y</span> (02-02). Same size, opposite sign</td></tr>
+      <tr><td>p, n</td><td>p predictors (features), n observations (rows)</td><td>d features; p is also a probability (02-04)</td></tr>
+    </table></div>
+    <span class="small"><b>Why is <span class="s-lam">λ</span> purple?</b> You pick it, like every setting. But it scales the <span class="s-grad">update</span>, exactly as η does in gradient descent (<a href="../02-classic-ml/02-03-gradient-descent-deep-dive.html">02-03</a>), so it gets η's color. The penalty <span class="s-neutral">λ</span> of ridge and the lasso stays gray.</span>
+  </div>
+
+  <div class="callout why">
+    <strong>You already work like this</strong>
+    A code review in rounds. Round 1 fixes the biggest problem. Round 2 looks only at <b>what is still wrong</b>. Nobody rewrites the whole file each round.
+    Boosting does that with trees: every new tree looks only at the <span class="s-loss">leftover error</span> of the model so far, and may change it only a little.
+  </div>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="idea">1. Trees in a row, not side by side</h2>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>Bagging / random forest (<a href="12-02-bagging-and-random-forests.html">12-02</a>)</th><th>Boosting</th></tr>
+    <tr><td><b>Trees are grown</b></td><td>independently, in any order</td><td><b>sequentially</b>: tree b needs trees 1 … b − 1</td></tr>
+    <tr><td><b>Each tree sees</b></td><td>a bootstrap sample of the rows</td><td>all the rows, <b>no bootstrap</b>. But the target is changed: the <span class="s-loss">residuals</span></td></tr>
+    <tr><td><b>Each tree is</b></td><td>deep, unpruned (low bias, high variance)</td><td><b>small</b>: a few leaves (high bias, low variance)</td></tr>
+    <tr><td><b>Combined by</b></td><td>averaging</td><td>adding up, each one shrunk by <span class="s-lam">λ</span></td></tr>
+    <tr><td><b>Too many trees</b></td><td>never overfits</td><td><b>can overfit</b> (slowly)</td></tr>
+  </table></div>
+  <p>ISLP's phrase: one big tree <b>fits the data hard</b>. Boosting <b>learns slowly</b>. Methods that learn slowly tend to do well.</p>
+  <p>The recipe for regression is ISLP's <b>Algorithm 8.2</b>:</p>
+  <ol class="algo">
+    <li><div><b>Start with nothing.</b> <span class="mexpr"><span class="s-pred">f̂(x)</span> = 0</span> and <span class="mexpr"><span class="s-loss">r<sub>i</sub></span> = <span class="s-data">y<sub>i</sub></span></span> for every training row. The whole target is still "left over".</div></li>
+    <li><div><b>Repeat for b = 1, 2, …, <span class="s-neutral">B</span>:</b>
+      <ul>
+        <li>(a) Fit a small tree <span class="s-pred">f̂<sup>b</sup></span> with <span class="s-neutral">d</span> splits (<span class="s-neutral">d</span> + 1 leaves) to <span class="mexpr">(<span class="s-data">X</span>, <span class="s-loss">r</span>)</span>: the features, with the <b>residuals as the target</b>.</li>
+        <li>(b) Add a shrunken copy of it to the model (8.10).</li>
+        <li>(c) Take the same amount off the residuals (8.11).</li>
+      </ul></div></li>
+    <li><div><b>Output</b> the sum of all the shrunken trees (8.12).</div></li>
+  </ol>
+  <p class="muted small">A tree is fit as in <a href="12-01-decision-trees.html#split">12-01 §split</a>: try every cut, keep the one with the lowest RSS; a leaf predicts the mean of its rows.
+    Residuals are from <a href="../02-classic-ml/02-01-linear-regression.html#residuals">02-01 §7</a>. ISLP only describes boosting for regression; for classification it says "similar but slightly more complex, details omitted" (see the box in section 4).</p>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="round">2. One round: fit the leftovers, add a little</h2>
+  <div class="formula" id="upd-formula">
+    <span class="eq"><span class="s-pred" data-sym="fit">f̂(x)</span> ← <span class="s-pred" data-sym="fit">f̂(x)</span> + <span data-sym="step"><span class="s-lam" data-sym="lam">λ</span> · <span class="s-pred" data-sym="tree">f̂<sup>b</sup>(x)</span></span> <span class="muted small">(8.10)</span></span>
+    <span class="eq"><span class="s-loss" data-sym="res">r<sub>i</sub></span> ← <span class="s-loss" data-sym="res">r<sub>i</sub></span> − <span data-sym="step"><span class="s-lam" data-sym="lam">λ</span> · <span class="s-pred" data-sym="tree">f̂<sup>b</sup>(x<sub>i</sub>)</span></span> <span class="muted small">(8.11)</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">f̂(x)</dt><dd>the model so far: the sum of the shrunken trees grown until now.</dd>
+    <dt class="s-pred">f̂<sup>b</sup>(x)</dt><dd>tree number b. A small tree fit to the current residuals. (The b is a label, not a power.)</dd>
+    <dt class="s-lam">λ</dt><dd><b>shrinkage</b>, a small positive number. 1 = add the whole tree. 0.01 = add 1% of it. You pick it.</dd>
+    <dt class="s-loss">r<sub>i</sub></dt><dd>residual of row i: <span class="s-data">y<sub>i</sub></span> − <span class="s-pred">f̂(x<sub>i</sub>)</span>. What the model still misses there.</dd>
+    <dt>←</dt><dd>"becomes": an assignment, like <code>f += lam * tree</code>.</dd>
+  </dl>
+
+  <p>40 noisy <span class="s-data">points</span> from a <span class="s-neutral">hidden curve</span>. Step through the rounds.
+    Left: the <span class="s-pred">model</span>. Right: its <span class="s-loss">residuals</span>, and the next tree that is fit to them.</p>
+  <div class="card">
+    <div class="pair">
+      <div>
+        <div class="stage"><svg id="bs-fit" viewBox="0 0 560 360" role="img" aria-label="The training points and the boosted model so far"></svg>
+          <p class="legendline"><span class="s-data">●</span> training points · <span class="s-pred">━</span> model f̂ after <b id="bs-b1"></b> trees · <span class="s-neutral">┅</span> hidden truth</p></div>
+      </div>
+      <div>
+        <div class="stage"><svg id="bs-res" viewBox="0 0 560 360" role="img" aria-label="The residuals and the next tree fit to them"></svg>
+          <p class="legendline"><span class="s-loss">●</span> residuals r · <span class="s-param">┅</span> next tree f̂<sup>b</sup> · <span class="s-grad">━</span> what is added: <span class="s-lam">λ</span> · f̂<sup>b</sup></p></div>
+      </div>
+    </div>
+    <div class="pair">
+      <div>
+        <div id="bs-lam"></div>
+        <div id="bs-d"></div>
+        <div id="bs-B"></div>
+        <div class="btn-row">
+          <button class="primary" id="bs-step">+1 tree</button>
+          <button id="bs-run">▶ Run to 500</button>
+          <button id="bs-replay">↻ Replay</button>
+          <button id="bs-reset">↺ Reset</button>
+        </div>
+        <div class="btn-row pick" id="bs-presets">
+          <button data-preset="hard"><span class="s-lam">λ</span> = 1: fit hard</button>
+          <button data-preset="mid"><span class="s-lam">λ</span> = 0.1</button>
+          <button data-preset="slow"><span class="s-lam">λ</span> = 0.01: very slow</button>
+        </div>
+        <div class="readout tight">
+          <span>trees <b class="s-neutral" id="bs-b2"></b></span>
+          <span><span class="s-train">train</span> MSE <b class="s-train" id="bs-train"></b></span>
+          <span><span class="s-test">test</span> MSE <b class="s-test" id="bs-test"></b></span>
+        </div>
+        <p class="status" id="bs-status"></p>
+        <p class="small muted" id="bs-next"></p>
+      </div>
+      <div>
+        <div class="stage"><svg id="bs-chart" viewBox="0 0 560 320" role="img" aria-label="Training and test error against the number of trees"></svg>
+          <p class="legendline"><span class="s-train">━</span> train · <span class="s-test">━</span> test (120 fresh points) · ★ lowest test error · <span class="s-neutral">┅</span> noise floor. Log scale: each line is 10×.</p></div>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Watch it learn slowly</strong>
+    <ol>
+      <li>Reset, then press <b>+1 tree</b> a few times at <span class="s-lam">λ</span> = 0.1. Each round the <span class="s-loss">residuals</span> shrink a little and the <span class="s-pred">model</span> grows a little.</li>
+      <li>Press <b>▶ Run to 500</b>. <span class="s-train">Train</span> error keeps falling. <span class="s-test">Test</span> error flattens, then creeps up.</li>
+      <li>Press <b><span class="s-lam">λ</span> = 1: fit hard</b>, set d = 3, run. The model hits every point (<span class="s-train">train</span> MSE → 0) and the <span class="s-test">test</span> error is the worst on the page.</li>
+      <li>Press <b><span class="s-lam">λ</span> = 0.01</b>, run. After 500 trees it is still not done. A small <span class="s-lam">λ</span> needs a big B.</li>
+    </ol>
+  </div>
+
+  <h3>All rounds added up</h3>
+  <div class="formula" id="sum-formula">
+    <span class="eq"><span class="s-pred" data-sym="fit">f̂(x)</span> = <span class="sig s-neutral" data-sym="sum"><small data-sym="B">B</small><span class="big">Σ</span><small>b = 1</small></span> <span data-sym="step"><span class="s-lam" data-sym="lam">λ</span> · <span class="s-pred" data-sym="tree">f̂<sup>b</sup>(x)</span></span> <span class="muted small">(8.12)</span></span>
+  </div>
+  <p class="muted small">Unroll (8.10) from f̂ = 0: after B rounds the model is just the B shrunken trees added up. To predict, run x down every tree, scale, sum.</p>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="rounds">3. The loop as a system</h2>
+  <p>The same loop as a picture, with this page's numbers (<span class="s-lam">λ</span> = 0.1, stumps). Then break it, and fix it.</p>
+  <div class="card">
+    <div id="boost-scene"></div>
+  </div>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="settings">4. Three settings: B, <span class="s-lam">λ</span> and d</h2>
+  <div class="table-scroll"><table class="w560 calls">
+    <tr><th>Setting</th><th>What it is</th><th>ISLP's advice</th><th>scikit-learn</th></tr>
+    <tr><td><span class="s-neutral"><b>B</b></span></td><td>number of trees</td><td>Unlike bagging and forests, boosting <b>can overfit</b> when B is too large, "although this overfitting tends to occur slowly if at all". Choose B by cross-validation.</td><td><code>n_estimators</code></td></tr>
+    <tr><td><span class="s-lam">λ</span></td><td>shrinkage: the rate at which boosting learns</td><td>Typical values 0.01 or 0.001; the right one depends on the problem. A very small <span class="s-lam">λ</span> needs a very large B.</td><td><code>learning_rate</code></td></tr>
+    <tr><td><span class="s-neutral"><b>d</b></span></td><td>splits per tree</td><td>Often d = 1 works well: a <b>stump</b>, one split. d is the <b>interaction depth</b>: d splits can involve at most d variables.</td><td><code>max_depth</code> (not the same thing, see the box)</td></tr>
+  </table></div>
+  <div class="callout warn">
+    <strong>ISLP's d is not sklearn's <code>max_depth</code></strong>
+    ISLP's <span class="s-neutral">d</span> counts <b>splits</b>: d = 3 is a tree with 3 splits and 4 leaves.
+    sklearn's <code>max_depth=3</code> counts <b>levels</b>: up to 7 splits and 8 leaves (the first tree of the book's Boston model has exactly 8 leaves).
+    They agree only for a stump: d = 1 = <code>max_depth=1</code>. To get ISLP's d in sklearn, use <code>max_leaf_nodes=d + 1</code> (with a <code>max_depth</code> that does not get in the way).
+  </div>
+
+  <h3>d = 1: stumps add up to an additive model</h3>
+  <p>A stump looks at <b>one</b> feature. A sum of stumps is a sum of one-feature functions: <span class="mexpr"><span class="s-pred">f̂(x)</span> = g<sub>1</sub>(<span class="s-data">x<sub>1</sub></span>) + g<sub>2</sub>(<span class="s-data">x<sub>2</sub></span>) + …</span>
+    That is an <b>additive model</b>. It cannot say "x<sub>1</sub> matters only when x<sub>2</sub> is high". With d = 2, one tree can cut on x<sub>1</sub> and then on x<sub>2</sub> inside one branch: an <b>interaction</b>.</p>
+  <div class="card">
+    <div class="btn-row pick" id="ad-pick">
+      <button data-truth="and">Truth with an interaction</button>
+      <button data-truth="add">Additive truth</button>
+    </div>
+    <div class="heats">
+      <figure><svg id="ad-truth" viewBox="0 0 200 200" role="img" aria-label="The hidden truth over two features"></svg><b>hidden truth</b><span id="ad-truth-cap"></span></figure>
+      <figure><svg id="ad-d1" viewBox="0 0 200 200" role="img" aria-label="Boosted stumps"></svg><b>boosted stumps, <span class="s-neutral">d</span> = 1</b><span class="s-test">test</span> MSE <b class="s-test" id="ad-mse1" style="display:inline"></b></figure>
+      <figure><svg id="ad-d2" viewBox="0 0 200 200" role="img" aria-label="Boosted two-split trees"></svg><b>boosted trees, <span class="s-neutral">d</span> = 2</b><span class="s-test">test</span> MSE <b class="s-test" id="ad-mse2" style="display:inline"></b></figure>
+    </div>
+    <p class="legendline">x<sub>1</sub> → right, x<sub>2</sub> ↑ up. Brighter = higher value. 200 training points, <span class="s-lam">λ</span> = 0.1, B = 300, noise floor <span id="ad-floor"></span>.</p>
+    <p class="status" id="ad-status"></p>
+  </div>
+  <p class="muted small">Devops reading of the first truth: "latency is high only when traffic is high <b>and</b> the cache is cold". Each feature alone explains part of it; only a tree with two splits can put the high value in one corner.</p>
+
+  <div class="callout book">
+    <strong>The book's experiment (Figure 8.11): stumps were enough</strong>
+    ISLP boosts on a gene-expression data set (349 patients, 15 classes; the task here: <b>cancer vs normal</b>), with <span class="s-lam">λ</span> = 0.01 and up to 5,000 trees.
+    <ul>
+      <li>Depth-1 stumps slightly beat depth-2 trees, and both beat a random forest (m = √p). A single tree has a test error of 24%.</li>
+      <li>But the standard errors are about 0.02, so <b>none of these differences is significant</b>. The book says so itself.</li>
+      <li>Why small trees suffice: each tree is grown knowing what the others already did, so it does not have to do everything alone. Stumps also keep the model readable (additive).</li>
+    </ul>
+    <span class="small">The book …; here …: that data set is not in the ISLP package, so the demos on this page use small synthetic data computed in your browser.</span>
+  </div>
+
+  <div class="callout math">
+    <strong>Not in ISLP: why "fit the residuals" is gradient descent</strong>
+    Take the squared loss of one row, <span class="mexpr">½ (<span class="s-data">y</span> − <span class="s-pred">f</span>)²</span>. Its slope with respect to the prediction <span class="s-pred">f</span> is <span class="mexpr">−(<span class="s-data">y</span> − <span class="s-pred">f</span>) = −<span class="s-loss">r</span></span>.
+    So the residual is the <b>downhill direction</b> for that row's prediction. A tree fit to the residuals approximates that direction for every x at once, and
+    <span class="mexpr"><span class="s-pred">f̂</span> ← <span class="s-pred">f̂</span> + <span class="s-lam">λ</span> · tree</span> is the step <span class="mexpr">w ← w − η · gradient</span> of <a href="../02-classic-ml/02-03-gradient-descent-deep-dive.html">02-03</a>, taken on the predictions instead of on weights.
+    <ul>
+      <li>That is why it is called <b>gradient boosting</b>, and why sklearn names <span class="s-lam">λ</span> <code>learning_rate</code>.</li>
+      <li>Other losses work the same way: fit each tree to the negative gradient of that loss. For classification the loss is the log loss (<a href="../02-classic-ml/02-04-logistic-regression.html">02-04</a>) and the "residual" is <span class="s-data">y</span> − <span class="s-pred">p</span>. This is the part ISLP omits.</li>
+      <li><b>XGBoost</b>, <b>LightGBM</b>, <b>CatBoost</b> and sklearn's <code>HistGradientBoostingRegressor</code> are this idea, engineered for speed. On tables of numbers (logs, metrics, billing rows) they are often the model to beat.</li>
+    </ul>
+  </div>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="code">5. The book's code: <code>GradientBoostingRegressor</code></h2>
+  <p>Lab 8.3.4 boosts on <b>Boston</b> (506 suburbs, 12 features, target <code>medv</code> = median house value in $1,000s), with the 70% / 30% split from <a href="12-01-decision-trees.html">12-01</a>.</p>
+<pre class="code">from sklearn.ensemble import GradientBoostingRegressor as GBR
+
+boost_boston = GBR(n_estimators=5000,      # B: 5,000 trees
+                   learning_rate=0.001,    # λ
+                   max_depth=3,            # each tree: up to 3 levels (8 leaves)
+                   random_state=0)
+boost_boston.fit(X_train, y_train)
+
+# test error after 1, 2, …, 5000 trees: one pass, no refitting
+test_error = np.zeros_like(boost_boston.train_score_)
+for idx, y_ in enumerate(boost_boston.staged_predict(X_test)):
+    test_error[idx] = np.mean((y_test - y_)**2)
+
+y_hat_boost = boost_boston.predict(X_test)
+np.mean((y_test - y_hat_boost)**2)         # 14.48</pre>
+  <div class="table-scroll"><table class="calls">
+    <tr><th>Call</th><th>What it does</th></tr>
+    <tr><td><code>GBR(n_estimators, learning_rate, max_depth)</code></td><td>B, <span class="s-lam">λ</span> and the tree size. For classes: <code>GradientBoostingClassifier</code>.</td></tr>
+    <tr><td><code>.train_score_</code></td><td>array of length B: the training loss (here MSE) after each tree. Only ever falls.</td></tr>
+    <tr><td><code>.staged_predict(X)</code></td><td>a generator: the prediction after 1 tree, after 2 trees, … This is how you get a test curve like the chart in section 2, and how you pick B.</td></tr>
+    <tr><td><code>.predict(X)</code></td><td>the prediction with all B trees = the last item of <code>staged_predict</code>.</td></tr>
+  </table></div>
+  <div class="table-scroll"><table class="nums">
+    <tr><th>Model (Boston, same split)</th><th class="r">book</th><th class="r">today (sklearn 1.9)</th></tr>
+    <tr><td>pruned single tree (12-01)</td><td class="r">28.07</td><td class="r">28.07</td></tr>
+    <tr><td>bagging, 500 trees (12-02)</td><td class="r">14.61</td><td class="r">14.61</td></tr>
+    <tr><td>boosting, <span class="s-lam">λ</span> = 0.001, B = 5,000</td><td class="r">14.48</td><td class="r">14.48</td></tr>
+    <tr><td>boosting, <span class="s-lam">λ</span> = 0.2, B = 5,000</td><td class="r">14.50</td><td class="r">14.50</td></tr>
+    <tr><td>… the same <span class="s-lam">λ</span> = 0.2 model, stopped at its best B = 69</td><td class="r">not shown</td><td class="r">14.10</td></tr>
+  </table></div>
+  <p class="muted small">Test MSE. √14.48 ≈ 3.8, so a typical miss of about $3,800.</p>
+  <div class="callout warn">
+    <strong>Three things the book's text gets wrong or leaves out</strong>
+    <ul>
+      <li><b>The default learning rate.</b> The book says of the shrinkage: "The default value is 0.001". Actually, sklearn's default is <code>learning_rate=0.1</code> (with <code>n_estimators=100</code>, <code>max_depth=3</code>). 0.001 is the value the lab passed in its first call.</li>
+      <li><b>"Almost the same test MSE" hides an overfit.</b> With <span class="s-lam">λ</span> = 0.2 the book reports 14.50 ≈ 14.48. But walk along <code>staged_predict</code>: the <span class="s-lam">λ</span> = 0.2 model is best at <b>tree 69</b> (14.10). The other 4,931 trees drive the training MSE to about 10<sup>−16</sup> (it memorized the 354 training rows) and the test error back up. With <span class="s-lam">λ</span> = 0.001 the test error is still falling at tree 5,000. The "learning slowly" claim of section 1 is in the book's own numbers.</li>
+      <li><b>sklearn does not start from 0.</b> Algorithm 8.2 starts at f̂ = 0. <code>GBR</code> starts at the <b>mean of y</b> (its <code>init_</code> is a <code>DummyRegressor</code>; here 22.75) and boosts from there. With a small <span class="s-lam">λ</span> that saves the hundreds of trees that Algorithm 8.2 spends just climbing to the mean level (watch the first rounds at <span class="s-lam">λ</span> = 0.01 in section 2).</li>
+    </ul>
+  </div>
+  <div class="callout why">
+    <strong>How to pick B in practice</strong>
+    Set a small <span class="s-lam">λ</span> (0.01 … 0.1), a generous B, and keep the B with the lowest <b>validation or cross-validation</b> error (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#kf-svg">02-06 §3</a>), never the test error.
+    That is <b>early stopping</b> (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#early-stopping">02-05 §5</a>) with trees instead of epochs. The book picks nothing here: it fixes B = 5,000 and reads the test set, to keep the lab short.
+  </div>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="bart">6. BART: trees that are nudged, not regrown</h2>
+  <p><b>Bayesian additive regression trees</b> (BART) borrow from both families:</p>
+  <div class="sym">
+    <div class="card"><div class="big-emoji">🎲</div><b>Like bagging and random forests</b><br>each tree is built in a <b>random</b> way.</div>
+    <div class="card"><div class="big-emoji">🧩</div><b>Like boosting</b><br>each tree tries to capture the <b>signal the others have not explained</b>.</div>
+    <div class="card"><div class="big-emoji">✏️</div><b>New</b><br>trees are not fit from scratch. Each one is a small random <b>perturbation</b> of what it was one iteration ago.</div>
+  </div>
+  <p>Notation: <span class="s-neutral">K</span> trees, <span class="s-neutral">B</span> iterations. <span class="mexpr"><span class="s-pred">f̂<sub>k</sub><sup>b</sup>(x)</span></span> = the prediction of tree k in iteration b.
+    One iteration's model is the <b>sum</b> of its K trees: <span class="mexpr"><span class="s-pred">f̂<sup>b</sup>(x)</span> = Σ<sub>k</sub> <span class="s-pred">f̂<sub>k</sub><sup>b</sup>(x)</span></span>. ISLP presents BART for regression only.</p>
+  <ol class="algo">
+    <li><div><b>Start flat.</b> Every tree is a single root node that predicts <span class="mexpr">ȳ / <span class="s-neutral">K</span></span>. So the first model is <span class="mexpr"><span class="s-pred">f̂<sup>1</sup>(x)</span> = ȳ</span>, the mean of y.</div></li>
+    <li><div><b>For b = 2, …, <span class="s-neutral">B</span></b>, and inside it for each tree <b>k = 1, …, <span class="s-neutral">K</span></b>, one at a time:
+      <ul>
+        <li>(i) Compute the <b>partial residual</b>: y minus the predictions of <b>all the other trees</b>.</li>
+        <li>(ii) Do not fit a fresh tree. <b>Randomly perturb</b> tree k from iteration b − 1. Perturbations that fit the partial residual better are favored.</li>
+      </ul>
+      Then add up the K trees: that is the model <span class="s-pred">f̂<sup>b</sup></span> of this iteration.</div></li>
+    <li><div><b>Throw away the first <span class="s-neutral">L</span> models</b> (the burn-in) and <b>average the rest</b>.</div></li>
+  </ol>
+
+  <h3>The partial residual of tree k</h3>
+  <div class="formula" id="part-formula">
+    <span class="eq"><span class="s-loss" data-sym="res">r<sub>i</sub></span> = <span class="s-data" data-sym="y">y<sub>i</sub></span> − <span data-sym="done"><span class="sig s-neutral"><span class="big">Σ</span><small>k′ &lt; k</small></span> <span class="s-pred">f̂<sub>k′</sub><sup>b</sup>(x<sub>i</sub>)</span></span></span>
+    <span class="eq cont">− <span data-sym="todo"><span class="sig s-neutral"><span class="big">Σ</span><small>k′ &gt; k</small></span> <span class="s-pred">f̂<sub>k′</sub><sup>b−1</sup>(x<sub>i</sub>)</span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-loss">r<sub>i</sub></dt><dd>what is left of <span class="s-data">y<sub>i</sub></span> for tree k to explain, once every other tree has had its say.</dd>
+    <dt>k′ &lt; k</dt><dd>the trees before k. They were already updated in this iteration: use their <b>new</b> version (superscript b).</dd>
+    <dt>k′ &gt; k</dt><dd>the trees after k. Not updated yet: use their version from the <b>previous</b> iteration (b − 1).</dd>
+  </dl>
+  <p class="muted small">Boosting's residual is "y minus everything so far". BART's is "y minus everyone else": tree k itself is left out, so it can be redone.</p>
+
+  <h3>The perturbation</h3>
+  <p>Two kinds of change (ISLP Figure 8.12), picked at random:</p>
+  <div class="minis">
+    <figure><svg id="mt-a" viewBox="0 0 240 150" role="img" aria-label="Tree k in the previous iteration"></svg><b>(a) tree k, iteration b − 1</b>the starting point</figure>
+    <figure><svg id="mt-b" viewBox="0 0 240 150" role="img" aria-label="Same shape, new leaf values"></svg><b>(b) new leaf values</b>same cuts, other predictions</figure>
+    <figure><svg id="mt-c" viewBox="0 0 240 150" role="img" aria-label="A branch pruned"></svg><b>(c) pruned</b>a branch is removed</figure>
+    <figure><svg id="mt-d" viewBox="0 0 240 150" role="img" aria-label="A branch added"></svg><b>(d) grown</b>a branch is added</figure>
+  </div>
+  <ol>
+    <li><b>Change the structure</b>: add or prune branches.</li>
+    <li><b>Change the prediction</b> in each leaf.</li>
+  </ol>
+  <p>Why this guards against overfitting, in ISLP's words: it limits how <b>hard</b> we fit the data in each iteration. A tree is only modified slightly, and the trees are kept small.</p>
+
+  <div class="card">
+    <div id="bart-scene"></div>
+  </div>
+
+  <h3>Burn-in, then average</h3>
+  <div class="formula" id="avg-formula">
+    <span class="eq"><span class="s-pred" data-sym="fit">f̂(x)</span> = <span data-sym="scale"><span class="frac s-neutral"><span>1</span><span><span data-sym="B">B</span> − <span data-sym="L">L</span></span></span></span>
+      <span class="sig s-neutral" data-sym="sum"><small>B</small><span class="big">Σ</span><small>b = L + 1</small></span> <span class="s-pred" data-sym="draw">f̂<sup>b</sup>(x)</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">f̂<sup>b</sup>(x)</dt><dd>the model of iteration b: its K trees added up. One "draw".</dd>
+    <dt class="s-neutral">L</dt><dd><b>burn-in</b>: the first L iterations are dropped. They still carry the flat start.</dd>
+    <dt class="s-neutral">B − L</dt><dd>how many draws are kept and averaged.</dd>
+  </dl>
+  <p>You get more than an average. The kept draws <span class="mexpr"><span class="s-pred">f̂<sup>L+1</sup>(x)</span>, …, <span class="s-pred">f̂<sup>B</sup>(x)</span></span> are many plausible models.
+    Their <b>percentiles</b> at one x say how unsure the prediction is there.</p>
+
+  <p>A <b>toy BART</b> on the 40 points of section 2: <span id="bt-k"></span> small trees, <span id="bt-bmax"></span> iterations.</p>
+  <div class="card">
+    <div class="pair">
+      <div>
+        <div class="stage"><svg id="bt-fit" viewBox="0 0 560 360" role="img" aria-label="Training points, one BART draw, the average and its percentile band"></svg>
+          <p class="legendline"><span class="s-data">●</span> training points · <span class="s-pred">─</span> draw f̂<sup>b</sup> (thin) · <span class="s-pred">━</span> average after burn-in · <span class="s-pred">▒</span> 5%–95% of the kept draws</p></div>
+        <div id="bt-b"></div>
+        <div id="bt-L"></div>
+        <div class="btn-row">
+          <button class="primary" id="bt-play">▶ Play the iterations</button>
+          <button id="bt-replay">↻ Replay</button>
+          <button id="bt-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="stage"><svg id="bt-chart" viewBox="0 0 560 320" role="img" aria-label="Train and test error of every BART iteration"></svg>
+          <p class="legendline"><span class="s-train">━</span> train · <span class="s-test">━</span> test MSE of each draw f̂<sup>b</sup> · gray = burn-in (dropped)</p></div>
+        <div class="readout tight">
+          <span>draw <b class="s-neutral" id="bt-bnow"></b>: <span class="s-train">train</span> <b class="s-train" id="bt-train"></b> · <span class="s-test">test</span> <b class="s-test" id="bt-test"></b></span>
+        </div>
+        <div class="readout tight">
+          <span>average of the <b class="s-neutral" id="bt-kept"></b> kept draws: <span class="s-test">test</span> MSE <b class="s-test" id="bt-avg"></b></span>
+        </div>
+        <p class="status" id="bt-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>See the burn-in</strong>
+    <ol>
+      <li>Press <b>▶ Play</b>. The first draws are nearly flat (every tree started at ȳ / K). The error falls fast, then just wobbles.</li>
+      <li>After that, <span class="s-train">train</span> and <span class="s-test">test</span> error stay close together, and neither drifts. Nothing like <span class="s-lam">λ</span> = 1 in section 2.</li>
+      <li>Drag <span class="s-neutral">L</span> to 0: the flat early draws are now in the average. The band gets wider where the curve is far from ȳ (around x = 6), and the test MSE of the average gets a little worse.</li>
+      <li>Look where the band is widest: where the points are few or scattered.</li>
+    </ol>
+  </div>
+  <div class="callout warn">
+    <strong>A toy, labeled as one</strong>
+    The book …; here …: real BART draws every tree from a <b>posterior distribution</b>, with priors on the tree's shape and on the leaf values. The toy keeps only the mechanics you can see:
+    partial residual → a random grow / prune / change move → a better fit is accepted more often, a bigger tree pays a price. Its numbers show the behavior, not a real BART fit.
+  </div>
+
+  <div class="callout book">
+    <strong>The book's experiment (Figure 8.13) and the Bayesian reading</strong>
+    <ul>
+      <li><b>Heart data</b>, K = 200 trees, up to 10,000 iterations. In the first iterations the errors jump around; after a burn-in of 100 they settle. <span class="s-train">Training</span> and <span class="s-test">test</span> error stay close: the perturbation process "largely avoids overfitting".</li>
+      <li>On the same plot, <b>boosting</b>'s test error comes close to BART's and then <b>rises</b> after a few hundred iterations, while its training error keeps falling: overfit.</li>
+      <li><b>Why "Bayesian"</b>: each random perturbation is a draw of a new tree from a posterior distribution. Algorithm 8.3 is a <b>Markov chain Monte Carlo</b> (MCMC) algorithm for fitting the BART model. The book leaves the details out.</li>
+      <li><b>Settings</b>: K, B and L. Take K and B large, L moderate: <b>K = 200, B = 1,000, L = 100</b> is "a reasonable choice". Elsewhere in the text: "for instance, L = 200".</li>
+      <li>BART has "very impressive <b>out-of-box</b> performance": it works well with minimal tuning.</li>
+    </ul>
+    <span class="small">The book …; here …: Heart.csv is not in the ISLP package, so Figure 8.13 is reported, not rerun.</span>
+  </div>
+
+  <h3>The book's code: <code>ISLP.bart.BART</code></h3>
+<pre class="code">from ISLP.bart import BART
+
+bart_boston = BART(random_state=0, burnin=5, ndraw=15)
+bart_boston.fit(X_train, y_train)
+
+yhat_test = bart_boston.predict(X_test.astype(np.float32))
+np.mean((y_test - yhat_test)**2)           # book: 20.92 · today: 22.15
+
+var_inclusion = pd.Series(bart_boston.variable_inclusion_.mean(0),
+                          index=D.columns)</pre>
+  <div class="table-scroll"><table class="w560 calls">
+    <tr><th>Argument / attribute</th><th>ISLP's letter</th><th>Meaning</th></tr>
+    <tr><td><code>num_trees=200</code> (default)</td><td><span class="s-neutral">K</span></td><td>trees per iteration. The lab keeps the default.</td></tr>
+    <tr><td><code>burnin=5</code> (default 100)</td><td><span class="s-neutral">L</span></td><td>iterations thrown away. The lab uses only 5, to be quick.</td></tr>
+    <tr><td><code>ndraw=15</code> (default 10)</td><td><span class="s-neutral">B − L</span></td><td>draws that are kept and averaged. So this lab runs B = 20 iterations in total.</td></tr>
+    <tr><td><code>.predict(X)</code></td><td><span class="s-pred">f̂(x)</span></td><td>the average of the kept draws.</td></tr>
+    <tr><td><code>.staged_predict(X)</code></td><td></td><td>the running average after 1, 2, … kept draws (not in the book's lab).</td></tr>
+    <tr><td><code>.variable_inclusion_</code></td><td></td><td>array (ndraw × p): how many times each feature is used as a split in the K trees of each kept draw. <code>.mean(0)</code> averages over the draws: a rough importance, like 12-02's.</td></tr>
+  </table></div>
+  <div class="callout warn">
+    <strong>The book …; today …</strong>
+    <ul>
+      <li><b>Numbers moved.</b> Test MSE: book 20.92, today 22.15 (ISLP 0.6.0; the sampler is random and its internals changed). Variable inclusion today: lstat 31.0, rm 29.8, zn 27.9, crim 26.9 …; the book prints rm 32.4, lstat 31.9. Same story: <b>lstat and rm lead</b>, but the gaps are small (every feature is used 22–31 times).</li>
+      <li><b><code>.astype(np.float32)</code></b> is the book's call. Today <code>predict(X_test)</code> with plain float64 also runs, and gives 21.01: the trees compare against float32 cuts, so a few rows land in another leaf. Keep the book's cast to reproduce its path.</li>
+      <li><b>"Similar to random forest"</b>: the book's 20.92 sits next to its random forest's 20.04 (12-02). But this BART kept 15 draws after 5 burn-in iterations, far from the K = 200, B = 1,000, L = 100 the text recommends. With <code>burnin=100, ndraw=200</code> today: 20.41, in about 20 s.</li>
+      <li>The estimator is for a <b>quantitative</b> y only. Other implementations handle classes (logistic / probit BART).</li>
+    </ul>
+  </div>
+
+  <!-- ─────────────────────────────── 7 -->
+  <h2 id="summary">7. Four ensembles, side by side</h2>
+  <p>Why trees as the building block? ISLP: they are flexible and handle predictors of mixed types (qualitative and quantitative). An ensemble combines many <b>weak learners</b> into one strong model.</p>
+  <div class="table-scroll"><table class="w720">
+    <tr><th></th><th>Bagging</th><th>Random forest</th><th>Boosting</th><th>BART</th></tr>
+    <tr><td><b>Trees grown</b></td><td>independently</td><td>independently</td><td><b>one after another</b></td><td><b>one after another</b>, over and over</td></tr>
+    <tr><td><b>Rows each tree sees</b></td><td>a random (bootstrap) sample</td><td>a random (bootstrap) sample</td><td>the original data, no sampling</td><td>the original data, no sampling</td></tr>
+    <tr><td><b>Features per split</b></td><td>all p</td><td>a random m ≈ √p</td><td>all p</td><td>all p</td></tr>
+    <tr><td><b>A tree is fit to</b></td><td>y</td><td>y</td><td>the residual of the model so far</td><td>its partial residual (y minus the other trees)</td></tr>
+    <tr><td><b>The trick</b></td><td>averaging cuts variance</td><td>feature subsets <b>decorrelate</b> the trees</td><td><b>slow learning</b>: each tree is shrunk by <span class="s-lam">λ</span></td><td><b>perturb</b>, do not refit</td></tr>
+    <tr><td><b>Weak spot (ISLP)</b></td><td>trees look alike: can get caught in local optima, explores the model space poorly</td><td>explores more thoroughly than bagging</td><td>can overfit if B is too large</td><td>perturbation avoids local minima, explores more thoroughly</td></tr>
+    <tr><td><b>Main settings</b></td><td>B (more is never worse)</td><td>B, m</td><td>B, <span class="s-lam">λ</span>, d</td><td>K, B, L</td></tr>
+    <tr><td><b>Boston test MSE today</b></td><td>14.61</td><td>20.26 (m = 6)</td><td>14.48</td><td>22.15 (20 iterations only)</td></tr>
+  </table></div>
+  <div class="sym">
+    <div class="card"><div class="big-emoji">🌲🌲🌲</div><b>Need a solid baseline now?</b><br>Random forest. Almost no tuning, cannot overfit in B, a free test estimate (out-of-bag error, 12-02).</div>
+    <div class="card"><div class="big-emoji">🪜</div><b>Want the last bit of accuracy on a table?</b><br>Boosting. Budget time to tune <span class="s-lam">λ</span>, B and the tree size with CV.</div>
+    <div class="card"><div class="big-emoji">📏</div><b>Need error bars with little tuning?</b><br>BART. The draws give percentiles for every prediction.</div>
+    <div class="card"><div class="big-emoji">🔍</div><b>Must explain every decision?</b><br>One pruned tree (12-01), or boosted stumps (an additive model).</div>
+  </div>
+  <p class="muted small">The cards are this course's rule of thumb, not ISLP's. ISLP's own advice is the table, and "compare by cross-validation".</p>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Boosting</b> grows small trees <b>in sequence</b>, on the original data. Each is fit to the <span class="s-loss">residuals</span> of the model so far.</li>
+      <li>One round: <span class="mexpr"><span class="s-pred">f̂</span> ← <span class="s-pred">f̂</span> + <span class="s-lam">λ</span>·<span class="s-pred">f̂<sup>b</sup></span></span>, <span class="mexpr"><span class="s-loss">r</span> ← <span class="s-loss">r</span> − <span class="s-lam">λ</span>·<span class="s-pred">f̂<sup>b</sup></span></span>. The model is the sum <span class="mexpr">Σ <span class="s-lam">λ</span>·<span class="s-pred">f̂<sup>b</sup></span></span>.</li>
+      <li>Three settings: <span class="s-neutral">B</span> trees (too many <b>can overfit</b>: pick by CV), shrinkage <span class="s-lam">λ</span> (small = slow = needs a big B), <span class="s-neutral">d</span> splits per tree (d = 1: stumps, an additive model; d = interaction depth).</li>
+      <li>sklearn: <code style="overflow-wrap: anywhere">GradientBoostingRegressor(n_estimators, learning_rate, max_depth)</code>; <code>staged_predict</code> gives the error after every tree. Its default <code>learning_rate</code> is 0.1, and <code>max_depth</code> counts levels, not splits.</li>
+      <li><b>BART</b>: K trees, updated one at a time against the <b>partial residual</b> (y minus all the other trees), by a small random <b>perturbation</b> instead of a fresh fit.</li>
+      <li>BART's output is many models. Drop the first <span class="s-neutral">L</span> (burn-in), average the rest; percentiles give uncertainty. Good defaults: K = 200, B = 1,000, L = 100.</li>
+      <li>Bagging and forests: independent trees on resampled data. Boosting and BART: sequential trees on the original data.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/12-03_boosting_and_bart.py</code></strong><br>
+    You code Algorithm 8.2 in NumPy (stump, the two updates, the staged test error, picking B), see <span class="s-lam">λ</span> = 1 overfit, compute BART's partial residual and the burn-in average.
+    Then the book's lab on Boston: <code>GradientBoostingRegressor</code>, <code>staged_predict</code> and <code>ISLP.bart.BART</code>.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>ISLP, Chapter 8 (sections 8.2.3–8.2.5, lab 8.3.4–8.3.5)</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i> (2023):
+    "Boosting" (Algorithm 8.2, the three tuning parameters, Figure 8.11), "Bayesian Additive Regression Trees" (Algorithm 8.3, Figures 8.12–8.13),
+    "Summary of Tree Ensemble Methods", and the lab sections "Boosting" and "Bayesian Additive Regression Trees".
+    Trees themselves: <a href="12-01-decision-trees.html">12-01</a>. Bagging and random forests: <a href="12-02-bagging-and-random-forests.html">12-02</a>.
+    <br><b>Sources the book cites:</b> none in this chapter (ISLP gives no per-chapter references).
+    The original papers, not cited by the book: Freund &amp; Schapire (1997, AdaBoost); Friedman, <i>"Greedy function approximation: a gradient boosting machine"</i> (2001);
+    Chipman, George &amp; McCulloch, <i>"BART: Bayesian additive regression trees"</i> (2010).
+  </div>
+
+  <div class="next-prev">
+    <a href="12-02-bagging-and-random-forests.html"><small>◀ Previous</small>12-02 · Bagging and random forests</a>
+    <a class="next" href="12-04-support-vector-classifiers.html"><small>Next ▶</small>12-04 · Support vector classifiers</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+/* Shared math of this page: seeded data, a small CART regression tree, boosting (ISLP Algorithm 8.2), a toy BART. No DOM. */
+const Ens = (() => {
+  function rng(seed) {                       // mulberry32: the same numbers on every load
+    let a = seed >>> 0;
+    return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+  function gauss(r) { return Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r()); }
+  const mean = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
+  const mse = (a, b) => mean(a.map((v, i) => (v - b[i]) ** 2));
+
+  /* Best single cut of the rows idx: every feature j, every midpoint s between two neighboring values. Lowest RSS (8.3). */
+  function bestSplit(X, r, idx) {
+    const n = idx.length;
+    if (n < 2) return null;
+    let total = 0, totalSq = 0;
+    for (const i of idx) { total += r[i]; totalSq += r[i] * r[i]; }
+    const rssNow = totalSq - (total * total) / n;
+    let best = null;
+    for (let j = 0; j < X[0].length; j += 1) {
+      const order = idx.slice().sort((a, b) => X[a][j] - X[b][j]);
+      let left = 0;
+      for (let k = 0; k < n - 1; k += 1) {
+        left += r[order[k]];
+        if (X[order[k]][j] === X[order[k + 1]][j]) continue;
+        const nl = k + 1, nr = n - nl, right = total - left;
+        const rss = totalSq - (left * left) / nl - (right * right) / nr;
+        if (!best || rss < best.rss - 1e-12) best = { j, s: (X[order[k]][j] + X[order[k + 1]][j]) / 2, rss, gain: rssNow - rss, at: k, order };
+      }
+    }
+    if (!best) return null;
+    return { j: best.j, s: best.s, gain: best.gain, left: best.order.slice(0, best.at + 1), right: best.order.slice(best.at + 1) };
+  }
+  const leafOf = (r, idx) => ({ leaf: true, idx, value: mean(idx.map((i) => r[i])) });
+
+  /* A tree with d splits (d + 1 leaves): d times, make the one cut that lowers the RSS most. */
+  function growTree(X, r, d, rows) {
+    const root = leafOf(r, rows || X.map((_, i) => i));
+    const open = [root];
+    for (let made = 0; made < d; made += 1) {
+      let pick = null;
+      for (const node of open) {
+        if (node.cut === undefined) node.cut = bestSplit(X, r, node.idx);
+        if (node.cut && (!pick || node.cut.gain > pick.cut.gain)) pick = node;
+      }
+      if (!pick || pick.cut.gain <= 1e-12) break;
+      const { j, s, left, right } = pick.cut;
+      open.splice(open.indexOf(pick), 1);
+      Object.assign(pick, { leaf: false, j, s, lo: leafOf(r, left), hi: leafOf(r, right) });
+      open.push(pick.lo, pick.hi);
+    }
+    return root;
+  }
+  function predictTree(node, x) { while (!node.leaf) node = x[node.j] < node.s ? node.lo : node.hi; return node.value; }
+  function splitsOf(node, out = []) { if (!node.leaf) { out.push({ j: node.j, s: node.s }); splitsOf(node.lo, out); splitsOf(node.hi, out); } return out; }
+
+  /* Algorithm 8.2. Returns every tree and the train / test MSE after 0, 1, …, B trees. */
+  function boost(X, y, { lambda, d, B, Xtest, ytest }) {
+    let fit = y.map(() => 0), r = y.slice();
+    let fitTest = Xtest ? ytest.map(() => 0) : null;
+    const trees = [], train = [mse(fit, y)], test = Xtest ? [mse(fitTest, ytest)] : null;
+    for (let b = 0; b < B; b += 1) {
+      const tree = growTree(X, r, d);
+      const out = X.map((x) => predictTree(tree, x));
+      fit = fit.map((v, i) => v + lambda * out[i]);        // (8.10)
+      r = r.map((v, i) => v - lambda * out[i]);            // (8.11)
+      trees.push(tree);
+      train.push(mse(fit, y));
+      if (Xtest) { fitTest = fitTest.map((v, i) => v + lambda * predictTree(tree, Xtest[i])); test.push(mse(fitTest, ytest)); }
+    }
+    return { trees, train, test, fit, r, lambda };
+  }
+  const predictBoost = (model, x, B = model.trees.length) => { let v = 0; for (let b = 0; b < B; b += 1) v += model.lambda * predictTree(model.trees[b], x); return v; };
+  const argmin = (a) => a.reduce((best, v, i) => (v < a[best] ? i : best), 0);
+
+  /* K-fold CV for B: boost on K − 1 folds, score the held-out fold after every tree, average the curves. */
+  function cvBoost(X, y, { lambda, d, B, K }) {
+    const total = new Array(B + 1).fill(0);
+    for (let k = 0; k < K; k += 1) {
+      const inFold = (i) => i % K === k;
+      const tr = X.map((_, i) => i).filter((i) => !inFold(i)), te = X.map((_, i) => i).filter(inFold);
+      const run = boost(tr.map((i) => X[i]), tr.map((i) => y[i]), { lambda, d, B, Xtest: te.map((i) => X[i]), ytest: te.map((i) => y[i]) });
+      run.test.forEach((v, b) => { total[b] += v / K; });
+    }
+    return total;
+  }
+
+  /* A TOY BART on one feature: K small trees, each perturbed in turn against its partial residual.
+     Simplified on purpose (the real one draws from a posterior with priors on tree shape and leaf values):
+     move = grow / prune / change a cut; leaf value = shrunken mean of the partial residual + a little noise;
+     a move that fits worse is still accepted sometimes (Metropolis rule), a deeper tree pays a price. */
+  function bart(x, y, { K, B, seed, sigma = 0.6, xtest, maxLeaves = 4, shrink = 0.6, grid, probes = [] }) {
+    const r = rng(seed), n = y.length, ybar = mean(y);
+    const mk = (cuts, vals) => ({ cuts, vals });                       // 1-D tree = sorted cuts + one value per interval
+    const leafIx = (tree, v) => { let k = 0; while (k < tree.cuts.length && v >= tree.cuts[k]) k += 1; return k; };
+    const out = (tree, v) => tree.vals[leafIx(tree, v)];
+    const lo = Math.min(...x), hi = Math.max(...x);
+    let trees = Array.from({ length: K }, () => mk([], [ybar / K]));
+    const sums = (pts) => pts.map((v) => trees.reduce((s, t) => s + out(t, v), 0));
+    const draws = [], log = [], seen = [];
+    const record = (b, moves) => {
+      const fit = sums(x);
+      const fitTest = xtest ? sums(xtest.x) : null;
+      draws.push({ b, train: mse(fit, y), test: xtest ? mse(fitTest, xtest.y) : null, fitTest, grid: grid ? sums(grid) : null,
+        leaves: trees.reduce((s, t) => s + t.vals.length, 0), moves });
+    };
+    record(1, { grow: 0, prune: 0, change: 0, kept: 0 });
+    const rssOf = (tree, part) => { let s = 0; for (let i = 0; i < n; i += 1) s += (part[i] - out(tree, x[i])) ** 2; return s; };
+    const fill = (cuts, part, noise) => {
+      const groups = Array.from({ length: cuts.length + 1 }, () => []);
+      const probe = mk(cuts, groups);
+      for (let i = 0; i < n; i += 1) groups[leafIx(probe, x[i])].push(part[i]);
+      return mk(cuts, groups.map((g) => (g.length ? (shrink * g.length / (g.length + 1)) * mean(g) : 0) + noise * gauss(r)));
+    };
+    for (let b = 2; b <= B; b += 1) {
+      const moves = { grow: 0, prune: 0, change: 0, kept: 0 };
+      let fit = sums(x);
+      for (let k = 0; k < K; k += 1) {
+        const old = trees[k];
+        const part = y.map((v, i) => v - (fit[i] - out(old, x[i])));            // the partial residual of tree k
+        for (const p of probes) if (p.b === b && p.k === k) {                     // for the explainer: one row, split into the two sums
+          let done = 0, todo = 0;
+          trees.forEach((t, kk) => { if (kk < k) done += out(t, x[p.i]); else if (kk > k) todo += out(t, x[p.i]); });
+          seen.push({ ...p, y: y[p.i], done, todo, own: out(old, x[p.i]), part: part[p.i] });
+        }
+        const u = r();
+        let cuts = old.cuts.slice(), kind = "change";
+        if (u < 0.3 && cuts.length + 1 < maxLeaves) { cuts.push(lo + (hi - lo) * (0.04 + 0.92 * r())); cuts.sort((a, c) => a - c); kind = "grow"; }
+        else if (u < 0.5 && cuts.length) { cuts.splice(Math.floor(r() * cuts.length), 1); kind = "prune"; }
+        const cand = fill(cuts, part, 0.03);
+        const oldRss = rssOf(old, part), newRss = rssOf(cand, part);
+        const price = 0.9 * (cand.vals.length - old.vals.length);             // more leaves cost
+        const accept = Math.log(r() + 1e-12) < (oldRss - newRss) / (2 * sigma * sigma) - price;
+        if (accept) { trees[k] = cand; moves[kind] += 1; fit = fit.map((v, i) => v - out(old, x[i]) + out(cand, x[i])); if (log.length < 40) log.push({ b, k, kind, cuts: cand.cuts.slice(), vals: cand.vals.slice(), before: { cuts: old.cuts.slice(), vals: old.vals.slice() }, oldRss, newRss, part0: part[0] }); }
+        else moves.kept += 1;
+      }
+      trees = trees.slice();
+      record(b, moves);
+    }
+    return { draws, log, seen, K, B, ybar };
+  }
+  const quantile = (values, q) => { const s = values.slice().sort((a, b) => a - b); const at = (s.length - 1) * q, f = Math.floor(at); return s[f] + (s[Math.min(f + 1, s.length - 1)] - s[f]) * (at - f); };
+
+  return { rng, gauss, mean, mse, bestSplit, growTree, predictTree, splitsOf, boost, predictBoost, argmin, cvBoost, bart, quantile };
+})();
+</script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, clamp, fmt, svg } = AiLab;
+  const setText = (node, text) => { (typeof node === "string" ? $(node) : node).textContent = text; };
+  const EX = {};   // the formula explainers (end of this script); the render functions refresh them, so their numbers stay live
+
+  /* ───────── Data: 40 training points and 120 test points from one hidden curve ───────── */
+  const truth = (x) => 3 + 1.6 * Math.sin(0.8 * x) + 0.25 * x;
+  const NOISE = 0.6, FLOOR = NOISE * NOISE, B_MAX = 500;
+  const draw = Ens.rng(12);
+  const sample = (n) => { const x = Array.from({ length: n }, () => 10 * draw()); return { x, y: x.map((v) => truth(v) + NOISE * Ens.gauss(draw)) }; };
+  const TR = sample(40), TE = sample(120);
+  const X = TR.x.map((v) => [v]), XT = TE.x.map((v) => [v]);
+  const P = Ens.argmin(TR.y.map((v) => -v));            // the marked row: the highest training point
+  const YBAR = Ens.mean(TR.y);
+  const LAMS = [0.01, 0.03, 0.1, 0.3, 1];
+  const f2 = (v) => fmt(v, 2), f3 = (v) => fmt(v, 3);
+  const mseText = (v) => (v < 0.0005 ? "0.000" : v < 10 ? fmt(v, 3) : fmt(v, 1));
+
+  const cache = {};
+  function model(lambda, d) {
+    const key = `${lambda}|${d}`;
+    if (!cache[key]) { const m = Ens.boost(X, TR.y, { lambda, d, B: B_MAX, Xtest: XT, ytest: TE.y }); m.best = Ens.argmin(m.test); m.d = d; cache[key] = m; }
+    return cache[key];
+  }
+  const GRID = Array.from({ length: 241 }, (_, i) => (10 * i) / 240);
+  function linePath(p, xs, ys, lo, hi) {
+    let d = "";
+    xs.forEach((x, i) => { d += `${i ? "L" : "M"}${p.x(x).toFixed(1)},${p.y(clamp(ys[i], lo, hi)).toFixed(1)}`; });
+    return d;
+  }
+  /* A 1-D tree as text: its cuts (sorted) and the leaf value of every interval. */
+  function describeTree(tree) {
+    const cuts = Ens.splitsOf(tree).map((s) => s.s).sort((a, b) => a - b);
+    const edges = [0, ...cuts, 10];
+    const vals = edges.slice(0, -1).map((lo, i) => Ens.predictTree(tree, [(lo + edges[i + 1]) / 2]));
+    return { cuts, vals };
+  }
+
+  /* ───────── 2. The boosting widget ───────── */
+  const fitSvg = $("bs-fit"), resSvg = $("bs-res"), chartSvg = $("bs-chart");
+  const fitPlot = AiLab.plot(fitSvg, { xMin: 0, xMax: 10, yMin: -1, yMax: 9, xTicks: [0, 2, 4, 6, 8, 10], yTicks: [0, 2, 4, 6, 8], xLabel: "x", yLabel: "y" });
+  svg("path", { class: "truth-line", d: linePath(fitPlot, GRID, GRID.map(truth), -1, 9) }, fitPlot.layer);
+  const fitLine = svg("path", { class: "step-line fit" }, fitPlot.layer);
+  TR.x.forEach((x, i) => svg("circle", { class: "pt", cx: fitPlot.x(x).toFixed(1), cy: fitPlot.y(TR.y[i]).toFixed(1), r: 5 }, fitPlot.layer));
+  svg("circle", { class: "mark-pt", cx: fitPlot.x(TR.x[P]).toFixed(1), cy: fitPlot.y(TR.y[P]).toFixed(1), r: 9 }, fitPlot.layer);
+
+  let resPlot = null, resWide = null, resParts = null;
+  function resAxes(wide) {
+    if (wide === resWide) return;
+    resWide = wide;
+    resSvg.replaceChildren();
+    resPlot = AiLab.plot(resSvg, wide ? { xMin: 0, xMax: 10, yMin: -2, yMax: 9, xTicks: [0, 2, 4, 6, 8, 10], yTicks: [-2, 0, 2, 4, 6, 8], xLabel: "x", yLabel: "residual r" }
+      : { xMin: 0, xMax: 10, yMin: -2.5, yMax: 2.5, xTicks: [0, 2, 4, 6, 8, 10], yTicks: [-2, -1, 0, 1, 2], xLabel: "x", yLabel: "residual r (zoomed in)" });
+    svg("line", { class: "zero-line", x1: resPlot.x(0), x2: resPlot.x(10), y1: resPlot.y(0), y2: resPlot.y(0) }, resPlot.layer);
+    resParts = { sticks: svg("g", {}, resPlot.layer), tree: svg("path", { class: "step-line tree" }, resPlot.layer),
+      shrunk: svg("path", { class: "step-line shrunk" }, resPlot.layer), dots: svg("g", {}, resPlot.layer) };
+  }
+
+  const chart = AiLab.plot(chartSvg, { xMin: 0, xMax: B_MAX, yMin: 0.01, yMax: 30, yLog: true, xTicks: [0, 100, 200, 300, 400, 500], yTicks: [0.01, 0.1, 1, 10],
+    xLabel: "number of trees B", yLabel: "MSE", pad: { right: 18 } });
+  svg("line", { class: "floor", x1: chart.x(0), x2: chart.x(B_MAX), y1: chart.y(FLOOR), y2: chart.y(FLOOR) }, chart.layer);
+  svg("text", { class: "chart-note", x: chart.x(B_MAX) - 4, y: chart.y(FLOOR) + 16, "text-anchor": "end" }, chart.layer).textContent = `noise floor ${f2(FLOOR)}`;
+  const chTrain = svg("path", { class: "ln train" }, chart.layer), chTest = svg("path", { class: "ln test" }, chart.layer);
+  const chCursor = svg("line", { class: "cursor", y1: chart.y(30), y2: chart.y(0.01) }, chart.layer);
+  const chStar = svg("text", { class: "star", "text-anchor": "middle" }, chart.layer);
+  chStar.textContent = "★";
+
+  const PRESETS = { hard: [4, 3], mid: [2, 1], slow: [0, 1] };
+  let chartKey = "";
+  const lamSl = AiLab.slider($("bs-lam"), { symbol: "λ", label: "shrinkage", kind: "lam", min: 0, max: LAMS.length - 1, step: 1, value: 2, format: (i) => String(LAMS[Math.round(i)]), onInput: () => renderBoost() });
+  const dSl = AiLab.slider($("bs-d"), { symbol: "d", label: "splits per tree", kind: "neutral", min: 1, max: 3, step: 1, value: 1, format: (v) => String(Math.round(v)), onInput: () => renderBoost() });
+  const bSl = AiLab.slider($("bs-B"), { symbol: "B", label: "trees so far", kind: "neutral", min: 0, max: B_MAX, step: 1, value: 0, format: (v) => String(Math.round(v)), onInput: () => renderBoost() });
+  const cur = () => ({ lambda: LAMS[Math.round(lamSl.value)], d: Math.round(dSl.value), b: Math.round(bSl.value) });
+
+  function renderBoost() {
+    const { lambda, d, b } = cur();
+    const m = model(lambda, d);
+    const fitNow = TR.x.map((x) => Ens.predictBoost(m, [x], b));
+    const r = TR.y.map((y, i) => y - fitNow[i]);
+    fitLine.setAttribute("d", linePath(fitPlot, GRID, GRID.map((x) => Ens.predictBoost(m, [x], b)), -1, 9));
+
+    resAxes(Math.max(...r.map(Math.abs)) > 2.5);
+    const lo = resPlot.yMin, hi = resPlot.yMax;
+    resParts.sticks.replaceChildren(); resParts.dots.replaceChildren();
+    TR.x.forEach((x, i) => {
+      svg("line", { class: "res-stick", x1: resPlot.x(x).toFixed(1), x2: resPlot.x(x).toFixed(1), y1: resPlot.y(0).toFixed(1), y2: resPlot.y(clamp(r[i], lo, hi)).toFixed(1) }, resParts.sticks);
+      svg("circle", { class: "res-dot", cx: resPlot.x(x).toFixed(1), cy: resPlot.y(clamp(r[i], lo, hi)).toFixed(1), r: 4.5 }, resParts.dots);
+    });
+    svg("circle", { class: "mark-pt", cx: resPlot.x(TR.x[P]).toFixed(1), cy: resPlot.y(clamp(r[P], lo, hi)).toFixed(1), r: 8.5 }, resParts.dots);
+    const next = m.trees[Math.min(b, B_MAX - 1)];
+    const nextOut = GRID.map((x) => Ens.predictTree(next, [x]));
+    resParts.tree.setAttribute("d", linePath(resPlot, GRID, nextOut, lo, hi));
+    resParts.shrunk.setAttribute("d", linePath(resPlot, GRID, nextOut.map((v) => lambda * v), lo, hi));
+
+    const key = `${lambda}|${d}`;
+    if (key !== chartKey) {
+      chartKey = key;
+      const xs = m.train.map((_, i) => i);
+      chTrain.setAttribute("d", linePath(chart, xs, m.train, 0.01, 30));
+      chTest.setAttribute("d", linePath(chart, xs, m.test, 0.01, 30));
+      chStar.setAttribute("x", chart.x(m.best).toFixed(1));
+      chStar.setAttribute("y", (chart.y(clamp(m.test[m.best], 0.01, 30)) - 8).toFixed(1));
+    }
+    chCursor.setAttribute("x1", chart.x(b).toFixed(1)); chCursor.setAttribute("x2", chart.x(b).toFixed(1));
+
+    setText($("bs-b1"), String(b)); setText($("bs-b2"), String(b));
+    setText($("bs-train"), mseText(m.train[b])); setText($("bs-test"), mseText(m.test[b]));
+    const status = $("bs-status");
+    let cls = "", text = "";
+    if (b === 0) text = "f̂ = 0. Every residual is still the full y.";
+    else if (m.best === B_MAX && b < B_MAX) { cls = "slow"; text = `Learning slowly. Test error is still falling after ${B_MAX} trees: this λ needs a bigger B.`; }
+    else if (m.best === B_MAX) { cls = "slow"; text = `${B_MAX} trees and still not done (test MSE ${mseText(m.test[b])}). A small λ needs a big B.`; }
+    else if (b < m.best) text = `Still learning: test error falls until B = ${m.best} (★ ${mseText(m.test[m.best])}).`;
+    else if (m.test[b] > 1.1 * m.test[m.best]) { cls = "bad"; text = `Overfitting: test MSE ${mseText(m.test[b])}, it was ${mseText(m.test[m.best])} at B = ${m.best} (★). Train MSE keeps falling.`; }
+    else { cls = "good"; text = `Near the best: ★ B = ${m.best}, test MSE ${mseText(m.test[m.best])}.`; }
+    status.className = `status ${cls}`; setText(status, text);
+    const t = describeTree(next);
+    $("bs-next").innerHTML = b >= B_MAX ? "All 500 trees are in the model."
+      : `Next tree (number ${b + 1}): <span class="s-param">cut${t.cuts.length > 1 ? "s" : ""} at x = ${t.cuts.map(f2).join(", ") || "none"}</span> · <span class="s-param">leaf values ${t.vals.map(f2).join(" | ")}</span>. Added to the model: <span class="s-lam">${lambda}</span> × that.`;
+    const preset = Object.keys(PRESETS).find((k) => PRESETS[k][0] === Math.round(lamSl.value) && PRESETS[k][1] === d) || "";
+    AiLab.pressOne($("bs-presets"), "data-preset", preset);
+    if (EX.upd) EX.upd.refresh();
+    if (EX.sum) EX.sum.refresh();
+  }
+  const setB = (b) => { bSl.set(clamp(b, 0, B_MAX)); renderBoost(); };
+  const runner = AiLab.player($("bs-run"), "▶ Run to 500", () => {
+    const b = cur().b;
+    if (b >= B_MAX) return false;
+    setB(b + (b < 20 ? 1 : b < 100 ? 4 : 10));
+    return cur().b < B_MAX;
+  }, (k) => (k < 20 ? 110 : 45));
+  $("bs-step").addEventListener("click", () => { runner.stop(); setB(cur().b + 1); });
+  $("bs-replay").addEventListener("click", () => { runner.stop(); setB(0); runner.start(); });
+  $("bs-reset").addEventListener("click", () => { runner.stop(); lamSl.set(2); dSl.set(1); setB(0); });
+  $("bs-presets").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-preset]");
+    if (!button) return;
+    runner.stop();
+    const [li, d] = PRESETS[button.dataset.preset];
+    lamSl.set(li); dSl.set(d); setB(0);
+  });
+  renderBoost();
+
+  /* ───────── 4. Stumps = an additive model (two features) ───────── */
+  const AD = (() => {
+    const rnd = Ens.rng(4), SD = 0.2, CELLS = 16;
+    const truths = {
+      and: { f: (a, b) => (a > 0.5 && b > 0.5 ? 2 : 0), cap: "high only when x₁ AND x₂ are high", max: 2 },
+      add: { f: (a, b) => 1.6 * a + (b > 0.5 ? 0.8 : 0), cap: "1.6·x₁ + a step in x₂", max: 2.4 },
+    };
+    const pts = (n) => Array.from({ length: n }, () => [rnd(), rnd()]);
+    const Xa = pts(200), Xb = pts(400), eps = Xa.map(() => SD * Ens.gauss(rnd)), epsB = Xb.map(() => SD * Ens.gauss(rnd));
+    const done = {};
+    function fitFor(name) {
+      if (!done[name]) {
+        const f = truths[name].f, y = Xa.map((x, i) => f(x[0], x[1]) + eps[i]), yt = Xb.map((x, i) => f(x[0], x[1]) + epsB[i]);
+        const run = (d) => Ens.boost(Xa, y, { lambda: 0.1, d, B: 300, Xtest: Xb, ytest: yt });
+        done[name] = { d1: run(1), d2: run(2) };
+      }
+      return done[name];
+    }
+    function heat(node, f, max, color) {
+      node.replaceChildren();
+      const side = 168 / CELLS;
+      for (let i = 0; i < CELLS; i += 1) for (let j = 0; j < CELLS; j += 1) {
+        const v = clamp(f((i + 0.5) / CELLS, (j + 0.5) / CELLS) / max, 0, 1);
+        svg("rect", { x: (26 + i * side).toFixed(1), y: (6 + (CELLS - 1 - j) * side).toFixed(1), width: (side + 0.4).toFixed(1), height: (side + 0.4).toFixed(1),
+          fill: `color-mix(in srgb, var(--${color}) ${Math.round(8 + 92 * v)}%, var(--bg-sunken))` }, node);
+      }
+      svg("text", { class: "heat-axis", x: 110, y: 192, "text-anchor": "middle" }, node).textContent = "x₁ →";
+      svg("text", { class: "heat-axis", x: 14, y: 94, "text-anchor": "middle", transform: "rotate(-90 14 94)" }, node).textContent = "x₂ →";
+    }
+    function show(name) {
+      const t = truths[name], fit = fitFor(name);
+      heat($("ad-truth"), t.f, t.max, "data");
+      heat($("ad-d1"), (a, b) => Ens.predictBoost(fit.d1, [a, b]), t.max, "pred");
+      heat($("ad-d2"), (a, b) => Ens.predictBoost(fit.d2, [a, b]), t.max, "pred");
+      setText($("ad-truth-cap"), t.cap);
+      const m1 = fit.d1.test[300], m2 = fit.d2.test[300];
+      setText($("ad-mse1"), f3(m1)); setText($("ad-mse2"), f3(m2));
+      setText($("ad-floor"), f2(SD * SD));
+      const status = $("ad-status");
+      if (name === "and") { status.className = "status bad"; setText(status, `Stumps cannot put the high value in one corner: test MSE ${f3(m1)}. With d = 2: ${f3(m2)}.`); }
+      else { status.className = "status good"; setText(status, `No interaction in the truth: stumps are enough (${f3(m1)}). d = 2 buys nothing here (${f3(m2)}).`); }
+      AiLab.pressOne($("ad-pick"), "data-truth", name);
+    }
+    $("ad-pick").addEventListener("click", (event) => { const b = event.target.closest("button[data-truth]"); if (b) show(b.dataset.truth); });
+    show("and");
+    return { fitFor };
+  })();
+
+  /* ───────── 6. BART: the perturbation pictures ───────── */
+  function miniTree(node, spec) {
+    const leaves = [];
+    (function place(n, depth) {
+      n.depth = depth;
+      if (n.rule) { place(n.lo, depth + 1); place(n.hi, depth + 1); n.px = (n.lo.px + n.hi.px) / 2; } else { n.px = leaves.length; leaves.push(n); }
+    })(spec, 0);
+    const X0 = (n) => 240 * (n.px + 0.5) / leaves.length, Y0 = (n) => 24 + n.depth * 50;
+    (function edges(n) { if (!n.rule) return; for (const c of [n.lo, n.hi]) { svg("line", { class: "mt-edge", x1: X0(n), y1: Y0(n) + 8, x2: X0(c), y2: Y0(c) - 14 }, node); edges(c); } })(spec);
+    (function labels(n) {
+      const text = n.rule || n.leaf, w = Math.max(44, 9 * text.length + 6);
+      svg("rect", { class: `mt-box${n.changed ? " changed" : ""}`, x: X0(n) - w / 2, y: Y0(n) - 14, width: w, height: 22, rx: 5 }, node);
+      svg("text", { class: n.rule ? "mt-rule" : "mt-leaf", x: X0(n), y: Y0(n) + 2 }, node).textContent = text;
+      if (n.rule) { labels(n.lo); labels(n.hi); }
+    })(spec);
+  }
+  const leaf = (v, changed) => ({ leaf: v, changed });
+  miniTree($("mt-a"), { rule: "x < 6.9", lo: { rule: "x < 3.1", lo: leaf("0.41"), hi: leaf("−0.50") }, hi: leaf("0.27") });
+  miniTree($("mt-b"), { rule: "x < 6.9", lo: { rule: "x < 3.1", lo: leaf("0.42", true), hi: leaf("−0.51", true) }, hi: leaf("0.25", true) });
+  miniTree($("mt-c"), { rule: "x < 6.9", lo: leaf("−0.12", true), hi: leaf("0.27") });
+  miniTree($("mt-d"), { rule: "x < 6.9", lo: { rule: "x < 3.1", lo: leaf("0.41"), hi: leaf("−0.50") }, hi: { rule: "x < 8.4", changed: true, lo: leaf("0.05", true), hi: leaf("0.52", true) } });
+
+  /* ───────── 6. The toy BART ───────── */
+  const BK = 12, BB = 60, L0 = 10;
+  const BGRID = Array.from({ length: 101 }, (_, i) => i / 10);
+  const GP = 60;                                             // x = 6: the bottom of the hidden curve, far below ȳ
+  const BT = Ens.bart(TR.x, TR.y, { K: BK, B: BB, seed: 5, xtest: TE, grid: BGRID,
+    probes: [{ b: 2, k: 0, i: P }, { b: 30, k: 0, i: P }, { b: 30, k: 5, i: P }, { b: 30, k: BK - 1, i: P }] });
+  const probe = (b, k) => BT.seen.find((s) => s.b === b && s.k === k);
+  /* The average of draws L+1 … B, its test MSE, and the 5% / 95% band on the grid. */
+  function bartAvg(L, B = BB) {
+    const kept = BT.draws.slice(L, B);
+    const testFit = TE.y.map((_, i) => Ens.mean(kept.map((d) => d.fitTest[i])));
+    const at = (g) => kept.map((d) => d.grid[g]);
+    return { kept: kept.length, test: Ens.mse(testFit, TE.y), mean: BGRID.map((_, g) => Ens.mean(at(g))),
+      lo: BGRID.map((_, g) => Ens.quantile(at(g), 0.05)), hi: BGRID.map((_, g) => Ens.quantile(at(g), 0.95)) };
+  }
+  setText($("bt-k"), String(BK)); setText($("bt-bmax"), String(BB));
+  const btPlot = AiLab.plot($("bt-fit"), { xMin: 0, xMax: 10, yMin: 0, yMax: 9, xTicks: [0, 2, 4, 6, 8, 10], yTicks: [0, 2, 4, 6, 8], xLabel: "x", yLabel: "y" });
+  const btBand = svg("path", { class: "band" }, btPlot.layer);
+  const btDraw = svg("path", { class: "step-line draw" }, btPlot.layer);
+  const btMean = svg("path", { class: "step-line fit" }, btPlot.layer);
+  TR.x.forEach((x, i) => svg("circle", { class: "pt", cx: btPlot.x(x).toFixed(1), cy: btPlot.y(TR.y[i]).toFixed(1), r: 5 }, btPlot.layer));
+  const BT_TOP = 1.6;
+  const btChart = AiLab.plot($("bt-chart"), { xMin: 1, xMax: BB, yMin: 0, yMax: BT_TOP, xTicks: [1, 10, 20, 30, 40, 50, 60], yTicks: [0, 0.4, 0.8, 1.2, 1.6], xLabel: "iteration b", yLabel: "MSE", pad: { right: 18 } });
+  const btBurn = svg("rect", { class: "burn", y: btChart.y(BT_TOP), height: btChart.y(0) - btChart.y(BT_TOP) }, btChart.layer);
+  const btBurnText = svg("text", { class: "burn-text", y: btChart.y(BT_TOP) + 16 }, btChart.layer);
+  const bs = BT.draws.map((d) => d.b);
+  svg("path", { class: "ln train", d: linePath(btChart, bs, BT.draws.map((d) => d.train), 0, BT_TOP) }, btChart.layer);
+  svg("path", { class: "ln test", d: linePath(btChart, bs, BT.draws.map((d) => d.test), 0, BT_TOP) }, btChart.layer);
+  const btCursor = svg("line", { class: "cursor", y1: btChart.y(0), y2: btChart.y(BT_TOP) }, btChart.layer);
+  const btB = AiLab.slider($("bt-b"), { symbol: "b", label: "iteration shown", kind: "neutral", min: 1, max: BB, step: 1, value: BB, format: (v) => String(Math.round(v)), onInput: () => renderBart() });
+  const btL = AiLab.slider($("bt-L"), { symbol: "L", label: "burn-in (draws dropped)", kind: "neutral", min: 0, max: 30, step: 1, value: L0, format: (v) => String(Math.round(v)), onInput: () => renderBart() });
+  function renderBart() {
+    const b = Math.round(btB.value), L = Math.round(btL.value);
+    const d = BT.draws[b - 1], avg = bartAvg(L), none = bartAvg(0);
+    btDraw.setAttribute("d", linePath(btPlot, BGRID, d.grid, 0, 9));
+    btMean.setAttribute("d", linePath(btPlot, BGRID, avg.mean, 0, 9));
+    btBand.setAttribute("d", `${linePath(btPlot, BGRID, avg.hi, 0, 9)}${linePath(btPlot, BGRID.slice().reverse(), avg.lo.slice().reverse(), 0, 9).replace("M", "L")}Z`);
+    btBurn.setAttribute("x", btChart.x(1).toFixed(1));
+    btBurn.setAttribute("width", Math.max(0, btChart.x(Math.max(L, 1)) - btChart.x(1)).toFixed(1));
+    btBurnText.setAttribute("x", (btChart.x(1) + 4).toFixed(1));
+    btBurnText.textContent = L >= 6 ? "burn-in" : "";
+    btCursor.setAttribute("x1", btChart.x(b).toFixed(1)); btCursor.setAttribute("x2", btChart.x(b).toFixed(1));
+    setText($("bt-bnow"), String(b)); setText($("bt-train"), f2(d.train)); setText($("bt-test"), f2(d.test));
+    setText($("bt-kept"), String(avg.kept)); setText($("bt-avg"), f3(avg.test));
+    const status = $("bt-status");
+    const width = (a) => `${f2(a.lo[GP])} … ${f2(a.hi[GP])}`;
+    if (L === 0) { status.className = "status bad"; setText(status, `No burn-in: the flat first draws are averaged in. At x = ${f2(BGRID[GP])} the 5%–95% band is ${width(avg)}.`); }
+    else if (b <= L) { status.className = "status slow"; setText(status, `Draw ${b|0} is inside the burn-in: it is thrown away.`); }
+    else { status.className = "status good"; setText(status, `Kept: draws ${L + 1} … ${BB}. Band at x = ${f2(BGRID[GP])}: ${width(avg)} (with L = 0: ${width(none)}).`); }
+    if (EX.avg) EX.avg.refresh();
+  }
+  const btRunner = AiLab.player($("bt-play"), "▶ Play the iterations", () => {
+    const b = Math.round(btB.value);
+    if (b >= BB) return false;
+    btB.set(b + 1); renderBart();
+    return b + 1 < BB;
+  }, (k) => (k < 12 ? 320 : 90));
+  $("bt-replay").addEventListener("click", () => { btRunner.stop(); btB.set(1); renderBart(); btRunner.start(); });
+  $("bt-reset").addEventListener("click", () => { btRunner.stop(); btB.set(BB); btL.set(L0); renderBart(); });
+  $("bt-play").addEventListener("click", () => { if (Math.round(btB.value) >= BB) { btB.set(1); renderBart(); } }, true);
+  renderBart();
+
+  /* ───────── 3. Scene: the boosting loop ───────── */
+  {
+    const S = model(0.1, 1), H = model(1, 1);
+    const cvCurve = Ens.cvBoost(X, TR.y, { lambda: 0.1, d: 1, B: B_MAX, K: 5 }), CVB = Ens.argmin(cvCurve);
+    const t1 = describeTree(S.trees[0]), t2 = describeTree(S.trees[1]);
+    const yP = TR.y[P], xP = TR.x[P];
+    const leafP = (b) => Ens.predictTree(S.trees[b], [xP]);
+    const fP = (b) => Ens.predictBoost(S, [xP], b);
+    const row = (b, extra = "") => `row i (x = ${f2(xP)}): <span class="in">y = ${f2(yP)}</span> · <span class="out">f̂ = ${f2(fP(b))}</span> · <span class="bad">r = ${f2(yP - fP(b))}</span>${extra}`;
+    const nums = (b, m = S, tone) => ({ b, lam: m.lambda, train: tone ? { value: m.train[b], tone } : m.train[b], test: tone ? { value: m.test[b], tone } : m.test[b] });
+    const loop = [{ wire: "r-t", packet: "y", count: 2, period: 2.4 }, { wire: "t-s", packet: "tree", count: 1, period: 2.4 },
+      { wire: "s-m", packet: "upd", count: 1, period: 2.4 }, { wire: "s-r", packet: "upd", count: 1, period: 2.4 }];
+    AiLab.scene($("boost-scene"), {
+      id: "boost", label: "Boosting: residuals, a small tree, shrinkage, the model, and back to the residuals",
+      size: { w: 620, h: 400 }, narrow: "column",
+      nodes: [
+        { id: "data", x: 70, y: 210, kind: "data", icon: "table", label: "Training data", sub: "X and y · 40 rows" },
+        { id: "res", x: 210, y: 130, kind: "data", icon: "target", label: "Residuals r", sub: "the tree's target" },
+        { id: "tree", x: 370, y: 130, kind: "param", icon: "M12 4v5 M12 9l-6 5 M12 9l6 5 M6 14v5 M18 14v5", label: "Small tree", sub: "d = 1 split (a stump)" },
+        { id: "shrink", x: 520, y: 210, kind: "lam", icon: "knobs", label: "Shrink", sub: "× λ = 0.1", subKind: "lam" },
+        { id: "model", x: 370, y: 320, kind: "pred", icon: "model", label: "Model f̂", sub: "sum of shrunken trees" },
+        { id: "cv", x: 190, y: 320, kind: "neutral", icon: "search", label: "5-fold CV", sub: "picks B" },
+      ],
+      wires: [
+        { id: "d-r", from: "data", to: "res", labelOffset: [-30, -14] },
+        { id: "r-t", from: "res", to: "tree", labelOffset: [0, -14] },
+        { id: "t-s", from: "tree", to: "shrink", labelOffset: [34, -14] },
+        { id: "s-m", from: "shrink", to: "model", labelOffset: [44, 12] },
+        { id: "s-r", from: "shrink", to: "res", via: [[520, 44], [210, 44]], labelAt: 0.5, labelOffset: [0, -14] },
+        { id: "m-cv", from: "model", to: "cv", labelOffset: [0, -14] },
+      ],
+      packets: { y: { kind: "data", label: "rows: X with y, later X with r" }, tree: { kind: "param", label: "a fitted tree" }, upd: { kind: "grad", label: "the update λ · tree" } },
+      metrics: [{ id: "b", label: "Trees b" }, { id: "lam", label: `<span class="s-lam">λ</span>`, digits: 2 }, { id: "train", label: "Train MSE", digits: 3, format: mseText }, { id: "test", label: "Test MSE", digits: 3, format: mseText }],
+      detailTitle: "One row in numbers", detailClass: "wire",
+      state: { nodes: { cv: { hidden: true } } },
+      steps: [
+        { name: "Start", title: "Start with nothing: f̂ = 0, r = y",
+          body: ["The model predicts 0 everywhere. So every residual is the full y.", `Train MSE is the mean of y²: ${mseText(S.train[0])}.`],
+          tip: "sklearn starts from the mean of y instead (section 5). Same loop.",
+          metrics: nums(0), detail: row(0),
+          state: { focus: ["data", "res", "model"], nodes: { model: { badge: "f̂ = 0" } }, wires: { "d-r": { label: "r = y" } }, flows: [{ wire: "d-r", packet: "y", count: 2, period: 2.2 }] } },
+        { name: "Fit", title: "Fit a small tree to (X, r)",
+          body: ["The target is the residuals, not y.", `The best single cut: x &lt; ${f2(t1.cuts[0])}. Leaf values = mean residual on each side: ${f2(t1.vals[0])} and ${f2(t1.vals[1])}.`],
+          tip: "The split search is 12-01's: try every cut, keep the lowest RSS.",
+          changes: [["+", `tree 1: x &lt; ${f2(t1.cuts[0])} → ${f2(t1.vals[0])} | ${f2(t1.vals[1])}`]],
+          metrics: nums(0), detail: row(0, ` · <span class="par">tree 1 says ${f2(leafP(0))}</span>`),
+          state: { focus: ["res", "tree"], nodes: { tree: { badge: `x < ${f2(t1.cuts[0])}` } }, wires: { "r-t": { label: "X, r" } }, flows: [{ wire: "r-t", packet: "y", count: 3, period: 2.2 }] } },
+        { name: "Shrink", title: "Shrink the tree by λ",
+          body: [`Only λ = 0.1 of the tree is used: its leaves become ${f3(0.1 * t1.vals[0])} and ${f3(0.1 * t1.vals[1])}.`, "The other 90% is left for later trees, which may be shaped differently."],
+          tip: { label: "Key idea", html: "Learn slowly. Many small corrections beat one big one." },
+          changes: [["~", `leaf ${f2(t1.vals[1])} → ${f3(0.1 * t1.vals[1])}`]],
+          metrics: nums(0), detail: row(0, ` · <span class="s-lam">λ · tree = 0.1 × ${f2(leafP(0))} = ${f3(0.1 * leafP(0))}</span>`),
+          state: { focus: ["tree", "shrink"], nodes: { tree: { badge: `x < ${f2(t1.cuts[0])}` }, shrink: { badge: "× 0.1" } }, flows: [{ wire: "t-s", packet: "tree", count: 1, period: 1.8 }] } },
+        { name: "Add", title: "Add it to the model (8.10)",
+          body: ["f̂ ← f̂ + λ · tree. The model is now one shrunken stump.", `Train MSE: ${mseText(S.train[0])} → ${mseText(S.train[1])}. A small step.`],
+          changes: [["~", `Trees 0 → 1`], ["~", `Train MSE ${mseText(S.train[0])} → ${mseText(S.train[1])}`]],
+          metrics: nums(1), detail: row(1),
+          state: { focus: ["shrink", "model"], nodes: { model: { badge: "1 tree" } }, wires: { "s-m": { label: "+ λ · tree" } }, flows: [{ wire: "s-m", packet: "upd", count: 1, period: 1.8 }] } },
+        { name: "Subtract", title: "Take the same amount off the residuals (8.11)",
+          body: ["r ← r − λ · tree. The residuals stay equal to y − f̂.", `This row: ${f2(yP)} → ${f2(yP - fP(1))}. Most of it is still left.`],
+          changes: [["~", `r of this row ${f2(yP)} → ${f2(yP - fP(1))}`]],
+          metrics: nums(1), detail: row(1),
+          state: { focus: ["shrink", "res"], wires: { "s-r": { label: "− λ · tree" } }, flows: [{ wire: "s-r", packet: "upd", count: 1, period: 2.2 }] } },
+        { name: "Round 2", title: "The next tree sees the new residuals",
+          body: [`Same loop. Tree 2 cuts at x &lt; ${f2(t2.cuts[0])}: leaf values ${f2(t2.vals[0])} and ${f2(t2.vals[1])}.`, "Each tree depends on all the trees before it. That is the difference from bagging."],
+          changes: [["+", `tree 2: x &lt; ${f2(t2.cuts[0])}`], ["~", `Train MSE ${mseText(S.train[1])} → ${mseText(S.train[2])}`]],
+          metrics: nums(2), detail: row(2),
+          state: { nodes: { model: { badge: "2 trees" }, tree: { badge: `x < ${f2(t2.cuts[0])}` } }, flows: loop } },
+        { name: "100 rounds", title: "After 100 trees",
+          body: [`Train MSE ${mseText(S.train[100])}, test MSE ${mseText(S.test[100])}. The noise floor is ${f2(FLOOR)}.`, "100 stumps, each worth a tenth of itself, add up to a curve."],
+          changes: [["~", "Trees 2 → 100"], ["~", `Test MSE ${mseText(S.test[2])} → ${mseText(S.test[100])}`]],
+          metrics: nums(100), detail: row(100),
+          state: { nodes: { model: { badge: "100 trees" } }, flows: loop.map((f) => ({ ...f, period: 1.2 })) } },
+        { name: "λ = 1", tag: "problem", title: "Break it: no shrinkage, 500 trees",
+          body: [`λ = 1 adds every tree whole. After 500 trees the train MSE is ${mseText(H.train[500])}: the model hits every training point.`,
+            `Test MSE: ${mseText(H.test[500])}. It was ${mseText(H.test[H.best])} after only ${H.best} trees. The rest fit noise.`],
+          tip: "Unlike bagging, more trees can hurt here.",
+          changes: [["!", "λ 0.1 → 1"], ["~", `Train MSE → ${mseText(H.train[500])}`], ["!", `Test MSE ${mseText(S.test[100])} → ${mseText(H.test[500])}`]],
+          metrics: { b: 500, lam: { value: 1, tone: "loss" }, train: H.train[500], test: { value: H.test[500], tone: "loss" } },
+          detail: `row i: <span class="in">y = ${f2(yP)}</span> · <span class="out">f̂ = ${f2(Ens.predictBoost(H, [xP], 500))}</span> · <span class="bad">r = ${f2(yP - Ens.predictBoost(H, [xP], 500))}</span> · the noise of this row is memorized`,
+          state: { nodes: { shrink: { tone: "loss", badge: "× 1", sub: "× λ = 1" }, model: { tone: "loss", badge: "500 trees · memorized" } }, flows: loop.map((f) => ({ ...f, period: 0.9 })) } },
+        { name: "Slow + CV", tag: "fix", title: "Fix: a small λ, and let cross-validation pick B",
+          body: [`Back to λ = 0.1. 5-fold CV on the training rows scores every B from 1 to 500 and picks B = ${CVB}.`,
+            `Test MSE with ${CVB} trees: ${mseText(S.test[CVB])}. The test set was not used to choose anything.`],
+          tip: "Early stopping (02-05) with trees instead of epochs.",
+          changes: [["~", "λ 1 → 0.1"], ["+", `CV picks B = ${CVB}`], ["~", `Test MSE ${mseText(H.test[500])} → ${mseText(S.test[CVB])}`]],
+          metrics: nums(CVB), detail: row(CVB),
+          state: { nodes: { cv: { hidden: false, badge: `B = ${CVB}` }, model: { badge: `${CVB} trees` } }, wires: { "m-cv": { label: "error per B" } },
+            flows: [...loop, { wire: "m-cv", packet: "y", count: 1, period: 2.4 }] } },
+      ],
+    });
+  }
+
+  /* ───────── 6. Scene: one BART iteration, then many ───────── */
+  {
+    const p2 = probe(2, 0), mv = BT.log[0], d2 = BT.draws[1], last = BT.draws[BB - 1];
+    const all = bartAvg(0), kept = bartAvg(L0);
+    const band = (a) => `${f2(a.lo[GP])} … ${f2(a.hi[GP])}`;
+    const moveText = { grow: "grow: one leaf is split", prune: "prune: two leaves are merged", change: "change: new leaf values" }[mv.kind];
+    const each = YBAR / BK;
+    const tiles = (b, k, train, keptN, tone) => ({ b, k, train, kept: tone ? { value: keptN, tone } : keptN });
+    const inner = [{ wire: "y-p", packet: "y", count: 1, period: 2.4 }, { wire: "o-p", packet: "f", count: 2, period: 2.4 }, { wire: "p-t", packet: "y", count: 1, period: 2.4 }, { wire: "t-o", packet: "tr", count: 1, period: 2.4 }];
+    AiLab.scene($("bart-scene"), {
+      id: "bartloop", label: "BART: every tree in turn gets its partial residual and is perturbed; the sums are stored and averaged",
+      size: { w: 620, h: 410 }, narrow: "column",
+      nodes: [
+        { id: "y", x: 70, y: 210, kind: "data", icon: "table", label: "Responses y", sub: "40 rows" },
+        { id: "others", x: 220, y: 84, kind: "pred", icon: "model", label: `Other ${BK - 1} trees`, sub: "their current predictions", labelAt: "above" },
+        { id: "part", x: 220, y: 210, kind: "data", icon: "target", label: "Partial residual", sub: "y − the other trees" },
+        { id: "pert", x: 380, y: 210, kind: "param", icon: "tool", label: "Perturb tree k", sub: "grow · prune · new leaves" },
+        { id: "sum", x: 380, y: 340, kind: "pred", icon: "bolt", label: "Draw f̂ᵇ", sub: `sum of the ${BK} trees` },
+        { id: "store", x: 530, y: 340, kind: "pred", icon: "db", shape: "cylinder", label: "Draws", sub: "one per iteration", queue: { kind: "pred", cols: 10, rows: 3 }, queueAt: [0, -62], narrow: { queueAt: [150, -20] } },
+        { id: "avg", x: 530, y: 160, kind: "pred", icon: "target", label: "Final f̂", sub: "mean of the kept draws", labelAt: "above" },
+      ],
+      wires: [
+        { id: "y-p", from: "y", to: "part" },
+        { id: "o-p", from: "others", to: "part", labelOffset: [-56, 0] },
+        { id: "p-t", from: "part", to: "pert", labelOffset: [0, -14] },
+        { id: "t-o", from: "pert", to: "others", via: [[380, 84]], dashed: true, labelOffset: [0, -14] },
+        { id: "t-s", from: "pert", to: "sum" },
+        { id: "s-d", from: "sum", to: "store", labelOffset: [0, -14] },
+        { id: "d-a", from: "store", to: "avg", labelOffset: [46, 0] },
+      ],
+      packets: { y: { kind: "data", label: "responses · partial residual" }, tr: { kind: "param", label: "a perturbed tree" }, f: { kind: "pred", label: "predictions" } },
+      legend: [{ kind: "pred", label: "a stored draw" }],
+      metrics: [{ id: "b", label: "Iteration b" }, { id: "k", label: "Tree k" }, { id: "train", label: "Train MSE", digits: 2 }, { id: "kept", label: "Draws" }],
+      detailTitle: "In numbers", detailClass: "wire",
+      steps: [
+        { name: "Start", title: "Every tree starts as one flat leaf",
+          body: [`${BK} trees, each a single root node that predicts ȳ / K = ${f2(YBAR)} / ${BK} = ${f2(each)}.`, `Their sum is the first model: f̂¹(x) = ȳ = ${f2(YBAR)} everywhere.`],
+          metrics: tiles(1, "–", BT.draws[0].train, 1),
+          detail: `<span class="out">f̂¹ = ${BK} × ${f2(each)} = ${f2(YBAR)}</span> · train MSE ${f2(BT.draws[0].train)} (the variance of y)`,
+          state: { focus: ["others", "sum"], nodes: { others: { label: `All ${BK} trees`, badge: `each: ${f2(each)}` } }, flows: [] } },
+        { name: "Residual", title: "Tree 1 gets its partial residual",
+          body: ["Iteration 2, tree 1. Subtract what all the <b>other</b> trees predict from y.", `Marked row: ${f2(p2.y)} − ${f2(p2.todo)} = ${f2(p2.part)}. That is what tree 1 should say there. It says ${f2(p2.own)}.`],
+          tip: "Tree k itself is left out, so it can be redone.",
+          metrics: tiles(2, 1, BT.draws[0].train, 1),
+          detail: `<span class="in">y = ${f2(p2.y)}</span> − <span class="out">${BK - 1} other trees: ${f2(p2.todo)}</span> = <span class="in">r = ${f2(p2.part)}</span>`,
+          state: { focus: ["y", "others", "part"], wires: { "o-p": { label: `− ${f2(p2.todo)}` } }, flows: [{ wire: "y-p", packet: "y", count: 1, period: 2 }, { wire: "o-p", packet: "f", count: 2, period: 2 }] } },
+        { name: "Perturb", title: "Perturb the tree, do not refit it",
+          body: [`A random move is proposed. Here, for tree ${mv.k + 1}: <b>${moveText}</b>${mv.kind === "grow" ? ` at x = ${f2(mv.cuts[0])}` : ""}.`,
+            `RSS against its partial residual: ${f2(mv.oldRss)} → ${f2(mv.newRss)}. A better fit is accepted more often; this one is.`],
+          tip: "Small moves on small trees: this is what limits how hard BART fits.",
+          changes: [["~", `tree ${mv.k + 1}: leaf ${mv.before.vals.map(f2).join(" | ")} → ${mv.vals.map(f2).join(" | ")}`]],
+          metrics: tiles(2, mv.k + 1, BT.draws[0].train, 1),
+          detail: `<span class="par">before: ${mv.before.vals.map(f2).join(" | ")}</span> → <span class="par">after: ${mv.cuts.length ? `x &lt; ${mv.cuts.map(f2).join(", ")}: ` : ""}${mv.vals.map(f2).join(" | ")}</span>`,
+          state: { focus: ["part", "pert"], nodes: { pert: { badge: mv.kind } }, wires: { "p-t": { label: "fit to r" } }, flows: [{ wire: "p-t", packet: "y", count: 2, period: 2 }] } },
+        { name: "Next tree", title: "The new tree rejoins the others; the next one takes its turn",
+          body: ["Tree k + 1 gets its own partial residual. It already contains the <b>new</b> tree k.", "So each tree picks up signal the others have not explained, as in boosting."],
+          metrics: tiles(2, mv.k + 2, BT.draws[0].train, 1),
+          detail: `trees before k: <span class="out">this iteration's version</span> · trees after k: <span class="out">last iteration's version</span>`,
+          state: { focus: ["y", "others", "part", "pert"], wires: { "t-o": { label: "tree k, updated" } }, flows: inner } },
+        { name: "Draw", title: "All K trees done: their sum is one draw",
+          body: [`f̂² = the sum of the ${BK} trees. Train MSE: ${f2(BT.draws[0].train)} → ${f2(d2.train)}.`,
+            `This iteration: ${d2.moves.grow} grown, ${d2.moves.prune} pruned, ${d2.moves.change} with new leaf values, ${d2.moves.kept} left as they were.`],
+          changes: [["+", "draw f̂²"], ["~", `Train MSE ${f2(BT.draws[0].train)} → ${f2(d2.train)}`]],
+          metrics: tiles(2, BK, d2.train, 2),
+          detail: `<span class="out">f̂²(x) = Σ of ${BK} trees</span> · ${d2.leaves} leaves in total`,
+          state: { focus: ["pert", "sum", "store"], nodes: { store: { queue: 2, queueText: "2 draws" } }, wires: { "s-d": { label: "f̂²" } }, flows: [{ wire: "t-s", packet: "tr", count: 2, period: 1.6 }, { wire: "s-d", packet: "f", count: 1, period: 1.6 }] } },
+        { name: `${BB} draws`, title: `Repeat for B = ${BB} iterations`,
+          body: [`Every iteration stores one model. The last draw has a train MSE of ${f2(last.train)} and a test MSE of ${f2(last.test)}.`, "They stay close together. The draws wobble, but do not drift into overfitting."],
+          changes: [["~", `Iterations 2 → ${BB}`], ["~", `Train MSE ${f2(d2.train)} → ${f2(last.train)}`]],
+          metrics: tiles(BB, BK, last.train, BB),
+          detail: `draw ${BB}: <span class="out">train ${f2(last.train)}</span> · <span class="out">test ${f2(last.test)}</span>`,
+          state: { nodes: { store: { queue: 30, queueText: `${BB} draws` } }, flows: [...inner.map((f) => ({ ...f, period: 1.2 })), { wire: "t-s", packet: "tr", count: 1, period: 1.2 }, { wire: "s-d", packet: "f", count: 1, period: 1.2 }] } },
+        { name: "Early draws", tag: "problem", title: "Break it: average every draw",
+          body: [`The first draws still sit near the flat start (draw 1: ${f2(BT.draws[0].grid[GP])} at x = ${f2(BGRID[GP])}; the hidden truth there is ${f2(truth(BGRID[GP]))}).`,
+            `Keep them, and the 5%–95% band at that x is ${band(all)}: it reports doubt that is only the start-up. Test MSE of the average: ${f3(all.test)}.`],
+          changes: [["!", `band at x = ${f2(BGRID[GP])}: ${band(all)}`]],
+          metrics: tiles(BB, "–", last.train, BB, "loss"),
+          detail: `<span class="bad">kept: draws 1 … ${BB}</span> · band ${band(all)} · test MSE of the average ${f3(all.test)}`,
+          state: { focus: ["store", "avg"], nodes: { store: { tone: "loss", queue: 30, queueText: "all draws kept", queueKind: "loss" }, avg: { badge: "too wide" , badgeTone: "loss" } }, flows: [{ wire: "d-a", packet: "f", count: 3, period: 2 }] } },
+        { name: "Burn-in", tag: "fix", title: `Fix: drop the first L = ${L0} draws`,
+          body: [`Throw away the burn-in. Average draws ${L0 + 1} … ${BB}: that is f̂(x).`, `Band at the same x: ${band(kept)}. Test MSE of the average: ${f3(kept.test)}.`],
+          tip: `The book's defaults are bigger: K = 200, B = 1,000, L = 100.`,
+          changes: [["-", `draws 1 … ${L0}`], ["~", `band ${band(all)} → ${band(kept)}`], ["~", `test MSE ${f3(all.test)} → ${f3(kept.test)}`]],
+          metrics: tiles(BB, "–", last.train, BB - L0),
+          detail: `<span class="srv">dropped: draws 1 … ${L0}</span> · <span class="out">kept: ${BB - L0}</span> · band ${band(kept)}`,
+          state: { focus: ["store", "avg"], nodes: { store: { queue: 25, queueText: `${BB - L0} kept` }, avg: { badge: `mean of ${BB - L0}` } }, wires: { "d-a": { label: `b > ${L0}` } }, flows: [{ wire: "d-a", packet: "f", count: 3, period: 2 }] } },
+        { name: "Unsure?", tag: "idea", title: "The kept draws are an error bar",
+          body: [`At x = ${f2(BGRID[GP])}: mean ${f2(kept.mean[GP])}, 5th percentile ${f2(kept.lo[GP])}, 95th percentile ${f2(kept.hi[GP])}.`, "Boosting and random forests give one number. BART gives a spread for every prediction."],
+          tip: { label: "Key idea", html: "Percentiles of f̂ᴸ⁺¹(x) … f̂ᴮ(x) measure the uncertainty of the prediction at x." },
+          metrics: tiles(BB, "–", last.train, BB - L0),
+          detail: `<span class="out">f̂(x) = ${f2(kept.mean[GP])}</span> · 90% of the kept draws: ${band(kept)}`,
+          state: { focus: ["store", "avg"], nodes: { store: { queue: 25, queueText: `${BB - L0} kept` }, avg: { badge: band(kept) } }, flows: [{ wire: "d-a", packet: "f", count: 2, period: 2.4 }] } },
+      ],
+    });
+  }
+
+  /* ───────── Formula explainers ───────── */
+  {
+    const S = {
+      fit: `<span class="s-pred">f̂(x)</span>`, tree: `<span class="s-pred">f̂<sup>b</sup>(x)</span>`, lam: `<span class="s-lam">λ</span>`, r: `<span class="s-loss">r<sub>i</sub></span>`,
+      y: `<span class="s-data">y<sub>i</sub></span>`, B: `<span class="s-neutral">B</span>`, L: `<span class="s-neutral">L</span>`, K: `<span class="s-neutral">K</span>`, sum: `<span class="big s-neutral">Σ</span>`,
+    };
+    const frac = (a, b) => `<span class="frac s-neutral"><span>${a}</span><span>${b|0}</span></span>`;
+    const DICT = {
+      fit: { symbol: S.fit, name: "the model", say: "f-hat of x", key: "fit", means: "The prediction of the whole ensemble at x. The hat means “estimated from data”.", example: "A running total: <code>f += …</code> once per tree." },
+      tree: { symbol: S.tree, name: "tree number b", say: "f-hat b of x", key: "tree", means: "The prediction of the one small tree grown in round b. The b is a label, not a power.", example: "<code>trees[b].predict(x)</code>: the mean residual of the leaf x falls in." },
+      lam: { symbol: S.lam, name: "lambda, the shrinkage", say: "lambda", key: "lam", means: "How much of each new tree is used. Between 0 and 1. You pick it.", example: "sklearn's <code>learning_rate</code>. Like a canary weight: route 10% to the new version." },
+      arrow: { symbol: "←", name: "assignment", say: "becomes", means: "Replace the left side by the right side.", example: "<code>=</code> in code, not “equals” in math." },
+      sum: { symbol: `<span class="s-neutral">Σ</span>`, name: "sigma", say: "sum of", key: "sum", means: "Add up the thing behind it, once for every value of the index.", example: "<code>SUM()</code> in SQL, or a loop with <code>+=</code>." },
+    };
+
+    /* (8.10) + (8.11): one round at the marked row. */
+    const updAt = (lambda, d, b) => {
+      const m = model(lambda, d), at = Math.min(b, B_MAX - 1);
+      return { y: TR.y[P], f: Ens.predictBoost(m, [TR.x[P]], at), tree: Ens.predictTree(m.trees[at], [TR.x[P]]), lam: lambda, b: at + 1, x: TR.x[P] };
+    };
+    EX.upd = AiLab.explain($("upd-formula"), {
+      says: `Each round, add a <b>small part</b> of the new tree to the model, and take the same part off the residuals.`,
+      readAloud: [
+        [{ say: "f-hat of x", key: "fit" }, "becomes", { say: "f-hat of x", key: "fit" }, "plus", { say: "lambda", key: "lam" }, "times", { say: "tree b at x", key: "tree" }],
+        [{ say: "r i", key: "res" }, "becomes", { say: "r i", key: "res" }, "minus", { say: "lambda", key: "lam" }, "times", { say: "tree b at x i", key: "tree" }],
+      ],
+      symbols: [DICT.fit, DICT.tree, DICT.lam,
+        { symbol: S.r, name: "residual of row i", say: "r i", key: "res", means: "What the model still misses on training row i: y minus the model's prediction.", example: "<code>r = y - f</code>. The opposite sign of 02-02's error ŷ − y." },
+        DICT.arrow],
+      symbolsRule: `<b>The rule:</b> “thing ← thing ± ${S.lam} · correction” is a small step. Gradient descent has the same shape with η (02-03).`,
+      parts: [
+        { key: "res", fig: "r rnew", means: "What is left to explain on row i.", depends: "y and the model so far" },
+        { key: "tree", fig: "tree", means: "The new tree's answer at this row: the mean residual of its leaf.", depends: "the residuals of all rows (the tree was fit to them)" },
+        { key: "lam", fig: "step", means: "How much of the tree to trust.", depends: "you" },
+        { key: "step", fig: "step", means: "The update: what is really added.", depends: "λ and the tree" },
+        { key: "fit", fig: "fhat fnew", means: "The model, before and after.", depends: "all trees so far" },
+      ],
+      buildSteps: [
+        { math: `${S.r} = ${S.y} − <span class="s-pred">f̂(x<sub>i</sub>)</span>`, caption: "Start from the leftover: what the model so far misses on each row.", step: 2, key: "res" },
+        { math: `fit a small tree to (<span class="s-data">X</span>, <span class="s-loss">r</span>) → ${S.tree}`, caption: "A tree whose target is the residuals. In each leaf it predicts the mean residual.", step: 3, key: "tree" },
+        { math: `${S.lam} · ${S.tree}`, caption: "Keep only a fraction of it.", step: 4, key: "step" },
+        { math: `${S.fit} ← ${S.fit} + ${S.lam} · ${S.tree}`, caption: "(8.10) The model moves a little towards y.", step: 5, key: "fit" },
+        { math: `${S.r} ← ${S.r} − ${S.lam} · <span class="s-pred">f̂<sup>b</sup>(x<sub>i</sub>)</span>`, caption: "(8.11) Bookkeeping: the residual shrinks by exactly what the model gained, so r stays equal to y − f̂.", step: 6, key: "res" },
+      ],
+      figure: { kind: "ladder", label: "One boosting round at the marked training row", digits: 2, data: () => { const c = cur(); return updAt(c.lambda, c.d, c.b); },
+        rows: [
+          { key: "y", label: "y (true)", kind: "data", unit: "y", calc: (d) => d.y, how: () => "the marked training point (ring in the plots)" },
+          { key: "fhat", label: "f̂(x) now", kind: "pred", unit: "y", calc: (d) => d.f, how: (d) => `the sum of the first ${d.b - 1} shrunken trees` },
+          { key: "r", label: "r = y − f̂", kind: "loss", unit: "y", calc: (d, v) => v.y - v.fhat, how: (d, v, t) => `${t(v.y)} − ${t(v.fhat)}` },
+          { key: "tree", label: "tree's leaf", kind: "param", unit: "y", calc: (d) => d.tree, how: (d) => `tree ${d.b} at this x: the mean residual of its leaf` },
+          { key: "step", label: "λ × leaf", kind: "grad", unit: "y", digits: 3, calc: (d, v) => d.lam * v.tree, how: (d, v, t) => `${d.lam} × ${t(v.tree)}` },
+          { key: "fnew", label: "new f̂(x)", kind: "pred", unit: "y", total: true, calc: (d, v) => v.fhat + v.step, how: (d, v, t) => `${t(v.fhat)} + ${t(v.step)}` },
+          { key: "rnew", label: "new r", kind: "loss", unit: "y", calc: (d, v) => v.r - v.step, how: (d, v, t) => `${t(v.r)} − ${t(v.step)}` },
+        ],
+        results: [{ token: "fnew", label: "new f̂(x)", kind: "pred", digits: 2 }, { token: "rnew", label: "new r", kind: "loss", digits: 2 }] },
+      steps: [
+        { stage: "start", title: "Round {b|0}, one row", html: `The widget below is at λ = {lam}, about to grow tree {b|0}. Follow the marked training row (x = {x}).` },
+        { stage: "fhat", title: "Where the model is", html: `True value <b class="s-data">{y}</b>. The model so far says <b class="s-pred">{f}</b>.` },
+        { stage: "r", title: "The leftover", html: `Residual: {y} − {f} = <b class="s-loss">{r}</b>. This is the target the new tree sees for this row.` },
+        { stage: "tree", title: "The new tree answers", html: `Tree {b|0} was fit to all 40 residuals. In this row's leaf the mean residual is <b class="s-param">{tree}</b>. (Not exactly {r}: a leaf holds many rows.)` },
+        { stage: "step", title: "Shrink it", html: `{lam} × {tree} = <b class="s-grad">{step|3}</b>. Only this much is used.` },
+        { stage: "fnew", title: "(8.10) add it to the model", html: `{f} + {step|3} = <b class="s-pred">{fnew}</b>.` },
+        { stage: "rnew", title: "(8.11) take it off the residual", html: `{r} − {step|3} = <b class="s-loss">{rnew}</b>. Still y − f̂: {y} − {fnew}.` },
+      ],
+      whatIf: [
+        { label: "Add the whole tree (λ = 1)", set: { lam: 1 }, step: 6,
+          html: `The step is the full leaf value {tree}. The residual drops from {r} to <b class="s-loss">{rnew}</b> in one round (it was {rnew.before} with the slider's λ). Fast, but the model now follows this one tree, noise included.` },
+        { label: "A tiny step (λ = 0.01)", set: { lam: 0.01 }, step: 6,
+          html: `Step: <b class="s-grad">{step|3}</b>. The residual barely moves: {r} → {rnew}. Safe, but it takes hundreds of rounds to get anywhere.` },
+        { label: "Much later: round 200", set: { fn: () => { const c = cur(); return updAt(c.lambda, c.d, 199); } }, step: 6,
+          html: `After 199 trees the model says {f} here, so the residual is only <b class="s-loss">{r}</b>. Tree 200 has little left to fix: its leaf value is {tree}, the step {step|3}.` },
+      ],
+      whatIfReset: "Back to the widget's round",
+      why: [
+        `<b>Why fit the residuals?</b> So each tree spends its few leaves where the model is still wrong, not on what is already right.`,
+        `<b>Why shrink?</b> A full tree fixes its own view of the residuals in one go and leaves nothing for other shapes of tree. With a small ${S.lam}, many different trees each get a say. ISLP: slow learners tend to perform well.`,
+        `<b>Why both updates?</b> (8.11) is bookkeeping. It keeps r = y − f̂ without recomputing the whole model.`,
+      ],
+      again: [
+        { href: "../02-classic-ml/02-03-gradient-descent-deep-dive.html", label: "02-03 · Gradient descent", note: "w ← w − η · gradient: the same small-step shape. λ plays the part of η." },
+        { href: "12-01-decision-trees.html#split", label: "12-01 · Decision trees", note: "how the small tree is fit: the cut with the lowest RSS." },
+      ],
+    });
+
+    /* (8.12): the model as a sum, at the marked row. */
+    const sumAt = (lambda, d, B) => {
+      const m = model(lambda, d), n = Math.max(B, 4), x = [TR.x[P]];
+      const c = [0, 1, 2].map((b) => lambda * Ens.predictTree(m.trees[b], x));
+      return { c1: c[0], c2: c[1], c3: c[2], rest: Ens.predictBoost(m, x, n) - c[0] - c[1] - c[2], y: TR.y[P], B: n, lam: lambda, x: TR.x[P] };
+    };
+    EX.sum = AiLab.explain($("sum-formula"), {
+      says: `The finished model is nothing but the <b>B shrunken trees added up</b>.`,
+      readAloud: [{ say: "f-hat of x", key: "fit" }, "equals", { say: "the sum over b from 1 to B", key: "sum" }, "of", { say: "lambda", key: "lam" }, "times", { say: "tree b at x", key: "tree" }],
+      symbols: [DICT.fit, DICT.sum,
+        { symbol: S.B, name: "number of trees", say: "big B", key: "B", means: "How many rounds were run. You pick it, by cross-validation.", example: "sklearn's <code>n_estimators</code>." },
+        DICT.lam, DICT.tree],
+      symbolsRule: `<b>The rule:</b> a model written as a sum of simple pieces is an <b>additive</b> model. Here every piece is a small tree.`,
+      parts: [
+        { key: "step", fig: "c1 c2 c3 rest", means: "One tree's share of the prediction.", depends: "λ and that tree" },
+        { key: "sum", fig: "c1 c2 c3 rest total", means: "Add the shares of all B trees.", depends: "B" },
+        { key: "fit", fig: "total", means: "The prediction.", depends: "everything above" },
+      ],
+      buildSteps: [
+        { math: `${S.fit} = 0`, caption: "Algorithm 8.2 starts with nothing." },
+        { math: `${S.fit} = ${S.lam} · <span class="s-pred">f̂<sup>1</sup>(x)</span>`, caption: "After round 1: one shrunken tree.", step: 1 },
+        { math: `${S.fit} = ${S.lam} · <span class="s-pred">f̂<sup>1</sup>(x)</span> + ${S.lam} · <span class="s-pred">f̂<sup>2</sup>(x)</span>`, caption: "After round 2: (8.10) added the next one.", step: 2 },
+        { math: `${S.fit} = ${S.sum}<sub>b = 1</sub><sup>B</sup> ${S.lam} · ${S.tree}`, caption: "After B rounds. To predict: run x down every tree, scale by λ, add.", step: 5, key: "fit" },
+      ],
+      figure: { kind: "ladder", label: "The model at one x: the shares of the trees, added up", digits: 2, data: () => { const c = cur(); return sumAt(c.lambda, c.d, c.b); },
+        rows: [
+          { key: "c1", label: "λ × tree 1", kind: "grad", unit: "y", digits: 3, calc: (d) => d.c1, how: () => "the first tree was fit to y itself" },
+          { key: "c2", label: "λ × tree 2", kind: "grad", unit: "y", digits: 3, calc: (d) => d.c2, how: () => "fit to what tree 1 left over" },
+          { key: "c3", label: "λ × tree 3", kind: "grad", unit: "y", digits: 3, calc: (d) => d.c3 },
+          { key: "rest", label: "trees 4 … B", kind: "grad", unit: "y", calc: (d) => d.rest, how: (d) => `the other ${d.B - 3} shrunken trees together` },
+          { key: "total", label: "f̂(x)", kind: "pred", unit: "y", total: true, calc: (d, v) => v.c1 + v.c2 + v.c3 + v.rest, how: (d, v, t) => `${t(v.c1)} + ${t(v.c2)} + ${t(v.c3)} + ${t(v.rest)}` },
+          { key: "target", label: "y (true)", kind: "data", unit: "y", calc: (d) => d.y, how: () => "for comparison: the marked training point" },
+        ],
+        results: [{ token: "total", label: "f̂(x)", kind: "pred", digits: 2 }] },
+      steps: [
+        { stage: "start", title: "One x, B = {B|0} trees", html: `The marked row again (x = {x}), with λ = {lam}. (The widget's B, at least 4.)` },
+        { stage: "c1", title: "Tree 1's share", html: `λ × tree 1 = <b class="s-grad">{c1|3}</b>.` },
+        { stage: "c2", title: "Tree 2's share", html: `<b class="s-grad">{c2|3}</b>. It was fit to what tree 1 left.` },
+        { stage: "c3", title: "Tree 3's share", html: `<b class="s-grad">{c3|3}</b>.` },
+        { stage: "rest", title: "All the other trees", html: `Trees 4 … {B|0} together add <b class="s-grad">{rest}</b>.` },
+        { stage: "total", title: "Add them up", html: `<b class="s-pred">f̂(x) = {total}</b>.` },
+        { stage: "target", title: "Compare with y", html: `The true value is <b class="s-data">{target}</b>. The gap is this row's residual.` },
+      ],
+      whatIf: [
+        { label: "Stop after 3 trees", set: { fn: (d) => ({ rest: 0, B: 3 }) }, step: 6, html: `Only three shares: f̂(x) = <b class="s-pred">{total}</b>, far from y = {target} when λ is small. It was {total.before} before.` },
+        { label: "Ten times smaller λ, same B", set: { fn: (d) => sumAt(d.lam / 10, cur().d, d.B) }, step: 6, html: `λ = {lam}: every share is about ten times smaller. With the same {B|0} trees the sum only reaches <b class="s-pred">{total}</b> (before: {total.before}). A small λ needs a big B.` },
+        { label: "All 500 trees", set: { fn: (d) => sumAt(d.lam, cur().d, B_MAX) }, step: 6, html: `B = 500: f̂(x) = <b class="s-pred">{total}</b>, y = {target}. The closer these two get on <b>every</b> training row, the more noise the model has copied.` },
+      ],
+      whatIfReset: "Back to the widget's B and λ",
+      why: [
+        `<b>Why a plain sum, not an average?</b> The trees are not B guesses at the same thing (as in bagging). Each one is a correction to the sum of those before it.`,
+        `<b>Why is the same ${S.lam} on every tree?</b> One setting to tune. The trees get smaller by themselves, because the residuals they are fit to shrink.`,
+      ],
+      again: [
+        { href: "12-02-bagging-and-random-forests.html", label: "12-02 · Bagging and random forests", note: "there the trees are averaged: (1/B) Σ. Here they are summed, each scaled by λ." },
+      ],
+    });
+
+    /* BART: the partial residual of tree k. */
+    const partOf = (s) => ({ y: s.y, done: s.done, todo: s.todo, own: s.own, k: s.k + 1, b: s.b, K: BK, before: s.k, after: BK - 1 - s.k });
+    EX.part = AiLab.explain($("part-formula"), {
+      says: `Tree k's target is <b>y minus what all the other trees predict</b>.`,
+      readAloud: [{ say: "r i", key: "res" }, "equals", { say: "y i", key: "y" }, "minus", { say: "the trees before k, as updated in this iteration", key: "done" }, "minus", { say: "the trees after k, as they were in the last iteration", key: "todo" }],
+      symbols: [
+        { symbol: S.r, name: "partial residual", say: "r i", key: "res", means: "What is left of y on row i for tree k alone to explain.", example: "<code>r = y - (total - trees[k].predict(X))</code>." },
+        { symbol: S.y, name: "response of row i", say: "y i", key: "y", means: "The true value of training row i.", example: "<code>y[i]</code>." },
+        { symbol: `<span class="s-pred">f̂<sub>k′</sub><sup>b</sup>(x<sub>i</sub>)</span>`, name: "tree k-prime in iteration b", say: "f-hat k-prime b of x i", key: "done", means: "The prediction of another tree, k′, in its version of iteration b. Subscript = which tree. Superscript = which iteration.", example: "<code>trees[b][k2].predict(x[i])</code>." },
+        { symbol: "k′", name: "k prime", say: "k prime", means: "An index that runs over the <b>other</b> trees. k itself is skipped.", example: "<code>for k2 in range(K): if k2 != k</code>." },
+        { ...DICT.sum, key: "done" },
+      ],
+      symbolsRule: `<b>The rule:</b> “update one part while holding all the others fixed, then move to the next” is <b>backfitting</b>. The two sums only say which version of the others is the current one.`,
+      parts: [
+        { key: "y", fig: "y", means: "The full target.", depends: "the data" },
+        { key: "done", fig: "done", means: "The trees already updated in this iteration.", depends: "k − 1 trees, new versions" },
+        { key: "todo", fig: "todo", means: "The trees not yet updated.", depends: "K − k trees, old versions" },
+        { key: "res", fig: "r", means: "What tree k should predict on this row.", depends: "all of the above" },
+      ],
+      buildSteps: [
+        { math: `<span class="s-pred">f̂<sup>b</sup>(x)</span> = ${S.sum}<sub>k = 1</sub><sup>K</sup> <span class="s-pred">f̂<sub>k</sub><sup>b</sup>(x)</span>`, caption: "A BART model is a sum of K trees." },
+        { math: `${S.y} − (all trees except k)`, caption: "Take away every tree but one. What is left is that tree's job.", step: 3, key: "res" },
+        { math: `trees 1 … k − 1: version <i>b</i> &nbsp;·&nbsp; trees k + 1 … K: version <i>b</i> − 1`, caption: "The trees are updated in order, so the earlier ones are already new and the later ones are still old.", step: 2 },
+        { math: `${S.r} = ${S.y} − ${S.sum}<sub>k′ &lt; k</sub> <span class="s-pred">f̂<sub>k′</sub><sup>b</sup></span> − ${S.sum}<sub>k′ &gt; k</sub> <span class="s-pred">f̂<sub>k′</sub><sup>b−1</sup></span>`, caption: "Tree k is then perturbed to fit this r a bit better.", step: 3, key: "res" },
+      ],
+      figure: { kind: "ladder", label: "The partial residual of one tree at the marked row", digits: 2, data: () => partOf(probe(30, 5)),
+        rows: [
+          { key: "y", label: "y (true)", kind: "data", unit: "y", calc: (d) => d.y, how: () => "the marked training row" },
+          { key: "done", label: "trees before k", kind: "pred", unit: "y", calc: (d) => d.done, how: (d) => `${d.before} trees, already updated in iteration ${d.b}` },
+          { key: "todo", label: "trees after k", kind: "pred", unit: "y", calc: (d) => d.todo, how: (d) => `${d.after} trees, still as in iteration ${d.b - 1}` },
+          { key: "r", label: "partial resid.", kind: "loss", unit: "y", total: true, calc: (d, v) => v.y - v.done - v.todo, how: (d, v, t) => `${t(v.y)} − ${t(v.done)} − ${t(v.todo)}` },
+          { key: "own", label: "tree k says", kind: "param", unit: "y", calc: (d) => d.own, how: () => "the tree's current leaf value here, before the perturbation" },
+        ],
+        results: [{ token: "r", label: "partial residual", kind: "loss", digits: 2 }] },
+      steps: [
+        { stage: "start", title: "Iteration {b|0}, tree {k|0} of {K|0}", html: `The toy BART of this page, at the marked row. It is tree {k|0}'s turn.` },
+        { stage: "y", title: "The target", html: `y = <b class="s-data">{y}</b>.` },
+        { stage: "done", title: "Trees before k: new versions", html: `Trees 1 … {before|0} were already perturbed in this iteration. Together they predict <b class="s-pred">{done}</b>.` },
+        { stage: "todo", title: "Trees after k: old versions", html: `The {after|0} trees after it still have last iteration's shape. Together: <b class="s-pred">{todo}</b>.` },
+        { stage: "r", title: "What is left for tree k", html: `{y} − {done} − {todo} = <b class="s-loss">{r}</b>.` },
+        { stage: "own", title: "What tree k says now", html: `Its leaf value here is <b class="s-param">{own}</b>. A perturbation that moves it towards {r} (on all rows, not just this one) is favored.` },
+      ],
+      whatIf: [
+        { label: "First tree of the iteration (k = 1)", set: { fn: () => partOf(probe(30, 0)) }, step: 4, html: `No tree has been updated yet: the first sum is empty (<b>{done}</b>). All {after|0} other trees are old versions: {todo}. Partial residual: <b class="s-loss">{r}</b>.` },
+        { label: "Last tree (k = K)", set: { fn: () => partOf(probe(30, BK - 1)) }, step: 4, html: `Every other tree is already new: {done}. The second sum is empty (<b>{todo}</b>). Partial residual: <b class="s-loss">{r}</b>.` },
+        { label: "The very first update (b = 2, k = 1)", set: { fn: () => partOf(probe(2, 0)) }, step: 5, html: `All the other trees are still the flat start, ȳ / K each: {after|0} × ${f2(YBAR / BK)} = {todo}. So r = {y} − {todo} = <b class="s-loss">{r}</b>, and tree 1 itself still says {own}.` },
+      ],
+      whatIfReset: "Back to iteration 30, tree 6",
+      why: [
+        `<b>Why leave tree k out?</b> So it can be redone. Boosting never revisits a tree; BART revisits every tree in every iteration.`,
+        `<b>Why not fit a fresh tree to r?</b> That would fit the data hard each time. A small random change limits how much one step can adapt to noise.`,
+      ],
+      again: [
+        { href: "#round", label: "Section 2 · Boosting's residual", note: "y minus everything so far. BART's: y minus everyone else." },
+      ],
+    });
+
+    /* BART: the average after burn-in, at one x. */
+    const avgAt = (L, B) => {
+      const vals = BT.draws.slice(0, B).map((d) => d.grid[GP]), kept = vals.slice(L);
+      return { first: vals[0], burn: L ? Ens.mean(vals.slice(0, L)) : vals[0], keep: Ens.mean(kept), lo: Ens.quantile(kept, 0.05), hi: Ens.quantile(kept, 0.95),
+        ytrue: truth(BGRID[GP]), L, B, kept: kept.length, x: BGRID[GP] };
+    };
+    EX.avg = AiLab.explain($("avg-formula"), {
+      says: `The final prediction is the <b>average of the models after the burn-in</b>.`,
+      readAloud: [{ say: "f-hat of x", key: "fit" }, "equals", { say: "one over B minus L", key: "scale" }, "times", { say: "the sum over b from L plus 1 to B", key: "sum" }, "of", { say: "the model of iteration b at x", key: "draw" }],
+      symbols: [DICT.fit,
+        { symbol: `<span class="s-pred">f̂<sup>b</sup>(x)</span>`, name: "the model of iteration b", say: "f-hat b of x", key: "draw", means: "The K trees of iteration b, added up. One “draw”.", example: "<code>draws[b]</code>: one of many plausible models." },
+        { symbol: S.B, name: "number of iterations", say: "big B", key: "B", means: "How many times every tree was perturbed.", example: "ISLP's suggestion: 1,000." },
+        { symbol: S.L, name: "burn-in", say: "big L", key: "L", means: "How many of the first iterations are thrown away.", example: "Like discarding warm-up requests in a load test. ISLP's suggestion: 100." },
+        { ...DICT.sum, key: "sum" },
+        { symbol: frac("1", "B − L"), name: "one over the number kept", say: "one over B minus L", key: "scale", means: "Sum, then divide by how many you summed: a mean.", example: "<code>AVG()</code>." },
+      ],
+      symbolsRule: `<b>The rule:</b> ${frac("1", "count")} ${S.sum} is always an average. The limits under and over the Σ say <b>which</b> items are in it.`,
+      parts: [
+        { key: "draw", fig: "first burn keep", means: "One iteration's model at x.", depends: "the K trees of that iteration" },
+        { key: "sum", fig: "keep", means: "Only the iterations after L.", depends: "L and B" },
+        { key: "scale", fig: "keep", means: "Turns the sum into a mean.", depends: "B − L" },
+        { key: "fit", fig: "keep", means: "The final prediction.", depends: "the kept draws" },
+      ],
+      buildSteps: [
+        { math: `<span class="s-pred">f̂<sup>1</sup>(x)</span>, <span class="s-pred">f̂<sup>2</sup>(x)</span>, …, <span class="s-pred">f̂<sup>B</sup>(x)</span>`, caption: "BART's output is not one model. It is one model per iteration.", step: 1 },
+        { math: `drop <span class="s-pred">f̂<sup>1</sup></span> … <span class="s-pred">f̂<sup>L</sup></span>`, caption: "The early ones still remember the flat start. Throw them away.", step: 2, key: "L" },
+        { math: `${S.fit} = ${frac("1", "B − L")} ${S.sum}<sub>b = L + 1</sub><sup>B</sup> <span class="s-pred">f̂<sup>b</sup>(x)</span>`, caption: "Average the rest.", step: 3, key: "fit" },
+        { math: `5th and 95th percentile of <span class="s-pred">f̂<sup>L+1</sup>(x)</span> … <span class="s-pred">f̂<sup>B</sup>(x)</span>`, caption: "Or ask the same draws how much they disagree: an uncertainty band.", step: 5 },
+      ],
+      figure: { kind: "ladder", label: "The kept draws at one x: their mean and their spread", digits: 2, data: () => avgAt(Math.round(btL.value), BB),
+        rows: [
+          { key: "first", label: "draw 1", kind: "neutral", unit: "y", calc: (d) => d.first, how: () => "the flat start: ȳ everywhere" },
+          { key: "burn", label: "burn-in mean", kind: "neutral", unit: "y", calc: (d) => d.burn, how: (d) => (d.L ? `the mean of draws 1 … ${d.L}: dropped` : "L = 0: nothing is dropped") },
+          { key: "keep", label: "f̂(x)", kind: "pred", unit: "y", total: true, calc: (d) => d.keep, how: (d) => `the mean of draws ${d.L + 1} … ${d.B} (${d.kept} draws)` },
+          { key: "lo", label: "5th percentile", kind: "pred", unit: "y", calc: (d) => d.lo, how: () => "5% of the kept draws are below this" },
+          { key: "hi", label: "95th percent.", kind: "pred", unit: "y", calc: (d) => d.hi, how: () => "5% of the kept draws are above this" },
+          { key: "ytrue", label: "hidden truth", kind: "neutral", unit: "y", calc: (d) => d.ytrue, how: () => "the curve the data came from, at this x (for comparison)" },
+        ],
+        results: [{ token: "keep", label: "f̂(x)", kind: "pred", digits: 2 }, { token: "lo", label: "5%", kind: "pred", digits: 2 }, { token: "hi", label: "95%", kind: "pred", digits: 2 }] },
+      steps: [
+        { stage: "start", title: "B = {B|0} draws at x = {x}", html: `The toy BART below, with the burn-in slider at L = {L|0}.` },
+        { stage: "first", title: "The first draw", html: `Draw 1 is the flat start: <b>{first}</b>, the mean of y, at every x.` },
+        { stage: "burn", title: "The burn-in", html: `The dropped draws average <b>{burn}</b> here. They are still on their way from the flat start.` },
+        { stage: "keep", title: "Average the kept draws", html: `Mean of the {kept|0} draws after the burn-in: <b class="s-pred">f̂(x) = {keep}</b>.` },
+        { stage: "lo", title: "How low do they go?", html: `5th percentile: <b class="s-pred">{lo}</b>.` },
+        { stage: "hi", title: "How high?", html: `95th percentile: <b class="s-pred">{hi}</b>. So 90% of the kept models say between {lo} and {hi} here.` },
+        { stage: "ytrue", title: "Compare", html: `The hidden truth at this x is <b class="s-neutral">{ytrue}</b>. In real life you do not know it; the band is what you have.` },
+      ],
+      whatIf: [
+        { label: "No burn-in (L = 0)", set: { fn: (d) => avgAt(0, d.B) }, step: 5, html: `The flat early draws are in. The 95th percentile rises from {hi.before} to <b class="s-pred">{hi}</b>: the band now reports doubt that is only the start-up. The mean moves from {keep.before} to {keep}.` },
+        { label: "A short run: B = 12, L = 0", set: { fn: () => avgAt(0, 12) }, step: 5, html: `Only 12 draws, none dropped: f̂(x) = <b class="s-pred">{keep}</b> (it was {keep.before}), band {lo} … {hi}. The start dominates.` },
+        { label: "The same short run with L = 8", set: { fn: () => avgAt(8, 12) }, step: 5, html: `Drop 8 of the 12: f̂(x) = <b class="s-pred">{keep}</b> from just {kept|0} draws. Closer, but 4 draws are a thin average. That is why B is large in practice.` },
+      ],
+      whatIfReset: "Back to the L slider",
+      why: [
+        `<b>Why drop the start?</b> Every tree begins as one flat leaf. It takes some iterations before the trees have any shape; those early models "tend not to provide very good results" (ISLP).`,
+        `<b>Why average and not take the last draw?</b> Each draw is random. Their mean is steadier than any single one (the σ²/n idea of <a href="12-02-bagging-and-random-forests.html">12-02</a>).`,
+        `<b>Why keep the draws?</b> Their spread is information. The percentiles are an error bar that boosting and forests do not give you.`,
+      ],
+      again: [
+        { href: "12-02-bagging-and-random-forests.html", label: "12-02 · Bagging and random forests", note: "averaging many models to cut variance." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

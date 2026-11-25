@@ -1,0 +1,1288 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>11-01 · Subset selection</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page-local color: the adjusted scores (Cp, AIC, BIC, adjusted R²) and their penalty. Listed in the colorkey. */
+    .s-adj { color: var(--vec2); font-weight: 700; }
+    .c-adj { --c: var(--vec2); }
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .readout.tight { gap: 4px 18px; }
+    .plot-text { font: 700 13px var(--sans); fill: var(--text-dim); }
+    .plot-text.adj { fill: var(--vec2); } .plot-text.val { fill: var(--val); } .plot-text.err { fill: var(--loss); } .plot-text.test { fill: var(--test); } .plot-text.train { fill: var(--train); }
+    @media (max-width: 640px) { .plot-text { font-size: 17px; } }
+
+    .dot-all { fill: var(--neutral); opacity: .35; }
+    .dot-best { fill: var(--loss); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .dot-fwd { fill: none; stroke: var(--param); stroke-width: 2.4; }
+    .dot-pick { fill: none; stroke: var(--text); stroke-width: 2; }
+    .ln { fill: none; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+    .ln.err { stroke: var(--loss); } .ln.adj { stroke: var(--vec2); } .ln.val { stroke: var(--val); } .ln.train { stroke: var(--train); } .ln.test { stroke: var(--test); }
+    .ln.bad { stroke: var(--loss); stroke-dasharray: 6 5; stroke-width: 2; }
+    .pt { stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .pt.adj { fill: var(--vec2); } .pt.val { fill: var(--val); } .pt.train { fill: var(--train); } .pt.test { fill: var(--test); } .pt.err { fill: var(--loss); }
+    .whisk { stroke: var(--val); stroke-width: 2; stroke-linecap: round; opacity: .8; }
+    .mark-x { stroke: var(--text); stroke-width: 3; stroke-linecap: round; }
+    .se-line { stroke: var(--val); stroke-width: 1.6; stroke-dasharray: 6 5; }
+    .se-band { fill: color-mix(in srgb, var(--val) 14%, transparent); }
+    .cursor { stroke: var(--text); stroke-width: 1.5; opacity: .45; }
+    .fold-ln { fill: none; stroke: var(--val); stroke-width: 1; opacity: .28; }
+
+    .three { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin: 14px 0; }
+    .three .card { margin: 0; } .three h4 { margin: 0 0 4px; font-size: 15px; } .three p { margin: 0; font-size: 14.5px; }
+    .algo { counter-reset: a; list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 8px; }
+    .algo > li { counter-increment: a; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 9px 12px 9px 42px; position: relative; font-size: 15px; }
+    .algo > li::before { content: counter(a); position: absolute; left: 13px; top: 8px; font: 700 15px var(--mono); color: var(--text-dim); }
+    .vars { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0; }
+    .var { font: 600 12.5px var(--mono); padding: 2px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--data) 60%, transparent); color: var(--data); background: color-mix(in srgb, var(--data) 10%, transparent); white-space: nowrap; }
+    .var.new { border-color: var(--pred); color: var(--pred); background: color-mix(in srgb, var(--pred) 12%, transparent); }
+    .var.odd { border-color: var(--loss); color: var(--loss); background: color-mix(in srgb, var(--loss) 12%, transparent); }
+    .var.off { opacity: .35; text-decoration: line-through; }
+    table.nums td, table.nums th { font-family: var(--mono); font-size: 13px; text-align: right; white-space: nowrap; padding: 6px 8px; }
+    table.nums td:first-child, table.nums th:first-child { text-align: left; }
+    table.nums td.l, table.nums th.l { text-align: left; font-family: var(--sans); white-space: normal; min-width: 150px; }
+    table.nums tr.diff td.l { color: var(--loss); }
+    table.nums tr.now td { background: color-mix(in srgb, var(--text) 7%, transparent); }
+    table.nums .win { color: var(--vec2); font-weight: 700; }
+    pre { white-space: pre; overflow-x: auto; }
+    pre .k-dim { color: var(--text-dim); } pre .k-out { color: var(--pred); } pre .k-set { color: var(--vec2); }
+    .count-big { font: 700 22px var(--mono); }
+    /* Explainer dictionary on a phone: a slightly smaller symbol (the symbol column itself is sized by style.css). */
+    @media (max-width: 640px) { .ex-word .ex-sym { font-size: 1.15rem; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="11-01-subset-selection.html">11-01 Subset selection</a>
+  <a href="11-02-shrinkage-in-depth.html">11-02 Shrinkage</a>
+  <a href="11-03-principal-components.html">11-03 PCA, PCR &amp; PLS</a>
+  <a href="11-04-polynomials-and-splines.html">11-04 Polynomials &amp; splines</a>
+  <a href="11-05-smoothing-splines-and-gams.html">11-05 Smoothing &amp; GAMs</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 11 · Lesson 01 · ~60 min</span>
+  <h1>Subset selection</h1>
+  <p class="lede">You have 11 columns that might predict a number. Use all of them? Each useless column adds noise to the fit.
+    <b>Subset selection</b> searches for the few columns worth keeping. Two questions drive this lesson:
+    how do you <b>search</b> without fitting a million models, and how do you <b>pick the size</b> when the training error always says "bigger is better"?</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: the predictors X, the response y</span>
+    <span class="chip c-param">a fitted model (its coefficients β̂)</span>
+    <span class="chip c-pred">the variable just chosen</span>
+    <span class="chip c-loss">RSS / a mistake</span>
+    <span class="chip c-neutral">settings and counts: n, p, d, k, σ̂²</span>
+    <span class="chip c-adj">this page: adjusted scores (C<sub>p</sub>, AIC, BIC, adjusted R²)</span>
+    <span class="chip c-train">measured on training rows</span>
+    <span class="chip c-val">cross-validation / validation error</span>
+    <span class="chip c-test">test error</span>
+  </div>
+
+  <div class="callout why">
+    <strong>You know this trade-off from dashboards</strong>
+    A latency model with 400 metrics as inputs "explains" last week perfectly and predicts next week badly. Every metric you add can only make last week's fit look better.
+    The job is to find the handful of metrics that still predict <b>next</b> week, and to prove it without next week's data.
+  </div>
+
+  <div class="callout math">
+    <strong>Notation (ISLP ↔ this course)</strong>
+    <span class="mexpr">β<sub>0</sub></span> = intercept (our <i>b</i>), <span class="mexpr">β<sub>j</sub></span> = coefficient of predictor j (our <i>w<sub>j</sub></i>).
+    "<b>p</b> predictors" = our d features; <b>n</b> = rows. On this page <span class="s-neutral">d</span> is ISLP's letter for <b>the number of predictors in one candidate model</b> (0 … p), not the feature count of <a href="../02-classic-ml/02-01-linear-regression.html">02-01</a>.
+    <span class="s-loss">RSS</span> = Σ(y<sub>i</sub> − ŷ<sub>i</sub>)² = n × MSE. <span class="mexpr">M<sub>k</sub></span> = "the best model found with k predictors". ISLP's K (folds) is our k (<a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#k-fold">10-09 §5</a>).
+  </div>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="why">1. Why not just use least squares on everything?</h2>
+  <p>Least squares (<a href="../02-classic-ml/02-01-linear-regression.html">02-01</a>) fits <span class="mexpr">Y = β<sub>0</sub> + β<sub>1</sub>X<sub>1</sub> + … + β<sub>p</sub>X<sub>p</sub> + ε</span> (ISLP 6.1). ISLP gives two reasons to replace it:</p>
+  <div class="three">
+    <div class="card"><h4>1 · Prediction accuracy</h4><p>It depends on n versus p.<br><b>n ≫ p</b>: low variance, fine.<br><b>n not much larger than p</b>: the fit wobbles, overfits, predicts badly.<br><b>p &gt; n</b>: no unique answer at all, infinitely many fits with RSS = 0 (<a href="#high-dim">Section 7</a>).</p></div>
+    <div class="card"><h4>2 · Interpretability</h4><p>Least squares almost never sets a coefficient to exactly 0. Columns that do nothing stay in the model and clutter it. Removing them is <b>feature selection</b> (ISLP also says <b>variable selection</b>).</p></div>
+    <div class="card"><h4>The idea behind every fix</h4><p><b>Constrain the fit.</b> You accept a little bias and get a large drop in variance: the trade of <a href="../02-classic-ml/02-05-overfitting-and-regularization.html#bias-variance">02-05 §2</a>.</p></div>
+  </div>
+  <p>Chapter 6 has three families of fixes. All three still fit a <b>linear</b> model:</p>
+  <div class="table-scroll"><table>
+    <thead><tr><th>Family</th><th>What it does</th><th>Lesson</th></tr></thead>
+    <tbody>
+      <tr><td><b>Subset selection</b></td><td>Pick a subset of the p predictors, fit least squares on those only.</td><td>this page</td></tr>
+      <tr><td><b>Shrinkage</b> (regularization)</td><td>Keep all p, but pull the coefficients toward 0. Ridge shrinks; the lasso also sets some to exactly 0.</td><td><a href="../02-classic-ml/02-05-overfitting-and-regularization.html#regularization">02-05 §4</a>, <a href="11-02-shrinkage-in-depth.html">11-02</a></td></tr>
+      <tr><td><b>Dimension reduction</b></td><td>Squeeze the p predictors into M &lt; p mixtures (projections), fit least squares on the mixtures.</td><td><a href="11-03-principal-components.html">11-03</a></td></tr>
+    </tbody>
+  </table></div>
+  <p>The running example is ISLP's <b>Credit</b> data: 400 card holders, the response is their <code>balance</code> (average card debt, $), and p = 11 predictors once the categories are dummy-coded (<a href="../10-statistical-learning/10-06-regression-in-practice.html#dummies">10-06 §1</a>):
+    <code>income</code>, <code>limit</code>, <code>rating</code>, <code>cards</code>, <code>age</code>, <code>education</code>, <code>own</code>, <code>student</code>, <code>married</code>, and two dummies for <code>region</code>. Every number below is computed in this page from those 400 rows.</p>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="best-subset">2. Best subset selection: try them all</h2>
+  <p>The honest way to find the best subset: fit <b>every</b> possible one. ISLP's Algorithm 6.1:</p>
+  <ol class="algo">
+    <li><b>M<sub>0</sub></b> = the model with no predictors. It predicts the mean ȳ for everyone. ISLP calls it the Null model.</li>
+    <li>For each size k = 1 … p: fit <b>all</b> models with exactly k predictors (there are "p choose k" of them). Keep the one with the <b>smallest <span class="s-loss">RSS</span></b> (= largest R²). Call it <b>M<sub>k</sub></b>.</li>
+    <li>Now you have p + 1 finalists M<sub>0</sub> … M<sub>p</sub>, one per size. Pick <b>one</b> of them with C<sub>p</sub>, AIC, BIC, adjusted R² or cross-validation (<a href="#criteria">Sections 5</a> and <a href="#cv">6</a>).</li>
+  </ol>
+  <p>Step 2 compares models of the <b>same size</b>, so RSS is a fair judge there. Step 3 compares <b>different sizes</b>, and RSS cannot do that. The picture shows why (ISLP Figure 6.1, recomputed):</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="all-svg" viewBox="0 0 560 380" role="img" aria-label="Every one of the 2048 possible models for the Credit data: its RSS against its number of predictors"></svg>
+          <p class="legendline"><span class="s-neutral">●</span> one of the <span id="all-count"></span> models · <span class="s-loss">━●</span> best of each size (M<sub>k</sub>) · ◯ the size you picked</p></div>
+        <div class="pick" id="all-y" style="--pick: var(--loss)" role="group" aria-label="What to plot">
+          <button data-y="rss" aria-pressed="true">RSS</button>
+          <button data-y="r2" aria-pressed="false">R²</button>
+        </div>
+        <div id="all-k"></div>
+      </div>
+      <div>
+        <div class="readout tight"><span>models of this size <b id="all-n"></b></span><span>best <span class="s-loss">RSS</span> <b class="s-loss" id="all-rss"></b></span><span>R² <b id="all-r2"></b></span></div>
+        <p style="margin:8px 0 2px"><b>M<sub id="all-ksub"></sub></b> contains:</p>
+        <div class="vars" id="all-vars"></div>
+        <p class="status" id="all-status"></p>
+        <div class="tryit">
+          <strong>Read the cloud</strong>
+          <ol>
+            <li>Slide <b>k</b> from 0 to 11. The red frontier only goes <b>down</b>: a bigger model never has a larger training RSS.</li>
+            <li>From k = 3 to k = 4 a variable <b>leaves</b>: M<sub>3</sub> has <code>rating</code>, M<sub>4</sub> swaps it for <code>limit</code> and <code>cards</code>. The best model of one size need not contain the best model of the size before.</li>
+            <li>Switch to <b>R²</b>. After k = 3 the frontier is almost flat: eight more variables buy almost nothing.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="callout warn">
+    <strong>Training RSS always votes for the biggest model</strong>
+    RSS falls and R² rises with every predictor you add, useful or not (<a href="../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#r2">10-05 §5</a>, <a href="../02-classic-ml/02-05-overfitting-and-regularization.html#flexibility">02-05 §1</a>). If step 3 used RSS, it would always return M<sub>p</sub>. What you want is a low <b>test</b> error.
+  </div>
+  <h3 id="cost">The cost: 2<sup>p</sup> models</h3>
+  <p>Each predictor is in or out: 2 × 2 × … × 2 = <b>2<sup>p</sup></b> models.</p>
+  <div class="card">
+    <div id="cost-p"></div>
+    <div class="readout tight">
+      <span>best subset: 2<sup>p</sup> = <b class="count-big" id="cost-all"></b> fits</span>
+      <span>forward stepwise: 1 + p(p + 1)/2 = <b class="count-big s-pred" id="cost-fwd"></b> fits</span>
+    </div>
+    <p class="status" id="cost-status"></p>
+  </div>
+  <ul>
+    <li>p = 10 → about 1,000 models. p = 20 → over a million. ISLP: past p ≈ 40 it is infeasible "even with extremely fast modern computers".</li>
+    <li>Shortcuts exist (<b>branch-and-bound</b> skips parts of the search that cannot win), but they have limits as p grows and work <b>only for least squares</b>.</li>
+    <li><b>A statistical cost too.</b> The more models you try, the more likely one looks good <b>by luck</b> on this training set. A huge search space overfits (the "best of many coin-flip models" trap of <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#leakage">02-06 §2</a>).</li>
+    <li><b>Other models.</b> The same algorithm works for logistic regression. Rank by the <b>deviance</b> instead of RSS: −2 × the maximized log-likelihood, smaller = better fit (<a href="../10-statistical-learning/10-08-likelihood-and-glms.html#glm">10-08 §9</a>).</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="forward">3. Forward stepwise: one variable at a time</h2>
+  <p><b>Forward stepwise selection</b> (ISLP Algorithm 6.2) is a greedy search. Start with nothing. At each step try every variable that is not in the model yet, and <b>keep the one that lowers the RSS most</b>. It never takes a variable out again.
+    Step through it on the Credit data, then watch it miss.</p>
+  <div id="fwd-scene"></div>
+  <ul>
+    <li><b>Cost.</b> One fit for M<sub>0</sub>, then p − k fits in step k: 1 + p(p + 1)/2 in total. For p = 20 that is 211 fits against 1,048,576.</li>
+    <li><b>Not guaranteed.</b> ISLP's example: with p = 3, if the best one-variable model is X<sub>1</sub> but the best two-variable model is {X<sub>2</sub>, X<sub>3</sub>}, forward stepwise cannot find it: M<sub>2</sub> must contain X<sub>1</sub>. The scene's <a href="#fwd-pipe-8">step 8</a> is that miss on real data (ISLP Table 6.1).</li>
+    <li><b>Works when n &lt; p.</b> You simply stop early: only M<sub>0</sub> … M<sub>n−1</sub> can be fit by least squares. Forward stepwise is the only subset method usable when p is very large.</li>
+    <li class="muted small">ISLP's footnote: because each step is a guided choice, the search "effectively considers" more than those 1 + p(p + 1)/2 models, so it can still overfit the choice.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="backward">4. Backward and hybrid stepwise</h2>
+  <div class="three">
+    <div class="card"><h4>Backward stepwise (Algorithm 6.3)</h4><p>Start with <b>all p</b> predictors (M<sub>p</sub>). At each step remove the one whose removal raises the RSS <b>least</b>. Same cost: 1 + p(p + 1)/2 fits. Also greedy, also not guaranteed.</p></div>
+    <div class="card"><h4>Its limit</h4><p>It must fit the full model first, so it needs <b>n &gt; p</b>. Forward stepwise does not.</p></div>
+    <div class="card"><h4>Hybrid</h4><p>Add variables like forward, but after each addition also <b>remove</b> any variable that no longer helps. It mimics best subset at close to the stepwise cost.</p></div>
+  </div>
+  <p>All three searches on the Credit data, side by side. Rows where a search disagrees with best subset are red.</p>
+  <div class="card">
+    <div class="pick" id="cmp-pick" role="group" aria-label="Which search to compare with best subset">
+      <button data-m="fwd" aria-pressed="true">Forward</button>
+      <button data-m="bwd" aria-pressed="false">Backward</button>
+      <button data-m="hyb" aria-pressed="false">Hybrid</button>
+    </div>
+    <div class="table-scroll"><table class="nums" id="cmp-table"></table></div>
+    <p class="status" id="cmp-status"></p>
+  </div>
+  <p>ISLP's verdict: the three searches "generally give similar but not identical models". Here the misses cost at most a few percent of RSS. That is typical, and it is why stepwise is used in practice.</p>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="criteria">5. Picking the size, the indirect way: C<sub>p</sub>, AIC, BIC, adjusted R²</h2>
+  <p>Every search ends with a list M<sub>0</sub> … M<sub>p</sub>. You want the one with the lowest <b>test</b> error. Two routes:</p>
+  <div class="three">
+    <div class="card"><h4>Indirect</h4><p>Take the training error and <b>add a penalty</b> for the number of predictors. Four classic formulas. No refitting. This section.</p></div>
+    <div class="card"><h4>Direct</h4><p><b>Measure</b> the error on held-out rows: a validation set or cross-validation (<a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html">10-09</a>). <a href="#cv">Section 6</a>.</p></div>
+    <div class="card"><h4>Why a penalty at all?</h4><p>Least squares picks the coefficients that make the <b>training</b> RSS small. So training MSE = RSS/n is too optimistic, and more so with every predictor.</p></div>
+  </div>
+
+  <h3 id="cp">C<sub>p</sub>: training error plus 2σ̂² per predictor</h3>
+  <div class="formula wrap" id="cp-formula">
+    <span class="eq"><span class="s-adj" data-sym="cp">C<sub>p</sub></span> = <span class="frac"><span>1</span><span class="s-neutral" data-sym="n">n</span></span> ( <span class="s-loss" data-sym="rss">RSS</span> + <span class="s-adj" data-sym="pen">2 <span class="s-neutral" data-sym="d">d</span> <span class="s-neutral" data-sym="s2">σ̂²</span></span> )</span>
+    <span class="eq"><span class="live" id="cp-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">d</dt><dd>number of predictors in this model.</dd>
+    <dt class="s-neutral">σ̂²</dt><dd>an estimate of the noise variance Var(ε). Usually from the <b>full</b> model with all p predictors: RSS<sub>full</sub> / (n − p − 1), the RSE² of <a href="../10-statistical-learning/10-04-sampling-and-standard-errors.html#rse">10-04 §5</a>.</dd>
+    <dt class="s-adj">2dσ̂²</dt><dd>the penalty. Each predictor lets the fit chase about σ̂² worth of noise twice over: once it makes the training RSS too small, once it makes the test error larger.</dd>
+    <dt class="s-adj">C<sub>p</sub></dt><dd>an estimate of the <b>test MSE</b> (ISLP 6.2). If σ̂² is unbiased, so is C<sub>p</sub>. <b>Pick the model with the lowest C<sub>p</sub>.</b></dd>
+  </dl>
+  <p class="muted small">Mallows' original version is C′<sub>p</sub> = RSS/σ̂² + 2d − n. It ranks the models in the same order: C<sub>p</sub> = (σ̂²/n)(C′<sub>p</sub> + n).</p>
+
+  <h3 id="aic">AIC: the same thing for least squares</h3>
+  <p>The <b>Akaike information criterion</b> is defined for any model fit by maximum likelihood (<a href="../10-statistical-learning/10-08-likelihood-and-glms.html">10-08</a>): AIC = 2d − 2 log L, "badness of fit plus 2 per parameter".
+    With Gaussian errors, maximum likelihood <b>is</b> least squares, and ISLP writes AIC = (RSS + 2dσ̂²)/n after dropping constants. So for least squares <b>AIC and C<sub>p</sub> are proportional</b> and pick the same model.</p>
+  <p class="muted small">ISLP's footnote: a second AIC formula for least squares uses log(RSS) in place of RSS. It is for the case where you do not plug in a σ̂². statsmodels' <code>results.aic</code> is that kind.</p>
+
+  <h3 id="bic">BIC: a heavier penalty that grows with n</h3>
+  <div class="formula wrap" id="bic-formula">
+    <span class="eq"><span class="s-adj" data-sym="bic">BIC</span> = <span class="frac"><span>1</span><span class="s-neutral" data-sym="n">n</span></span> ( <span class="s-loss" data-sym="rss">RSS</span> + <span class="s-adj" data-sym="pen"><span class="s-neutral" data-sym="logn">log(n)</span> <span class="s-neutral" data-sym="d">d</span> <span class="s-neutral" data-sym="s2">σ̂²</span></span> )</span>
+    <span class="eq"><span class="live" id="bic-live"></span></span>
+  </div>
+  <p>The <b>Bayesian information criterion</b> (ISLP 6.3) swaps the 2 for <span class="s-neutral">log(n)</span>, the natural logarithm of the number of rows. log(n) &gt; 2 as soon as n &gt; 7, so BIC charges more per predictor and <b>picks smaller models</b> than C<sub>p</sub>. Lowest BIC wins.</p>
+
+  <h3 id="adjr2">Adjusted R²: pay for each predictor with a degree of freedom</h3>
+  <div class="formula wrap" id="adj-formula">
+    <span class="eq"><span class="s-adj" data-sym="adj">Adjusted R²</span> = 1 − <span class="frac"><span><span class="s-loss" data-sym="rss">RSS</span> / (<span class="s-neutral" data-sym="n">n</span> − <span class="s-neutral" data-sym="d">d</span> − 1)</span><span><span class="s-data" data-sym="tss">TSS</span> / (<span class="s-neutral" data-sym="n">n</span> − 1)</span></span></span>
+    <span class="eq"><span class="live" id="adj-live"></span></span>
+  </div>
+  <p>Plain R² = 1 − RSS/TSS can only rise. Adjusted R² (ISLP 6.4) divides each sum by its degrees of freedom first. RSS always falls when you add a variable, but <span class="mexpr">RSS/(n − d − 1)</span> can <b>rise</b>: a noise variable lowers RSS a little and costs one degree of freedom.
+    <b>Here larger is better</b>, the opposite of C<sub>p</sub> and BIC. ISLP: popular and intuitive, but with less theory behind it than the other three.</p>
+
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="pick" id="cr-pick" style="--pick: var(--vec2)" role="group" aria-label="Which score to plot">
+          <button data-c="cp" aria-pressed="true">C<sub>p</sub></button>
+          <button data-c="bic" aria-pressed="false">BIC</button>
+          <button data-c="adj" aria-pressed="false">Adjusted R²</button>
+          <button data-c="mse" aria-pressed="false">RSS / n</button>
+        </div>
+        <div class="stage"><svg id="cr-svg" viewBox="0 0 560 340" role="img" aria-label="The chosen score for the best model of each size on the Credit data"></svg>
+          <p class="legendline"><span class="s-adj">━●</span> the score of M<sub>d</sub> (best subset) · <b>✕</b> the size this score picks · ┃ the size d of the slider. Sizes 0–2 are far off the chart.</p></div>
+        <div id="cr-d"></div>
+      </div>
+      <div>
+        <div class="table-scroll"><table class="nums" id="cr-table"></table></div>
+        <p class="status" id="cr-status"></p>
+        <div class="tryit">
+          <strong>Three scores, three answers</strong>
+          <ol>
+            <li><b>RSS / n</b> (training MSE): lowest at d = 11. Useless as a judge.</li>
+            <li><b>C<sub>p</sub></b> turns up after d = 6. <b>BIC</b> turns up after d = 4. <b>Adjusted R²</b> peaks at d = 7.</li>
+            <li>Look at the y-axis: from d = 4 on, every curve is <b>nearly flat</b>. The scores disagree because the models are almost equally good.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p>These are ISLP's results for Credit (Figure 6.2): C<sub>p</sub> picks six variables (<code>income, limit, rating, cards, age, student</code>), BIC four (<code>income, limit, cards, student</code>), adjusted R² seven (it adds <code>own</code>).</p>
+
+  <h3 id="thresholds">The link to 10-05: each score is a cutoff on a test statistic</h3>
+  <p>Should one more variable go in? The <b>partial F-test</b> of <a href="../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#partial-f">10-05 §6</a> asks how much RSS it removes, in units of σ̂²:
+    <span class="mexpr">F = (RSS<sub>small</sub> − RSS<sub>big</sub>) / σ̂²</span>. For one added variable F = t². Each score says "yes" above its own cutoff:</p>
+  <div class="table-scroll"><table class="nums" id="thr-table"></table></div>
+  <ul>
+    <li><b>Adjusted R²</b> rises exactly when F &gt; 1 (σ̂² taken from the bigger of the two models). <b>C<sub>p</sub></b> falls when the drop in RSS exceeds 2σ̂²; <b>BIC</b> when it exceeds log(n)·σ̂² (both with ISLP's σ̂² from the full model).</li>
+    <li>So the four scores are <b>one idea with four strictness levels</b>. A t-test at the 5% level needs |t| &gt; 1.96: stricter than C<sub>p</sub>, and with n = 400 less strict than BIC.</li>
+    <li>They also share the assumptions of those tests: a correct linear model, a trustworthy σ̂², and n much larger than p. The theory behind C<sub>p</sub>, AIC and BIC is for large n.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="cv">6. Picking the size, the direct way: validation and cross-validation</h2>
+  <p>Do not estimate the test error with a formula: <b>measure it</b> on rows the fit never saw (<a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#k-fold">10-09 §5</a>). For each size d, compute the <span class="s-val">CV error</span> of M<sub>d</sub>; pick the size with the lowest one.</p>
+  <div class="three">
+    <div class="card"><h4>Fewer assumptions</h4><p>No σ̂² needed, no "degrees of freedom" needed. It works for any model, also where d is hard to define.</p></div>
+    <div class="card"><h4>Cost</h4><p>k times the work. ISLP: that used to be the reason for C<sub>p</sub> and BIC; with today's computers it rarely matters, so CV is "very attractive".</p></div>
+    <div class="card"><h4>The rule that is easy to break</h4><p>The <b>search itself</b> must run inside each training fold. M<sub>d</sub> may then be a different subset in each fold. Once d is chosen, find the best size-d model on <b>all</b> rows.</p></div>
+  </div>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="cv-svg" viewBox="0 0 560 360" role="img" aria-label="Cross-validation error of the best model of each size, with one-standard-error bars"></svg>
+          <p class="legendline"><span class="s-val">━●</span> mean CV error ± 1 standard error ·
+            <b>✕</b> lowest · <span class="s-val">┄</span> lowest + 1 SE · <b>◯</b> the one-standard-error choice. Sizes 0–2 are off the chart.</p></div>
+        <div class="btn-row">
+          <button class="primary" id="cv-shuffle">↻ New folds</button>
+          <button id="cv-reset">↺ Reset</button>
+        </div>
+        <div class="pick" id="cv-k" role="group" aria-label="Number of folds">
+          <button data-k="5" aria-pressed="false">k = 5</button>
+          <button data-k="10" aria-pressed="true">k = 10</button>
+        </div>
+        <div class="pick" id="cv-mode" role="group" aria-label="Where the subset search runs">
+          <button data-in="1" aria-pressed="true">Search inside each fold ✓</button>
+          <button data-in="0" aria-pressed="false">Search once on all rows ✗</button>
+        </div>
+      </div>
+      <div>
+        <div class="readout tight"><span>lowest <span class="s-val">CV error</span> at d = <b id="cv-min"></b></span><span>its value <b class="s-val" id="cv-minv"></b></span><span>± SE <b class="s-val" id="cv-se"></b></span></div>
+        <div class="readout tight"><span>one-SE rule picks d = <b id="cv-one"></b></span><span>shuffle # <b id="cv-seed"></b></span></div>
+        <p class="status" id="cv-status"></p>
+        <div class="tryit">
+          <strong>The bottom is flat, so the winner is luck</strong>
+          <ol>
+            <li>Press <b>New folds</b> several times. The ✕ jumps between sizes: the curve from d = 4 on is flatter than its own error bars.</li>
+            <li>Watch the ◯. It moves much less. That is the point of the rule below.</li>
+            <li>Switch to <b>Search once on all rows</b>. The curve drops a little: the held-out rows helped choose the subset, so they are no longer unseen. Here (n = 400, p = 11) the cheat is small. With p ≫ n it is huge: the lab shows a pure-noise data set that "predicts" well this way.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h3 id="one-se">The one-standard-error rule</h3>
+  <p>When several sizes are equally good within the noise, take the <b>simplest</b> one:</p>
+  <div class="formula sm wrap" id="se-formula">
+    <span class="eq long">pick the smallest <span class="s-neutral" data-sym="d">d</span> with &nbsp; <span class="s-val" data-sym="cv">CV(d)</span> ≤ <span class="s-val" data-sym="min">CV<sub>min</sub></span> + <span class="s-val" data-sym="se">SE(CV<sub>min</sub>)</span></span>
+    <span class="eq"><span class="s-val" data-sym="se">SE</span> = <span class="frac"><span><span class="s-val" data-sym="sd">sd of the k fold errors</span></span><span>√<span class="s-neutral" data-sym="k">k</span></span></span></span>
+    <span class="eq"><span class="live" id="se-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-val">CV<sub>min</sub></dt><dd>the lowest point of the CV curve.</dd>
+    <dt class="s-val">SE</dt><dd>the standard error of that point: how much a mean of k fold errors wiggles (<a href="../10-statistical-learning/10-04-sampling-and-standard-errors.html#sampling">10-04</a>). ISLP's lab calls it a <b>crude</b> estimate: the k training sets overlap, so the fold errors are not independent.</dd>
+  </dl>
+  <p>ISLP on Credit: validation and 10-fold CV both have their minimum at six variables, "the four-, five-, and six-variable models are roughly equivalent", and the one-standard-error rule selects the <b>three-variable</b> model.
+    <b>The book …; here …</b> with this page's folds the rule usually lands on <b>four</b> variables: the three-variable model sits just above the line. Another shuffle, another answer near the edge. The rule is a tie-breaker, not a law.</p>
+
+  <!-- ─────────────────────────────── 7 -->
+  <h2 id="high-dim">7. High dimensions: when p is close to n, or above it</h2>
+  <p>Classic statistics assumed n ≫ p: thousands of patients, three predictors (age, sex, BMI). Today p can be enormous while n stays small. ISLP's two examples:</p>
+  <ul>
+    <li><b>Genomics</b>: half a million DNA markers (SNPs) for n ≈ 200 patients.</li>
+    <li><b>Search logs</b>: one 0/1 feature per search term (a "bag of words", <a href="../06-using-llms/06-02-clustering-and-topic-modeling.html">06-02</a>) for n ≈ 1,000 users.</li>
+  </ul>
+  <p>A data set with <b>p &gt; n</b> is called <b>high-dimensional</b>. Everything below also applies when p is only slightly smaller than n.</p>
+  <h3 id="perfect-fit">What goes wrong: a perfect fit that means nothing</h3>
+  <p>With p + 1 ≥ n coefficients, least squares hits every training point <b>exactly</b>, whatever the truth is. Two points and a line: RSS = 0, always (ISLP Figure 6.22). The same happens with 20 points and 19 predictors.
+    Below, y is <b>pure noise</b>: no feature has anything to do with it (ISLP Figure 6.23, re-simulated here).</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="hd-svg" viewBox="0 0 560 340" role="img" aria-label="Training MSE falls to zero and test MSE explodes as pure-noise features are added to a model with 20 training rows"></svg>
+          <p class="legendline"><span class="s-train">━●</span> training MSE · <span class="s-test">━●</span> test MSE (5,000 fresh rows) · log scale · ┃ the slider</p></div>
+        <div id="hd-k"></div>
+        <div class="btn-row"><button class="primary" id="hd-new">↻ New sample</button><button id="hd-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight"><span>training R² <b class="s-train" id="hd-r2"></b></span><span><span class="s-train">training MSE</span> <b class="s-train" id="hd-train"></b></span><span><span class="s-test">test MSE</span> <b class="s-test" id="hd-test"></b></span></div>
+        <div class="readout tight"><span>σ̂² = RSS/(n − p − 1) <b id="hd-s2"></b></span><span>adjusted R² <b class="s-adj" id="hd-adj"></b></span></div>
+        <p class="status" id="hd-status"></p>
+        <div class="tryit">
+          <strong>Add junk, watch the training error celebrate</strong>
+          <ol>
+            <li>Slide the number of noise features from 0 to 19. Training R² climbs to 1 and training MSE falls to 0.</li>
+            <li>The test MSE does the opposite. It is on a log scale: near 19 features it is many times the noise level. Press <b>New sample</b>: sometimes a few times, sometimes hundreds.</li>
+            <li>At 19 features (20 coefficients = 20 rows) σ̂² has nothing left to divide: <b>C<sub>p</sub>, AIC and BIC cannot be computed</b>.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="callout warn">
+    <strong>The indirect scores fail here</strong>
+    C<sub>p</sub>, AIC and BIC need σ̂², and near p = n the usual formula gives σ̂² ≈ 0 (at p + 1 = n it is 0/0). Adjusted R² can "easily" reach 1. In high dimensions, choose with <b>cross-validation or a separate test set</b>.
+  </div>
+  <h3 id="hd-regress">What works: less flexible fits</h3>
+  <p>Forward stepwise, ridge, the lasso (<a href="11-02-shrinkage-in-depth.html">11-02</a>) and principal components regression (<a href="11-03-principal-components.html#pcr">11-03</a>) all work when p &gt; n, because they do not let the fit use all its freedom.
+    ISLP's Figure 6.24 fits the lasso with n = 100 rows where 20 features carry signal, and adds noise features. Our re-run of that setup (test MSE at the best penalty, average of 20 simulations; the noise level is 1):</p>
+  <div class="table-scroll"><table class="nums" id="fig624"></table></div>
+  <p>ISLP draws three lessons from it:</p>
+  <ol>
+    <li><b>Regularization (or shrinkage) is key</b> in high-dimensional problems.</li>
+    <li><b>Choosing the tuning parameter well is crucial.</b> With p = 20 the best fit used almost no penalty; with more features, a strong one.</li>
+    <li><b>Test error grows with p, unless the new features carry signal.</b> ISLP calls this the <b>curse of dimensionality</b>: noise features can only be given nonzero coefficients by chance, which adds variance with no upside.
+      Even real features can cost more variance than the bias they remove.</li>
+  </ol>
+  <p class="muted small"><b>Same name, two meanings.</b> In <a href="../10-statistical-learning/10-03-k-nearest-neighbors.html">10-03</a> and <a href="../06-using-llms/06-02-clustering-and-topic-modeling.html#reduce">06-02 §2</a> the "curse" is about distances: in many dimensions no point has close neighbors. Here it is about regression: more columns than the rows can pay for. The lasso's <b>degrees of freedom</b> in that figure are simply the number of nonzero coefficients.</p>
+  <h3 id="hd-report">Reporting results honestly</h3>
+  <ul>
+    <li><b>Extreme collinearity</b> (<a href="../10-statistical-learning/10-06-regression-in-practice.html#collinearity">10-06</a>): when p &gt; n, any column can be written as a mix of the others. You can never know which variables "truly" matter. If forward stepwise picks 17 SNPs, many other sets of 17 would predict just as well, and a new data set would likely give a different set. Say: "<b>one of many possible models</b>", and validate it on independent data.</li>
+    <li><b>Never</b> report training RSS, training R² or p-values as evidence in this setting. R² = 1 is free when p &gt; n. Report <b>test-set or cross-validation</b> error.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 8 -->
+  <h2 id="lab-code">8. ISLP's lab code, call by call</h2>
+  <p>Lab 6.5.1 does forward selection on the <b>Hitters</b> data: predict a baseball player's <code>Salary</code> from 19 statistics. Every call was run on today's versions (ISLP 0.6.0, scikit-learn 1.9, statsmodels 0.15). Outputs are the book's unless marked.</p>
+<pre><code>import numpy as np, pandas as pd
+from statsmodels.api import OLS
+import sklearn.model_selection as skm
+from ISLP import load_data
+from ISLP.models import ModelSpec as MS
+from ISLP.models import (Stepwise, sklearn_selected, sklearn_selection_path)
+from functools import partial
+
+Hitters = load_data('Hitters')
+np.isnan(Hitters['Salary']).sum()             <span class="k-out">→ 59</span>   <span class="k-dim"># np.isnan: True where a value is missing; sum() counts the Trues</span>
+Hitters = Hitters.dropna()                    <span class="k-dim"># drop every row with a missing value in any column</span>
+Hitters.shape                                 <span class="k-out">→ (263, 20)</span></code></pre>
+  <h3>A scorer for C<sub>p</sub></h3>
+  <p>scikit-learn has no C<sub>p</sub>, and it <b>maximizes</b> scores. So the book writes a function that returns <b>minus</b> C<sub>p</sub>:</p>
+<pre><code>def nCp(sigma2, estimator, X, Y):
+    "Negative Cp statistic"
+    n, p = X.shape
+    Yhat = estimator.predict(X)
+    RSS = np.sum((Y - Yhat)**2)
+    return -(RSS + 2 * p * sigma2) / n         <span class="k-dim"># formula (6.2) with a minus sign</span>
+
+design = MS(Hitters.columns.drop('Salary')).fit(Hitters)   <span class="k-dim"># all 19 predictors + intercept (10-01)</span>
+Y = np.array(Hitters['Salary'])
+X = design.transform(Hitters)
+sigma2 = OLS(Y, X).fit().scale                <span class="k-dim"># .scale = RSS/(n − p − 1) of the FULL model = σ̂²</span>   <span class="k-out">→ 99591.36 (today)</span>
+neg_Cp = partial(nCp, sigma2)                 <span class="k-dim"># partial freezes the first argument: neg_Cp(estimator, X, Y)</span></code></pre>
+  <p class="muted small">A scikit-learn scorer takes exactly <code>(estimator, X, Y)</code>. <code>functools.partial</code> (first seen in <a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#lab-code">10-09 §9</a>) turns the four-argument function into that shape.
+    Note that <code>p</code> inside <code>nCp</code> is the number of <b>columns of X, intercept included</b>: one more than ISLP's d. That adds the same constant 2σ̂²/n to every model, so the ranking is unchanged.</p>
+  <h3>A search strategy, then the selected model</h3>
+<pre><code>strategy = Stepwise.first_peak(design,
+                               direction='forward',
+                               max_terms=len(design.terms))   <span class="k-dim"># forward steps until the score stops improving</span>
+
+hitters_MSE = sklearn_selected(OLS, strategy)                 <span class="k-dim"># no scoring → (training) MSE → never stops early</span>
+hitters_MSE.fit(Hitters, Y)
+hitters_MSE.selected_state_                   <span class="k-out">→ all 19 variables</span>
+
+hitters_Cp = sklearn_selected(OLS, strategy, <span class="k-set">scoring=neg_Cp</span>)
+hitters_Cp.fit(Hitters, Y)
+hitters_Cp.selected_state_
+<span class="k-out">→ ('Assists', 'AtBat', 'CAtBat', 'CRBI', 'CRuns', 'CWalks', 'Division', 'Hits', 'PutOuts', 'Walks')</span>   <span class="k-dim"># 10 variables</span></code></pre>
+  <div class="table-scroll"><table class="calls">
+    <thead><tr><th>Call</th><th>What it is</th></tr></thead>
+    <tbody>
+      <tr><td><code>Stepwise.first_peak(design, direction, max_terms)</code></td><td>A <b>search strategy</b>: step until no further step improves the score ("first peak"). <code>direction='forward'</code> or <code>'backward'</code>.</td></tr>
+      <tr><td><code>Stepwise.fixed_steps(design, n_steps, direction)</code></td><td>A strategy that always takes a fixed number of steps.</td></tr>
+      <tr><td><code>sklearn_selected(OLS, strategy, scoring=…)</code></td><td>An sklearn-style estimator: <code>fit</code> runs the search with a statsmodels model and keeps <b>one</b> model. <code>selected_state_</code> = the chosen terms. Default score: MSE on the same rows.</td></tr>
+      <tr><td><code>sklearn_selection_path(OLS, strategy)</code></td><td>Keeps the <b>whole path</b> M<sub>0</sub> … M<sub>p</sub>. <code>predict</code> returns one column of predictions <b>per step</b>.</td></tr>
+    </tbody>
+  </table></div>
+  <h3>The path, then cross-validation along it</h3>
+<pre><code>strategy = Stepwise.fixed_steps(design, len(design.terms), direction='forward')
+full_path = sklearn_selection_path(OLS, strategy)      <span class="k-dim"># default: each step = biggest drop in RSS</span>
+full_path.fit(Hitters, Y)
+Yhat_in = full_path.predict(Hitters)
+Yhat_in.shape                                 <span class="k-out">→ (263, 20)</span>   <span class="k-dim"># 263 players × 20 models (M0 … M19)</span>
+insample_mse = ((Yhat_in - Y[:,None])**2).mean(0)      <span class="k-dim"># Y[:,None]: shape (263,) → (263, 1), so it broadcasts over the 20 columns</span>
+<span class="k-dim"># today: 202,734 → 137,565 → 116,527 → … → 92,018: it only falls</span>
+
+K = 5
+kfold = skm.KFold(K, random_state=0, shuffle=True)     <span class="k-dim"># the splitter object of 10-09</span>
+Yhat_cv = skm.cross_val_predict(full_path, Hitters, Y, cv=kfold)
+Yhat_cv.shape                                 <span class="k-out">→ (263, 20)</span>   <span class="k-dim"># each row predicted by the path that was fit WITHOUT that row's fold</span>
+
+cv_mse = []
+for train_idx, test_idx in kfold.split(Y):             <span class="k-dim"># same random_state → the same five folds again</span>
+    errors = (Yhat_cv[test_idx] - Y[test_idx,None])**2
+    cv_mse.append(errors.mean(0))                      <span class="k-dim"># one MSE per model, for this fold</span>
+cv_mse = np.array(cv_mse).T
+cv_mse.shape                                  <span class="k-out">→ (20, 5)</span>
+
+ax.errorbar(np.arange(n_steps), cv_mse.mean(1),
+            cv_mse.std(1) / np.sqrt(K), label='Cross-validated', c='r')   <span class="k-dim"># mean ± sd/√K: the SE of Section 6</span></code></pre>
+  <p><code>cross_val_predict</code> refits <code>full_path</code> in each fold, so the <b>whole forward search</b> runs on the training rows only: the rule of Section 6, kept for you by the estimator pattern.
+    On today's versions the CV curve is lowest at <b>6 steps</b> (119,949 ± 8,746); from 4 steps on, all values lie within one SE of it. In-sample MSE at 6 steps: 99,600.</p>
+<pre><code>validation = skm.ShuffleSplit(n_splits=1, test_size=0.2, random_state=0)   <span class="k-dim"># one random 80/20 split = the validation set approach</span>
+for train_idx, test_idx in validation.split(Y):
+    full_path.fit(Hitters.iloc[train_idx], Y[train_idx])
+    Yhat_val = full_path.predict(Hitters.iloc[test_idx])
+    errors = (Yhat_val - Y[test_idx,None])**2
+    validation_mse = errors.mean(0)                    <span class="k-dim"># one split → no standard error. Today: lowest at 9 steps (122,704)</span></code></pre>
+  <h3>Best subset with <code>l0bnb</code></h3>
+<pre><code>!pip install l0bnb                            <span class="k-dim"># "!" in a notebook = run a shell command</span>
+from l0bnb import fit_path
+D = design.fit_transform(Hitters)
+D = D.drop('intercept', axis=1)               <span class="k-dim"># l0bnb fits the intercept itself</span>
+X = np.asarray(D)
+path = fit_path(X, Y, max_nonzeros=X.shape[1])
+path[3]
+<span class="k-out">→ {'B': array([0., 3.254844, 0., …, 0.677753, 0., …]), 'B0': -38.98, 'lambda_0': 0.0114, 'M': 0.583, 'Time_exceeded': False}</span></code></pre>
+  <ul>
+    <li><code>l0bnb</code> does best subset by <b>branch-and-bound</b>. It does not fix the size k. It uses the size as a <b>penalty</b>: minimize RSS + λ<sub>0</sub> × (number of nonzero coefficients), for a path of λ<sub>0</sub> values. <code>B</code> = the coefficients, <code>B0</code> = the intercept.</li>
+    <li>The fourth entry has two nonzero coefficients (<code>Hits</code> and <code>CRBI</code>). The book's text says λ<sub>0</sub> = 0.114 there; its own output shows 0.0114.</li>
+    <li><b>The book …; here …</b> <code>l0bnb</code> is not in the lab's Python environment, so this block was <b>not re-run</b>. The lab does best subset by plain enumeration (2<sup>11</sup> fits on Credit) and runs <code>l0bnb</code> only if it imports.</li>
+    <li><b>The book …; today …</b> every <code>MS(…)</code> fit prints a FutureWarning ("ModelSpec will move to its own package in ISLP 0.7"); results are unchanged. Silence it as in <a href="../10-statistical-learning/10-06-regression-in-practice.html">10-06</a>. The book's text says <code>cross_val_predict()</code> is "from ISLP.models"; the code (correctly) calls scikit-learn's <code>skm.cross_val_predict</code>.</li>
+  </ul>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>Three ways to improve on least squares: <b>subset selection</b>, shrinkage, dimension reduction. All trade a little bias for less variance.</li>
+      <li><b>Best subset</b>: all 2<sup>p</sup> models, best per size (M<sub>0</sub> … M<sub>p</sub>). Exact, but infeasible past p ≈ 40, and a big search overfits.</li>
+      <li><b>Forward stepwise</b>: add the best variable, never remove. 1 + p(p + 1)/2 fits. Greedy: it can miss the best subset. Works when n &lt; p. <b>Backward</b>: start full, remove; needs n &gt; p. <b>Hybrid</b>: add, then try removing.</li>
+      <li>Training <span class="s-loss">RSS</span> and R² cannot choose the size: they always pick the biggest model.</li>
+      <li><span class="mexpr"><span class="s-adj">C<sub>p</sub></span> = (RSS + 2dσ̂²)/n</span> (AIC is proportional). <span class="mexpr"><span class="s-adj">BIC</span> = (RSS + log(n)dσ̂²)/n</span>: heavier, smaller models. <span class="mexpr" style="white-space: normal"><span class="s-adj">Adjusted R²</span> = 1 − [RSS/(n − d − 1)] / [TSS/(n − 1)]</span>: larger is better. Each is a cutoff on F: 1, 2 or log(n).</li>
+      <li><span class="s-val">Cross-validation</span> measures the error directly, with fewer assumptions. The search must run <b>inside</b> each fold.</li>
+      <li><b>One-standard-error rule</b>: the smallest model within one SE (sd of fold errors / √k) of the CV minimum.</li>
+      <li><b>p ≥ n</b>: least squares fits anything perfectly, C<sub>p</sub>/AIC/BIC break (σ̂² = 0), noise features raise the test error. Report CV or test error, and call the result "one of many possible models".</li>
+      <li>Code: <code>Stepwise.first_peak</code> / <code>fixed_steps</code> · <code>sklearn_selected(OLS, strategy, scoring=neg_Cp)</code> · <code>sklearn_selection_path</code> + <code>skm.cross_val_predict</code> · <code>skm.KFold</code>, <code>skm.ShuffleSplit</code>.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/11-01_subset_selection.py</code></strong><br>
+    You code best subset, forward and backward stepwise on the Credit data and reproduce ISLP's Table 6.1 (the greedy miss). You write C<sub>p</sub>, BIC and adjusted R², cross-validate each size with the search inside the folds, and apply the one-standard-error rule.
+    Then you break it on purpose: a pure-noise data set that "predicts" when the search runs outside the folds, and a fit with p close to n. Last, the book's Hitters code: your <code>nCp</code> scorer must make <code>sklearn_selected</code> return the book's 10 variables.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Book</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i>, <b>chapter 6</b>: the chapter introduction, 6.1 "Subset Selection" (6.1.1 best subset, 6.1.2 stepwise, 6.1.3 choosing the optimal model), 6.4 "Considerations in High Dimensions" and lab 6.5.1.
+    Sections 6.2 (ridge, lasso) and 6.3 (PCR, PLS) are in <a href="11-02-shrinkage-in-depth.html">11-02</a> and <a href="11-03-principal-components.html">11-03</a>.
+    <b>The book …; here …</b> The figures are recomputed live from the Credit file that ships with the <code>ISLP</code> package. That file still names two columns <code>Gender</code> and <code>Ethnicity</code>; the book's text calls them <code>own</code> and <code>region</code>, and so does this page (same numbers).
+    The hybrid search shown is one simple variant (add, then drop while a drop beats the best model of that size so far); ISLP describes hybrids only in words. The table of F cutoffs, the "search once on all rows" switch and the re-simulations of Figures 6.23 and 6.24 are additions; ISLP gives no numbers for those figures.
+    <br><b>Sources the book cites:</b> none in these sections (ISLP has no per-chapter reference list). It names Mallows' C<sub>p</sub>, the Akaike and the Bayesian information criterion, and the <code>l0bnb</code> package.
+  </div>
+
+  <div class="next-prev">
+    <a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html"><small>◀ Previous</small>10-09 · Cross-validation and the bootstrap</a>
+    <a class="next" href="11-02-shrinkage-in-depth.html"><small>Next ▶</small>11-02 · Shrinkage in depth</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+/* Pure math for this lesson. No DOM, so it can be tested from node against NumPy. */
+const Sel = (() => {
+  /* ISLP's Credit data (400 rows), as shipped in the ISLP package. Columns: the 11 predictors below, then balance. */
+  const NAMES = ["income", "limit", "rating", "cards", "age", "education", "own", "student", "married", "region[South]", "region[West]"];
+  const RAW = "14.891,3606,283,2,34,11,0,0,1,0,1,333;106.025,6645,483,3,82,15,1,1,1,1,0,903;104.593,7075,514,4,71,11,0,0,0,1,0,580;148.924,9504,681,3,36,11,1,0,0,1,0,964;55.882,4897,357,2,68,16,0,0,1,0,1,331;80.18,8047,569,4,77,10,0,0,0,0,1,1151;20.996,3388,259,2,37,12,1,0,0,0,0,203;71.408,7114,512,2,87,9,0,0,0,1,0,872;15.125,3300,266,5,66,13,1,0,0,0,1,279;71.061,6819,491,3,41,19,1,1,1,0,0,1350;63.095,8117,589,4,30,14,0,0,1,0,1,1407;15.045,1311,138,3,64,16,0,0,0,0,1,0;80.616,5308,394,1,57,7,1,0,1,1,0,204;43.682,6922,511,1,49,9,0,0,1,0,1,1081;19.144,3291,269,2,75,13,1,0,0,0,0,148;20.089,2525,200,3,57,15,1,0,1,0,0,0;53.598,3714,286,3,73,17,1,0,1,0,0,0;36.496,4378,339,3,69,15,1,0,1,1,0,368;49.57,6384,448,1,28,9,1,0,1,1,0,891;42.079,6626,479,2,44,9,0,0,0,1,0,1048;17.7,2860,235,4,63,16,1,0,0,1,0,89;37.348,6378,458,1,72,17,1,0,0,0,1,968;20.103,2631,213,3,61,10,0,0,1,0,0,0;64.027,5179,398,5,48,8,0,0,1,0,0,411;10.742,1757,156,3,57,15,1,0,0,0,1,0;14.09,4323,326,5,25,16,1,0,1,0,0,671;42.471,3625,289,6,44,12,1,1,0,0,1,654;32.793,4534,333,2,44,16,0,0,0,0,0,467;186.634,13414,949,2,41,14,1,0,1,0,0,1809;26.813,5611,411,4,55,16,1,0,0,0,1,915;34.142,5666,413,4,47,5,1,0,1,0,1,863;28.941,2733,210,5,43,16,0,0,1,1,0,0;134.181,7838,563,2,48,13,1,0,0,0,1,526;31.367,1829,162,4,30,10,0,0,1,0,1,0;20.15,2646,199,2,25,14,1,0,1,1,0,0;23.35,2558,220,3,49,12,1,1,0,0,1,419;62.413,6457,455,2,71,11,1,0,1,0,1,762;30.007,6481,462,2,69,9,1,0,1,0,1,1093;11.795,3899,300,4,25,10,1,0,0,0,1,531;13.647,3461,264,4,47,14,0,0,1,0,1,344;34.95,3327,253,3,54,14,1,0,0,0,0,50;113.659,7659,538,2,66,15,0,1,1,0,0,1155;44.158,4763,351,2,66,13,1,0,1,1,0,385;36.929,6257,445,1,24,14,1,0,1,1,0,976;31.861,6375,469,3,25,16,1,0,1,0,1,1120;77.38,7569,564,3,50,12,1,0,1,0,1,997;19.531,5043,376,2,64,16,1,1,1,1,0,1241;44.646,4431,320,2,49,15,0,1,1,0,1,797;44.522,2252,205,6,72,15,0,0,1,1,0,0;43.479,4569,354,4,49,13,0,1,1,0,0,902;36.362,5183,376,3,49,15,0,0,1,0,0,654;39.705,3969,301,2,27,20,0,0,1,0,0,211;44.205,5441,394,1,32,12,0,0,1,0,1,607;16.304,5466,413,4,66,10,0,0,1,1,0,957;15.333,1499,138,2,47,9,1,0,1,1,0,0;32.916,1786,154,2,60,8,1,0,1,1,0,0;57.1,4742,372,7,79,18,1,0,1,1,0,379;76.273,4779,367,4,65,14,1,0,1,0,1,133;10.354,3480,281,2,70,17,0,0,1,0,1,333;51.872,5294,390,4,81,17,1,0,0,0,1,531;35.51,5198,364,2,35,20,1,0,0,1,0,631;21.238,3089,254,3,59,10,1,0,0,0,1,108;30.682,1671,160,2,77,7,1,0,0,0,1,0;14.132,2998,251,4,75,17,0,0,0,0,1,133;32.164,2937,223,2,79,15,1,0,1,0,0,0;12,4160,320,4,28,14,1,0,1,0,1,602;113.829,9704,694,4,38,13,1,0,1,1,0,1388;11.187,5099,380,4,69,16,1,0,0,0,0,889;27.847,5619,418,2,78,15,1,0,1,0,1,822;49.502,6819,505,4,55,14,0,0,1,0,1,1084;24.889,3954,318,4,75,12,0,0,1,0,1,357;58.781,7402,538,2,81,12,1,0,1,1,0,1103;22.939,4923,355,1,47,18,1,0,1,1,0,663;23.989,4523,338,4,31,15,0,0,0,0,1,601;16.103,5390,418,4,45,10,1,0,1,0,1,945;33.017,3180,224,2,28,16,0,0,1,0,0,29;30.622,3293,251,1,68,16,0,1,0,0,1,532;20.936,3254,253,1,30,15,1,0,0,1,0,145;110.968,6662,468,3,45,11,1,0,1,0,1,391;15.354,2101,171,2,65,14,0,0,0,1,0,0;27.369,3449,288,3,40,9,1,0,1,0,1,162;53.48,4263,317,1,83,15,0,0,0,0,1,99;23.672,4433,344,3,63,11,0,0,0,0,1,503;19.225,1433,122,3,38,14,1,0,0,0,1,0;43.54,2906,232,4,69,11,0,0,0,0,1,0;152.298,12066,828,4,41,12,1,0,1,1,0,1779;55.367,6340,448,1,33,15,0,0,1,0,1,815;11.741,2271,182,4,59,12,1,0,0,1,0,0;15.56,4307,352,4,57,8,0,0,1,0,0,579;59.53,7518,543,3,52,9,1,0,0,0,0,1176;20.191,5767,431,4,42,16,0,0,1,0,0,1023;48.498,6040,456,3,47,16,0,0,1,0,1,812;30.733,2832,249,4,51,13,0,0,0,0,1,0;16.479,5435,388,2,26,16,0,0,0,0,0,937;38.009,3075,245,3,45,15,1,0,0,0,0,0;14.084,855,120,5,46,17,1,0,1,0,0,0;14.312,5382,367,1,59,17,0,1,0,1,0,1380;26.067,3388,266,4,74,17,1,0,1,0,0,155;36.295,2963,241,2,68,14,1,1,0,0,0,375;83.851,8494,607,5,47,18,0,0,0,0,1,1311;21.153,3736,256,1,41,11,0,0,0,0,1,298;17.976,2433,190,3,70,16,1,1,0,0,1,431;68.713,7582,531,2,56,16,0,1,0,0,1,1587;146.183,9540,682,6,66,15,0,0,0,0,1,1050;15.846,4768,365,4,53,12,1,0,0,0,1,745;12.031,3182,259,2,58,18,1,0,1,0,1,210;16.819,1337,115,2,74,15,0,0,1,1,0,0;39.11,3189,263,3,72,12,0,0,0,1,0,0;107.986,6033,449,4,64,14,0,0,1,0,1,227;13.561,3261,279,5,37,19,0,0,1,1,0,297;34.537,3271,250,3,57,17,1,0,1,1,0,47;28.575,2959,231,2,60,11,1,0,0,0,0,0;46.007,6637,491,4,42,14,0,0,1,0,1,1046;69.251,6386,474,4,30,12,1,0,1,1,0,768;16.482,3326,268,4,41,15,0,0,0,0,1,271;40.442,4828,369,5,81,8,1,0,0,0,0,510;35.177,2117,186,3,62,16,1,0,0,0,1,0;91.362,9113,626,1,47,17,0,0,1,1,0,1341;27.039,2161,173,3,40,17,1,0,0,0,1,0;23.012,1410,137,3,81,16,0,0,0,0,1,0;27.241,1402,128,2,67,15,1,0,1,1,0,0;148.08,8157,599,2,83,13,0,0,1,0,1,454;62.602,7056,481,1,84,11,1,0,0,0,1,904;11.808,1300,117,3,77,14,1,0,0,0,0,0;29.564,2529,192,1,30,12,1,0,1,0,1,0;27.578,2531,195,1,34,15,1,0,1,0,1,0;26.427,5533,433,5,50,15,1,1,1,1,0,1404;57.202,3411,259,3,72,11,1,0,0,0,1,0;123.299,8376,610,2,89,17,0,1,0,0,0,1259;18.145,3461,279,3,56,15,0,0,1,0,0,255;23.793,3821,281,4,56,12,1,1,1,0,0,868;10.726,1568,162,5,46,19,0,0,1,1,0,0;23.283,5443,407,4,49,13,0,0,1,0,0,912;21.455,5829,427,4,80,12,1,0,1,0,0,1018;34.664,5835,452,3,77,15,1,0,1,0,0,835;44.473,3500,257,3,81,16,1,0,0,0,0,8;54.663,4116,314,2,70,8,1,0,0,0,0,75;36.355,3613,278,4,35,9,0,0,1,1,0,187;21.374,2073,175,2,74,11,1,0,1,0,1,0;107.841,10384,728,3,87,7,0,0,0,0,0,1597;39.831,6045,459,3,32,12,1,1,1,0,0,1425;91.876,6754,483,2,33,10,0,0,1,0,1,605;103.893,7416,549,3,84,17,0,0,0,1,0,669;19.636,4896,387,3,64,10,1,0,0,0,0,710;17.392,2748,228,3,32,14,0,0,1,0,1,68;19.529,4673,341,2,51,14,0,0,0,1,0,642;17.055,5110,371,3,55,15,1,0,1,0,1,805;23.857,1501,150,3,56,16,0,0,1,0,1,0;15.184,2420,192,2,69,11,1,0,1,0,1,0;13.444,886,121,5,44,10,0,0,1,1,0,0;63.931,5728,435,3,28,14,1,0,1,0,0,581;35.864,4831,353,3,66,13,1,0,1,0,1,534;41.419,2120,184,4,24,11,1,1,0,0,1,156;92.112,4612,344,3,32,17,0,0,0,0,1,0;55.056,3155,235,2,31,16,0,0,1,0,0,0;19.537,1362,143,4,34,9,1,0,1,1,0,0;31.811,4284,338,5,75,13,1,0,1,0,1,429;56.256,5521,406,2,72,16,1,1,1,0,1,1020;42.357,5550,406,2,83,12,1,0,1,1,0,653;53.319,3000,235,3,53,13,0,0,0,1,0,0;12.238,4865,381,5,67,11,1,0,0,0,1,836;31.353,1705,160,3,81,14,0,0,1,0,1,0;63.809,7530,515,1,56,12,0,0,1,0,1,1086;13.676,2330,203,5,80,16,1,0,0,0,0,0;76.782,5977,429,4,44,12,0,0,1,1,0,548;25.383,4527,367,4,46,11,0,0,1,0,1,570;35.691,2880,214,2,35,15,0,0,0,0,0,0;29.403,2327,178,1,37,14,1,0,1,0,1,0;27.47,2820,219,1,32,11,1,0,1,1,0,0;27.33,6179,459,4,36,12,1,0,1,0,1,1099;34.772,2021,167,3,57,9,0,0,0,1,0,0;36.934,4270,299,1,63,9,1,0,1,0,1,283;76.348,4697,344,4,60,18,0,0,0,1,0,108;14.887,4745,339,3,58,12,0,0,1,0,0,724;121.834,10673,750,3,54,16,0,0,0,0,0,1573;30.132,2168,206,3,52,17,0,0,0,0,1,0;24.05,2607,221,4,32,18,0,0,1,0,1,0;22.379,3965,292,2,34,14,1,0,1,1,0,384;28.316,4391,316,2,29,10,1,0,0,0,1,453;58.026,7499,560,5,67,11,1,0,0,0,1,1237;10.635,3584,294,5,69,16,0,0,1,1,0,423;46.102,5180,382,3,81,12,0,0,1,0,0,516;58.929,6420,459,2,66,9,1,0,1,0,0,789;80.861,4090,335,3,29,15,1,0,1,1,0,0;158.889,11589,805,1,62,17,1,0,1,0,1,1448;30.42,4442,316,1,30,14,1,0,0,0,0,450;36.472,3806,309,2,52,13,0,0,0,0,0,188;23.365,2179,167,2,75,15,0,0,0,1,0,0;83.869,7667,554,2,83,11,0,0,0,0,0,930;58.351,4411,326,2,85,16,1,0,1,0,1,126;55.187,5352,385,4,50,17,1,0,1,0,1,538;124.29,9560,701,3,52,17,1,1,0,1,0,1687;28.508,3933,287,4,56,14,0,0,1,1,0,336;130.209,10088,730,7,39,19,1,0,1,0,1,1426;30.406,2120,181,2,79,14,0,0,1,0,0,0;23.883,5384,398,2,73,16,1,0,1,0,0,802;93.039,7398,517,1,67,12,0,0,1,0,0,749;50.699,3977,304,2,84,17,1,0,0,0,0,69;27.349,2000,169,4,51,16,1,0,1,0,0,0;10.403,4159,310,3,43,7,0,0,1,1,0,571;23.949,5343,383,2,40,18,0,0,1,0,0,829;73.914,7333,529,6,67,15,1,0,1,0,1,1048;21.038,1448,145,2,58,13,1,0,1,0,1,0;68.206,6784,499,5,40,16,1,1,0,0,0,1411;57.337,5310,392,2,45,7,1,0,0,0,1,456;10.793,3878,321,8,29,13,0,0,0,0,1,638;23.45,2450,180,2,78,13,0,0,0,0,1,0;10.842,4391,358,5,37,10,1,1,1,0,1,1216;51.345,4327,320,3,46,15,0,0,0,0,0,230;151.947,9156,642,2,91,11,1,0,1,0,0,732;24.543,3206,243,2,62,12,1,0,1,0,1,95;29.567,5309,397,3,25,15,0,0,0,0,1,799;39.145,4351,323,2,66,13,0,0,1,0,1,308;39.422,5245,383,2,44,19,0,0,0,0,0,637;34.909,5289,410,2,62,16,1,0,1,0,1,681;41.025,4229,337,3,79,19,1,0,1,0,1,246;15.476,2762,215,3,60,18,0,0,0,1,0,52;12.456,5395,392,3,65,14,0,0,1,0,1,955;10.627,1647,149,2,71,10,1,1,1,1,0,195;38.954,5222,370,4,76,13,1,0,0,0,1,653;44.847,5765,437,3,53,13,1,1,0,1,0,1246;98.515,8760,633,5,78,11,1,0,0,0,0,1230;33.437,6207,451,4,44,9,0,1,0,0,1,1549;27.512,4613,344,5,72,17,0,0,1,1,0,573;121.709,7818,584,4,50,6,0,0,1,0,1,701;15.079,5673,411,4,28,15,1,0,1,1,0,1075;59.879,6906,527,6,78,15,1,0,0,0,1,1032;66.989,5614,430,3,47,14,1,0,1,0,1,482;69.165,4668,341,2,34,11,1,0,0,0,0,156;69.943,7555,547,3,76,9,0,0,1,1,0,1058;33.214,5137,387,3,59,9,0,0,0,0,0,661;25.124,4776,378,4,29,12,0,0,1,0,1,657;15.741,4788,360,1,39,14,0,0,1,1,0,689;11.603,2278,187,3,71,11,0,0,1,0,1,0;69.656,8244,579,3,41,14,0,0,1,0,0,1329;10.503,2923,232,3,25,18,1,0,1,0,0,191;42.529,4986,369,2,37,11,0,0,1,1,0,489;60.579,5149,388,5,38,15,0,0,1,1,0,443;26.532,2910,236,6,58,19,1,0,1,0,1,52;27.952,3557,263,1,35,13,1,0,1,1,0,163;29.705,3351,262,5,71,14,1,0,1,1,0,148;15.602,906,103,2,36,11,0,0,1,0,0,0;20.918,1233,128,3,47,18,1,1,1,1,0,16;58.165,6617,460,1,56,12,1,0,1,0,1,856;22.561,1787,147,4,66,15,1,0,0,0,1,0;34.509,2001,189,5,80,18,1,0,1,0,0,0;19.588,3211,265,4,59,14,1,0,0,1,0,199;36.364,2220,188,3,50,19,0,0,0,0,1,0;15.717,905,93,1,38,16,0,1,1,0,1,0;22.574,1551,134,3,43,13,1,1,1,0,1,98;10.363,2430,191,2,47,18,1,0,1,1,0,0;28.474,3202,267,5,66,12,0,0,1,0,1,132;72.945,8603,621,3,64,8,1,0,0,0,1,1355;85.425,5182,402,6,60,12,0,0,1,0,0,218;36.508,6386,469,4,79,6,1,0,1,0,1,1048;58.063,4221,304,3,50,8,0,0,0,0,0,118;25.936,1774,135,2,71,14,1,0,0,1,0,0;15.629,2493,186,1,60,14,0,0,1,1,0,0;41.4,2561,215,2,36,14,0,0,1,0,1,0;33.657,6196,450,6,55,9,1,0,0,0,1,1092;67.937,5184,383,4,63,12,0,0,1,1,0,345;180.379,9310,665,3,67,8,1,1,1,1,0,1050;10.588,4049,296,1,66,13,1,0,1,0,1,465;29.725,3536,270,2,52,15,1,0,0,0,0,133;27.999,5107,380,1,55,10,0,0,1,0,1,651;40.885,5013,379,3,46,13,1,0,1,0,0,549;88.83,4952,360,4,86,16,1,0,1,0,1,15;29.638,5833,433,3,29,15,1,0,1,1,0,942;25.988,1349,142,4,82,12,0,0,0,0,1,0;39.055,5565,410,4,48,18,1,0,1,0,1,772;15.866,3085,217,1,39,13,0,0,0,0,1,136;44.978,4866,347,1,30,10,1,0,0,0,1,436;30.413,3690,299,2,25,15,1,1,0,1,0,728;16.751,4706,353,6,48,14,0,1,0,1,0,1255;30.55,5869,439,5,81,9,1,0,0,0,0,967;163.329,8732,636,3,50,14,0,0,1,0,1,529;23.106,3476,257,2,50,15,1,0,0,0,1,209;41.532,5000,353,2,50,12,0,0,1,0,1,531;128.04,6982,518,2,78,11,1,0,1,0,1,250;54.319,3063,248,3,59,8,1,1,0,0,1,269;53.401,5319,377,3,35,12,1,0,0,0,0,541;36.142,1852,183,3,33,13,1,0,0,0,0,0;63.534,8100,581,2,50,17,1,0,1,0,1,1298;49.927,6396,485,3,75,17,1,0,1,0,1,890;14.711,2047,167,2,67,6,0,0,1,0,1,0;18.967,1626,156,2,41,11,1,0,1,1,0,0;18.036,1552,142,2,48,15,1,0,0,0,1,0;60.449,3098,272,4,69,8,0,0,1,0,1,0;16.711,5274,387,3,42,16,1,0,1,1,0,863;10.852,3907,296,2,30,9,0,0,0,0,1,485;26.37,3235,268,5,78,11,0,0,1,1,0,159;24.088,3665,287,4,56,13,1,0,1,0,1,309;51.532,5096,380,2,31,15,0,0,1,0,1,481;140.672,11200,817,7,46,9,0,0,1,0,0,1677;42.915,2532,205,4,42,13,0,0,1,1,0,0;27.272,1389,149,5,67,10,1,0,1,0,1,0;65.896,5140,370,1,49,17,1,0,1,0,1,293;55.054,4381,321,3,74,17,0,0,1,1,0,188;20.791,2672,204,1,70,18,1,0,0,0,0,0;24.919,5051,372,3,76,11,1,0,1,0,0,711;21.786,4632,355,1,50,17,0,0,1,0,1,580;31.335,3526,289,3,38,7,1,0,0,0,1,172;59.855,4964,365,1,46,13,1,0,1,0,1,295;44.061,4970,352,1,79,11,0,0,1,0,0,414;82.706,7506,536,2,64,13,1,0,1,1,0,905;24.46,1924,165,2,50,14,1,0,1,1,0,0;45.12,3762,287,3,80,8,0,0,1,0,1,70;75.406,3874,298,3,41,14,1,0,1,1,0,0;14.956,4640,332,2,33,6,0,0,0,1,0,681;75.257,7010,494,3,34,18,1,0,1,0,1,885;33.694,4891,369,1,52,16,0,1,0,0,0,1036;23.375,5429,396,3,57,15,1,0,1,0,1,844;27.825,5227,386,6,63,11,0,0,1,0,1,823;92.386,7685,534,2,75,18,1,0,1,1,0,843;115.52,9272,656,2,69,14,0,0,0,0,0,1140;14.479,3907,296,3,43,16,0,0,1,0,1,463;52.179,7306,522,2,57,14,0,0,0,1,0,1142;68.462,4712,340,2,71,16,0,0,1,0,1,136;18.951,1485,129,3,82,13,1,0,0,0,1,0;27.59,2586,229,5,54,16,0,0,1,0,0,0;16.279,1160,126,3,78,13,0,1,1,0,0,5;25.078,3096,236,2,27,15,1,0,1,0,1,81;27.229,3484,282,6,51,11,0,0,0,0,1,265;182.728,13913,982,4,98,17,0,0,1,0,1,1999;31.029,2863,223,2,66,17,0,1,1,1,0,415;17.765,5072,364,1,66,12,1,0,1,0,1,732;125.48,10230,721,3,82,16,0,0,1,0,1,1361;49.166,6662,508,3,68,14,1,0,0,1,0,984;41.192,3673,297,3,54,16,1,0,1,0,1,121;94.193,7576,527,2,44,16,1,0,1,0,1,846;20.405,4543,329,2,72,17,0,1,0,1,0,1054;12.581,3976,291,2,48,16,0,0,1,0,1,474;62.328,5228,377,3,83,15,0,0,0,0,1,380;21.011,3402,261,2,68,17,0,0,1,0,0,182;24.23,4756,351,2,64,15,1,0,1,0,1,594;24.314,3409,270,2,23,7,1,0,1,0,1,194;32.856,5884,438,4,68,13,0,0,0,0,1,926;12.414,855,119,3,32,12,0,0,1,0,0,0;41.365,5303,377,1,45,14,0,0,0,0,1,606;149.316,10278,707,1,80,16,0,0,0,0,0,1107;27.794,3807,301,4,35,8,1,0,1,0,0,320;13.234,3922,299,2,77,17,1,0,1,0,1,426;14.595,2955,260,5,37,9,0,0,1,0,0,204;10.735,3746,280,2,44,17,1,0,1,0,1,410;48.218,5199,401,7,39,10,0,0,1,1,0,633;30.012,1511,137,2,33,17,0,0,1,0,1,0;21.551,5380,420,5,51,18,0,0,1,1,0,907;160.231,10748,754,2,69,17,0,0,0,0,1,1192;13.433,1134,112,3,70,14,0,0,1,0,1,0;48.577,5145,389,3,71,13,1,0,1,1,0,503;30.002,1561,155,4,70,13,1,0,1,0,1,0;61.62,5140,374,1,71,9,0,0,1,0,1,302;104.483,7140,507,2,41,14,0,0,1,0,0,583;41.868,4716,342,2,47,18,0,0,0,0,1,425;12.068,3873,292,1,44,18,1,0,1,1,0,413;180.682,11966,832,2,58,8,1,0,1,0,0,1405;34.48,6090,442,3,36,14,0,0,0,0,1,962;39.609,2539,188,1,40,14,0,0,1,1,0,0;30.111,4336,339,1,81,18,0,0,1,0,1,347;12.335,4471,344,3,79,12,0,0,1,0,0,611;53.566,5891,434,4,82,10,1,0,0,0,1,712;53.217,4943,362,2,46,16,1,0,1,1,0,382;26.162,5101,382,3,62,19,1,0,0,0,0,710;64.173,6127,433,1,80,10,0,0,1,0,1,578;128.669,9824,685,3,67,16,0,0,1,1,0,1243;113.772,6442,489,4,69,15,0,1,1,0,1,790;61.069,7871,564,3,56,14,0,0,1,0,1,1264;23.793,3615,263,2,70,14,0,0,0,0,0,216;89,5759,440,3,37,6,1,0,0,0,1,345;71.682,8028,599,3,57,16,0,0,1,0,1,1208;35.61,6135,466,4,40,12,0,0,0,0,1,992;39.116,2150,173,4,75,15,0,0,0,0,1,0;19.782,3782,293,2,46,16,1,1,0,0,1,840;55.412,5354,383,2,37,16,1,1,1,0,1,1003;29.4,4840,368,3,76,18,1,0,1,0,1,588;20.974,5673,413,5,44,16,1,0,1,0,1,1000;87.625,7167,515,2,46,10,1,0,0,0,0,767;28.144,1567,142,3,51,10,0,0,1,0,1,0;19.349,4941,366,1,33,19,0,0,1,0,1,717;53.308,2860,214,1,84,10,0,0,1,0,1,0;115.123,7760,538,3,83,14,1,0,0,0,0,661;101.788,8029,574,2,84,11,0,0,1,0,1,849;24.824,5495,409,1,33,9,0,1,0,0,1,1352;14.292,3274,282,9,64,9,0,0,1,0,1,382;20.088,1870,180,3,76,16,0,0,0,0,0,0;26.4,5640,398,3,58,15,1,0,0,1,0,905;19.253,3683,287,4,57,10,0,0,0,0,0,371;16.529,1357,126,3,62,9,0,0,0,1,0,0;37.878,6827,482,2,80,13,1,0,0,0,1,1129;83.948,7100,503,2,44,18,0,0,0,0,1,806;135.118,10578,747,3,81,15,1,0,1,1,0,1393;73.327,6555,472,2,43,15,1,0,0,0,1,721;25.974,2308,196,2,24,10,0,0,0,1,0,0;17.316,1335,138,2,65,13,0,0,0,0,0,0;49.794,5758,410,4,40,8,0,0,0,0,1,734;12.096,4100,307,3,32,13,0,0,1,0,1,560;13.364,3838,296,5,65,17,0,0,0,0,0,480;57.872,4171,321,5,67,12,1,0,1,0,1,138;37.728,2525,192,1,44,13,0,0,1,0,1,0;18.701,5524,415,5,64,7,1,0,0,1,0,966".split(";").map((row) => row.split(",").map(Number));
+  const n = RAW.length, p = NAMES.length, Y = p + 1, M = p + 2;
+
+  /* Standardize every column (a change of units: least-squares fits and their RSS ratios do not change). Column 0 = the intercept. */
+  const mean = [], sd = [];
+  for (let j = 0; j <= p; j += 1) {
+    let s = 0, q = 0;
+    for (const r of RAW) s += r[j];
+    for (const r of RAW) q += (r[j] - s / n) ** 2;
+    mean.push(s / n); sd.push(Math.sqrt(q / n));
+  }
+  const Z = RAW.map((r) => [1, ...r.map((v, j) => (v - mean[j]) / sd[j])]);
+  const VARY = sd[p] * sd[p];                    // RSS in real units ($²) = RSS in z-units × VARY
+
+  function rng(seed) {                           // mulberry32
+    let a = seed >>> 0;
+    const f = () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    f.normal = () => Math.sqrt(-2 * Math.log(1 - f())) * Math.cos(2 * Math.PI * f());
+    return f;
+  }
+  function shuffled(count, seed) {
+    const r = rng(seed), a = Array.from({ length: count }, (_, i) => i);
+    for (let i = count - 1; i > 0; i -= 1) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+
+  /* Gram matrix of [1, x1 … xp, y] over some rows: every least-squares quantity can be read from it. */
+  function gram(rows, data = Z, m = M) {
+    const G = Array.from({ length: m }, () => new Float64Array(m));
+    for (const i of rows) {
+      const z = data[i];
+      for (let a = 0; a < m; a += 1) { const za = z[a], Ga = G[a]; for (let b = a; b < m; b += 1) Ga[b] += za * z[b]; }
+    }
+    for (let a = 0; a < m; a += 1) for (let b = 0; b < a; b += 1) G[a][b] = G[b][a];
+    return G;
+  }
+  const minus = (A, B) => A.map((row, i) => row.map((v, j) => v - B[i][j]));
+  const ALL = Array.from({ length: n }, (_, i) => i);
+  const G_ALL = gram(ALL);
+
+  /* Solve G[idx, idx] β = G[idx, y] by Cholesky. */
+  function solve(G, idx, yCol = Y) {
+    const k = idx.length, L = Array.from({ length: k }, () => new Float64Array(k));
+    for (let i = 0; i < k; i += 1) {
+      for (let j = 0; j <= i; j += 1) {
+        let s = G[idx[i]][idx[j]];
+        for (let t = 0; t < j; t += 1) s -= L[i][t] * L[j][t];
+        L[i][j] = i === j ? Math.sqrt(Math.max(s, 1e-14)) : s / L[j][j];
+      }
+    }
+    const z = new Float64Array(k), beta = new Float64Array(k);
+    for (let i = 0; i < k; i += 1) { let s = G[idx[i]][yCol]; for (let t = 0; t < i; t += 1) s -= L[i][t] * z[t]; z[i] = s / L[i][i]; }
+    for (let i = k - 1; i >= 0; i -= 1) { let s = z[i]; for (let t = i + 1; t < k; t += 1) s -= L[t][i] * beta[t]; beta[i] = s / L[i][i]; }
+    return beta;
+  }
+  /* Least squares on the predictors in cols (0-based), intercept always in. rss is in z-units. */
+  function fit(G, cols, yCol = Y) {
+    const idx = [0, ...cols.map((j) => j + 1)], beta = solve(G, idx, yCol);
+    let rss = G[yCol][yCol];
+    for (let i = 0; i < idx.length; i += 1) rss -= beta[i] * G[idx[i]][yCol];
+    return { cols, idx, beta, rss: Math.max(rss, 0) };
+  }
+  /* RSS of a fitted model on OTHER rows, given their Gram matrix. */
+  function rssOn(Gf, f, yCol = Y) {
+    let s = Gf[yCol][yCol];
+    for (let i = 0; i < f.idx.length; i += 1) {
+      s -= 2 * f.beta[i] * Gf[f.idx[i]][yCol];
+      for (let j = 0; j < f.idx.length; j += 1) s += f.beta[i] * f.beta[j] * Gf[f.idx[i]][f.idx[j]];
+    }
+    return s;
+  }
+  const colsOf = (mask) => { const c = []; for (let j = 0; j < p; j += 1) if (mask & (1 << j)) c.push(j); return c; };
+  const maskOf = (cols) => cols.reduce((m, j) => m | (1 << j), 0);
+
+  /* Best subset: every one of the 2^p models. Returns { all: [{ mask, size, rss }], best: [per size { cols, rss }] } */
+  function bestSubset(G = G_ALL) {
+    const all = [], best = [];
+    for (let mask = 0; mask < (1 << p); mask += 1) {
+      const cols = colsOf(mask), rss = fit(G, cols).rss;
+      all.push({ mask, size: cols.length, rss });
+      if (!best[cols.length] || rss < best[cols.length].rss) best[cols.length] = { cols, rss };
+    }
+    return { all, best };
+  }
+  /* Forward stepwise. path[k] = { cols, rss, added, tried: [{ j, rss }] sorted by rss } */
+  function forward(G = G_ALL) {
+    const path = [{ cols: [], rss: fit(G, []).rss, added: null, tried: [] }];
+    let cur = [];
+    for (let k = 0; k < p; k += 1) {
+      const tried = [];
+      for (let j = 0; j < p; j += 1) if (!cur.includes(j)) tried.push({ j, rss: fit(G, [...cur, j]).rss });
+      tried.sort((a, b) => a.rss - b.rss);
+      cur = [...cur, tried[0].j];
+      path.push({ cols: cur, rss: tried[0].rss, added: tried[0].j, tried });
+    }
+    return path;
+  }
+  /* Backward stepwise. Returns models indexed by size, like forward(). dropped = the variable removed to get there. */
+  function backward(G = G_ALL) {
+    let cur = Array.from({ length: p }, (_, j) => j);
+    const path = []; path[p] = { cols: cur, rss: fit(G, cur).rss, dropped: null };
+    for (let k = p; k > 0; k -= 1) {
+      let bestJ = -1, bestRss = Infinity;
+      for (const j of cur) { const r = fit(G, cur.filter((c) => c !== j)).rss; if (r < bestRss) { bestRss = r; bestJ = j; } }
+      cur = cur.filter((c) => c !== bestJ);
+      path[k - 1] = { cols: cur, rss: bestRss, dropped: bestJ };
+    }
+    return path;
+  }
+  /* A simple hybrid: add like forward; after each addition, drop a variable whenever that gives a model
+     better than the best one of that smaller size found so far. Returns { best: [per size], log: [text steps] } */
+  function hybrid(G = G_ALL) {
+    const best = [{ cols: [], rss: fit(G, []).rss }], log = [];
+    let cur = [], guard = 0;
+    while (cur.length < p && guard < 200) {
+      guard += 1;
+      let add = -1, addRss = Infinity;
+      for (let j = 0; j < p; j += 1) if (!cur.includes(j)) { const r = fit(G, [...cur, j]).rss; if (r < addRss) { addRss = r; add = j; } }
+      cur = [...cur, add];
+      log.push({ op: "+", j: add, size: cur.length, rss: addRss });
+      if (!best[cur.length] || addRss < best[cur.length].rss - 1e-9) best[cur.length] = { cols: cur, rss: addRss };
+      let again = true;
+      while (again && cur.length > 1) {
+        again = false;
+        let drop = -1, dropRss = Infinity;
+        for (const j of cur) { const r = fit(G, cur.filter((c) => c !== j)).rss; if (r < dropRss) { dropRss = r; drop = j; } }
+        if (dropRss < best[cur.length - 1].rss - 1e-9) {
+          cur = cur.filter((c) => c !== drop);
+          best[cur.length] = { cols: cur, rss: dropRss };
+          log.push({ op: "−", j: drop, size: cur.length, rss: dropRss });
+          again = true;
+        }
+      }
+    }
+    return { best, log };
+  }
+
+  /* The four scores, in real units ($²). rss is in z-units. */
+  const TSS = fit(G_ALL, []).rss;                                   // = n in z-units
+  const FULL = fit(G_ALL, Array.from({ length: p }, (_, j) => j));
+  const SIGMA2 = (FULL.rss * VARY) / (n - p - 1);
+  function scores(rssZ, d, opts = {}) {
+    const N = opts.n ?? n, s2 = opts.s2 ?? SIGMA2, rss = rssZ * VARY, tss = (opts.tssZ ?? TSS) * VARY;
+    return {
+      rss, mse: rss / N,
+      cp: (rss + 2 * d * s2) / N,
+      bic: (rss + Math.log(N) * d * s2) / N,
+      adj: 1 - (rss / (N - d - 1)) / (tss / (N - 1)),
+      r2: 1 - rss / tss,
+    };
+  }
+
+  /* k-fold CV of the best model of each size. inside = true: the subset search runs on each training fold (right).
+     inside = false: the subsets are chosen once on all rows, only the coefficients are refit per fold (the leak).
+     Returns { mse: [fold][size] in $², mean: [size], se: [size] } */
+  function cv(seed, k = 10, inside = true, search = "best") {
+    const order = shuffled(n, seed), folds = Array.from({ length: k }, () => []);
+    order.forEach((row, i) => folds[i % k].push(row));
+    const pick = (G) => (search === "best" ? bestSubset(G).best : forward(G)).map((m) => m.cols);
+    const fullChoice = inside ? null : pick(G_ALL);
+    const mse = folds.map((rows) => {
+      const Gf = gram(rows), Gt = minus(G_ALL, Gf), choice = inside ? pick(Gt) : fullChoice;
+      return choice.map((cols) => (rssOn(Gf, fit(Gt, cols)) * VARY) / rows.length);
+    });
+    const mean = [], se = [];
+    for (let d = 0; d <= p; d += 1) {
+      const v = mse.map((f) => f[d]), m = v.reduce((a, b) => a + b, 0) / k;
+      mean.push(m); se.push(Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / (k - 1)) / Math.sqrt(k));
+    }
+    let dMin = 0;
+    for (let d = 1; d <= p; d += 1) if (mean[d] < mean[dMin]) dMin = d;
+    let dOne = 0;
+    while (mean[dOne] > mean[dMin] + se[dMin]) dOne += 1;
+    return { mse, mean, se, dMin, dOne, k };
+  }
+
+  /* Section 7: n training rows, y = pure noise (σ = 1), features = pure noise. Add features one at a time.
+     Returns [{ k, r2, train, test, s2, adj }] for k = 0 … n − 1 noise features (test: nTest fresh rows). */
+  function noiseFeatures(seed, nTrain = 20, nTest = 5000) {
+    const r = rng(seed), K = nTrain - 1, m = K + 2;
+    const draw = (count) => Array.from({ length: count }, () => { const row = [1]; for (let j = 0; j < K; j += 1) row.push(r.normal()); row.push(r.normal()); return row; });
+    const train = draw(nTrain), test = draw(nTest);
+    const idxAll = (count) => Array.from({ length: count }, (_, i) => i);
+    const Gt = gram(idxAll(nTrain), train, m), Gs = gram(idxAll(nTest), test, m), yCol = m - 1;
+    const tss = fit(Gt, [], yCol).rss, out = [];
+    for (let k = 0; k <= K; k += 1) {
+      const f = fit(Gt, Array.from({ length: k }, (_, j) => j), yCol), df = nTrain - k - 1;
+      out.push({ k, r2: 1 - f.rss / tss, train: f.rss / nTrain, test: rssOn(Gs, f, yCol) / nTest,
+        s2: df > 0 ? f.rss / df : null, adj: df > 0 ? 1 - (f.rss / df) / (tss / (nTrain - 1)) : null });
+    }
+    return out;
+  }
+
+  return { NAMES, n, p, VARY, TSS, SIGMA2, G_ALL, gram, fit, rssOn, colsOf, maskOf, bestSubset, forward, backward, hybrid, scores, cv, noiseFeatures, rng, shuffled };
+})();
+if (typeof module !== "undefined") module.exports = Sel;
+</script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, clamp, fmt, svg } = AiLab;
+  const EX = {};
+  const big = (v) => Math.round(v).toLocaleString("en-US");
+  const mil = (z) => fmt((z * Sel.VARY) / 1e6, 2);                 // an RSS in z-units → millions of $²
+  const real = (z) => z * Sel.VARY;
+  const P = Sel.p, N = Sel.n;
+  const nm = (j) => Sel.NAMES[j];
+  const list = (cols) => (cols.length ? cols.map(nm).join(", ") : "(no predictors)");
+  const chips = (cols, cls = () => "") => cols.map((j) => `<span class="var ${cls(j)}">${nm(j)}</span>`).join("");
+  const BS = Sel.bestSubset(), FW = Sel.forward(), BW = Sel.backward(), HY = Sel.hybrid();
+  const S = (cls, t) => `<span class="${cls}">${t}</span>`;
+  const pathD = (pts) => pts.map((q, i) => `${i ? "L" : "M"}${q[0].toFixed(1)},${q[1].toFixed(1)}`).join("");
+  const setLineX = (node, x, y1, y2) => { node.setAttribute("x1", x); node.setAttribute("x2", x); node.setAttribute("y1", y1); node.setAttribute("y2", y2); };
+  const choose = (a, b) => { let r = 1; for (let i = 1; i <= b; i += 1) r = (r * (a - b + i)) / i; return Math.round(r); };
+  const sameSet = (a, b) => Sel.maskOf(a) === Sel.maskOf(b);
+
+  /* ── 2. Every model: RSS against size ── */
+  (() => {
+    let mode = "rss";
+    const node = $("all-svg");
+    setText("all-count", big(BS.all.length));
+    function render() {
+      const k = kS.value;
+      node.replaceChildren();
+      const isR = mode === "r2";
+      const p = AiLab.plot(node, isR
+        ? { xMin: -0.5, xMax: P + 0.5, yMin: 0, yMax: 1, xTicks: [0, 2, 4, 6, 8, 10], yTicks: [0, 0.25, 0.5, 0.75, 1], xLabel: "number of predictors k", yLabel: "R²" }
+        : { xMin: -0.5, xMax: P + 0.5, yMin: 0, yMax: 90, xTicks: [0, 2, 4, 6, 8, 10], yTicks: [0, 20, 40, 60, 80], xLabel: "number of predictors k", yLabel: "RSS (millions)" });
+      const val = (z) => (isR ? 1 - z / Sel.TSS : real(z) / 1e6);
+      for (const m of BS.all) {
+        const jit = (((m.mask * 2654435761) >>> 0) / 4294967296 - 0.5) * 0.5;
+        svg("circle", { class: "dot-all", cx: p.x(m.size + jit).toFixed(1), cy: p.y(val(m.rss)).toFixed(1), r: 2.2 }, p.layer);
+      }
+      svg("path", { class: "ln err", d: pathD(BS.best.map((m, i) => [p.x(i), p.y(val(m.rss))])) }, p.layer);
+      BS.best.forEach((m, i) => svg("circle", { class: "dot-best", cx: p.x(i), cy: p.y(val(m.rss)), r: 4.5 }, p.layer));
+      svg("circle", { class: "dot-pick", cx: p.x(k), cy: p.y(val(BS.best[k].rss)), r: 10 }, p.layer);
+      const cur = BS.best[k].cols, prev = k ? BS.best[k - 1].cols : [];
+      const gone = prev.filter((j) => !cur.includes(j));
+      setText("all-n", big(choose(P, k))); setText("all-rss", `${mil(BS.best[k].rss)} M`); setText("all-r2", fmt(1 - BS.best[k].rss / Sel.TSS, 4));
+      setText("all-ksub", String(k));
+      setHtml("all-vars", (cur.length ? chips(cur, (j) => (prev.includes(j) ? "" : "new")) : `<span class="muted">no predictors: it predicts the mean</span>`) + gone.map((j) => `<span class="var off">${nm(j)}</span>`).join(""));
+      const st = $("all-status");
+      if (gone.length) { st.className = "status slow"; st.textContent = `Compared with M${k - 1}: ${gone.map(nm).join(", ")} left the model, ${cur.filter((j) => !prev.includes(j)).map(nm).join(" and ")} came in. Best subset is free to do that; forward stepwise is not.`; }
+      else if (k === 0) { st.className = "status"; st.textContent = `M0: RSS = TSS = ${mil(Sel.TSS)} million. Everything else is measured against this.`; }
+      else { st.className = "status good"; st.textContent = `M${k} = M${k - 1} plus ${cur.filter((j) => !prev.includes(j)).map(nm).join(", ")}. RSS falls by ${fmt(100 * (1 - BS.best[k].rss / BS.best[k - 1].rss), 1)}%.`; }
+    }
+    const kS = AiLab.slider($("all-k"), { symbol: "k", label: "model size", kind: "neutral", min: 0, max: P, step: 1, value: 3, format: (v) => String(v), onInput: render });
+    $("all-y").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; mode = b.dataset.y; AiLab.pressOne($("all-y"), "data-y", mode); render(); });
+    render();
+  })();
+
+  /* ── 2b. The cost ── */
+  (() => {
+    function span(seconds) {
+      if (seconds < 1) return "under a second";
+      if (seconds < 120) return `${fmt(seconds, 0)} seconds`;
+      if (seconds < 7200) return `${fmt(seconds / 60, 0)} minutes`;
+      if (seconds < 172800) return `${fmt(seconds / 3600, 0)} hours`;
+      if (seconds < 730 * 86400) return `${fmt(seconds / 86400, 0)} days`;
+      return `${big(seconds / (365.25 * 86400))} years`;
+    }
+    function render() {
+      const p = pS.value, all = 2 ** p, fw = 1 + (p * (p + 1)) / 2;
+      setText("cost-all", big(all)); setText("cost-fwd", big(fw));
+      const st = $("cost-status");
+      st.className = all / 1000 > 86400 ? "status bad" : "status";
+      st.textContent = `At 1,000 fits per second: best subset takes ${span(all / 1000)}, forward stepwise ${span(fw / 1000)}.`;
+    }
+    const pS = AiLab.slider($("cost-p"), { symbol: "p", label: "number of predictors", kind: "neutral", min: 1, max: 50, step: 1, value: 20, format: (v) => String(v), onInput: render });
+    render();
+  })();
+
+  /* ── 3. The scene: forward stepwise on Credit ── */
+  (() => {
+    const fitsUpTo = (k) => { let f = 1; for (let i = 0; i < k; i += 1) f += P - i; return f; };
+    const r2 = (z) => 1 - z / Sel.TSS;
+    const top3 = (k) => FW[k].tried.slice(0, 3).map((t, i) => `<span class="${i ? "in" : "out"}">${nm(t.j)}</span> ${mil(t.rss)}`).join(" &nbsp;·&nbsp; ");
+    const model = (k) => FW[k].cols.map(nm).join(" + ") || "intercept only";
+    const gap4 = FW[4].rss / BS.best[4].rss - 1;
+    const tiles = (k, fits, gap = 0) => ({ size: k, fits, rss: mil(FW[k].rss), r2: fmt(r2(FW[k].rss), 3), gap: gap ? { value: `+${fmt(100 * gap, 1)}%`, tone: "loss" } : (k ? "0%" : "–") });
+    const hyDrop = HY.log.find((l) => l.op === "−");
+    const flowTry = [{ wire: "p-f", packet: "cand", count: 3, period: 2.2 }, { wire: "m-f", packet: "fit", count: 1, period: 2.2 }];
+    const flowKeep = [{ wire: "f-b", packet: "fit", count: 2, period: 2 }, { wire: "b-m", packet: "win", count: 1, period: 2, phase: 0.5 }];
+    const addStep = (k) => ({
+      name: `+${nm(FW[k].added)}`, title: `Step ${k}: ${P - k + 1} candidates, <b>${nm(FW[k].added)}</b> wins`,
+      body: [`Fit M<sub>${k - 1}</sub> plus each of the ${P - k + 1} variables still outside: ${P - k + 1} fits.`, `Lowest RSS: <b>${nm(FW[k].added)}</b>, ${mil(FW[k].rss)} million. It joins for good.`],
+      changes: [["+", `${nm(FW[k].added)} joins: M<sub>${k}</sub>`], ["~", `RSS ${mil(FW[k - 1].rss)} → ${mil(FW[k].rss)} M`], ["~", `fits ${fitsUpTo(k - 1)} → ${fitsUpTo(k)}`]],
+      metrics: tiles(k, fitsUpTo(k)),
+      detail: `<span class="srv">best three of this round (RSS, millions):</span> ${top3(k)}<br><span class="par">M<sub>${k}</sub> = ${model(k)}</span>`,
+      state: { nodes: { model: { badge: `M${k}: ${k} var`, badgeTone: "param" }, pool: { badge: `${P - k} left` }, best: { badge: nm(FW[k].added), badgeTone: "pred" } }, flows: [...flowTry, ...flowKeep] },
+    });
+    AiLab.scene($("fwd-scene"), {
+      id: "fwd-pipe", label: "Forward stepwise selection as a loop: the current model and each candidate variable are fit, the best fit is kept, the winner joins the model",
+      size: { w: 620, h: 390 }, narrow: "column",
+      nodes: [
+        { id: "pool", x: 90, y: 92, kind: "data", icon: "table", shape: "cylinder", label: "Candidates", sub: "variables not in yet" },
+        { id: "model", x: 90, y: 276, kind: "param", icon: "model", label: "Current model", sub: "M k" },
+        { id: "fits", x: 290, y: 92, kind: "neutral", icon: "loop", label: "Fit each one", sub: "M k + one variable" },
+        { id: "best", x: 470, y: 180, kind: "neutral", icon: "target", label: "Keep the best", sub: "lowest RSS" },
+        { id: "path", x: 290, y: 276, kind: "param", icon: "doc", shape: "flat", label: "The path", sub: "M0, M1, … Mp" },
+        { id: "sub", x: 540, y: 320, kind: "neutral", icon: "search", label: "Best subset", sub: "all 2^p models" },
+      ],
+      wires: [
+        { id: "p-f", from: "pool", to: "fits" },
+        { id: "m-f", from: "model", to: "fits" },
+        { id: "f-b", from: "fits", to: "best" },
+        { id: "b-m", from: "best", to: "model", via: [[470, 350], [90, 350]] },
+        { id: "m-p", from: "model", to: "path" },
+        { id: "s-p", from: "sub", to: "path", dashed: true },
+      ],
+      packets: {
+        cand: { kind: "data", label: "a candidate variable" },
+        fit: { kind: "param", label: "a fitted model" },
+        win: { kind: "pred", label: "the winner of this round" },
+      },
+      metrics: [
+        { id: "size", label: "Model size", digits: 0 },
+        { id: "fits", label: "Fits so far", digits: 0 },
+        { id: "rss", label: "RSS (M)" },
+        { id: "r2", label: "R²" },
+        { id: "gap", label: "vs best set" },
+      ],
+      detailTitle: "This round",
+      state: { nodes: { sub: { hidden: true } }, wires: { "s-p": { hidden: true } } },
+      steps: [
+        { name: "M0", title: "Start with no predictors",
+          body: [`M<sub>0</sub> predicts the mean balance for all ${N} people. Its RSS is the TSS: ${mil(Sel.TSS)} million.`, `All ${P} variables wait in the candidate pool.`],
+          metrics: tiles(0, 1),
+          detail: `<span class="par">M<sub>0</sub>: balance = β<sub>0</sub></span> &nbsp; <span class="srv">1 fit</span>`,
+          state: { focus: ["model", "pool"], nodes: { model: { badge: "M0: 0 var", badgeTone: "param" }, pool: { badge: `${P} left` } }, flows: [{ wire: "m-p", packet: "fit", once: true, period: 1.6 }] } },
+        { name: "Try 11", title: `Round 1: fit M<sub>0</sub> + each candidate`,
+          body: [`${P} candidates, so ${P} one-variable fits. Each gets one number: its RSS.`, "All have the same size, so RSS is a fair way to compare them."],
+          tip: "Same size → compare by RSS. Different sizes → never by RSS. That is the whole lesson in one line.",
+          changes: [["+", `${P} fits`]],
+          metrics: tiles(0, 1 + P),
+          detail: `<span class="srv">best three (RSS, millions):</span> ${top3(1)}`,
+          state: { focus: ["pool", "model", "fits"], nodes: { model: { badge: "M0: 0 var", badgeTone: "param" }, pool: { badge: `${P} left` }, fits: { badge: `${P} fits` } }, flows: flowTry } },
+        addStep(1), addStep(2), addStep(3), addStep(4),
+        { name: "To Mp", title: `Keep going until all ${P} are in`,
+          body: [`Seven more rounds: ${FW.slice(5).map((m) => nm(m.added)).join(", ")}.`, `Total: 1 + ${P}·${P + 1}/2 = <b>${fitsUpTo(P)} fits</b>. Best subset needs ${big(2 ** P)}.`],
+          changes: [["+", `the full path M<sub>0</sub> … M<sub>${P}</sub>`], ["~", `fits ${fitsUpTo(4)} → ${fitsUpTo(P)}`]],
+          metrics: tiles(P, fitsUpTo(P)),
+          detail: `<span class="srv">order of entry:</span> ${FW.slice(1).map((m) => nm(m.added)).join(" → ")}`,
+          state: { focus: ["model", "path"], nodes: { model: { badge: `M${P}: all in`, badgeTone: "param" }, pool: { badge: "0 left" }, path: { badge: `${P + 1} models` } }, flows: [{ wire: "m-p", packet: "fit", count: 3, period: 2.4 }] } },
+        { name: "Miss", tag: "problem", title: "The greedy miss at size 4",
+          body: [`Forward's M<sub>4</sub> = ${list(FW[4].cols)}: RSS ${mil(FW[4].rss)} M.`, `The best four-variable model is <b>${list(BS.best[4].cols)}</b>: RSS ${mil(BS.best[4].rss)} M. It has no <code>rating</code>.`,
+            `<code>rating</code> was the best single variable, so it went in first and can never leave. Forward's M<sub>4</sub> is ${fmt(100 * gap4, 1)}% worse.`],
+          tip: "rating and limit are almost the same column (correlation 0.997). Alone, rating is slightly better; next to cards, limit is.",
+          changes: [["!", `M<sub>4</sub> is not the best size-4 model`], ["~", `RSS ${mil(BS.best[4].rss)} (best) vs ${mil(FW[4].rss)} (forward)`]],
+          metrics: tiles(4, fitsUpTo(P), gap4),
+          detail: `<span class="bad">forward M<sub>4</sub>: ${list(FW[4].cols)}</span> &nbsp; ${mil(FW[4].rss)}<br><span class="out">best subset M<sub>4</sub>: ${list(BS.best[4].cols)}</span> &nbsp; ${mil(BS.best[4].rss)}`,
+          state: { focus: ["model", "best", "path"], nodes: { model: { tone: "loss", badge: "rating locked in" }, path: { badge: "M4 not best" } }, wires: { "b-m": { tone: "loss" } } } },
+        { name: "Fix", tag: "fix", title: "Search wider: best subset, or a hybrid",
+          body: [`<b>Best subset</b> fits all ${big(2 ** P)} models and cannot miss. Affordable here (p = ${P}), not for p = 40.`,
+            `<b>Hybrid</b>: after forward adds <code>${nm(FW[5].added)}</code> (size 5), try dropping each variable. Dropping <code>${nm(hyDrop.j)}</code> gives RSS ${mil(hyDrop.rss)} M: the best size-4 model, found with a handful of extra fits.`],
+          tip: `Is the miss a disaster? No: ${fmt(100 * gap4, 1)}% of RSS at one size, and sizes 5 to ${P} agree again. ISLP: either four-variable model "will likely be adequate".`,
+          changes: [["+", "best subset (or a drop step)"], ["~", `size 4: RSS ${mil(FW[4].rss)} → ${mil(BS.best[4].rss)} M`]],
+          metrics: { size: 4, fits: big(2 ** P), rss: mil(BS.best[4].rss), r2: fmt(r2(BS.best[4].rss), 3), gap: "0%" },
+          detail: `<span class="out">M<sub>4</sub> = ${list(BS.best[4].cols)}</span> &nbsp; ${mil(BS.best[4].rss)} M`,
+          state: { nodes: { sub: { hidden: false, badge: `${big(2 ** P)} fits` }, path: { badge: "best per size" } }, wires: { "s-p": { hidden: false } }, flows: [{ wire: "s-p", packet: "fit", count: 3, period: 2.2 }] } },
+        { name: "Which?", tag: "idea", title: `${P + 1} finalists. Which size?`,
+          body: [`The path's RSS only falls: ${mil(FW[0].rss)} → ${mil(FW[3].rss)} → ${mil(FW[P].rss)} M. By RSS the answer is always "all ${P}".`, "The last stage needs a different judge: an adjusted score (Section 5) or cross-validation (Section 6)."],
+          changes: [["!", "RSS cannot compare models of different sizes"]],
+          metrics: tiles(P, fitsUpTo(P)),
+          detail: FW.map((m, k) => `M<sub>${k}</sub> ${mil(m.rss)}`).join(" &nbsp;·&nbsp; "),
+          state: { focus: ["path"], nodes: { path: { badge: "pick one size" } } } },
+      ],
+    });
+  })();
+
+  /* ── 4. Forward / backward / hybrid against best subset ── */
+  (() => {
+    let which = "fwd";
+    function rowsFor() {
+      if (which === "fwd") return FW.slice(1).map((m, i) => ({ step: `+ ${nm(m.added)}`, size: i + 1, cols: m.cols, rss: m.rss }));
+      if (which === "bwd") { const out = []; for (let k = P; k >= 1; k -= 1) out.push({ step: k === P ? "start: all 11" : `− ${nm(BW[k].dropped)}`, size: k, cols: BW[k].cols, rss: BW[k].rss }); return out; }
+      let cur = [];
+      return HY.log.map((l) => { cur = l.op === "+" ? [...cur, l.j] : cur.filter((c) => c !== l.j); return { step: `${l.op} ${nm(l.j)}`, size: l.size, cols: cur, rss: l.rss }; });
+    }
+    function render() {
+      const rows = rowsFor();
+      let misses = 0, worst = 0;
+      const body = rows.map((r) => {
+        const best = BS.best[r.size], same = sameSet(r.cols, best.cols), gap = r.rss / best.rss - 1;
+        if (!same) { misses += 1; worst = Math.max(worst, gap); }
+        const extra = r.cols.filter((j) => !best.cols.includes(j)).map(nm), lacks = best.cols.filter((j) => !r.cols.includes(j)).map(nm);
+        return `<tr class="${same ? "" : "diff"}"><td>${r.step}</td><td>${r.size}</td><td>${mil(r.rss)}</td><td>${mil(best.rss)}</td><td class="l">${same ? "same model ✓" : `+${fmt(100 * gap, 1)}% · has ${extra.join(", ")}, lacks ${lacks.join(", ")}`}</td></tr>`;
+      }).join("");
+      setHtml("cmp-table", `<thead><tr><th>step</th><th>size</th><th>its RSS (M)</th><th>best subset RSS (M)</th><th class="l">against best subset of that size</th></tr></thead><tbody>${body}</tbody>`);
+      const st = $("cmp-status");
+      st.className = misses ? "status slow" : "status good";
+      st.textContent = which === "fwd" ? `Forward misses once, at size 4 (+${fmt(100 * worst, 1)}% RSS): rating cannot leave.`
+        : which === "bwd" ? `Backward agrees for sizes 4 to 11, then misses at sizes 3, 2 and 1 (up to +${fmt(100 * worst, 1)}% RSS): it removed rating early, and rating is the best single variable. It cannot come back.`
+          : `This hybrid takes ${rows.length} steps. After adding cards it drops rating (size 4) and re-adds it: every size now matches best subset.`;
+    }
+    $("cmp-pick").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; which = b.dataset.m; AiLab.pressOne($("cmp-pick"), "data-m", which); render(); });
+    render();
+  })();
+
+  /* ── 5. Cp, BIC, adjusted R² ── */
+  const CR = { d: 6 };
+  (() => {
+    let which = "cp";
+    const SC = BS.best.map((m, d) => Sel.scores(m.rss, d));
+    const argBest = (key) => { let b = 0; for (let d = 1; d <= P; d += 1) if (key === "adj" ? SC[d][key] > SC[b][key] : SC[d][key] < SC[b][key]) b = d; return b; };
+    const WIN = { cp: argBest("cp"), bic: argBest("bic"), adj: argBest("adj"), mse: argBest("mse") };
+    const LABEL = { cp: "Cp", bic: "BIC", adj: "adjusted R²", mse: "RSS / n (training MSE)" };
+    CR.get = () => ({ rss: SC[CR.d].rss, d: CR.d, s2: Sel.SIGMA2, n: N, tss: real(Sel.TSS) });
+    const node = $("cr-svg");
+    function render() {
+      const d = CR.d = dS.value;
+      node.replaceChildren();
+      const vals = SC.map((s) => s[which]), shown = vals.slice(3), lo = Math.min(...shown), hi = Math.max(...shown), padY = (hi - lo) * 0.12 || 1;
+      const isAdj = which === "adj", dig = isAdj ? 4 : 0;
+      const ticks = [0, 0.5, 1].map((t) => lo + t * (hi - lo)).map((v) => ({ at: v, label: isAdj ? fmt(v, 4) : big(v) }));
+      const p = AiLab.plot(node, { xMin: 2.5, xMax: P + 0.5, yMin: lo - padY, yMax: hi + padY, xTicks: [3, 4, 5, 6, 7, 8, 9, 10, 11], yTicks: ticks, xLabel: "number of predictors d" });
+      const cur = svg("line", { class: "cursor" }, p.layer);
+      if (d >= 3) setLineX(cur, p.x(d), p.y(lo - padY), p.y(hi + padY));
+      svg("path", { class: `ln ${which === "mse" ? "train" : "adj"}`, d: pathD(shown.map((v, i) => [p.x(i + 3), p.y(v)])) }, p.layer);
+      shown.forEach((v, i) => svg("circle", { class: `pt ${which === "mse" ? "train" : "adj"}`, cx: p.x(i + 3), cy: p.y(v), r: 4.5 }, p.layer));
+      const w = WIN[which], wx = p.x(w), wy = p.y(vals[w]);
+      svg("path", { class: "mark-x", d: `M${wx - 8},${wy - 8}L${wx + 8},${wy + 8}M${wx - 8},${wy + 8}L${wx + 8},${wy - 8}` }, p.layer);
+      setHtml("cr-table", `<thead><tr><th><span class="keep-case">d</span></th><th>RSS / <span class="keep-case">n</span></th><th><span class="keep-case">C<sub>p</sub></span></th><th>BIC</th><th>adj. R²</th></tr></thead><tbody>${
+        SC.map((s, i) => (i < 3 ? "" : `<tr class="${i === d ? "now" : ""}"><td>${i}</td><td>${big(s.mse)}</td><td class="${i === WIN.cp ? "win" : ""}">${big(s.cp)}</td><td class="${i === WIN.bic ? "win" : ""}">${big(s.bic)}</td><td class="${i === WIN.adj ? "win" : ""}">${fmt(s.adj, 5)}</td></tr>`)).join("")}</tbody>`);
+      const s = SC[d];
+      setHtml("cp-live", `d = ${d}: &nbsp;= ( ${big(s.rss)} + 2·${d}·${big(Sel.SIGMA2)} ) / ${N} = ${big(s.cp)}`);
+      setHtml("bic-live", `d = ${d}: &nbsp;= ( ${big(s.rss)} + ${fmt(Math.log(N), 2)}·${d}·${big(Sel.SIGMA2)} ) / ${N} = ${big(s.bic)}`);
+      setHtml("adj-live", `d = ${d}: &nbsp;= 1 − ( ${big(s.rss)} / ${N - d - 1} ) / ( ${big(real(Sel.TSS))} / ${N - 1} ) = ${fmt(s.adj, 5)}`);
+      const st = $("cr-status");
+      st.className = "status";
+      st.textContent = which === "mse" ? `Training MSE is lowest at d = ${WIN.mse}: it always picks the biggest model.`
+        : `${LABEL[which]} picks d = ${w}: ${list(BS.best[w].cols)}. At d = ${d} it is ${isAdj ? fmt(vals[d], 5) : big(vals[d])}${d === w ? " (the winner)." : `, ${isAdj ? fmt(vals[w] - vals[d], 5) : big(vals[d] - vals[w])} ${isAdj ? "below" : "above"} the winner.`}`;
+      for (const k of ["cp", "bic", "adj"]) if (EX[k]) EX[k].refresh();
+    }
+    const dS = AiLab.slider($("cr-d"), { symbol: "d", label: "predictors in the model (best subset M d)", kind: "neutral", min: 0, max: P, step: 1, value: 6, format: (v) => String(v), onInput: render });
+    $("cr-pick").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; which = b.dataset.c; AiLab.pressOne($("cr-pick"), "data-c", which); render(); });
+    render();
+
+    /* the cutoffs */
+    const phi = (x) => { const t = 1 / (1 + 0.2316419 * Math.abs(x)), d0 = 0.3989423 * Math.exp((-x * x) / 2); const q = d0 * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return x > 0 ? 1 - q : q; };
+    const rows = [["Adjusted R²", 1], ["C<sub>p</sub> / AIC", 2], ["t-test at the 5% level", 1.959964 ** 2], [`BIC (n = ${N})`, Math.log(N)]];
+    setHtml("thr-table", `<thead><tr><th>Judge</th><th>adds the variable when F &gt;</th><th>i.e. <span class="keep-case">|t|</span> &gt;</th><th>p-value below</th></tr></thead><tbody>${
+      rows.map(([name, f]) => `<tr><td>${name}</td><td>${fmt(f, 2)}</td><td>${fmt(Math.sqrt(f), 2)}</td><td>${fmt(2 * (1 - phi(Math.sqrt(f))), 3)}</td></tr>`).join("")}</tbody>`);
+  })();
+
+  /* ── 6. Cross-validation and the one-SE rule ── */
+  const CVS = { seed: 2, k: 10, inside: true, res: null };
+  (() => {
+    const Y0 = 8500, Y1 = 13000;
+    const p = AiLab.plot($("cv-svg"), { xMin: 2.5, xMax: P + 0.5, yMin: Y0, yMax: Y1, xTicks: [3, 4, 5, 6, 7, 8, 9, 10, 11], yTicks: [9000, 10000, 11000, 12000, 13000].map((v) => ({ at: v, label: `${v / 1000}k` })), xLabel: "number of predictors d", yLabel: "CV error (MSE)", pad: { left: 68 } });
+    const band = svg("rect", { class: "se-band" }, p.layer), seLine = svg("line", { class: "se-line" }, p.layer);
+    const g = svg("g", {}, p.layer);
+    function render() {
+      const r = CVS.res = Sel.cv(CVS.seed, CVS.k, CVS.inside);
+      g.replaceChildren();
+      const bar = r.mean[r.dMin] + r.se[r.dMin];
+      band.setAttribute("x", p.x(2.5)); band.setAttribute("width", p.x(P + 0.5) - p.x(2.5)); band.setAttribute("y", p.y(bar)); band.setAttribute("height", Math.max(0, p.y(r.mean[r.dMin]) - p.y(bar)));
+      seLine.setAttribute("x1", p.x(2.5)); seLine.setAttribute("x2", p.x(P + 0.5)); seLine.setAttribute("y1", p.y(bar)); seLine.setAttribute("y2", p.y(bar));
+      for (let d = 3; d <= P; d += 1) svg("line", { class: "whisk", x1: p.x(d), x2: p.x(d), y1: p.y(clamp(r.mean[d] - r.se[d], Y0, Y1)), y2: p.y(clamp(r.mean[d] + r.se[d], Y0, Y1)) }, g);
+      svg("path", { class: `ln ${CVS.inside ? "val" : "bad"}`, d: pathD(r.mean.slice(3).map((v, i) => [p.x(i + 3), p.y(v)])) }, g);
+      r.mean.slice(3).forEach((v, i) => svg("circle", { class: "pt val", cx: p.x(i + 3), cy: p.y(v), r: 4.5 }, g));
+      const wx = p.x(r.dMin), wy = p.y(r.mean[r.dMin]);
+      svg("path", { class: "mark-x", d: `M${wx - 8},${wy - 8}L${wx + 8},${wy + 8}M${wx - 8},${wy + 8}L${wx + 8},${wy - 8}` }, g);
+      if (r.dOne >= 3) svg("circle", { class: "dot-pick", cx: p.x(r.dOne), cy: p.y(r.mean[r.dOne]), r: 11 }, g);
+      setText("cv-min", String(r.dMin)); setText("cv-minv", big(r.mean[r.dMin])); setText("cv-se", big(r.se[r.dMin])); setText("cv-one", String(r.dOne)); setText("cv-seed", String(CVS.seed));
+      setHtml("se-live", `now: &nbsp;${big(r.mean[r.dMin])} + ${big(r.se[r.dMin])} = ${big(bar)} &nbsp;→&nbsp; d = ${r.dOne} (CV ${big(r.mean[r.dOne])})`);
+      const st = $("cv-status");
+      if (!CVS.inside) { st.className = "status bad"; st.textContent = `Leak: the subsets were chosen with every row, also the held-out ones. At d = ${r.dMin} the curve reads ${big(r.mean[r.dMin])}; the honest version of the same folds reads ${big(Sel.cv(CVS.seed, CVS.k, true).mean[r.dMin])}.`; }
+      else { st.className = "status good"; st.textContent = `Lowest at d = ${r.dMin}. Every size from ${r.dOne} up is within one SE (${big(r.se[r.dMin])}) of it, so the rule takes d = ${r.dOne}: ${list(BS.best[r.dOne].cols)}.`; }
+      if (EX.se) EX.se.refresh();
+    }
+    $("cv-shuffle").addEventListener("click", () => { CVS.seed += 1; render(); });
+    $("cv-reset").addEventListener("click", () => { CVS.seed = 2; CVS.k = 10; CVS.inside = true; AiLab.pressOne($("cv-k"), "data-k", "10"); AiLab.pressOne($("cv-mode"), "data-in", "1"); render(); });
+    $("cv-k").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; CVS.k = Number(b.dataset.k); AiLab.pressOne($("cv-k"), "data-k", b.dataset.k); render(); });
+    $("cv-mode").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; CVS.inside = b.dataset.in === "1"; AiLab.pressOne($("cv-mode"), "data-in", b.dataset.in); render(); });
+    render();
+  })();
+
+  /* ── 7. p close to n: noise features ── */
+  (() => {
+    let seed = 1, data = Sel.noiseFeatures(seed);
+    const K = data.length - 1;
+    const p = AiLab.plot($("hd-svg"), { xMin: -0.5, xMax: K + 0.5, yMin: 0.001, yMax: 1000, yLog: true, xTicks: [0, 5, 10, 15, 19], yTicks: [0.001, 0.01, 0.1, 1, 10, 100, 1000].map((v) => ({ at: v, label: String(v) })), xLabel: "number of pure-noise features in the model (n = 20 rows)", yLabel: "MSE", pad: { left: 58 } });
+    const cur = svg("line", { class: "cursor" }, p.layer), g = svg("g", {}, p.layer);
+    function render() {
+      const k = kS.value, r = data[k];
+      g.replaceChildren();
+      setLineX(cur, p.x(k), p.y(0.001), p.y(1000));
+      for (const key of ["train", "test"]) {
+        svg("path", { class: `ln ${key}`, d: pathD(data.map((q) => [p.x(q.k), p.y(q[key])])) }, g);
+        data.forEach((q) => svg("circle", { class: `pt ${key}`, cx: p.x(q.k), cy: p.y(q[key]), r: q.k === k ? 6 : 3.5 }, g));
+      }
+      setText("hd-r2", fmt(r.r2, 3)); setText("hd-train", fmt(r.train, 3)); setText("hd-test", fmt(r.test, 2));
+      setText("hd-s2", r.s2 === null ? "0 / 0: not defined" : fmt(r.s2, 2)); setText("hd-adj", r.adj === null ? "not defined" : fmt(r.adj, 3));
+      const st = $("hd-status");
+      if (k === K) { st.className = "status bad"; st.textContent = `20 coefficients, 20 rows: the fit passes through every training point. Training MSE 0, R² = 1, and nothing was learned: the test MSE is ${fmt(r.test, 1)}, against a noise level of 1.`; }
+      else if (r.test > 2) { st.className = "status slow"; st.textContent = `Training R² ${fmt(r.r2, 2)} from features that are pure noise. Test MSE ${fmt(r.test, 2)}: ${fmt(r.test / data[0].test, 1)}× the model with no features.`; }
+      else { st.className = "status"; st.textContent = `The best possible test MSE is 1 (the noise). The model with no features gets ${fmt(data[0].test, 2)}; this one ${fmt(r.test, 2)}.`; }
+    }
+    const kS = AiLab.slider($("hd-k"), { symbol: "p", label: "noise features", kind: "neutral", min: 0, max: K, step: 1, value: 10, format: (v) => String(v), onInput: render });
+    $("hd-new").addEventListener("click", () => { seed += 1; data = Sel.noiseFeatures(seed); render(); });
+    $("hd-reset").addEventListener("click", () => { seed = 1; data = Sel.noiseFeatures(seed); kS.reset(); render(); });
+    render();
+
+    /* Figure 6.24's setup, re-simulated with scikit-learn (n = 100, 20 signal features with β = ±0.5, σ = 1; mean of 20 runs). */
+    const F = [[20, 1.34, 20, "1.27"], [50, 1.62, 36, "2.13"], [2000, 5.49, 38, "cannot be fit (p > n)"]];
+    setHtml("fig624", `<thead><tr><th><span class="keep-case">p</span> features (20 are signal)</th><th>lasso: best test MSE</th><th>nonzero coefficients there</th><th>plain least squares: test MSE</th></tr></thead><tbody>${
+      F.map((r) => `<tr><td>${big(r[0])}</td><td>${fmt(r[1], 2)}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join("")}<tr><td>no features (predict the mean)</td><td>6.05</td><td>0</td><td>6.05</td></tr></tbody>`);
+  })();
+
+  /* ── Explainers ── */
+  (() => {
+    const SYM = { rss: S("s-loss", "RSS"), d: S("s-neutral", "d"), s2: S("s-neutral", "σ̂²"), n: S("s-neutral", "n"), cp: S("s-adj", "C<sub>p</sub>"), bic: S("s-adj", "BIC"), tss: S("s-data", "TSS") };
+    const bigF = (v) => big(v);
+    const a1005 = { href: "../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#partial-f", label: "10-05 · The partial F-test", note: "the same question (is the drop in RSS bigger than noise?) with a p-value." };
+    const a1009 = { href: "../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#k-fold", label: "10-09 · k-fold CV", note: "the direct estimate of the test error." };
+    const a1102 = { href: "11-02-shrinkage-in-depth.html", label: "11-02 · Shrinkage", note: "a penalty on the size of the coefficients in place of their count." };
+
+    EX.cp = AiLab.explain($("cp-formula"), {
+      says: `Training error per row, plus a fee for every predictor. <b>The fee is what the fit gained by chasing noise.</b>`,
+      readAloud: [{ say: "C p", key: "cp" }, "equals one over", { say: "n", key: "n" }, "times", { say: "R S S", key: "rss" }, "plus", { say: "two d sigma-hat squared", key: "pen" }],
+      symbols: [
+        { symbol: SYM.cp, name: "Mallows' C p", say: "C p", key: "cp", means: "An estimate of the test MSE of this model.", example: "9,847 for the six-variable Credit model" },
+        { symbol: SYM.rss, name: "residual sum of squares", say: "R S S", key: "rss", means: "Σ (y<sub>i</sub> − ŷ<sub>i</sub>)² on the training rows.", example: "n × training MSE" },
+        { symbol: SYM.d, name: "d", say: "d", key: "d", means: "How many predictors this model uses.", example: "6" },
+        { symbol: SYM.s2, name: "sigma-hat squared", say: "sigma hat squared", key: "s2", means: "The estimated noise variance, from the full model: RSS<sub>full</sub>/(n − p − 1).", example: "9,760 on Credit (RSE ≈ $99)" },
+        { symbol: SYM.n, name: "n", say: "n", key: "n", means: "The number of training rows.", example: "400" },
+      ],
+      symbolsRule: `<b>The rule:</b> score = fit + fee × size. C<sub>p</sub>, AIC and BIC differ only in the fee.`,
+      parts: [
+        { key: "rss", fig: "rss", means: "How badly the model fits the rows it was trained on.", depends: "falls with every added predictor" },
+        { key: "pen", fig: "pen", means: "The fee: 2σ̂² per predictor.", depends: "rises with d; larger when the data are noisy" },
+        { key: "cp", fig: "sum cp", means: "Their sum, per row.", depends: "falls while RSS drops faster than the fee grows, then rises" },
+      ],
+      buildSteps: [
+        { math: `${SYM.rss} / ${SYM.n}`, caption: "Training MSE. Too optimistic: the coefficients were tuned to these very rows.", step: 0, key: "rss" },
+        { math: `2 ${SYM.d} ${SYM.s2}`, caption: "How optimistic? On average by 2σ² per fitted predictor.", step: 1, key: "pen" },
+        { math: `${SYM.rss} + 2 ${SYM.d} ${SYM.s2}`, caption: "Add the optimism back.", step: 2 },
+        { math: `${SYM.cp} = ( ${SYM.rss} + 2 ${SYM.d} ${SYM.s2} ) / ${SYM.n}`, caption: "Per row: an estimate of the test MSE. ISLP (6.2).", step: 3, key: "cp" },
+      ],
+      figure: { kind: "ladder", label: "C p, step by step", digits: 0,
+        data: () => CR.get(),
+        rows: [
+          { key: "rss", label: "RSS", kind: "loss", unit: "ss", calc: (d) => d.rss, format: bigF, how: (d) => `the best model with d = ${Math.round(d.d)} predictors` },
+          { key: "pen", label: "2·d·σ̂²", kind: "vec2", unit: "ss", calc: (d) => 2 * d.d * d.s2, format: bigF, how: (d) => `2 × ${Math.round(d.d)} × ${big(d.s2)}` },
+          { key: "sum", label: "RSS + fee", kind: "neutral", unit: "ss", total: true, calc: (d, v) => v.rss + v.pen, format: bigF, how: (d, v) => `${big(v.rss)} + ${big(v.pen)}` },
+          { key: "cp", label: "Cp", kind: "vec2", calc: (d, v) => v.sum / d.n, format: bigF, how: (d, v) => `${big(v.sum)} / ${Math.round(d.n)}` },
+          { key: "mse", label: "RSS / n", kind: "train", calc: (d, v) => v.rss / d.n, format: bigF, full: (d, v) => v.cp, how: () => "the training MSE, for comparison" },
+        ],
+        results: [{ token: "cp", label: "Cp", kind: "vec2", digits: 0 }] },
+      steps: [
+        { stage: "rss", title: "The fit", html: `The best {d|0}-predictor model leaves RSS = <b class="s-loss">{rss.text}</b>.` },
+        { stage: "pen", title: "The fee", html: `2 × {d|0} × σ̂² = <b class="s-adj">{pen.text}</b>.` },
+        { stage: "sum", title: "Add", html: `{rss.text} + {pen.text} = {sum.text}.` },
+        { stage: "cp", title: "Per row", html: `Divide by n = {n|0}: C<sub>p</sub> = <b class="s-adj">{cp.text}</b>.` },
+        { stage: "mse", title: "Compare with the training MSE", html: `RSS / n = {mse.text}. C<sub>p</sub> is higher by the fee per row. The gap grows with d.` },
+      ],
+      whatIf: [
+        { label: "One more useless predictor", set: { fn: (d) => ({ ...d, d: d.d + 1, rss: d.rss - 0.3 * d.s2 }) }, step: 3, html: `A noise variable lowers RSS by a little (here 0.3·σ̂²) and adds a full fee of 2σ̂². C<sub>p</sub> rises: {cp.text.before} → <b class="s-adj">{cp.text}</b>.` },
+        { label: "One more useful predictor", set: { fn: (d) => ({ ...d, d: d.d + 1, rss: d.rss - 30 * d.s2 }) }, step: 3, html: `This one removes 30·σ̂² of RSS for a fee of 2σ̂². C<sub>p</sub> falls: {cp.text.before} → <b class="s-adj">{cp.text}</b>.` },
+        { label: "Noisier data (σ̂² × 4)", set: { scale: { s2: 4 } }, step: 3, html: `The fee per predictor is now four times larger: {pen.text.before} → {pen.text}. Noisy data make every extra predictor more dangerous.` },
+        { label: "p close to n (σ̂² → 0)", set: { s2: 0 }, step: 3, html: `When the full model fits perfectly, σ̂² = 0 and the fee vanishes: C<sub>p</sub> = RSS/n = {cp.text}. The score has lost its penalty. This is why it fails in high dimensions (Section 7).` },
+      ],
+      whatIfReset: "Back to the widget's model",
+      why: [
+        `<b>Why 2, not 1?</b> Fitting a predictor makes the training RSS smaller by about σ², and makes the error on fresh rows larger by about σ². The gap between the two is 2σ².`,
+        `<b>Why σ̂² from the full model?</b> It is the least biased guess of the noise: a small model's leftover also contains signal it missed.`,
+        `<b>Why divide by n?</b> Only to put it on the scale of an MSE. It does not change which model wins.`,
+      ],
+      again: [a1005, a1009, a1102],
+    });
+
+    EX.bic = AiLab.explain($("bic-formula"), {
+      says: `The same recipe as C<sub>p</sub>, with a fee of log(n)·σ̂² per predictor. <b>More data → a higher fee → smaller models.</b>`,
+      readAloud: [{ say: "B I C", key: "bic" }, "equals one over", { say: "n", key: "n" }, "times", { say: "R S S", key: "rss" }, "plus", { say: "log n times d times sigma-hat squared", key: "pen" }],
+      symbols: [
+        { symbol: SYM.bic, name: "Bayesian information criterion", say: "B I C", key: "bic", means: "A score for comparing models; lowest wins.", example: "10,372 for the four-variable Credit model" },
+        { symbol: S("s-neutral", "log(n)"), name: "natural log of n", say: "log n", key: "logn", means: "The power you raise e ≈ 2.718 to, to get n.", example: "log(400) = 5.99" },
+        { symbol: SYM.d, name: "d", say: "d", key: "d", means: "Predictors in the model.", example: "4" },
+        { symbol: SYM.s2, name: "sigma-hat squared", say: "sigma hat squared", key: "s2", means: "Estimated noise variance, from the full model.", example: "9,760" },
+        { symbol: SYM.rss, name: "residual sum of squares", say: "R S S", key: "rss", means: "Squared training misses, added up.", example: "3,915,058" },
+      ],
+      symbolsRule: `<b>The rule:</b> in statistics "log" without a base means the natural logarithm, <code>np.log</code>.`,
+      parts: [
+        { key: "logn", fig: "logn", means: "The fee multiplier. C<sub>p</sub> uses 2 here.", depends: "only n: 2.08 at n = 8, 5.99 at n = 400, 13.8 at a million" },
+        { key: "pen", fig: "pen cpen", means: "The fee for d predictors.", depends: "log(n) × d × σ̂²" },
+        { key: "bic", fig: "bic", means: "Fit plus fee, per row.", depends: "its minimum sits at a smaller d than C<sub>p</sub>'s" },
+      ],
+      buildSteps: [
+        { math: `${SYM.rss} + 2 ${SYM.d} ${SYM.s2}`, caption: "Start from C<sub>p</sub> (before dividing by n).", step: 2 },
+        { math: `2 → log(${SYM.n})`, caption: "Replace the 2 by log(n). For n > 7 that is larger.", step: 0, key: "logn" },
+        { math: `${SYM.bic} = ( ${SYM.rss} + log(${SYM.n}) ${SYM.d} ${SYM.s2} ) / ${SYM.n}`, caption: "ISLP (6.3), up to constants that do not change the ranking.", step: 3, key: "bic" },
+      ],
+      figure: { kind: "ladder", label: "BIC next to C p", digits: 0,
+        data: () => CR.get(),
+        rows: [
+          { key: "logn", label: "log(n)", kind: "neutral", digits: 2, calc: (d) => Math.log(d.n), full: () => 14, how: (d) => `natural log of ${big(d.n)}` },
+          { key: "pen", label: "log(n)·d·σ̂²", kind: "vec2", unit: "ss", calc: (d, v) => v.logn * d.d * d.s2, format: bigF, how: (d, v, t) => `${fmt(v.logn, 2)} × ${Math.round(d.d)} × ${big(d.s2)}` },
+          { key: "cpen", label: "Cp's fee", kind: "neutral", unit: "ss", calc: (d) => 2 * d.d * d.s2, format: bigF, how: (d) => `2 × ${Math.round(d.d)} × ${big(d.s2)}` },
+          { key: "rss", label: "RSS", kind: "loss", unit: "ss", calc: (d) => d.rss, format: bigF, how: () => "the same RSS as in Cp" },
+          { key: "bic", label: "BIC", kind: "vec2", total: true, calc: (d, v) => (v.rss + v.pen) / d.n, format: bigF, how: (d, v) => `( ${big(v.rss)} + ${big(v.pen)} ) / ${big(d.n)}` },
+          { key: "ratio", label: "fee ÷ Cp's fee", kind: "neutral", digits: 2, calc: (d, v) => v.logn / 2, full: () => 7, how: (d, v) => `${fmt(v.logn, 2)} / 2` },
+        ],
+        results: [{ token: "bic", label: "BIC", kind: "vec2", digits: 0 }] },
+      steps: [
+        { stage: "logn", title: "The multiplier", html: `n = {n|0} rows, so log(n) = <b>{logn}</b>. C<sub>p</sub> would use 2.` },
+        { stage: "pen", title: "The fee", html: `{logn} × {d|0} × σ̂² = <b class="s-adj">{pen.text}</b>.` },
+        { stage: "cpen", title: "Next to C p's fee", html: `C<sub>p</sub> charges {cpen.text} for the same model.` },
+        { stage: "bic", title: "Fit plus fee, per row", html: `( {rss.text} + {pen.text} ) / {n|0} = <b class="s-adj">{bic.text}</b>.` },
+        { stage: "ratio", title: "How much stricter", html: `BIC's fee is <b>{ratio}×</b> the fee of C<sub>p</sub>.` },
+      ],
+      whatIf: [
+        { label: "n = 7", set: { n: 7 }, step: 4, html: `log(7) = {logn}: just <b>below</b> 2. For n ≤ 7 BIC is the gentler score. (Pretend only n changes; with 7 rows you could not fit this model.)` },
+        { label: "n = 8", set: { n: 8 }, step: 4, html: `log(8) = {logn}: just <b>above</b> 2. From here on BIC is stricter than C<sub>p</sub>.` },
+        { label: "n = 1,000,000", set: { n: 1e6 }, step: 4, html: `log(n) = {logn}: the fee is {ratio}× that of C<sub>p</sub>. With a lot of data BIC demands strong evidence for each predictor.` },
+        { label: "Back to d = 4 vs d = 6", set: { fn: (d) => ({ ...d, d: 4, rss: 3915058 }) }, step: 3, html: `The four-variable model: BIC = <b class="s-adj">{bic.text}</b>. That is the lowest BIC on Credit, although the six-variable model has the lower RSS: the extra fee of 2 × {logn} × σ̂² outweighs it.` },
+      ],
+      whatIfReset: "Back to the widget's model",
+      why: [
+        `<b>Why log(n)?</b> It comes out of a Bayesian argument (which model is most probable given the data); ISLP skips the derivation.`,
+        `<b>The practical effect:</b> BIC prefers smaller models. If the true model is among the candidates, BIC finds it as n grows; C<sub>p</sub>/AIC aim at the best prediction and tend to keep a few extra variables.`,
+        `<b>The constant does not matter.</b> Software may print BIC on another scale (statsmodels uses −2 log L + log(n)·parameters). Only differences between models count.`,
+      ],
+      again: [a1005, { href: "../10-statistical-learning/10-08-likelihood-and-glms.html", label: "10-08 · Likelihood", note: "AIC and BIC in their general form: −2 log L plus a fee per parameter." }, a1009],
+    });
+
+    EX.adj = AiLab.explain($("adj-formula"), {
+      says: `R² with each sum of squares divided by its degrees of freedom. <b>A predictor must lower RSS by more than its share to raise the score.</b>`,
+      readAloud: [{ say: "adjusted R squared", key: "adj" }, "equals one minus", { say: "R S S", key: "rss" }, "over n minus d minus one, divided by", { say: "T S S", key: "tss" }, "over n minus one"],
+      symbols: [
+        { symbol: S("s-adj", "Adjusted R²"), name: "adjusted R squared", say: "adjusted R squared", key: "adj", means: "R² with a charge for model size. Larger is better.", example: "0.95401 at its peak on Credit (d = 7)" },
+        { symbol: SYM.rss, name: "residual sum of squares", say: "R S S", key: "rss", means: "Squared training misses of the model.", example: "3,810,759" },
+        { symbol: SYM.tss, name: "total sum of squares", say: "T S S", key: "tss", means: "Σ (y<sub>i</sub> − ȳ)²: squared misses of M<sub>0</sub>.", example: "84,339,912" },
+        { symbol: `${SYM.n} − ${SYM.d} − 1`, name: "residual degrees of freedom", say: "n minus d minus one", key: "d", means: "Rows minus fitted coefficients (d slopes + 1 intercept).", example: "400 − 7 − 1 = 392" },
+      ],
+      symbolsRule: `<b>The rule:</b> RSS/(n − d − 1) is RSE², the model's own estimate of the noise variance (10-04).`,
+      parts: [
+        { key: "rss", fig: "top", means: "Leftover variance per degree of freedom: RSE².", depends: "RSS falls, but so does n − d − 1" },
+        { key: "tss", fig: "bot", means: "Variance of y. The same for every model.", depends: "only y" },
+        { key: "adj", fig: "adj r2", means: "One minus their ratio.", depends: "rises only while RSE² falls" },
+      ],
+      buildSteps: [
+        { math: `R² = 1 − ${SYM.rss} / ${SYM.tss}`, caption: "Plain R²: can only rise as predictors are added.", step: 4 },
+        { math: `${SYM.rss} / (${SYM.n} − ${SYM.d} − 1)`, caption: "Divide RSS by its degrees of freedom. An extra predictor shrinks the top a bit and the bottom by 1.", step: 0, key: "rss" },
+        { math: `${SYM.tss} / (${SYM.n} − 1)`, caption: "The same for TSS: the sample variance of y.", step: 1, key: "tss" },
+        { math: `Adjusted R² = 1 − [${SYM.rss}/(${SYM.n} − ${SYM.d} − 1)] / [${SYM.tss}/(${SYM.n} − 1)]`, caption: "ISLP (6.4). Maximizing it = minimizing RSS/(n − d − 1).", step: 3, key: "adj" },
+      ],
+      figure: { kind: "ladder", label: "Adjusted R squared, step by step", digits: 5,
+        data: () => CR.get(),
+        rows: [
+          { key: "top", label: "RSS/(n−d−1)", kind: "loss", unit: "v", calc: (d) => d.rss / (d.n - d.d - 1), format: bigF, how: (d) => `${big(d.rss)} / ${Math.round(d.n - d.d - 1)}` },
+          { key: "bot", label: "TSS/(n−1)", kind: "data", unit: "v", calc: (d) => d.tss / (d.n - 1), format: bigF, how: (d) => `${big(d.tss)} / ${Math.round(d.n - 1)}` },
+          { key: "ratio", label: "ratio", kind: "neutral", calc: (d, v) => v.top / v.bot, full: () => 1, how: (d, v) => `${big(v.top)} / ${big(v.bot)}` },
+          { key: "adj", label: "adjusted R²", kind: "vec2", total: true, calc: (d, v) => 1 - v.ratio, full: () => 1, how: (d, v, t) => `1 − ${t(v.ratio)}` },
+          { key: "r2", label: "plain R²", kind: "train", calc: (d) => 1 - d.rss / d.tss, full: () => 1, how: (d) => `1 − ${big(d.rss)} / ${big(d.tss)}` },
+        ],
+        results: [{ token: "adj", label: "adjusted R²", kind: "vec2", digits: 5 }, { token: "r2", label: "R²", kind: "train", digits: 5 }] },
+      steps: [
+        { stage: "top", title: "Leftover variance", html: `RSS / (n − d − 1) = <b class="s-loss">{top.text}</b> with d = {d|0}.` },
+        { stage: "bot", title: "Variance of y", html: `TSS / (n − 1) = {bot.text}.` },
+        { stage: "ratio", title: "The unexplained share", html: `{top.text} / {bot.text} = {ratio}.` },
+        { stage: "adj", title: "One minus it", html: `Adjusted R² = <b class="s-adj">{adj}</b>.` },
+        { stage: "r2", title: "Next to plain R²", html: `Plain R² = {r2}. The adjusted one is always a little lower, and more so for larger d.` },
+      ],
+      whatIf: [
+        { label: "Add a noise predictor", set: { fn: (d) => ({ ...d, d: d.d + 1, rss: d.rss - 0.3 * d.s2 }) }, step: 4, html: `RSS falls slightly, so plain R² <b>rises</b> ({r2.before} → {r2}). But RSS/(n − d − 1) rises ({top.text.before} → {top.text}), so adjusted R² <b>falls</b>: {adj.before} → <b class="s-adj">{adj}</b>.` },
+        { label: "Add a useful predictor", set: { fn: (d) => ({ ...d, d: d.d + 1, rss: d.rss - 30 * d.s2 }) }, step: 4, html: `RSS drops by far more than its share: both scores rise. Adjusted R² {adj.before} → <b class="s-adj">{adj}</b>.` },
+        { label: "Only 20 rows, same R²", set: { fn: (d) => ({ ...d, n: 20 }) }, step: 4, html: `With n = 20 each predictor costs a much larger share of the degrees of freedom: adjusted R² = <b class="s-adj">{adj}</b>, plain R² still {r2}.` },
+        { label: "d = n − 2 (one degree left)", set: { fn: (d) => ({ ...d, n: d.d + 2 }) }, step: 4, html: `One residual degree of freedom: RSS is divided by 1 instead of by hundreds. Holding RSS fixed, adjusted R² drops to {adj}. In a real fit with d this close to n the RSS itself collapses toward 0, and adjusted R² can come out near 1 for a useless model: it stops being a judge (Section 7).` },
+      ],
+      whatIfReset: "Back to the widget's model",
+      why: [
+        `<b>The intuition (ISLP):</b> once all the right variables are in, a noise variable lowers RSS only a little but raises d, so RSS/(n − d − 1) goes up.`,
+        `<b>Its cutoff is the mildest:</b> a variable is kept whenever its F is above 1 (|t| &gt; 1). That is why it picked the largest model on Credit.`,
+        `<b>Less theory:</b> unlike C<sub>p</sub>, AIC and BIC it is not derived as an estimate of test error.`,
+      ],
+      again: [{ href: "../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#r2", label: "10-05 · R² and RSE", note: "plain R² and why it never falls." }, a1005, a1009],
+    });
+
+    EX.se = AiLab.explain($("se-formula"), {
+      says: `Find the lowest CV error, add one standard error, and take the <b>smallest model under that line</b>.`,
+      readAloud: [["pick the smallest", { say: "d", key: "d" }, "with", { say: "C V of d", key: "cv" }, "at most", { say: "C V min", key: "min" }, "plus", { say: "its standard error", key: "se" }],
+        [{ say: "S E", key: "se" }, "equals", { say: "the standard deviation of the k fold errors", key: "sd" }, "over the square root of", { say: "k", key: "k" }]],
+      symbols: [
+        { symbol: S("s-val", "CV(d)"), name: "CV error at size d", say: "C V of d", key: "cv", means: "The mean of the k fold MSEs for the size-d model.", example: "about 10,000 at d = 4" },
+        { symbol: S("s-val", "CV<sub>min</sub>"), name: "the minimum", say: "C V min", key: "min", means: "The lowest value on the curve.", example: "at d = 6 for most shuffles" },
+        { symbol: S("s-val", "SE"), name: "standard error", say: "S E", key: "se", means: "How much that mean would wiggle with other folds.", example: "sd of the 10 fold errors ÷ √10" },
+        { symbol: S("s-neutral", "k"), name: "k", say: "k", key: "k", means: "The number of folds.", example: "10" },
+      ],
+      symbolsRule: `<b>The rule:</b> a mean of k numbers has standard error sd/√k (10-04).`,
+      parts: [
+        { key: "sd", fig: "sd", means: "Spread of the fold errors at the best size.", depends: "the data and the split" },
+        { key: "se", fig: "se", means: "Uncertainty of the minimum.", depends: "sd and k" },
+        { key: "min", fig: "min bar", means: "The line: minimum + SE.", depends: "everything under it is “as good as the best”" },
+        { key: "d", fig: "pick", means: "The smallest size under the line.", depends: "moves less than the minimum does" },
+      ],
+      buildSteps: [
+        { math: `CV<sub>min</sub>`, caption: "The lowest point of the curve, at some size.", step: 0, key: "min" },
+        { math: `SE = sd / √k`, caption: "Its standard error, from the k fold errors of that size.", step: 2, key: "se" },
+        { math: `CV<sub>min</sub> + SE`, caption: "Anything below this line cannot be told apart from the best.", step: 3 },
+        { math: `smallest d with CV(d) ≤ CV<sub>min</sub> + SE`, caption: "Among equals, take the simplest.", step: 4, key: "d" },
+      ],
+      figure: { kind: "ladder", label: "The one-standard-error rule", digits: 0,
+        data: () => { const r = CVS.res; return { min: r.mean[r.dMin], se: r.se[r.dMin], k: r.k, dmin: r.dMin, c3: r.mean[3], c4: r.mean[4], c5: r.mean[5] }; },
+        rows: [
+          { key: "min", label: "CV min", kind: "val", unit: "e", calc: (d) => d.min, format: bigF, how: (d) => `the lowest mean, at d = ${Math.round(d.dmin)}` },
+          { key: "sd", label: "sd of folds", kind: "val", unit: "s", calc: (d) => d.se * Math.sqrt(d.k), format: bigF, how: (d) => `spread of the ${Math.round(d.k)} fold MSEs at that size` },
+          { key: "se", label: "SE = sd/√k", kind: "val", unit: "s", calc: (d, v) => v.sd / Math.sqrt(d.k), format: bigF, how: (d, v) => `${big(v.sd)} / √${Math.round(d.k)}` },
+          { key: "bar", label: "min + SE", kind: "val", unit: "e", total: true, calc: (d, v) => v.min + v.se, format: bigF, how: (d, v) => `${big(v.min)} + ${big(v.se)}` },
+          { key: "pick", label: "smallest d", kind: "neutral", calc: (d, v) => (d.c3 <= v.bar ? 3 : d.c4 <= v.bar ? 4 : d.c5 <= v.bar ? 5 : d.dmin), full: () => 11, format: (x) => `d = ${Math.round(x)}`,
+            how: (d, v) => `CV(3) = ${big(d.c3)}, CV(4) = ${big(d.c4)}, CV(5) = ${big(d.c5)}; the line is ${big(v.bar)}` },
+        ],
+        results: [{ token: "bar", label: "the line", kind: "val", digits: 0 }] },
+      steps: [
+        { stage: "min", title: "The minimum", html: `The curve is lowest at d = {dmin|0}: <b class="s-val">{min.text}</b>.` },
+        { stage: "sd", title: "How much the folds disagree", html: `The {k|0} fold errors at that size have a standard deviation of {sd.text}.` },
+        { stage: "se", title: "Standard error", html: `{sd.text} / √{k|0} = <b class="s-val">{se.text}</b>.` },
+        { stage: "bar", title: "The line", html: `{min.text} + {se.text} = <b class="s-val">{bar.text}</b>.` },
+        { stage: "pick", title: "The smallest size under it", html: `CV(3) = {c3|0}, CV(4) = {c4|0}. The rule picks <b>{pick.text}</b>.` },
+      ],
+      whatIf: [
+        { label: "Folds agree more (SE ÷ 4)", set: { scale: { se: 0.25 } }, step: 4, html: `A thin error bar: the line drops to {bar.text}, and fewer sizes fit under it. The rule picks {pick.text}. With a precise curve you can trust its minimum.` },
+        { label: "Folds disagree more (SE × 2)", set: { scale: { se: 2 } }, step: 4, html: `A wide error bar: the line rises to {bar.text} and the rule picks {pick.text} (was {pick.text.before}). The less you know, the simpler the model it recommends.` },
+        { label: "ISLP's figure: d = 3 under the line", set: { fn: (d) => ({ ...d, c3: d.min + 0.9 * d.se }) }, step: 4, html: `If the three-variable model's error were just inside the line (as in ISLP's split), the rule picks <b>{pick.text}</b>. That is the book's answer for Credit.` },
+      ],
+      whatIfReset: "Back to the widget's folds",
+      why: [
+        `<b>Why not just the minimum?</b> Its position is noise when the curve is flat: reshuffle and it moves.`,
+        `<b>Why the simplest?</b> ISLP: "if a set of models appear to be more or less equally good, then we might as well choose the simplest".`,
+        `<b>"Crude":</b> the fold errors share training rows, so this SE is only a rough guide.`,
+      ],
+      again: [a1009, { href: "../10-statistical-learning/10-04-sampling-and-standard-errors.html", label: "10-04 · Standard errors", note: "why a mean of k values wiggles by sd/√k." }, { href: "11-02-shrinkage-in-depth.html#choose-lambda", label: "11-02 · Choosing λ", note: "the same rule on a λ axis." }],
+    });
+  })();
+</script>
+</body>
+</html>

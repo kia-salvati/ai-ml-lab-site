@@ -1,0 +1,1252 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>13-05 · The Cox model</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page-local colors, listed in the colorkey: inference numbers (SE, z, p-value, intervals, C-index) and the second group of a comparison. */
+    .s-unc { color: var(--vec2); font-weight: 700; }
+    .c-unc { --c: var(--vec2); }
+    .s-grp2 { color: var(--neg); font-weight: 700; }
+    .c-grp2 { --c: var(--neg); }
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .readout.tight { gap: 4px 18px; }
+    .plot-text { font: 700 13px var(--sans); fill: var(--text-dim); }
+    .plot-text.pred { fill: var(--pred); } .plot-text.par { fill: var(--param); } .plot-text.data { fill: var(--data); } .plot-text.g2 { fill: var(--neg); }
+    @media (max-width: 640px) { .plot-text { font-size: 17px; } }
+
+    .ln-h0 { fill: none; stroke: var(--neutral); stroke-width: 2.6; }
+    .ln-pred { fill: none; stroke: var(--pred); stroke-width: 2.8; }
+    .ln-g1 { fill: none; stroke: var(--data); stroke-width: 2.6; } .ln-g2 { fill: none; stroke: var(--neg); stroke-width: 2.6; }
+    .ln-loss { fill: none; stroke: var(--loss); stroke-width: 2.6; }
+    .ln-dim { fill: none; stroke: var(--neutral); stroke-width: 1.6; stroke-dasharray: 5 5; }
+    .km { fill: none; stroke-width: 2.6; stroke-linejoin: round; }
+    .km.k0 { stroke: var(--pred); } .km.k1 { stroke: var(--data); } .km.k2 { stroke: var(--neg); } .km.k3 { stroke: var(--neutral); }
+    .t-line { stroke: var(--text); stroke-width: 1.5; opacity: .6; }
+    .dot-par { fill: var(--param); stroke: var(--bg-sunken); stroke-width: 2; }
+    .dot-pred { fill: var(--pred); stroke: var(--bg-sunken); stroke-width: 2; }
+    .dot-loss { fill: var(--loss); stroke: var(--bg-sunken); stroke-width: 2; }
+    .dot-dim { fill: var(--neutral); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .bar-p { fill: color-mix(in srgb, var(--pred) 55%, transparent); stroke: var(--pred); }
+    .whisk { stroke: var(--vec2); stroke-width: 3; stroke-linecap: round; }
+    .whisk.zero { stroke: var(--neutral); }
+    .one-line { stroke: var(--text); stroke-width: 1.5; opacity: .7; }
+    .area-die { fill: color-mix(in srgb, var(--data) 40%, transparent); }
+    .pair-ok { stroke: var(--pred); stroke-width: 2.4; } .pair-bad { stroke: var(--loss); stroke-width: 2.4; } .pair-na { stroke: var(--neutral); stroke-width: 1.2; stroke-dasharray: 3 5; opacity: .7; }
+    .unit-ev { fill: var(--data); stroke: var(--bg-sunken); stroke-width: 1.5; } .unit-cn { fill: var(--bg-sunken); stroke: var(--neutral); stroke-width: 2.5; }
+
+    .three { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin: 14px 0; }
+    .three .card { margin: 0; } .three h4 { margin: 0 0 4px; font-size: 15px; } .three p { margin: 0; font-size: 14.5px; }
+    table.coef td, table.coef th { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; padding: 7px 6px; }
+    table.coef td.r, table.coef th.r { text-align: right; }
+    table.coef .c1 { color: var(--param); } table.coef .c2, table.coef .c3, table.coef .c4 { color: var(--vec2); } table.coef .c5 { color: var(--pred); }
+    pre { white-space: pre; overflow-x: auto; }
+    pre .c { color: var(--text-dim); } pre .o { color: var(--vec2); }
+    /* Explainer dictionary on a phone: a slightly smaller symbol (the symbol column itself is sized by style.css). */
+    @media (max-width: 640px) { .ex-word .ex-sym { font-size: 1.15rem; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="13-01-clustering.html">13-01 Clustering</a>
+  <a href="13-02-matrix-completion.html">13-02 Matrix completion</a>
+  <a href="13-03-multiple-testing.html">13-03 Multiple testing</a>
+  <a href="13-04-survival-curves.html">13-04 Survival curves</a>
+  <a href="13-05-cox-model.html">13-05 Cox model</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 13 · Lesson 05 · ~65 min</span>
+  <h1>The Cox model</h1>
+  <p class="lede">A survival curve describes a whole fleet. Now you want <b>regression</b>: does a hot rack shorten a disk's life? By how much, with age and vendor held fixed?
+    Cox's proportional hazards model answers that <b>without ever specifying how risk changes over time</b>. It is the linear regression of survival analysis.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: times, events, features x</span>
+    <span class="chip c-grp2">this page: a second group</span>
+    <span class="chip c-param">coefficients β (the knobs)</span>
+    <span class="chip c-pred">model output: risk score, fitted hazard, fitted survival</span>
+    <span class="chip c-loss">loss: −log partial likelihood · a wrong result</span>
+    <span class="chip c-unc">this page: inference numbers (SE, z, p-value, intervals, C-index)</span>
+    <span class="chip c-neutral">baseline hazard h₀ (never specified) · censored · settings (penalty λ, Δt)</span>
+  </div>
+
+  <div class="callout why">
+    <strong>Why not just regress the time?</strong>
+    The target is positive with a long right tail, so a regression of log(Y) on the features is tempting (<a href="../02-classic-ml/02-01-linear-regression.html">02-01</a>).
+    Censoring breaks it: you want to predict T, and for half the rows Y is only a lower bound of T. ISLP's way out is the same as for the Kaplan–Meier curve and the log-rank test
+    (<a href="13-04-survival-curves.html#km">13-04</a>): <b>walk through time and look at who is at risk at each event</b>.
+  </div>
+
+  <div class="callout math">
+    <strong>Notation (ISLP's letters)</strong>
+    Data per unit: <span class="mexpr">y<sub>i</sub></span> (observed time), <span class="mexpr">δ<sub>i</sub></span> (1 = event seen) and features <span class="mexpr">x<sub>i1</sub> … x<sub>ip</sub></span> ("p predictors" = our d features).
+    <span class="mexpr">β<sub>j</sub></span> = coefficient of feature j (our w<sub>j</sub>); a Cox model has <b>no intercept</b>.
+    <span class="mexpr">h(t)</span> = hazard, <span class="mexpr">S(t)</span> = survival function, <span class="mexpr">f(t)</span> = density.
+    <b>Two different λ on this page</b>: in Section 1 ISLP's λ is the rate of an exponential lifetime; in Section 5 it is the penalty strength, as in <a href="../02-classic-ml/02-05-overfitting-and-regularization.html#regularization">02-05 §4</a>.
+    <b>"Risk"</b> means "higher hazard", even when the event is good news (a paper gets published, a call gets answered).
+    <b>The book …; here …</b> the small examples are disks; the book's medical and publication data are in the tables, the code and the lab.
+  </div>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="hazard">1. The hazard function</h2>
+  <p>S(t) answers "what share is still alive at t?". The <b>hazard</b> answers a sharper question: "among those still alive at t, how fast are they failing <b>right now</b>?" (ISLP 11.9):</p>
+  <div class="formula wrap" id="hz-formula">
+    <span class="eq"><span class="s-pred" data-sym="h">h(t)</span> = <span data-sym="lim">lim<sub>Δt → 0</sub></span> <span class="frac"><span data-sym="cond">Pr( t &lt; T ≤ t + <span class="s-neutral" data-sym="dt">Δt</span> | T &gt; t )</span><span class="s-neutral" data-sym="dt">Δt</span></span></span>
+    <span class="eq"><span class="live" id="hz-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">h(t)</dt><dd>the <b>hazard function</b> or hazard rate (ISLP also: "force of mortality"). A <b>rate</b>: failures per unit of time, among the survivors. It is not a probability and may exceed 1.</dd>
+    <dt>Pr( … | T &gt; t )</dt><dd>the chance to fail within the next Δt, <b>given</b> survival up to t.</dd>
+    <dt class="s-neutral">Δt</dt><dd>a tiny time step. Dividing by it turns a chance into a rate; "lim" lets it shrink to 0 (<a href="../01-math-toolkit/01-04-derivatives.html">01-04</a>).</dd>
+  </dl>
+  <p>For ops people: the hazard is the <b>instantaneous failure rate</b>, the y-axis of the "bathtub curve". Pick its shape:</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="hz-svg" viewBox="0 0 560 250" role="img" aria-label="The hazard function over time"></svg></div>
+        <div class="stage"><svg id="hs-svg" viewBox="0 0 560 250" role="img" aria-label="The survival function and the density over time"></svg>
+          <p class="legendline">top: <span class="s-pred">━</span> hazard h(t) · bottom: <span class="s-neutral">━</span> survival S(t) · <span class="s-data">━</span> density f(t), scaled · <span class="s-data">▮</span> the failures between t and t + Δt</p></div>
+        <div id="hz-k"></div>
+        <div id="hz-t"></div>
+        <div id="hz-dt"></div>
+        <div class="btn-row"><button id="hz-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight"><span>S(t) <b id="hz-s"></b></span><span>fail in (t, t + Δt] <b class="s-data" id="hz-die"></b></span></div>
+        <div class="readout tight"><span>… among survivors <b class="s-data" id="hz-cond"></b></span><span>÷ Δt <b class="s-pred" id="hz-approx"></b></span></div>
+        <div class="readout tight"><span>exact <span class="s-pred">h(t)</span> = f(t) / S(t) <b class="s-pred" id="hz-exact"></b></span></div>
+        <p class="status" id="hz-status"></p>
+        <div class="tryit">
+          <strong>Three shapes of risk</strong>
+          <ol>
+            <li><b>Shape 1</b>: a flat hazard. A disk that survived 30 months is as likely to fail next month as a new one. This is the <b>exponential</b> lifetime.</li>
+            <li><b>Shape below 1</b>: the hazard falls. Early failures ("infant mortality"); survivors are the robust ones.</li>
+            <li><b>Shape above 1</b>: the hazard rises. Wear-out.</li>
+            <li>Shrink <b>Δt</b>: the ratio settles on the exact hazard. That is the "lim".</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <h3 id="hfs">Hazard, survival, density: three views of one distribution</h3>
+  <p>Using Pr(A | B) = Pr(A and B) / Pr(B), ISLP rewrites the definition (11.10):</p>
+  <div class="formula sm wrap">
+    <span class="eq"><span class="s-pred">h(t)</span> = <span class="frac"><span class="s-data">f(t)</span><span class="s-neutral">S(t)</span></span></span>
+    <span class="eq"><span class="s-data">f(t)</span> = lim<sub>Δt → 0</sub> <span class="frac"><span>Pr( t &lt; T ≤ t + Δt )</span><span>Δt</span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">f(t)</dt><dd>the <b>probability density function</b> of T (11.11): the rate of failures at t <b>among everyone who started</b>. The area under f between two times is the share failing in between.</dd>
+    <dt class="s-pred">h(t)</dt><dd>the same rate, but among those <b>still alive</b>: divide by S(t). Know any one of h, S, f and you can compute the other two (ISLP's exercise 8: <span class="mexpr">S(t) = exp(−∫<sub>0</sub><sup>t</sup> h(u) du)</span>).</dd>
+  </dl>
+  <h3 id="likelihood">The likelihood of censored data</h3>
+  <p>To fit a model by maximum likelihood (<a href="../10-statistical-learning/10-08-likelihood-and-glms.html#likelihood">10-08 §2</a>) you need the probability of each row. Censoring gives two cases (ISLP 11.12–11.13):</p>
+  <div class="formula sm wrap">
+    <span class="eq">L<sub>i</sub> = <span class="s-data">f(y<sub>i</sub>)</span><sup>δ<sub>i</sub></sup> · <span class="s-neutral">S(y<sub>i</sub>)</span><sup>1 − δ<sub>i</sub></sup></span>
+    <span class="eq">L = ∏<sub>i</sub> L<sub>i</sub> = ∏<sub>i</sub> <span class="s-pred">h(y<sub>i</sub>)</span><sup>δ<sub>i</sub></sup> · <span class="s-neutral">S(y<sub>i</sub>)</span></span>
+  </div>
+  <p>Event seen (δ = 1): the chance of failing right at y<sub>i</sub>, f(y<sub>i</sub>). Censored (δ = 0): the chance of lasting at least that long, S(y<sub>i</sub>). The exponents switch between the two, like y and 1 − y in the Bernoulli likelihood of 10-08. The second form uses f = h · S.</p>
+  <div class="three">
+    <div class="card"><h4>Parametric: assume a shape</h4><p>Exponential: <span class="mexpr">f(t) = λ e<sup>−λt</sup></span>, constant hazard λ. Maximizing L gives λ̂ = events ÷ total watched time (ISLP's exercise 9): your "failures per disk-year". Weibull and Gamma are more flexible families.</p></div>
+    <div class="card"><h4>Non-parametric: assume nothing</h4><p>The Kaplan–Meier curve of <a href="13-04-survival-curves.html#km">13-04</a>. No shape, but also no features.</p></div>
+    <div class="card"><h4>With features</h4><p>One could set <span class="mexpr">h(t | x<sub>i</sub>) = exp(β<sub>0</sub> + Σ β<sub>j</sub>x<sub>ij</sub>)</span>: an exponential model whose rate depends on x. ISLP: too restrictive, the hazard may not change with time at all. Next section: keep the features, drop the shape.</p></div>
+  </div>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="ph">2. Proportional hazards</h2>
+  <p>The <b>proportional hazards assumption</b> (ISLP 11.14) splits the hazard into a part that depends only on <b>time</b> and a part that depends only on the <b>features</b>:</p>
+  <div class="formula wrap" id="ph-formula">
+    <span class="eq"><span class="s-pred" data-sym="h">h(t | x<sub>i</sub>)</span> = <span class="s-neutral" data-sym="h0">h<sub>0</sub>(t)</span> · <span data-sym="rr">exp( <span data-sym="eta">Σ<sub>j = 1…p</sub> <span class="s-data" data-sym="x">x<sub>ij</sub></span> <span class="s-param" data-sym="beta">β<sub>j</sub></span></span> )</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">h<sub>0</sub>(t)</dt><dd>the <b>baseline hazard</b>: the hazard of a unit whose features are all 0. <b>Unspecified</b>: any non-negative function of time. Bathtub, flat, spiky: the model does not care.</dd>
+    <dt>exp( Σ x<sub>ij</sub>β<sub>j</sub> )</dt><dd>the <b>relative risk</b> of unit i against that baseline. exp(·) keeps it positive.</dd>
+    <dt class="s-param">β<sub>j</sub></dt><dd>one more unit of x<sub>j</sub> <b>multiplies the hazard by e<sup>β<sub>j</sub></sup></b>, at every moment. e<sup>β</sup> is the <b>hazard ratio</b>. Same reading as the odds ratio of logistic regression (<a href="../02-classic-ml/02-04-logistic-regression.html#log-odds">02-04 §6</a>), for hazards.</dd>
+  </dl>
+  <p>"Proportional": two units' hazards differ by a <b>constant factor</b> for all time. On a log scale the two hazard curves are parallel. ISLP's Figure 11.4, for one yes/no feature (say: old firmware or not):</p>
+  <div class="card">
+    <div class="btn-row pick" id="ph-mode">
+      <button data-mode="0" aria-pressed="true">Proportional hazards hold</button>
+      <button data-mode="1">They do not hold</button>
+    </div>
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="ph-log" viewBox="0 0 560 250" role="img" aria-label="The log hazard of two groups over time"></svg></div>
+        <div class="stage"><svg id="ph-surv" viewBox="0 0 560 250" role="img" aria-label="The survival curves of the two groups"></svg>
+          <p class="legendline">top: log hazard · bottom: survival · <span class="s-data">━</span> x = 0 (the baseline) · <span class="s-grp2">━</span> x = 1</p></div>
+        <div id="ph-beta"></div>
+        <div class="btn-row"><button id="ph-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight"><span><span class="s-param">β</span> <b class="s-param" id="ph-b"></b></span><span>hazard ratio e<sup>β</sup> <b class="s-pred" id="ph-hr"></b></span></div>
+        <div class="readout tight"><span>gap of the log hazards <b id="ph-gap"></b></span></div>
+        <p class="status" id="ph-status"></p>
+        <div class="tryit">
+          <strong>What to look for</strong>
+          <ol>
+            <li>Slide β. The two log-hazard curves stay <b>parallel</b>, β apart, whatever shape the baseline has. The survival curves never cross.</li>
+            <li>β = 0: one curve. β &lt; 0: x = 1 is the safer group.</li>
+            <li>Press <b>They do not hold</b>: one group has early failures, the other wears out. The log hazards cross, and so do the survival curves. No single number β can describe this.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="partial">3. Cox's trick: the partial likelihood</h2>
+  <p>You cannot plug (11.14) into the likelihood of Section 1: h<sub>0</sub>(t) is unknown. Cox's idea: do not ask <b>when</b> failures happen. Ask, at each failure time, <b>which unit</b> of the risk set it was.</p>
+  <p>Take a failure at time y<sub>i</sub> (so δ<sub>i</sub> = 1, and assume no two failures at the same time). Everyone still at risk has a hazard at that moment. The chance that <b>i</b> is the one that fails is its share of the total hazard (ISLP 11.15), and the unknown h<sub>0</sub>(y<sub>i</sub>) is in every term, so <b>it cancels</b>. Multiply over all failures and you get the <b>partial likelihood</b> (ISLP 11.16):</p>
+  <div class="formula wrap" id="pl-formula">
+    <span class="eq"><span data-sym="pl">PL(<span class="s-param">β</span>)</span> = <span data-sym="prod">∏<sub>i : δ<sub>i</sub> = 1</sub></span> <span data-sym="share"><span class="frac"><span data-sym="top">exp( Σ<sub>j</sub> <span class="s-data">x<sub>ij</sub></span><span class="s-param">β<sub>j</sub></span> )</span><span data-sym="bottom">Σ<sub>i′ : y<sub>i′</sub> ≥ y<sub>i</sub></sub> exp( Σ<sub>j</sub> <span class="s-data">x<sub>i′j</sub></span><span class="s-param">β<sub>j</sub></span> )</span></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt>∏<sub>i : δ<sub>i</sub> = 1</sub></dt><dd>a product with one factor per <b>observed failure</b>. Censored units get no factor of their own.</dd>
+    <dt>top</dt><dd>the relative risk of the unit that failed.</dd>
+    <dt>bottom</dt><dd>the summed relative risk of the <b>risk set</b> at that time: every i′ with y<sub>i′</sub> ≥ y<sub>i</sub>. Censored units are in here for as long as they were watched.</dd>
+    <dt>the fraction</dt><dd>a <b>softmax</b> over the risk set (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>): the scores η = Σ xβ turned into probabilities that sum to 1.</dd>
+  </dl>
+  <p>Fitting = choosing <span class="s-param">β</span> to <b>maximize PL(β)</b>: make the units that actually failed the likely ones. Equivalently, minimize the <span class="s-loss">loss −log PL(β)</span>. There is no closed form, so software iterates (Newton's method, as for logistic regression in <a href="../10-statistical-learning/10-08-likelihood-and-glms.html#likelihood">10-08</a>).</p>
+  <p>Six disks, one feature: x = how hot the disk runs (in units of 10 °C above normal). Follow the fit, then break it with a feature that looks into the future.</p>
+  <div id="cox-scene"></div>
+
+  <h3 id="pl-curve">The curve the optimizer climbs</h3>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="pl-svg" viewBox="0 0 560 300" role="img" aria-label="The log partial likelihood of the six disks as a function of beta"></svg>
+          <p class="legendline"><span class="s-loss">━</span> log PL(β) of the six disks (its negative is the loss) · <span class="s-param">●</span> your β · ┊ the maximum β̂</p></div>
+        <div class="stage"><svg id="pl-bars" viewBox="0 0 560 190" role="img" aria-label="The probability the model gives to each observed failure"></svg>
+          <p class="legendline"><span class="s-pred">▮</span> Pr(the disk that failed | its risk set), one bar per failure, with the size of the risk set. PL is their product.</p></div>
+        <div id="pl-beta"></div>
+        <div class="btn-row"><button class="primary" id="pl-newton">▶ Newton's method from β = 0</button><button id="pl-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="table-scroll"><table class="nums">
+          <thead><tr><th>disk</th><th class="r"><span class="keep-case">y</span> (months)</th><th class="r">δ</th><th class="r"><span class="keep-case">x</span></th><th class="r"><span class="keep-case">e<sup>xβ</sup></span></th></tr></thead>
+          <tbody id="pl-rows"></tbody>
+        </table></div>
+        <div class="readout tight"><span><span class="s-param">β</span> <b class="s-param" id="pl-b"></b></span><span>PL <b id="pl-val"></b></span><span>log PL <b class="s-loss" id="pl-log"></b></span></div>
+        <p class="status" id="pl-status"></p>
+        <p class="small muted">β̂, its standard error and p-value are computed in the page and equal <code>CoxPHFitter</code>'s on the same six rows.</p>
+      </div>
+    </div>
+  </div>
+  <div class="three">
+    <div class="card"><h4>What you get besides β̂</h4><p>The same outputs as for least squares and logistic regression (<a href="../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#table">10-05 §4</a>): a standard error, a z-statistic and a p-value for H<sub>0</sub>: β<sub>j</sub> = 0, and a confidence interval, per coefficient.</p></div>
+    <div class="card"><h4>The log-rank test, again</h4><p>One yes/no feature: test H<sub>0</sub>: β = 0 in a Cox model, or run a log-rank test (<a href="13-04-survival-curves.html#logrank">13-04 §5</a>)? ISLP: it does not matter. The <b>score test</b> of that Cox model is <b>exactly</b> the log-rank test.</p></div>
+    <div class="card"><h4>Why "partial"?</h4><p>It is not the full probability of the data under (11.14): the failure <b>times</b> are thrown away, only the <b>order</b> is used. ISLP: a very good approximation, and valid whatever h<sub>0</sub>(t) is.</p></div>
+  </div>
+  <div class="callout math">
+    <strong>Three details ISLP lists</strong>
+    <b>No intercept.</b> A β<sub>0</sub> would multiply every hazard by e<sup>β<sub>0</sub></sup>; that constant is absorbed into h<sub>0</sub>(t) (and would cancel in the fraction anyway).
+    <b>Ties.</b> With two failures at the same time the exact partial likelihood is more complicated, and software uses an approximation (<code>lifelines</code>: Efron's).
+    <b>The baseline hazard can be estimated afterwards</b>, when you want a survival curve S(t | x) for a given x and not just a hazard ratio. ISLP skips the details; <code>lifelines</code> does it (Section 4).
+  </div>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="tables">4. Reading a Cox table</h2>
+  <p>The <code>BrainCancer</code> data of <a href="13-04-survival-curves.html#km-brain">13-04</a>, now with all six features (87 patients; one has a missing diagnosis). As <code>lifelines</code> prints it today, with the hazard ratio added:</p>
+  <div class="card">
+    <div class="two-col">
+      <div class="table-scroll"><table class="coef">
+        <thead><tr><th></th><th class="r c1">coef</th><th class="r c5">exp(coef)</th><th class="r c2">se(coef)</th><th class="r c3"><span class="keep-case">z</span></th><th class="r c4"><span class="keep-case">p</span></th></tr></thead>
+        <tbody id="bc-rows"></tbody>
+      </table></div>
+      <div>
+        <div class="stage"><svg id="hr-svg" viewBox="0 0 560 330" role="img" aria-label="Hazard ratios with 95 percent intervals on a log scale"></svg>
+          <p class="legendline"><span class="s-pred">●</span> hazard ratio e<sup>coef</sup> · <span class="s-unc">▬</span> its 95% interval · <b>│</b> 1 = no effect · log scale</p></div>
+      </div>
+    </div>
+    <dl class="legend">
+      <dt class="s-param">coef</dt><dd><span class="s-param">β̂<sub>j</sub></span>: the change in <b>log hazard</b> per unit of the feature, the other features held fixed.</dd>
+      <dt class="s-pred">exp(coef)</dt><dd>the <b>hazard ratio</b>. <code>ki</code>: 0.947, each extra point of the Karnofsky index lowers the hazard by about 5%. ISLP reads it as "a multiplier of exp(−0.05) = 0.95 in the instantaneous chance of dying".</dd>
+      <dt class="s-unc">se, z, p</dt><dd>standard error, z = coef / se, and the two-sided p-value of H<sub>0</sub>: β<sub>j</sub> = 0 from the normal curve. <code>ki</code>: p = 0.0027, highly significant. <code>sex[Male]</code>: hazard ratio 1.2 but p = 0.61: no evidence that men and women differ once the other features are in.</dd>
+      <dt>bracket names</dt><dd><code>diagnosis[Meningioma]</code> is a dummy variable (<a href="../10-statistical-learning/10-06-regression-in-practice.html#dummies">10-06 §1</a>): this level <b>against the baseline level</b>, here HG glioma. Meningioma: hazard ratio 0.116. Or the other way round, as the book's lab puts it: HG glioma carries e<sup>2.15</sup> = 8.6 times the risk of meningioma.</dd>
+    </dl>
+  </div>
+  <div class="callout book">
+    <strong>The book …; the lab …</strong>
+    ISLP's Table 11.2 (in the text) codes <code>diagnosis</code> with <b>meningioma</b> as the baseline: LG glioma 0.92, HG glioma 2.15, Other 0.89. The Python lab's output above has <b>HG glioma</b> as the baseline (<code>ModelSpec</code> drops the first level in alphabetical order): −1.24, −2.15, −1.27.
+    It is the same model: 2.15 − 1.24 ≈ 0.92 (from unrounded values), and every other row is identical. Always check which level is the baseline before reading a sign.
+  </div>
+
+  <h3 id="adjust">Adjusting changes the answer: the Publication data</h3>
+  <p>244 clinical trials; the event is <b>publication</b>. Does a positive result (<code>posres</code>) speed it up? In <a href="13-04-survival-curves.html#logrank">13-04 §5</a> the log-rank test said p-value 0.36. Now add the other features:</p>
+  <div class="table-scroll"><table class="coef">
+    <thead><tr><th>posres in …</th><th class="r c1">coef</th><th class="r c5">exp(coef)</th><th class="r c2">se(coef)</th><th class="r c4"><span class="keep-case">p</span></th></tr></thead>
+    <tbody>
+      <tr><td>Cox with posres only</td><td class="r c1">0.148</td><td class="r c5">1.16</td><td class="r c2">0.162</td><td class="r c4">0.36</td></tr>
+      <tr><td>+ multi, clinend, sampsize, budget, impact (the lab)</td><td class="r c1">0.571</td><td class="r c5">1.77</td><td class="r c2">0.176</td><td class="r c4">0.0012</td></tr>
+      <tr><td>+ the funding mechanism <code>mech</code> too (ISLP Table 11.3)</td><td class="r c1">0.55</td><td class="r c5">1.74</td><td class="r c2">0.18</td><td class="r c4">&lt; 0.01</td></tr>
+    </tbody>
+  </table></div>
+  <p>Holding budget, impact and the rest fixed, a positive trial is published at <b>1.7 times the rate</b> of a negative one, at any moment. The one-feature analysis hid it, because positive and negative trials differ in other ways too
+    (the same lesson as the newspaper puzzle of <a href="../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#newspaper">10-05 §4</a>, with the sign of the surprise reversed). In the lab's model <code>impact</code> (related to citations) has p ≈ 2 × 10<sup>−18</sup> and <code>clinend</code> (a clinical endpoint) p = 0.037.</p>
+
+  <h3 id="curves">From hazard ratios back to survival curves</h3>
+  <p>A hazard ratio says "how much faster", not "how long". For a picture, the software estimates the baseline and uses (our addition; ISLP only says the baseline "was estimated"):</p>
+  <div class="formula sm wrap">
+    <span class="eq"><span class="s-pred">Ŝ(t | x)</span> = <span class="s-neutral">Ŝ<sub>0</sub>(t)</span><sup> exp( Σ x<sub>j</sub><span class="s-param">β̂<sub>j</sub></span> )</sup></span>
+  </div>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="adj-svg" viewBox="0 0 560 340" role="img" aria-label="Fitted survival curves for the four diagnoses, other features held at typical values"></svg>
+          <p class="legendline">fitted survival, other features at typical values: <span class="s-pred">━</span> meningioma · <span class="s-data">━</span> LG glioma · <span class="s-grp2">━</span> other · <span class="s-neutral">━</span> HG glioma</p></div>
+        <div id="adj-t"></div>
+      </div>
+      <div>
+        <div class="table-scroll"><table class="nums">
+          <thead><tr><th>diagnosis</th><th class="r"><span class="keep-case">Ŝ(t | x)</span></th></tr></thead>
+          <tbody id="adj-rows"></tbody>
+        </table></div>
+        <p class="small muted">The lab's last BrainCancer figure: one curve per diagnosis, with every other feature set to a representative value (the mean for numbers: ki = 80.9, gtv = 8.69; the most common level for categories: female, supratentorial, SRT).
+          The values come from <code>predict_survival_function</code> (computed once in Python, embedded here). ISLP's Figure 11.6 does the same for <code>posres</code> in the Publication data and shows a clear gap that the raw Kaplan–Meier curves of Figure 11.5 hide.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="shrinkage">5. Shrinkage for the Cox model</h2>
+  <p>Many features, few events: the coefficients overfit, as in any regression. The cure is the same "loss + penalty" recipe (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#regularization">02-05 §4</a>, <a href="../11-model-selection-and-nonlinear/11-02-shrinkage-in-depth.html">11-02</a>), with the negative log partial likelihood as the loss (ISLP 11.17):</p>
+  <div class="formula sm wrap">
+    <span class="eq">minimize over <span class="s-param">β</span>: &nbsp; <span class="s-loss">− log PL(<span class="s-param">β</span>)</span> + <span class="s-neutral">λ</span> · P(<span class="s-param">β</span>)</span>
+    <span class="eq">ridge: P(β) = Σ<sub>j</sub> β<sub>j</sub>² &nbsp;·&nbsp; lasso: P(β) = Σ<sub>j</sub> |β<sub>j</sub>|</span>
+  </div>
+  <p>λ = 0 gives the plain Cox fit. A larger λ shrinks the coefficients; the lasso sets some <b>exactly to 0</b>, the ridge does not. Pick λ by cross-validation (<a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#k-fold">10-09 §5</a>), scoring each held-out fold by its <b>partial likelihood deviance</b> = −2 × the log partial likelihood (lower is better).</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="sh-svg" viewBox="0 0 560 320" role="img" aria-label="Cross-validated deviance of the lasso-penalized Cox model along the penalty path"></svg>
+          <p class="legendline"><span class="s-loss">●</span> 5-fold cross-validated deviance per trial (lower = better) · ┊ the minimum · strong penalty on the left, none on the right</p></div>
+        <div id="sh-k"></div>
+        <div class="btn-row"><button id="sh-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight"><span>lifelines <code>penalizer</code> <b id="sh-pen"></b></span><span>CV deviance <b class="s-loss" id="sh-dev"></b></span></div>
+        <div class="table-scroll"><table class="nums">
+          <thead><tr><th>feature</th><th class="r s-param">coef</th></tr></thead>
+          <tbody id="sh-rows"></tbody>
+        </table></div>
+        <p class="status" id="sh-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="callout book">
+    <strong>The book …; here …</strong>
+    ISLP splits the 244 trials into equal training and test halves, runs the lasso with cross-validation on the training half (its Figure 11.7 is U-shaped, like the plot above) and ends with two features: <code>budget</code> and <code>impact</code>.
+    <b>The book's Python lab has no code for this section</b> (the figures come from R's <code>glmnet</code>). The plot above is our addition: <code>CoxPHFitter(penalizer=…, l1_ratio=1)</code> on a random half (seed 1), six features (without <code>mech</code>), 5-fold CV scored on each held-out fold.
+    Our minimum keeps <b>impact, clinend and posres</b>. Another split and another CV recipe select other features; <code>impact</code> is in both. The shape of the curve is the point.
+  </div>
+  <div class="callout warn">
+    <strong><code>penalizer</code> is not ISLP's λ</strong>
+    <code>lifelines</code> minimizes <span class="mexpr" style="white-space: normal">−(1/n) · log PL(β) + penalizer · ( (1 − l1_ratio)/2 · Σβ² + l1_ratio · Σ|β| )</span>, on <b>standardized</b> features (checked numerically on lifelines 0.30).
+    So for the lasso, ISLP's λ = <b>n × penalizer</b>; for the ridge, λ = n × penalizer / 2. Same family of fits, another scale: the trap of <a href="../02-classic-ml/02-05-overfitting-and-regularization.html#regularization">02-05 §4</a> again.
+    And lifelines' lasso uses a smooth stand-in for |β|, so "zero" coefficients print as tiny numbers like 10<sup>−7</sup>: round them.
+  </div>
+
+  <h3 id="tertiles">Does it work on the test half?</h3>
+  <p>ISLP stops to make a point: there is <b>no simple test error</b> for a survival model. Some test times are censored, and the model predicts a whole curve S(t | x), not one number to compare with y.
+    Its check: compute each test trial's <b>risk score</b> <span class="mexpr"><span class="s-pred">η̂<sub>i</sub></span> = Σ<sub>j</sub> x<sub>ij</sub> β̂<sub>j</sub></span> with the training coefficients, cut the test set into thirds (<b>tertiles</b>) of low, medium and high score, and draw one Kaplan–Meier curve per third.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="te-svg" viewBox="0 0 560 340" role="img" aria-label="Kaplan-Meier curves of the test set, by tertile of the risk score"></svg>
+          <p class="legendline">share of test trials not yet published: <span class="s-pred">━</span> low score · <span class="s-data">━</span> medium · <span class="s-grp2">━</span> high (published soonest)</p></div>
+      </div>
+      <div>
+        <div class="table-scroll"><table class="nums">
+          <thead><tr><th>risk tertile</th><th class="r">trials</th><th class="r">unpublished at 24 months</th></tr></thead>
+          <tbody id="te-rows"></tbody>
+        </table></div>
+        <p class="status" id="te-status"></p>
+        <p class="small muted">As ISLP's Figure 11.8, for our split and our lasso fit (122 test trials, computed in the page from their times, statuses and risk scores). "High risk" here means: likely to be <b>published soon</b>. The thirds are not equally large because many trials share the same score.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="cindex">6. One number for ranking quality: the C-index</h2>
+  <p>For a classifier, the AUC is the chance that a random positive gets a higher score than a random negative (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#roc">02-06 §5</a>). The survival version: take two units; the one with the <b>higher risk score should fail first</b>.
+    Censoring limits which pairs can be judged. <b>Harrell's concordance index</b> (ISLP 11.7.1):</p>
+  <div class="formula wrap" id="c-formula">
+    <span class="eq"><span class="s-unc" data-sym="C">C</span> = <span class="frac"><span data-sym="num">Σ<sub>i, i′ : y<sub>i</sub> &gt; y<sub>i′</sub></sub> I( <span class="s-pred">η̂<sub>i′</sub></span> &gt; <span class="s-pred">η̂<sub>i</sub></span> ) · <span class="s-data" data-sym="delta">δ<sub>i′</sub></span></span><span data-sym="den">Σ<sub>i, i′ : y<sub>i</sub> &gt; y<sub>i′</sub></sub> <span class="s-data" data-sym="delta">δ<sub>i′</sub></span></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt>pairs with y<sub>i</sub> &gt; y<sub>i′</sub></dt><dd>all ordered pairs: i′ is the one whose clock stopped first.</dd>
+    <dt class="s-data">δ<sub>i′</sub></dt><dd>keeps a pair only if the <b>earlier</b> one is a real failure. Then T<sub>i</sub> &gt; T<sub>i′</sub> for sure, even if i was censored later. If the earlier one was censored, nobody knows who failed first: the pair is dropped.</dd>
+    <dt>I( η̂<sub>i′</sub> &gt; η̂<sub>i</sub> )</dt><dd>1 when the model gave the earlier failure the higher risk score: a <b>concordant</b> pair.</dd>
+    <dt class="s-unc">C</dt><dd>concordant pairs ÷ comparable pairs. 1 = perfect ranking, 0.5 = coin flip.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="c-svg" viewBox="0 0 560 300" role="img" aria-label="The six disks by observed time and risk score, with every pair drawn as a line"></svg>
+          <p class="legendline"><span class="s-data">●</span> failed · ○ censored · pair: <span class="s-pred">━</span> concordant · <span class="s-loss">━</span> discordant · <span class="s-neutral">┄</span> not comparable</p></div>
+        <div id="c-beta"></div>
+        <div class="btn-row"><button id="c-fit">Use the fitted β̂</button><button id="c-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight"><span>pairs <b id="c-all"></b></span><span>comparable <b id="c-den"></b></span><span>concordant <b class="s-pred" id="c-num"></b></span></div>
+        <div class="readout tight"><span><span class="s-unc">C</span> <b class="s-unc" id="c-val"></b></span></div>
+        <p class="status" id="c-status"></p>
+        <div class="tryit">
+          <strong>Six disks, 15 pairs</strong>
+          <ol>
+            <li>A line that slopes <b>down to the right</b> is concordant: the earlier failure has the higher score. 4 of the 15 pairs are dashed: their earlier disk was censored.</li>
+            <li>Slide β below 0: the scores flip, and C becomes 1 − C. Only the <b>order</b> of the scores matters, so every β &gt; 0 gives the same C here.</li>
+            <li>At β = 0 all scores are equal. ISLP's formula counts a tie as "not concordant" (C = 0); <code>lifelines</code> counts it as half (C = 0.5).</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="callout book">
+    <strong>ISLP's number, and ours</strong>
+    ISLP fits a Cox model on its training half of <code>Publication</code> and gets <b>C = 0.733</b> on the test half: "given two random papers from the test set, the model can predict with 73.3% accuracy which will be published first."
+    On our split the lasso fit of Section 5 gives C = <b id="c-test"></b> on the test half (computed in the page with ISLP's formula; <code>lifelines</code>' <code>concordance_index</code>, which counts tied scores as half, gives 0.821), against 0.765 for the unpenalized six-feature fit.
+    The Python lab computes no C-index; the calls are in Section 8.
+  </div>
+
+  <!-- ─────────────────────────────── 7 -->
+  <h2 id="more">7. Four more things ISLP mentions</h2>
+  <div class="three">
+    <div class="card"><h4>Which clock?</h4><p>"Time zero" is a choice (11.7.2). Publication: months since the trial ended. For disease risk, the patient's <b>age</b> can be the clock: then age cannot be a feature, and needs no adjusting for. Disks: time since install, or power-on hours?</p></div>
+    <div class="card"><h4>Features that change over time</h4><p>Blood pressure measured weekly; a patch applied in month 7. The partial likelihood handles it (11.7.3): at each failure time, use every unit's value <b>at that time</b>, x<sub>i</sub>(y<sub>i</sub>). A parametric model could not do this easily.</p></div>
+    <div class="card"><h4>Trees for survival</h4><p><b>Survival trees</b> (11.7.5) split so that the two child nodes' survival curves differ as much as possible; many of them make a <b>random survival forest</b> (<a href="../12-trees-and-svms/12-01-decision-trees.html">12-01</a>, <a href="../12-trees-and-svms/12-02-bagging-and-random-forests.html#forest">12-02</a>).</p></div>
+  </div>
+  <div class="callout warn">
+    <strong>The immortal-time trap</strong>
+    ISLP's example is the Stanford Heart Transplant Program. Patients wait for a heart; some die waiting. Code "ever got a transplant" as a fixed 0/1 feature and transplants look hugely protective:
+    a patient <b>had to live long enough</b> to get one, so the transplant group contains the survivors by construction. The fix is a time-dependent feature: x<sub>i</sub>(t) = 1 only from the day of the transplant.
+    The scene in Section 3 runs the ops version (a firmware patch): <a href="#cox-fit-9">break it</a>, then <a href="#cox-fit-10">fix it</a>.
+  </div>
+  <h3 id="check-ph">Checking the proportional hazards assumption</h3>
+  <p>ISLP (11.7.4): the Cox model is fairly robust to violations, but check anyway. For a qualitative feature, plot the <b>log hazard for each level</b>: the curves should differ by a constant, as in the top-left panel of Figure 11.4 (the first button of the widget in Section 2). For a quantitative feature, cut it into strata and do the same.
+    In practice (our addition): <code>lifelines</code> has <code>cph.check_assumptions(df)</code>, which tests each feature and prints advice; crossing Kaplan–Meier curves of two groups are the quickest visual warning.</p>
+
+  <!-- ─────────────────────────────── 8 -->
+  <h2 id="code">8. The book's code (lab 11.8.1–11.8.3)</h2>
+<pre><code><span class="c"># the book (lab 11.8.1): a Cox model with one feature</span>
+coxph = CoxPHFitter                                  <span class="c"># shorthand for the class</span>
+sex_df = BrainCancer[['time', 'status', 'sex']]
+model_df = MS(['time', 'status', 'sex'], intercept=False).fit_transform(sex_df)
+cox_fit = coxph().fit(model_df, 'time', 'status')    <span class="c"># fit(df, duration_col, event_col): every OTHER column is a feature</span>
+cox_fit.summary[['coef', 'se(coef)', 'p']]
+<span class="o">               coef  se(coef)         p
+covariate
+sex[Male]  0.407668  0.342004  0.233262</span>
+cox_fit.log_likelihood_ratio_test()                  <span class="c"># this model against the model with no features</span>
+<span class="o"> test_statistic     p  -log2(p)
+           1.44  0.23      2.12</span></code></pre>
+  <dl class="legend stack">
+    <dt><code>MS([...], intercept=False)</code></dt><dd>ISLP's <code>ModelSpec</code> (<a href="../10-statistical-learning/10-06-regression-in-practice.html">10-06</a>) turns <code>sex</code> into the dummy column <code>sex[Male]</code>. <code>intercept=False</code> because a Cox model has none. <code>time</code> and <code>status</code> pass through unchanged.</dd>
+    <dt><code>CoxPHFitter().fit(df, 'time', 'status')</code></dt><dd>maximizes the partial likelihood. <code>.summary</code> is a DataFrame with many columns (coef, exp(coef), se(coef), confidence limits, z, p, −log2(p)); the book shows three. <code>.params_</code> holds the coefficients, <code>.print_summary()</code> a formatted report.</dd>
+    <dt>three tests, one answer</dt><dd>Wald (the p in the table: 0.233), likelihood ratio (0.230) and the score test = the log-rank test of <a href="13-04-survival-curves.html#logrank">13-04 §5</a> (0.230). They agree, as they should for one feature.</dd>
+  </dl>
+<pre><code><span class="c"># the book: all features</span>
+cleaned = BrainCancer.dropna()                       <span class="c"># one diagnosis is missing: 87 rows left</span>
+all_MS = MS(cleaned.columns, intercept=False)
+all_df = all_MS.fit_transform(cleaned)
+fit_all = coxph().fit(all_df, 'time', 'status')
+fit_all.summary[['coef', 'se(coef)', 'p']]           <span class="c"># the table of Section 4</span>
+
+<span class="c"># the book: fitted survival curves per diagnosis, other features at "typical" values</span>
+levels = cleaned['diagnosis'].unique()
+def representative(series):
+    if hasattr(series.dtype, 'categories'):
+        return pd.Series.mode(series)                <span class="c"># a category: the most common level</span>
+    else:
+        return series.mean()                         <span class="c"># a number: the mean</span>
+modal_data = cleaned.apply(representative, axis=0)   <span class="c"># one row of typical values</span>
+modal_df = pd.DataFrame([modal_data.iloc[0] for _ in range(len(levels))])   <span class="c"># four copies …</span>
+modal_df['diagnosis'] = levels                       <span class="c"># … that differ only in the diagnosis</span>
+modal_X = all_MS.transform(modal_df)                 <span class="c"># the SAME ModelSpec builds the model matrix</span>
+modal_X.index = levels
+predicted_survival = fit_all.predict_survival_function(modal_X)   <span class="c"># rows: times, columns: the four patients</span>
+fig, ax = subplots(figsize=(8, 8))
+predicted_survival.plot(ax=ax);</code></pre>
+  <p><code>predict_survival_function(X)</code> returns Ŝ(t | x) at every event time for each row of X: the curves of Section 4. Reusing the fitted <code>all_MS</code> for the new rows guarantees the same dummy columns in the same order (the same idea as <code>design.transform</code> in <a href="../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#predict">10-05 §7</a>).</p>
+<pre><code><span class="c"># the book (lab 11.8.2): Publication</span>
+posres_df = MS(['posres', 'time', 'status'], intercept=False).fit_transform(Publication)
+posres_fit = coxph().fit(posres_df, 'time', 'status')
+posres_fit.summary[['coef', 'se(coef)', 'p']]
+<span class="o">            coef  se(coef)         p
+posres  0.148076  0.161625  0.359578</span>
+model = MS(Publication.columns.drop('mech'), intercept=False)       <span class="c"># every column except the funding mechanism</span>
+coxph().fit(model.fit_transform(Publication), 'time', 'status').summary[['coef', 'se(coef)', 'p']]
+<span class="o">              coef  se(coef)             p
+posres    0.570773  0.175960  1.179610e-03
+multi    -0.040860  0.251194  8.707842e-01
+clinend   0.546183  0.262000  3.709944e-02
+sampsize  0.000005  0.000015  7.507005e-01
+budget    0.004386  0.002465  7.515984e-02
+impact    0.058318  0.006676  2.426306e-18</span></code></pre>
+
+  <h3 id="callcenter">Simulated data: a call center (lab 11.8.3)</h3>
+  <p>The last part builds data with a <b>known</b> β and checks that the Cox model recovers it. 2,000 callers; the "survival time" is the <b>wait until the call is answered</b>; a caller who hangs up first is censored.
+    Features: <code>Operators</code> (5–15 on duty), <code>Center</code> (A, B, C), <code>Time</code> of day.</p>
+<pre><code><span class="c"># the book</span>
+rng = np.random.default_rng(10)
+N = 2000
+Operators = rng.choice(np.arange(5, 16), N, replace=True)
+Center = rng.choice(['A', 'B', 'C'], N, replace=True)
+Time = rng.choice(['Morn.', 'After.', 'Even.'], N, replace=True)
+D = pd.DataFrame({'Operators': Operators, 'Center': pd.Categorical(Center), 'Time': pd.Categorical(Time)})
+model = MS(['Operators', 'Center', 'Time'], intercept=False)
+X = model.fit_transform(D)        <span class="c"># columns: Operators, Center[B], Center[C], Time[Even.], Time[Morn.]  (A and After. are the baselines)</span>
+
+true_beta = np.array([0.04, -0.3, 0, 0.2, -0.2])
+true_linpred = X.dot(true_beta)                  <span class="c"># the risk score η of every caller</span>
+hazard = lambda t: 1e-5 * t                      <span class="c"># the baseline hazard: rises with the wait</span>
+cum_hazard = lambda t: 1e-5 * t**2 / 2           <span class="c"># its integral H0(t), the cumulative hazard</span>
+W = np.array([sim_time(l, cum_hazard, rng) for l in true_linpred])
+D['Wait time'] = np.clip(W, 0, 1000)             <span class="c"># cap at 1,000 seconds</span>
+D['Failed'] = rng.choice([1, 0], N, p=[0.9, 0.1])   <span class="c"># 1 = answered ("failed" = the event happened); 0 = hung up</span>
+D['Failed'].mean()
+<span class="o">0.9075</span></code></pre>
+  <dl class="legend stack">
+    <dt><code>sim_time(linpred, cum_hazard, rng)</code></dt><dd>from <code>ISLP.survival</code>: draws one event time from a Cox model. It uses <span class="mexpr">S(t | x) = exp(−H<sub>0</sub>(t) · e<sup>η</sup>)</span>: draw U uniform on (0, 1), then solve H<sub>0</sub>(T) = −log(U) / e<sup>η</sup> for T with a root finder. You pass the <b>cumulative</b> hazard; <code>hazard</code> is defined in the book only to show its form.</dd>
+    <dt>reading <code>true_beta</code></dt><dd>Each extra operator multiplies the "risk" of being answered by e<sup>0.04</sup> = 1.041: shorter waits. Center B: e<sup>−0.3</sup> = 0.74 times the rate of Center A: longer waits.</dd>
+    <dt><b>The book …; the output …</b></dt><dd>The book prints <code>0.8985</code> for the share answered; the same cells with the same seed give <b>0.9075</b> today, and every later number of the lab is reproduced exactly. The 0.8985 seems to be left over from an earlier run. Also note: the 10% censoring is drawn at random, independent of the wait, so the independence assumption of <a href="13-04-survival-curves.html#independent">13-04 §2</a> holds by construction.</dd>
+  </dl>
+<pre><code><span class="c"># the book: Kaplan–Meier per center, then a log-rank test for MORE than two groups</span>
+fig, ax = subplots(figsize=(8, 8))
+by_center = {}
+for center, df in D.groupby('Center'):
+    by_center[center] = df
+    km_center = km.fit(df['Wait time'], df['Failed'])
+    km_center.plot(label='Center=%s' % center, ax=ax)
+ax.set_title("Probability of Still Being on Hold")
+
+multivariate_logrank_test(D['Wait time'], D['Center'], D['Failed'])   <span class="c"># (durations, group labels, event_observed)</span>
+<span class="o"> test_statistic       p  -log2(p)
+          20.30  &lt;0.005     14.65</span>                                         <span class="c"># chi squared, 2 degrees of freedom</span>
+multivariate_logrank_test(D['Wait time'], D['Time'], D['Failed'])
+<span class="o">          49.90  &lt;0.005     35.99</span>
+
+<span class="c"># the book: the Cox counterpart, a likelihood ratio test for one categorical feature</span>
+X = MS(['Wait time', 'Failed', 'Center'], intercept=False).fit_transform(D)
+F = coxph().fit(X, 'Wait time', 'Failed')
+F.log_likelihood_ratio_test()
+<span class="o">          20.58  &lt;0.005     14.85</span>                                         <span class="c"># Time: 48.12</span>
+
+<span class="c"># the book: all features</span>
+X = MS(D.columns, intercept=False).fit_transform(D)
+fit_queuing = coxph().fit(X, 'Wait time', 'Failed')
+fit_queuing.summary[['coef', 'se(coef)', 'p']]
+<span class="o">                 coef  se(coef)             p
+Operators    0.043934  0.007520  5.143589e-09
+Center[B]   -0.236060  0.058113  4.864162e-05
+Center[C]    0.012231  0.057518  8.316096e-01
+Time[Even.]  0.268845  0.057797  3.294956e-06
+Time[Morn.] -0.148217  0.057334  9.733557e-03</span></code></pre>
+  <p>Truth: 0.04, −0.3, 0, 0.2, −0.2. Estimates: 0.044, −0.24, 0.01, 0.27, −0.15: each within about 1.2 standard errors of the truth, and Center C (true effect 0) is correctly not significant.
+    <code>multivariate_logrank_test</code> is the log-rank test for three or more groups (H<sub>0</sub>: all curves equal); its statistic is close to the Cox likelihood ratio statistic, as for two groups.</p>
+<pre><code><span class="c"># our additions (not in the book's lab)</span>
+from lifelines.utils import concordance_index
+cph = CoxPHFitter(penalizer=0.13, l1_ratio=1.0).fit(train, 'time', 'status')   <span class="c"># lasso-penalized Cox (Section 5)</span>
+cph.params_.round(4)                                 <span class="c"># coefficients; "zeros" print as tiny numbers</span>
+eta = cph.predict_log_partial_hazard(test)           <span class="c"># risk scores (lifelines centers them; the ranking is unchanged)</span>
+concordance_index(test['time'], -eta, test['status'])   <span class="c"># C-index. Mind the minus: it expects scores where HIGHER = LONGER survival</span>
+cph.score(test, scoring_method="concordance_index")  <span class="c"># the same number</span>
+cph.score(test, scoring_method="log_likelihood")     <span class="c"># mean partial log-likelihood per row: × −2 = the deviance of Section 5</span>
+cph.concordance_index_                               <span class="c"># C on the training data</span>
+cph.check_assumptions(train)                         <span class="c"># tests proportional hazards per feature</span></code></pre>
+  <div class="callout warn">
+    <strong>The book …; today …</strong>
+    Checked on lifelines 0.30, ISLP 0.6, pandas 2.3. (1) <code>MS(...)</code> prints a FutureWarning on every fit ("ModelSpec will move to its own package"); silence it with <code>warnings.filterwarnings('ignore', message='ModelSpec will move')</code> (<a href="../10-statistical-learning/10-06-regression-in-practice.html">10-06</a>).
+    (2) <code>groupby('Center')</code> on a categorical column warns about <code>observed</code>; write <code>groupby('Center', observed=True)</code>.
+    (3) In ISLP's Table 11.3 the rows <code>mech[R42]</code> and <code>mech[RC2]</code> read −14.78 and −14.92 with standard errors in the thousands; today's run gives −15.3 and −15.6. No trial with those mechanisms was published, so the true estimate is −∞ and the printed value only shows where the optimizer stopped.
+    All other outputs above are today's and match the book.
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><span class="mexpr" style="white-space: normal"><span class="s-pred">h(t)</span> = lim Pr(t &lt; T ≤ t + Δt | T &gt; t) / Δt = f(t) / S(t)</span>: the failure rate right now, among the survivors. h, S and f describe the same distribution.</li>
+      <li>Likelihood of censored data: f(y<sub>i</sub>) if the event was seen, S(y<sub>i</sub>) if censored.</li>
+      <li><b>Proportional hazards</b>: <span class="mexpr">h(t | x) = <span class="s-neutral">h<sub>0</sub>(t)</span> · exp(Σ x<sub>j</sub><span class="s-param">β<sub>j</sub></span>)</span>. The baseline is left unspecified; +1 on x<sub>j</sub> multiplies the hazard by e<sup>β<sub>j</sub></sup> (the hazard ratio) at all times.</li>
+      <li><b>Partial likelihood</b>: at each failure, the failed unit's share of the risk set's total relative risk, a softmax. h<sub>0</sub> cancels. Maximize the product over β by iteration.</li>
+      <li>A Cox table reads like any regression table: coef, e<sup>coef</sup>, SE, z, p, each "holding the others fixed". No intercept. Check the baseline level of every dummy.</li>
+      <li>Adjusting matters: <code>posres</code> goes from p = 0.36 alone to p = 0.0012 with the other features in.</li>
+      <li>Shrinkage: −log PL + λ·penalty; lasso zeros coefficients; λ by cross-validated deviance. No plain test error exists: check with risk-score tertiles and the <b>C-index</b> (share of comparable pairs ranked correctly).</li>
+      <li>Watch for features that look into the future (immortal time): use time-dependent features. Check proportional hazards.</li>
+      <li>Code: <code>CoxPHFitter(penalizer, l1_ratio).fit(df, 'time', 'status')</code> · <code>.summary</code> · <code>.log_likelihood_ratio_test()</code> · <code>.predict_survival_function(X)</code> · <code>multivariate_logrank_test</code> · <code>sim_time</code> · <code>concordance_index</code>.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/13-05_cox_model.py</code></strong><br>
+    You code the hazard of a Weibull lifetime, the log partial likelihood and its maximization, the hazard-ratio table (SE, z, p), a ridge-penalized fit and Harrell's C-index, and you reproduce the immortal-time trap.
+    The book's parts: your fit must equal <code>CoxPHFitter</code> on <code>BrainCancer</code>; <code>posres</code> on <code>Publication</code> with and without adjustment; and the call-center simulation with <code>sim_time</code>, where the fitted coefficients must land near the true ones.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Book</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i>, <b>chapter 11</b>: 11.5 "Regression Models With a Survival Response", 11.6 "Shrinkage for the Cox Model", 11.7 "Additional Topics", and the Cox parts of the lab 11.8.1–11.8.3. Censoring, Kaplan–Meier and the log-rank test (11.1–11.4) are <a href="13-04-survival-curves.html">13-04</a>.
+    <b>The book …; here …</b> Disks, a hot rack and a firmware patch stand in for patients in the small examples; the Weibull widget, the six-disk partial likelihood, the formula Ŝ<sub>0</sub>(t)<sup>exp(η)</sup>, the lifelines-based lasso path, test tertiles and C-index on our own split, the patch simulation and <code>check_assumptions</code> are additions. ISLP's lab has no code for 11.6 and 11.7.
+    <br><b>Sources the book cites:</b> Selingerová et al. (2016), <i>PLoS One</i> 11(2) (BrainCancer); Gordon et al. (2013), <i>New England Journal of Medicine</i> 369(20) (Publication). The model is Cox's (1972) and the C-index Harrell's; ISLP names both without a reference in these sections.
+    <br>This is the last lesson of the course. The <a href="../../index.html#roadmap">roadmap</a> shows everything you have covered.
+  </div>
+
+  <div class="next-prev">
+    <a href="13-04-survival-curves.html"><small>◀ Previous</small>13-04 · Survival curves</a>
+    <a class="next" href="../../index.html#roadmap"><small>Next ▶</small>Back to the roadmap</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+/* Pure math for this lesson. No DOM, so it can be tested from node against lifelines. */
+const Cox = (() => {
+  function normSf(x) {
+    const z = Math.abs(x);
+    let c;
+    if (z > 37) c = 0;
+    else {
+      const e = Math.exp(-z * z / 2);
+      if (z < 7.07106781186547) {
+        let n = 3.52624965998911e-2 * z + 0.700383064443688; n = n * z + 6.37396220353165; n = n * z + 33.912866078383; n = n * z + 112.079291497871; n = n * z + 221.213596169931; n = n * z + 220.206867912376;
+        let d = 8.83883476483184e-2 * z + 1.75566716318264; d = d * z + 16.064177579207; d = d * z + 86.7807322029461; d = d * z + 296.564248779674; d = d * z + 637.333633378831; d = d * z + 793.826512519948; d = d * z + 440.413735824752;
+        c = (e * n) / d;
+      } else { let b = z + 0.65; b = z + 4 / b; b = z + 3 / b; b = z + 2 / b; b = z + 1 / b; c = e / b / 2.506628274631; }
+    }
+    return x > 0 ? c : 1 - c;
+  }
+  /* Partial log-likelihood of a Cox model with ONE feature, and its first two derivatives (ISLP 11.16, no tied event times).
+     rows: [{ y, d, x }]. xAt(row, t) = the feature's value at time t (default: row.x, a fixed feature). */
+  function partial(rows, beta, xAt = (row) => row.x) {
+    let ll = 0, g = 0, h = 0;
+    const terms = [];
+    for (const i of rows) {
+      if (i.d !== 1) continue;
+      let s0 = 0, s1 = 0, s2 = 0, n = 0;
+      for (const j of rows) { if (j.y >= i.y) { const x = xAt(j, i.y), w = Math.exp(beta * x); s0 += w; s1 += w * x; s2 += w * x * x; n += 1; } }
+      const xi = xAt(i, i.y), pr = Math.exp(beta * xi) / s0;
+      ll += Math.log(pr); g += xi - s1 / s0; h -= s2 / s0 - (s1 / s0) ** 2;
+      terms.push({ y: i.y, n, p: pr });
+    }
+    return { ll, g, h, terms };
+  }
+  /* Newton's method on the partial log-likelihood. Returns β̂, its standard error, z and the two-sided p-value. */
+  function fit(rows, xAt) {
+    let beta = 0;
+    for (let it = 0; it < 50; it += 1) { const r = partial(rows, beta, xAt); const step = r.g / r.h; beta -= Math.max(-2, Math.min(2, step)); if (Math.abs(step) < 1e-10) break; }
+    const r = partial(rows, beta, xAt), se = 1 / Math.sqrt(-r.h), z = beta / se;
+    return { beta, se, z, p: 2 * normSf(Math.abs(z)), ll: r.ll };
+  }
+  /* Harrell's C-index as ISLP writes it: among pairs (i, i′) with y_i > y_i′ and δ_i′ = 1, the share with η_i′ > η_i.
+     ties = 0.5 counts a tie in η as half (lifelines); ISLP's formula counts it as 0. */
+  function cindex(rows, eta, ties = 0) {
+    let num = 0, den = 0;
+    rows.forEach((a, i) => rows.forEach((b, j) => { if (a.y > b.y && b.d === 1) { den += 1; if (eta[j] > eta[i]) num += 1; else if (eta[j] === eta[i]) num += ties; } }));
+    return { c: den ? num / den : 0, num, den };
+  }
+  /* The patch story (immortal time): n disks whose lifetime does NOT depend on the patch. Disk i is offered the patch at time P_i
+     and gets it only if it is still alive then. Followed for `end` months. */
+  function patchFleet(n, seed, rng) {
+    const r = rng(seed), rows = [];
+    for (let i = 0; i < n; i += 1) {
+      const T = -12 * Math.log(1 - r()), P = 12 * r(), end = 24;
+      rows.push({ y: Math.min(T, end), d: T <= end ? 1 : 0, P, x: T > P ? 1 : 0 });
+    }
+    return rows;
+  }
+  return { normSf, partial, fit, cindex, patchFleet };
+})();
+/* Kaplan–Meier steps (ISLP 11.3) for rows [[y, δ], …]: [{ t, S }] at each event time. */
+function kmSteps(rows) {
+  const s = [...rows].sort((a, b) => a[0] - b[0]), steps = [];
+  let r = s.length, S = 1, i = 0;
+  while (i < s.length) {
+    const t = s[i][0];
+    let q = 0, n = 0;
+    while (i < s.length && s[i][0] === t) { n += 1; if (s[i][1] === 1) q += 1; i += 1; }
+    if (q > 0) { S *= (r - q) / r; steps.push({ t, S }); }
+    r -= n;
+  }
+  return steps;
+}
+/* The six disks of this page: y = months until failure or until we stopped watching, d = 1 if it failed, x = heat (10 °C above normal). */
+const TINY = [["A", 2, 1, 1.5], ["B", 4, 1, 0.5], ["C", 5, 0, 1.0], ["D", 7, 1, 1.2], ["E", 9, 0, 0.0], ["F", 10, 1, 0.3]].map(([name, y, d, x]) => ({ name, y, d, x }));
+/* Computed once in Python on lifelines 0.30 / ISLP 0.6 from the book's data:
+   BCTAB: the BrainCancer Cox fit of lab 11.8.1 [label, coef, se(coef)].
+   ADJ: predict_survival_function for the four diagnoses (other features at their mean / mode), at the event times t.
+   PATH: lasso-penalized Cox on a random half of Publication (seed 1): [penalizer, 5-fold CV deviance per row, coefficients of
+         posres, clinend, budget, impact, sampsize, multi]. SD: the features' standard deviations (to call a coefficient zero).
+   TEST: the other half: [time, status, risk score from the three non-zero coefficients of the fit with penalizer 0.13]. */
+const BCTAB = [["sex: Male", 0.183748, 0.360358], ["diag: LG glioma", -1.239530, 0.579555], ["diag: Meningioma", -2.154566, 0.450524], ["diag: Other", -1.268870, 0.617672],
+  ["loc: Supratent.", 0.441195, 0.703669], ["ki", -0.054955, 0.018314], ["gtv", 0.034293, 0.022333], ["stereo: SRT", 0.177778, 0.601578]];
+const ADJ = {"t": [0.07, 1.41, 3.38, 4.16, 4.56, 6.1, 6.23, 6.3, 6.39, 6.82, 6.92, 7.05, 7.25, 8.98, 9.77, 10.82, 11.02, 11.57, 14.0, 14.62, 16.43, 16.92, 19.9, 20.69, 22.03, 25.02, 29.7, 31.15, 31.25, 33.41, 35.93, 39.54, 46.16, 47.8, 51.02], "Meningioma": [0.9979, 0.9957, 0.9934, 0.9901, 0.9869, 0.9832, 0.9796, 0.9758, 0.972, 0.968, 0.9639, 0.9597, 0.9552, 0.9504, 0.9455, 0.9404, 0.9352, 0.9298, 0.9234, 0.9159, 0.9082, 0.9004, 0.8916, 0.882, 0.8715, 0.8604, 0.849, 0.8373, 0.8255, 0.8121, 0.7968, 0.7799, 0.758, 0.7252, 0.6888], "HG glioma": [0.9824, 0.9633, 0.9445, 0.918, 0.8922, 0.8642, 0.8369, 0.8098, 0.783, 0.7555, 0.728, 0.7013, 0.6733, 0.645, 0.6167, 0.5886, 0.5613, 0.5336, 0.5031, 0.4687, 0.4361, 0.4045, 0.3718, 0.3385, 0.3053, 0.2733, 0.2436, 0.2162, 0.1913, 0.1661, 0.141, 0.1172, 0.0917, 0.0626, 0.0401], "LG glioma": [0.9949, 0.9892, 0.9836, 0.9755, 0.9675, 0.9586, 0.9497, 0.9407, 0.9316, 0.922, 0.9122, 0.9024, 0.8918, 0.8808, 0.8694, 0.8577, 0.846, 0.8337, 0.8196, 0.803, 0.7864, 0.7695, 0.7509, 0.7308, 0.7093, 0.6869, 0.6644, 0.6419, 0.6195, 0.5947, 0.5671, 0.5376, 0.5007, 0.4482, 0.3942], "Other": [0.995, 0.9896, 0.9841, 0.9762, 0.9684, 0.9598, 0.9512, 0.9424, 0.9335, 0.9242, 0.9146, 0.9051, 0.8947, 0.884, 0.8729, 0.8616, 0.8501, 0.8381, 0.8244, 0.8081, 0.7919, 0.7753, 0.7572, 0.7374, 0.7164, 0.6944, 0.6723, 0.6502, 0.6281, 0.6037, 0.5765, 0.5474, 0.5109, 0.4588, 0.4049]};
+const PATH = [[0.5, 3.4693, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], [0.35, 3.1412, [0.0, 0.0, 0.0, 0.0259, 0.0, 0.0]], [0.25, 3.0306, [0.0, 0.0235, 0.0, 0.03837, 0.0, 0.0]], [0.18, 2.9743, [0.0, 0.30983, 0.0, 0.04295, 0.0, 0.0]], [0.13, 2.9542, [0.08467, 0.52314, 0.0, 0.04627, 0.0, 0.0]], [0.09, 3.014, [0.27531, 0.72901, 0.00044, 0.04915, 0.0, 0.0]], [0.065, 3.083, [0.40104, 0.83835, 0.00125, 0.05125, 0.0, 0.0]], [0.045, 3.1545, [0.50549, 0.93014, 0.00178, 0.05305, 0.0, 0.0]], [0.03, 3.2406, [0.58593, 1.02395, 0.00234, 0.05449, 0.0, -1e-05]], [0.02, 3.2988, [0.64023, 1.11614, 0.00304, 0.05552, -1e-05, -8e-05]], [0.012, 3.3332, [0.68931, 1.20565, 0.00377, 0.05743, -1e-05, -0.09174]], [0.006, 3.3559, [0.72655, 1.27304, 0.00434, 0.05889, -2e-05, -0.1625]], [0.002, 3.3725, [0.75157, 1.31805, 0.00473, 0.05987, -2e-05, -0.21015]], [0.0, 3.3807, [0.76413, 1.34055, 0.00493, 0.06036, -2e-05, -0.23394]]];
+const SD = [0.491, 0.389, 29.539, 16.279, 6206.058, 0.359];
+const TEST = [[10.447639, 1, 2.896484], [20.960986, 0, 0.084666], [18.989733, 1, 0.282877], [24.574949, 1, 0.179194], [39.786448, 1, 0.53869], [19.811088, 1, 0.335899], [6.01232, 0, 0.0], [20.402464, 1, 0.305505], [10.020534, 0, 0.084666], [63.737166, 1, 0.0], [43.991786, 0, 0.084666], [130.004107, 0, 0.0], [15.507187, 0, 0.0], [2.989733, 0, 0.0], [14.685832, 1, 2.644322], [5.979466, 0, 0.0], [16.657084, 1, 2.559656], [59.00616, 0, 0.0], [26.086242, 1, 0.069679], [8.180698, 0, 0.0], [9.067762, 1, 2.550634], [10.414784, 1, 2.392349], [24.016427, 0, 0.0], [22.899384, 1, 1.175192], [40.049281, 1, 0.19016], [9.626283, 1, 0.614985], [47.014374, 0, 0.0], [7.983573, 1, 2.378839], [17.741273, 1, 0.260579], [6.997947, 0, 0.0], [12.780287, 1, 1.86023], [3.942505, 1, 2.994108], [23.983573, 1, 0.175539], [46.718686, 1, 1.911679], [22.505133, 1, 0.382447], [25.002053, 1, 0.254561], [21.979466, 0, 0.0], [11.991786, 0, 0.0], [8.016427, 0, 0.084666], [4.468172, 1, 0.223935], [14.882957, 1, 2.176888], [5.749487, 1, 2.378839], [25.954825, 0, 0.084666], [18.989733, 0, 0.0], [5.223819, 1, 1.421752], [30.390144, 0, 0.084666], [4.106776, 1, 0.681937], [21.026694, 0, 0.084666], [50.989733, 1, 0.260992], [30.061602, 1, 0.140515], [13.897331, 1, 0.576907], [19.975359, 0, 0.084666], [6.01232, 0, 0.0], [19.482546, 1, 0.454023], [4.566735, 1, 1.171676], [14.98152, 0, 0.523144], [23.523614, 1, 2.433163], [2.595483, 1, 1.235757], [34.004107, 0, 0.177063], [11.991786, 0, 0.084666], [16.558522, 1, 1.421752], [13.043121, 1, 2.989111], [16.657084, 0, 0.0], [11.00616, 1, 0.24961], [9.034908, 0, 0.0], [23.359343, 1, 0.6855], [13.075975, 1, 0.340529], [22.505133, 1, 1.087009], [22.86653, 0, 0.084666], [20.99384, 1, 0.25891], [4.99384, 0, 0.0], [66.989733, 0, 0.084666], [56.082136, 1, 0.186412], [37.946612, 0, 0.0], [4.008214, 0, 0.0], [22.997947, 0, 0.084666], [39.983573, 1, 0.263861], [120.016427, 0, 0.0], [11.203285, 1, 2.559656], [29.174538, 0, 0.0], [48.985626, 0, 0.0], [17.051335, 1, 0.066533], [25.100616, 1, 0.6855], [4.303901, 1, 1.388535], [3.482546, 1, 0.506167], [11.00616, 0, 0.0], [27.958932, 0, 0.084666], [26.973306, 0, 0.0], [22.997947, 1, 0.86978], [16.427105, 1, 0.215604], [25.790554, 1, 0.229114], [25.034908, 1, 1.672013], [11.23614, 1, 2.307683], [18.431211, 0, 0.084666], [4.008214, 0, 0.084666], [5.979466, 0, 0.0], [48.459959, 1, 0.506164], [14.12731, 1, 1.991491], [52.36961, 1, 0.201588], [11.86037, 0, 0.0], [49.741273, 1, 0.614985], [8.147844, 1, 1.911679], [17.051335, 1, 0.16383], [6.045175, 1, 2.837307], [69.848049, 0, 0.0], [60.024641, 0, 0.084666], [24.410678, 1, 0.911375], [16.459959, 1, 1.266663], [12.024641, 0, 0.0], [9.98768, 0, 0.084666], [39.983573, 0, 0.0], [119.063655, 0, 0.0], [41.98768, 0, 0.084666], [6.833676, 1, 3.078774], [11.827515, 1, 0.590142], [68.271047, 1, 0.190573], [13.930185, 0, 0.523144], [7.983573, 0, 0.0], [11.00616, 0, 0.084666], [23.129363, 1, 0.161471], [24.049281, 1, 0.084666], [4.632444, 0, 0.084666]];
+</script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, clamp, fmt, svg } = AiLab;
+  const EX = {};
+  const pct = (v, digits = 0) => `${fmt(100 * v, digits)}%`;
+  const setLine = (node, x1, y1, x2, y2) => { node.setAttribute("x1", x1); node.setAttribute("y1", y1); node.setAttribute("x2", x2); node.setAttribute("y2", y2); };
+  const status = (id, cls, text) => { const st = $(id); st.className = `status ${cls}`; st.innerHTML = text; };
+  function pText(p) {
+    if (p >= 0.1) return fmt(p, 2);
+    if (p >= 0.001) return fmt(p, 4);
+    if (p <= 0) return "0";
+    const e = Math.floor(Math.log10(p));
+    return `${fmt(p / 10 ** e, 1)}×10${String(e).replace("-", "⁻").replace(/\d/g, (d) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[d])}`;
+  }
+  function curvePath(p, f, lo, hi, steps = 140) {
+    let d = "";
+    for (let i = 0; i <= steps; i += 1) { const x = lo + ((hi - lo) * i) / steps; d += `${i ? "L" : "M"}${p.x(x).toFixed(1)},${p.y(clamp(f(x), p.yMin, p.yMax)).toFixed(1)}`; }
+    return d;
+  }
+  function stairs(p, steps, tEnd) {
+    let d = `M${p.x(0).toFixed(1)},${p.y(1).toFixed(1)}`, y = 1;
+    for (const st of steps) { if (st.t > tEnd) break; d += `L${p.x(st.t).toFixed(1)},${p.y(y).toFixed(1)}`; y = st.S; d += `L${p.x(st.t).toFixed(1)},${p.y(y).toFixed(1)}`; }
+    return `${d}L${p.x(tEnd).toFixed(1)},${p.y(y).toFixed(1)}`;
+  }
+  const stepAt = (steps, t) => { let S = 1; for (const st of steps) { if (st.t <= t) S = st.S; else break; } return S; };
+  const FIT = Cox.fit(TINY);                             // β̂ of the six disks
+
+  /* ── 1. The hazard of a Weibull lifetime ── */
+  const HZ = {};
+  (() => {
+    const SCALE = 30, TMAX = 60;
+    const S = (t, k) => Math.exp(-((t / SCALE) ** k)), h = (t, k) => (k / SCALE) * (t / SCALE) ** (k - 1), f = (t, k) => h(t, k) * S(t, k);
+    const p1 = AiLab.plot($("hz-svg"), { xMin: 0, xMax: TMAX, yMin: 0, yMax: 0.16, xTicks: [0, 12, 24, 36, 48, 60], yTicks: [0, 0.05, 0.1, 0.15], xLabel: "months in service", yLabel: "hazard h(t), per month"  });
+    const p2 = AiLab.plot($("hs-svg"), { xMin: 0, xMax: TMAX, yMin: 0, yMax: 1.02, xTicks: [0, 12, 24, 36, 48, 60], yTicks: [0, 0.5, 1], xLabel: "months in service", yLabel: "S(t)" });
+    const hLine = svg("path", { class: "ln-pred" }, p1.layer), hDot = svg("circle", { class: "dot-pred", r: 6 }, p1.layer), t1 = svg("line", { class: "t-line" }, p1.layer);
+    const area = svg("path", { class: "area-die" }, p2.layer), sLine = svg("path", { class: "ln-h0" }, p2.layer), fLine = svg("path", { class: "ln-g1" }, p2.layer), t2 = svg("line", { class: "t-line" }, p2.layer);
+    const FS = 22;                                       // the density is drawn 22× taller, to be visible next to S
+    HZ.data = () => ({ t: tS.value, dt: dS.value, k: kS.value, scale: SCALE });
+    HZ.S = S; HZ.h = h;
+    function render() {
+      const k = kS.value, t = tS.value, dt = dS.value;
+      hLine.setAttribute("d", curvePath(p1, (x) => h(x, k), 0.4, TMAX)); sLine.setAttribute("d", curvePath(p2, (x) => S(x, k), 0, TMAX)); fLine.setAttribute("d", curvePath(p2, (x) => FS * f(x, k), 0.4, TMAX));
+      hDot.setAttribute("cx", p1.x(t)); hDot.setAttribute("cy", p1.y(Math.min(h(t, k), p1.yMax)));
+      setLine(t1, p1.x(t), p1.y(0), p1.x(t), p1.y(0.16)); setLine(t2, p2.x(t), p2.y(0), p2.x(t), p2.y(1));
+      const hi = Math.min(t + dt, TMAX);
+      let d = `M${p2.x(t).toFixed(1)},${p2.y(0).toFixed(1)}`;
+      for (let i = 0; i <= 24; i += 1) { const x = t + ((hi - t) * i) / 24; d += `L${p2.x(x).toFixed(1)},${p2.y(Math.min(FS * f(x, k), 1.02)).toFixed(1)}`; }
+      area.setAttribute("d", `${d}L${p2.x(hi).toFixed(1)},${p2.y(0).toFixed(1)}Z`);
+      const die = S(t, k) - S(t + dt, k), cond = die / S(t, k), approx = cond / dt, exact = h(t, k);
+      setText("hz-s", pct(S(t, k), 1)); setText("hz-die", pct(die, 2)); setText("hz-cond", pct(cond, 2)); setText("hz-approx", `${fmt(approx, 4)} per month`); setText("hz-exact", `${fmt(exact, 4)} per month`);
+      setHtml("hz-live", `≈ ${fmt(cond, 4)} / ${fmt(dt, 1)} = ${fmt(approx, 4)} per month at t = ${fmt(t, 0)}`);
+      const shape = Math.abs(k - 1) < 0.05 ? "flat: the disk does not age (exponential lifetime)" : k < 1 ? "falling: early failures; the survivors are the robust ones" : "rising: wear-out";
+      status("hz-status", "", `Shape ${fmt(k, 1)}: the hazard is ${shape}. Of the disks alive at month ${fmt(t, 0)}, about ${pct(exact, 1)} fail per month.`);
+      if (EX.hz) EX.hz.refresh();
+    }
+    const kS = AiLab.slider($("hz-k"), { label: "shape of the lifetime distribution (Weibull)", kind: "neutral", min: 0.5, max: 3, step: 0.1, value: 1.5, format: (v) => fmt(v, 1), onInput: render });
+    const tS = AiLab.slider($("hz-t"), { symbol: "t", label: "look at month", kind: "neutral", min: 1, max: 48, step: 1, value: 20, format: (v) => String(v), onInput: render });
+    const dS = AiLab.slider($("hz-dt"), { symbol: "Δt", label: "width of the time step (months)", kind: "neutral", min: 0.1, max: 10, step: 0.1, value: 5, format: (v) => fmt(v, 1), onInput: render });
+    $("hz-reset").addEventListener("click", () => { kS.reset(); tS.reset(); dS.reset(); render(); });
+    render();
+  })();
+
+  /* ── 2. Proportional hazards (Figure 11.4) ── */
+  const PH = {};
+  (() => {
+    const K = 1.6, SC = 1.2, T0 = 0.25, T1 = 2.2;
+    const lh0 = (t) => Math.log(K / SC) + (K - 1) * Math.log(t / SC), S0 = (t) => Math.exp(-((t / SC) ** K));
+    const lhX = (t) => Math.log(0.6 / SC) + (0.6 - 1) * Math.log(t / SC), SX = (t) => Math.exp(-((t / SC) ** 0.6));     // "not proportional": early failures
+    const p1 = AiLab.plot($("ph-log"), { xMin: 0, xMax: T1, yMin: -3, yMax: 2.6, xTicks: [0.5, 1, 1.5, 2], yTicks: [-2, 0, 2], xLabel: "time", yLabel: "log hazard" , pad: { left: 66 } });
+    const p2 = AiLab.plot($("ph-surv"), { xMin: 0, xMax: T1, yMin: 0, yMax: 1.02, xTicks: [0.5, 1, 1.5, 2], yTicks: [0, 0.5, 1], xLabel: "time", yLabel: "survival probability" , pad: { left: 66 } });
+    svg("path", { class: "ln-g1", d: curvePath(p1, lh0, T0, T1) }, p1.layer); svg("path", { class: "ln-g1", d: curvePath(p2, S0, 0, T1) }, p2.layer);
+    const l2 = svg("path", { class: "ln-g2" }, p1.layer), s2 = svg("path", { class: "ln-g2" }, p2.layer);
+    let mode = 0;
+    PH.beta = () => bS.value;
+    function render() {
+      const b = bS.value;
+      AiLab.pressOne($("ph-mode"), "data-mode", String(mode));
+      l2.setAttribute("d", curvePath(p1, mode ? lhX : (t) => lh0(t) + b, T0, T1));
+      s2.setAttribute("d", curvePath(p2, mode ? SX : (t) => S0(t) ** Math.exp(b), 0, T1));
+      setText("ph-b", mode ? "–" : fmt(b, 2)); setText("ph-hr", mode ? "none" : fmt(Math.exp(b), 2)); setText("ph-gap", mode ? "changes with time" : `${fmt(b, 2)} at every time`);
+      if (mode) status("ph-status", "bad", "The hazard ratio is above 1 early and below 1 late. The curves cross at time 1.2. A Cox fit would report one averaged β and hide this.");
+      else if (Math.abs(b) < 0.005) status("ph-status", "", "β = 0: hazard ratio 1. The feature does nothing; one curve.");
+      else status("ph-status", "good", `x = 1 has ${fmt(Math.exp(b), 2)} times the hazard of x = 0 at every moment. Its survival curve is S₀(t) to the power ${fmt(Math.exp(b), 2)}: always ${b > 0 ? "below" : "above"} the baseline's.`);
+      if (EX.ph) EX.ph.refresh();
+    }
+    const bS = AiLab.slider($("ph-beta"), { symbol: "β", label: "coefficient of the feature", kind: "param", min: -1.5, max: 1.5, step: 0.05, value: 0.7, format: (v) => fmt(v, 2), onInput: render });
+    $("ph-mode").querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { mode = Number(b.dataset.mode); render(); }));
+    $("ph-reset").addEventListener("click", () => { mode = 0; bS.reset(); render(); });
+    render();
+  })();
+
+  /* ── 3. The partial likelihood of the six disks ── */
+  const PLW = {};
+  (() => {
+    const B0 = -2, B1 = 6;
+    const p = AiLab.plot($("pl-svg"), { xMin: B0, xMax: B1, yMin: -10, yMax: -2.5, xTicks: [-2, 0, 2, 4, 6], yTicks: [-10, -8, -6, -4], xLabel: "β (per 10 °C)", yLabel: "log PL(β)" });
+    svg("path", { class: "ln-loss", d: curvePath(p, (b) => Cox.partial(TINY, b).ll, B0, B1, 200) }, p.layer);
+    svg("line", { class: "ln-dim", x1: p.x(FIT.beta), x2: p.x(FIT.beta), y1: p.y(-10), y2: p.y(-2.5) }, p.layer);
+    const dot = svg("circle", { class: "dot-par", r: 7 }, p.layer);
+    const pb = AiLab.plot($("pl-bars"), { xMin: 0, xMax: 4, yMin: 0, yMax: 1.25, yTicks: [0, 0.5, 1], xTicks: [], pad: { bottom: 34, top: 8 } });
+    const events = TINY.filter((r) => r.d === 1), bars = svg("g", {}, pb.layer);
+    events.forEach((r, i) => { svg("text", { class: "plot-text", x: pb.x(i + 0.5), y: pb.y(0) + 20, "text-anchor": "middle" }, $("pl-bars")).textContent = `${r.name}, month ${r.y}`; });
+    PLW.beta = () => bS.value;
+    function render() {
+      const b = bS.value, r = Cox.partial(TINY, b);
+      dot.setAttribute("cx", p.x(b)); dot.setAttribute("cy", p.y(clamp(r.ll, -10, -2.5)));
+      bars.replaceChildren();
+      r.terms.forEach((t, i) => {
+        svg("rect", { class: "bar-p", x: pb.x(i + 0.2).toFixed(1), width: (pb.x(i + 0.8) - pb.x(i + 0.2)).toFixed(1), y: pb.y(t.p).toFixed(1), height: (pb.y(0) - pb.y(t.p)).toFixed(1) }, bars);
+        svg("text", { class: "plot-text pred", x: pb.x(i + 0.5), y: Math.max(pb.y(t.p) - 5, 14), "text-anchor": "middle" }, bars).textContent = `${fmt(t.p, 2)} · 1 of ${t.n}`;
+      });
+      setHtml("pl-rows", TINY.map((d) => `<tr><td>${d.name}</td><td class="r">${d.y}</td><td class="r">${d.d}</td><td class="r">${fmt(d.x, 1)}</td><td class="r">${fmt(Math.exp(b * d.x), 2)}</td></tr>`).join(""));
+      setText("pl-b", fmt(b, 2)); setText("pl-val", fmt(Math.exp(r.ll), 4)); setText("pl-log", fmt(r.ll, 3));
+      if (Math.abs(b - FIT.beta) < 0.02) status("pl-status", "good", `The top: β̂ = ${fmt(FIT.beta, 2)}, log PL = ${fmt(FIT.ll, 3)}. Hazard ratio e<sup>β̂</sup> = ${fmt(Math.exp(FIT.beta), 1)} per 10 °C. But SE = ${fmt(FIT.se, 2)} and p-value ${fmt(FIT.p, 2)}: six disks prove nothing.`);
+      else if (Math.abs(b) < 0.005) status("pl-status", "", "β = 0: heat is ignored. Every disk in a risk set is equally likely to be the one: 1/6 × 1/5 × 1/3 × 1 = 1/90.");
+      else status("pl-status", "slow", `log PL = ${fmt(r.ll, 3)}, below the maximum ${fmt(FIT.ll, 3)}. ${b < FIT.beta ? "A larger β gives the hot disks A and D, which failed early, more of the probability." : "Too large: B (cool, failed second) becomes almost impossible."}`);
+      if (EX.pl) EX.pl.refresh();
+    }
+    const bS = AiLab.slider($("pl-beta"), { symbol: "β", label: "coefficient of heat", kind: "param", min: B0, max: B1, step: 0.01, value: 1, format: (v) => fmt(v, 2), onInput: render });
+    const iter = [];
+    const run = AiLab.ticker(() => {
+      if (!iter.length) return false;
+      bS.set(iter.shift()); render();
+      return iter.length > 0;
+    }, 800);
+    $("pl-newton").addEventListener("click", () => {
+      run.stop(); iter.length = 0;
+      let b = 0;
+      iter.push(0);
+      for (let k = 0; k < 8; k += 1) { const r = Cox.partial(TINY, b), step = r.g / r.h; b -= clamp(step, -2, 2); iter.push(Math.round(b * 100) / 100); if (Math.abs(step) < 1e-4) break; }
+      run.start();
+    });
+    $("pl-reset").addEventListener("click", () => { run.stop(); iter.length = 0; bS.reset(); render(); });
+    render();
+  })();
+
+  /* ── 4a. The BrainCancer table and its hazard ratios ── */
+  (() => {
+    const L = Math.log;
+    const rows = BCTAB.map(([name, coef, se]) => { const z = coef / se; return { name, coef, se, z, p: 2 * Cox.normSf(Math.abs(z)), lo: coef - 1.959964 * se, hi: coef + 1.959964 * se }; });
+    setHtml("bc-rows", rows.map((r) => `<tr><td>${r.name}</td><td class="r c1">${fmt(r.coef, 3)}</td><td class="r c5">${fmt(Math.exp(r.coef), 3)}</td><td class="r c2">${fmt(r.se, 3)}</td><td class="r c3">${fmt(r.z, 2)}</td><td class="r c4">${r.p < 0.0001 ? "&lt; 0.0001" : fmt(r.p, 4)}</td></tr>`).join(""));
+    const p = AiLab.plot($("hr-svg"), { xMin: L(0.03), xMax: L(8), yMin: 0, yMax: rows.length, xTicks: [0.05, 0.2, 1, 5].map((v) => ({ at: L(v), label: String(v) })), xLabel: "hazard ratio (log scale)", pad: { left: 172, bottom: 44, top: 8 } });
+    svg("line", { class: "one-line", x1: p.x(0), x2: p.x(0), y1: p.y(0), y2: p.y(rows.length) }, p.layer);
+    rows.forEach((r, i) => {
+      const y = p.y(rows.length - 0.5 - i), cross = r.lo < 0 && r.hi > 0;
+      svg("text", { class: "plot-text", x: 6, y: y + 5 }, $("hr-svg")).textContent = r.name;
+      svg("line", { class: `whisk${cross ? " zero" : ""}`, x1: p.x(clamp(r.lo, p.xMin, p.xMax)), x2: p.x(clamp(r.hi, p.xMin, p.xMax)), y1: y, y2: y }, p.layer);
+      svg("circle", { class: "dot-pred", cx: p.x(r.coef), cy: y, r: 6 }, p.layer);
+    });
+  })();
+
+  /* ── 4b. Fitted survival curves per diagnosis ── */
+  (() => {
+    const KEYS = [["Meningioma", "meningioma", "k0"], ["LG glioma", "LG glioma", "k1"], ["Other", "other", "k2"], ["HG glioma", "HG glioma", "k3"]], TMAX = 84;
+    const p = AiLab.plot($("adj-svg"), { xMin: 0, xMax: TMAX, yMin: 0, yMax: 1.02, xTicks: [0, 20, 40, 60, 80], yTicks: [0, 0.2, 0.4, 0.6, 0.8, 1], xLabel: "months", yLabel: "fitted probability of survival" });
+    const curves = KEYS.map(([key]) => ADJ.t.map((t, i) => ({ t, S: ADJ[key][i] })));
+    curves.forEach((steps, i) => svg("path", { class: `km ${KEYS[i][2]}`, d: stairs(p, steps, TMAX) }, p.layer));
+    const tl = svg("line", { class: "t-line" }, p.layer);
+    function render() {
+      const t = tS.value;
+      setLine(tl, p.x(t), p.y(0), p.x(t), p.y(1));
+      setHtml("adj-rows", KEYS.map(([, label], i) => `<tr><td>${label}</td><td class="r">${pct(stepAt(curves[i], t), 1)}</td></tr>`).join(""));
+    }
+    const tS = AiLab.slider($("adj-t"), { symbol: "t", label: "months", kind: "neutral", min: 0, max: 82, step: 1, value: 20, format: (v) => String(v), onInput: render });
+    render();
+  })();
+
+  /* ── 5a. The lasso path ── */
+  (() => {
+    const NAMES = ["posres", "clinend", "budget", "impact", "sampsize", "multi"], n = PATH.length;
+    const best = PATH.reduce((b, r, i) => (r[1] < PATH[b][1] ? i : b), 0);
+    const p = AiLab.plot($("sh-svg"), { xMin: -0.5, xMax: n - 0.5, yMin: 2.85, yMax: 3.55, yTicks: [2.9, 3.1, 3.3, 3.5], xTicks: PATH.map((r, i) => ({ at: i, label: i % 2 === 0 ? String(r[0]) : "" })), xLabel: "lifelines penalizer (lasso)", yLabel: "CV deviance" });
+    svg("path", { class: "ln-loss", d: PATH.map((r, i) => `${i ? "L" : "M"}${p.x(i).toFixed(1)},${p.y(r[1]).toFixed(1)}`).join("") }, p.layer);
+    svg("line", { class: "ln-dim", x1: p.x(best), x2: p.x(best), y1: p.y(2.85), y2: p.y(3.55) }, p.layer);
+    PATH.forEach((r, i) => svg("circle", { class: "dot-loss", cx: p.x(i), cy: p.y(r[1]), r: 5 }, p.layer));
+    const cur = svg("circle", { class: "dot-par", r: 8, fill: "none" }, p.layer);
+    function render() {
+      const k = kS.value, r = PATH[k];
+      cur.setAttribute("cx", p.x(k)); cur.setAttribute("cy", p.y(r[1]));
+      let live = 0;
+      setHtml("sh-rows", NAMES.map((name, j) => { const zero = Math.abs(r[2][j] * SD[j]) < 1e-3; if (!zero) live += 1; return `<tr><td>${name}</td><td class="r ${zero ? "muted" : "s-param"}">${zero ? "0" : fmt(r[2][j], name === "sampsize" ? 6 : 4)}</td></tr>`; }).join(""));
+      setText("sh-pen", String(r[0])); setText("sh-dev", fmt(r[1], 3));
+      if (k === best) status("sh-status", "good", `The minimum of the U: ${live} of 6 coefficients are non-zero. Stronger penalties underfit, weaker ones overfit.`);
+      else if (k < best) status("sh-status", "slow", `Penalty too strong: ${live} feature${live === 1 ? "" : "s"} left${live === 0 ? " (the model with no features)" : ""}. Deviance ${fmt(r[1], 3)} against ${fmt(PATH[best][1], 3)} at the minimum.`);
+      else status("sh-status", "slow", `Penalty too weak: ${live} features, larger coefficients, and the held-out deviance is worse (${fmt(r[1], 3)}). ${r[0] === 0 ? "This is the plain Cox fit." : ""}`);
+    }
+    const kS = AiLab.slider($("sh-k"), { label: "position on the path", kind: "neutral", min: 0, max: n - 1, step: 1, value: best, format: (v) => `penalizer ${PATH[v][0]}`, onInput: render });
+    $("sh-reset").addEventListener("click", () => { kS.reset(); render(); });
+    render();
+  })();
+
+  /* ── 5b. Test tertiles, and the test C-index ── */
+  const CTEST = Cox.cindex(TEST.map((r) => ({ y: r[0], d: r[1] })), TEST.map((r) => r[2]));
+  (() => {
+    const eta = TEST.map((r) => r[2]).sort((a, b) => a - b), q = (f) => { const pos = f * (eta.length - 1), lo = Math.floor(pos); return eta[lo] + (pos - lo) * (eta[Math.min(lo + 1, eta.length - 1)] - eta[lo]); };
+    const q1 = q(1 / 3), q2 = q(2 / 3), groups = [[], [], []];
+    TEST.forEach((r) => groups[(r[2] >= q1 ? 1 : 0) + (r[2] >= q2 ? 1 : 0)].push(r));
+    const TMAX = 132, p = AiLab.plot($("te-svg"), { xMin: 0, xMax: TMAX, yMin: 0, yMax: 1.02, xTicks: [0, 20, 40, 60, 80, 100, 120], yTicks: [0, 0.2, 0.4, 0.6, 0.8, 1], xLabel: "months", yLabel: "probability of not being published" });
+    const fits = groups.map((g) => kmSteps(g)), cls = ["k0", "k1", "k2"], names = ["low", "medium", "high"];
+    fits.forEach((steps, i) => svg("path", { class: `km ${cls[i]}`, d: stairs(p, steps, TMAX) }, p.layer));
+    const at24 = fits.map((steps) => stepAt(steps, 24));
+    setHtml("te-rows", names.map((name, i) => `<tr><td>${name}</td><td class="r">${groups[i].length}</td><td class="r">${pct(at24[i])}</td></tr>`).join(""));
+    status("te-status", at24[0] > at24[1] && at24[1] > at24[2] ? "good" : "slow", `The three curves are clearly apart and in the right order: after 24 months ${pct(at24[0])} of the low-score trials are still unpublished, against ${pct(at24[2])} of the high-score ones. The scores learned on the training half rank unseen trials.`);
+    setText("c-test", fmt(CTEST.c, 3));
+  })();
+
+  /* ── 6. The C-index on six disks ── */
+  const CW = {};
+  (() => {
+    const p = AiLab.plot($("c-svg"), { xMin: 0, xMax: 11.5, yMin: -4.2, yMax: 4.2, xTicks: [2, 4, 6, 8, 10], yTicks: [-4, -2, 0, 2, 4], xLabel: "observed time y (months)", yLabel: "risk score η = x·β" , pad: { left: 66 } });
+    const layer = svg("g", {}, p.layer);
+    CW.data = () => { const b = bS.value, c = Cox.cindex(TINY, TINY.map((r) => b * r.x)); return { den: c.den, num: c.num, pairs: 15 }; };
+    function render() {
+      const b = bS.value, eta = TINY.map((r) => b * r.x), c = Cox.cindex(TINY, eta);
+      layer.replaceChildren();
+      TINY.forEach((a, i) => TINY.forEach((d, j) => {
+        if (!(a.y > d.y)) return;                         // d = the earlier one
+        const cl = d.d !== 1 ? "pair-na" : eta[j] > eta[i] ? "pair-ok" : "pair-bad";
+        svg("line", { class: cl, x1: p.x(d.y), y1: p.y(eta[j]), x2: p.x(a.y), y2: p.y(eta[i]) }, layer);
+      }));
+      TINY.forEach((r, i) => {
+        svg("circle", { class: r.d ? "unit-ev" : "unit-cn", cx: p.x(r.y), cy: p.y(eta[i]), r: 8 }, layer);
+        svg("text", { class: "plot-text", x: p.x(r.y) + 12, y: p.y(eta[i]) - 10 }, layer).textContent = r.name;
+      });
+      setText("c-all", "15"); setText("c-den", String(c.den)); setText("c-num", String(c.num)); setText("c-val", fmt(c.c, 3));
+      if (Math.abs(b) < 0.005) status("c-status", "", `All scores are 0: no pair is strictly concordant, so ISLP’s formula gives 0. With ties counted as half (lifelines): 0.5.`);
+      else if (b > 0) status("c-status", "good", `Hotter = higher score: ${c.num} of ${c.den} comparable pairs are ranked correctly, C = ${fmt(c.c, 3)}. The two red pairs involve B, a cool disk that failed early.`);
+      else status("c-status", "bad", `A negative β says “hot disks last longer”. It ranks ${c.num} of ${c.den} pairs correctly: C = ${fmt(c.c, 3)}, worse than a coin.`);
+      if (EX.c) EX.c.refresh();
+    }
+    const bS = AiLab.slider($("c-beta"), { symbol: "β", label: "coefficient of heat", kind: "param", min: -2.5, max: 2.5, step: 0.1, value: 1, format: (v) => fmt(v, 1), onInput: render });
+    $("c-fit").addEventListener("click", () => { bS.set(Math.round(FIT.beta * 10) / 10); render(); });
+    $("c-reset").addEventListener("click", () => { bS.reset(); render(); });
+    render();
+  })();
+
+  /* ── Scene: fitting a Cox model, one failure at a time ── */
+  (() => {
+    const at0 = Cox.partial(TINY, 0), atB = Cox.partial(TINY, FIT.beta), ev = TINY.filter((r) => r.d === 1);
+    const fleet = Cox.patchFleet(300, 7, AiLab.rng), naive = Cox.fit(fleet), tv = Cox.fit(fleet, (row, t) => (t >= row.P ? 1 : 0));
+    const patched = fleet.filter((r) => r.x === 1).length, failed = fleet.filter((r) => r.d === 1).length;
+    const tiles = (t, r, pr, ll, beta) => ({ t, r, pr, ll, beta });
+    const riskNames = (y) => TINY.filter((r) => r.y >= y).map((r) => r.name).join(", ");
+    const evStep = (k, extra) => {
+      const e = ev[k], term = at0.terms[k], sofar = at0.terms.slice(0, k + 1).reduce((s, t) => s + Math.log(t.p), 0);
+      return { name: `Month ${e.y}`, title: `Month ${e.y}: disk ${e.name} fails`,
+        body: [`${extra}Risk set: ${riskNames(e.y)} (${term.n} disks). With β = 0 every one of them is equally likely to be the one that fails.`, `Pr(it is ${e.name}) = 1 / ${term.n} = <b>${fmt(term.p, 3)}</b>. One factor of the partial likelihood.`],
+        changes: [["~", `risk set: ${term.n}`], ["+", `factor ${fmt(term.p, 3)}`]],
+        metrics: tiles(e.y, term.n, term.p, sofar, 0),
+        detail: `Pr(${e.name} | {${riskNames(e.y)}}) = <span class="par">e<sup>0·${fmt(e.x, 1)}</sup></span> / <span class="in">Σ e<sup>0·x</sup></span> = 1 / ${term.n} = <span class="out">${fmt(term.p, 3)}</span>`,
+        state: { focus: ["risk", "score", "pick", "pl"], nodes: { risk: { queue: term.n, queueText: `${term.n} at risk` }, pick: { badge: `${e.name}: ${fmt(term.p, 3)}`, badgeTone: "pred" }, pl: { badge: `log PL ${fmt(sofar, 2)}` } },
+          flows: [{ path: ["r-s", "s-p"], packet: "row", once: true, count: 3, period: 2 }, { wire: "p-l", packet: "prob", once: true, delay: 2, period: 1.2 }], cycle: 5 } };
+    };
+    AiLab.scene($("cox-scene"), {
+      id: "cox-fit", label: "Fitting a Cox model: at each failure the risk set is scored, the failed unit gets a probability, the probabilities multiply into the partial likelihood, and an optimizer adjusts beta",
+      size: { w: 620, h: 400 }, narrow: "column",
+      nodes: [
+        { id: "risk", x: 80, y: 250, kind: "data", icon: "server", label: "Risk set", sub: "still under watch", queue: { kind: "data", cols: 6, rows: 1 } },
+        { id: "score", x: 226, y: 250, kind: "param", icon: "knobs", label: "Scores", sub: "exp(x·β)" },
+        { id: "pick", x: 372, y: 250, kind: "pred", icon: "target", label: "Pr(failed one)", sub: "share of the scores" },
+        { id: "pl", x: 520, y: 250, kind: "neutral", icon: "doc", label: "Partial lik.", sub: "product of the shares" },
+        { id: "opt", x: 372, y: 92, kind: "grad", icon: "loop", label: "Optimizer", sub: "Newton steps on β" },
+      ],
+      wires: [
+        { id: "r-s", from: "risk", to: "score" },
+        { id: "s-p", from: "score", to: "pick" },
+        { id: "p-l", from: "pick", to: "pl" },
+        { id: "l-o", from: "pl", to: "opt", via: [[520, 92]] },
+        { id: "o-s", from: "opt", to: "score", via: [[226, 92]], labelAt: 0.4, labelOffset: [0, -12] },
+      ],
+      packets: {
+        row: { kind: "data", label: "the disks at risk (time, status, x)" },
+        prob: { kind: "pred", label: "a probability" },
+        upd: { kind: "grad", label: "an update to β" },
+      },
+      legend: [{ kind: "data", label: "disks in the risk set", shape: "square" }],
+      metrics: [
+        { id: "t", label: "Month" },
+        { id: "r", label: "At risk", digits: 0, kind: "data" },
+        { id: "pr", label: "Pr(failed)", digits: 3, kind: "pred" },
+        { id: "ll", label: "log PL", digits: 2 },
+        { id: "beta", label: "β", digits: 2, kind: "param" },
+      ],
+      detailTitle: "The numbers",
+      steps: [
+        { name: "Data", title: "Six disks: time, status, heat",
+          body: [`${TINY.map((r) => `${r.name} (${r.y} mo, ${r.d ? "failed" : "censored"}, x = ${fmt(r.x, 1)})`).join(" · ")}.`, "x = degrees above normal, in units of 10 °C. Start with β = 0: “heat does not matter”."],
+          metrics: tiles("–", 6, "–", "–", 0),
+          detail: `<span class="in">4 failures, 2 censored</span> &nbsp; <span class="par">β = 0</span>`,
+          state: { focus: ["risk"], nodes: { risk: { queue: 6, queueText: "6 at risk" } } } },
+        evStep(0, ""),
+        evStep(1, "A is gone. "),
+        { name: "Month 5", title: "Month 5: disk C is censored",
+          body: ["C leaves without failing. <b>No factor</b> for C.", "But C was in the denominators at months 2 and 4: “C had not failed yet” is information, and it was used."],
+          changes: [["~", "risk set 4 → 3"]],
+          metrics: tiles(5, 3, "–", at0.terms.slice(0, 2).reduce((s, t) => s + Math.log(t.p), 0), 0),
+          detail: `<span class="srv">censored rows appear only in the sums below the fraction line</span>`,
+          state: { focus: ["risk"], nodes: { risk: { queue: 3, queueText: "3 at risk", badge: "C left" } } } },
+        evStep(2, ""),
+        { name: "Month 10", title: "Month 10: F fails alone; the product",
+          body: ["E was censored at month 9, so F is the whole risk set: probability 1.", `PL(0) = 1/6 × 1/5 × 1/3 × 1 = 1/90 = <b>${fmt(Math.exp(at0.ll), 4)}</b>, log PL = ${fmt(at0.ll, 2)}. This is the score of “β = 0”.`],
+          changes: [["+", `PL(0) = ${fmt(Math.exp(at0.ll), 4)}`]],
+          metrics: tiles(10, 1, 1, at0.ll, 0),
+          detail: `PL(0) = <span class="out">${at0.terms.map((t) => fmt(t.p, 3)).join(" × ")}</span> = ${fmt(Math.exp(at0.ll), 4)}`,
+          state: { focus: ["pick", "pl"], nodes: { risk: { queue: 1, queueText: "1 at risk" }, pick: { badge: "F: 1.000", badgeTone: "pred" }, pl: { badge: `log PL ${fmt(at0.ll, 2)}` } },
+            flows: [{ wire: "p-l", packet: "prob", count: 4, period: 2.4 }] } },
+        { name: "Fit", title: "The optimizer raises β",
+          body: [`The hottest disk (A) failed first; D, also hot, failed third. A positive β gives them more of the probability. Newton’s method climbs to <b>β̂ = ${fmt(FIT.beta, 2)}</b>.`, `The four factors become ${atB.terms.map((t) => fmt(t.p, 2)).join(", ")}: PL = ${fmt(Math.exp(FIT.ll), 4)}, almost four times PL(0).`],
+          tip: "B is the price: a cool disk that failed second gets only 0.11. The maximum balances all four failures.",
+          changes: [["~", `β 0 → ${fmt(FIT.beta, 2)}`], ["~", `log PL ${fmt(at0.ll, 2)} → ${fmt(FIT.ll, 2)}`]],
+          metrics: tiles("all", 6, atB.terms[0].p, FIT.ll, FIT.beta),
+          detail: `PL(β̂) = <span class="out">${atB.terms.map((t) => fmt(t.p, 3)).join(" × ")}</span> = ${fmt(Math.exp(FIT.ll), 4)}`,
+          state: { nodes: { risk: { queue: 6, queueText: "all rows, each pass" }, score: { badge: `β = ${fmt(FIT.beta, 2)}`, badgeTone: "param" }, pl: { badge: `log PL ${fmt(FIT.ll, 2)}` }, opt: { badge: "converged" } }, wires: { "o-s": { label: "new β" } },
+            flows: [{ path: ["r-s", "s-p", "p-l"], packet: "row", count: 3, period: 3 }, { path: ["l-o", "o-s"], packet: "upd", count: 2, period: 3, phase: 0.5 }] } },
+        { name: "Result", tag: "idea", title: "What came out, and what never went in",
+          body: [`Hazard ratio e<sup>β̂</sup> = ${fmt(Math.exp(FIT.beta), 1)} per 10 °C, standard error ${fmt(FIT.se, 2)}, z = ${fmt(FIT.z, 2)}, p-value ${fmt(FIT.p, 2)}. With six disks: not significant.`, "The baseline hazard h₀(t) never appeared. Only the <b>order</b> of the failures was used, not the months themselves."],
+          changes: [["+", `SE ${fmt(FIT.se, 2)}, p-value ${fmt(FIT.p, 2)}`], ["-", "h₀(t): cancelled in every factor"]],
+          metrics: tiles("all", 6, "–", FIT.ll, FIT.beta),
+          detail: `<span class="par">β̂ = ${fmt(FIT.beta, 3)}</span> &nbsp; <span class="out">SE ${fmt(FIT.se, 3)} · z ${fmt(FIT.z, 2)} · p ${fmt(FIT.p, 3)}</span> &nbsp; <span class="srv">equals CoxPHFitter on these rows</span>`,
+          state: { focus: ["score", "pl"], nodes: { score: { badge: `β̂ = ${fmt(FIT.beta, 2)}`, badgeTone: "param" }, pl: { badge: `log PL ${fmt(FIT.ll, 2)}` } } } },
+        { name: "Patch", tag: "problem", title: "Break it: a feature that knows the future",
+          body: [`A new fleet: 300 disks, 24 months. A firmware patch is offered to each disk at a random moment in its first year. In this simulation the patch does <b>nothing</b>.`, `You code x = “was ever patched” (${patched} disks) and fit: β̂ = <b>${fmt(naive.beta, 2)}</b>, hazard ratio ${fmt(Math.exp(naive.beta), 2)}, p-value ${pText(naive.p)}. “The patch cuts failures by ${pct(1 - Math.exp(naive.beta))}.”`, "Wrong. A disk must <b>survive until its patch date</b> to be patched. Early failures can only land in the unpatched group."],
+          tip: "ISLP’s example: heart transplants at Stanford. The name: immortal-time bias. Before its patch date a “patched” disk cannot die, by definition of the label.",
+          changes: [["~", "6 disks → 300, feature: ever patched"], ["!", `β̂ = ${fmt(naive.beta, 2)} for a patch with no effect`]],
+          metrics: tiles("all", 300, "–", naive.ll, { value: naive.beta, tone: "loss" }),
+          detail: `<span class="bad">x<sub>i</sub> = 1 if patched at any time: β̂ = ${fmt(naive.beta, 2)} ± ${fmt(naive.se, 2)}</span> &nbsp; <span class="srv">truth: β = 0</span>`,
+          state: { nodes: { risk: { queue: 6, queueText: `300 disks, ${failed} failures`, tone: "loss", badge: "x uses the future" }, score: { tone: "loss", badge: `β̂ = ${fmt(naive.beta, 2)}` }, opt: { badge: "converged" } }, wires: { "r-s": { tone: "loss" } },
+            flows: [{ path: ["r-s", "s-p", "p-l"], packet: "row", count: 4, period: 2.4 }, { path: ["l-o", "o-s"], packet: "upd", count: 2, period: 2.4, phase: 0.5 }] } },
+        { name: "x(t)", tag: "fix", title: "Fix: let the feature change with time",
+          body: ["Use x<sub>i</sub>(t) = 1 only <b>from the patch date on</b>. At each failure time, every disk in the risk set is scored with its status <b>at that moment</b>.", `Same data, same optimizer: β̂ = <b>${fmt(tv.beta, 2)}</b>, p-value ${fmt(tv.p, 2)}. No effect, which is the truth.`],
+          changes: [["~", "x fixed → x(t)"], ["~", `β̂ ${fmt(naive.beta, 2)} → ${fmt(tv.beta, 2)}`]],
+          metrics: tiles("all", 300, "–", tv.ll, tv.beta),
+          detail: `<span class="out">x<sub>i</sub>(t) = 1 if t ≥ patch date: β̂ = ${fmt(tv.beta, 2)} ± ${fmt(tv.se, 2)}, p-value ${fmt(tv.p, 2)}</span>`,
+          state: { nodes: { risk: { queue: 6, queueText: `300 disks, ${failed} failures`, badge: "x as of time t" }, score: { badge: `β̂ = ${fmt(tv.beta, 2)}`, badgeTone: "param" }, opt: { badge: "converged" } },
+            flows: [{ path: ["r-s", "s-p", "p-l"], packet: "row", count: 4, period: 2.4 }, { path: ["l-o", "o-s"], packet: "upd", count: 2, period: 2.4, phase: 0.5 }] } },
+      ],
+    });
+  })();
+
+  /* ── Explainers ── */
+  (() => {
+    const S = (cls, t) => `<span class="${cls}">${t}</span>`;
+    const a1304 = { href: "13-04-survival-curves.html#km", label: "13-04 · Kaplan–Meier", note: "the survival function and the risk set." };
+    const a1008 = { href: "../10-statistical-learning/10-08-likelihood-and-glms.html#likelihood", label: "10-08 · Maximum likelihood", note: "the same idea for logistic regression." };
+
+    /* 1. The hazard */
+    EX.hz = AiLab.explain($("hz-formula"), {
+      says: `Of the units still alive at time t, the share that fails in the next small step, <b>per unit of time</b>.`,
+      readAloud: [{ say: "h of t", key: "h" }, "is", { say: "the limit, as delta-t goes to zero, of", key: "lim" }, { say: "the probability that T is between t and t plus delta-t, given that T is greater than t", key: "cond" }, "divided by", { say: "delta-t", key: "dt" }],
+      symbols: [
+        { symbol: S("s-pred", "h(t)"), name: "hazard", say: "h of t", key: "h", means: "The failure rate at time t among the survivors.", example: "0.03 per month = 3% of the running disks fail per month" },
+        { symbol: "Pr(A | B)", name: "conditional probability", say: "the probability of A given B", key: "cond", means: "The chance of A among the cases where B is true.", example: "among disks alive at month 20" },
+        { symbol: S("s-neutral", "Δt"), name: "delta t", say: "delta t", key: "dt", means: "A small step of time.", example: "one month, one day, …" },
+        { symbol: "lim<sub>Δt → 0</sub>", name: "limit", say: "the limit as delta t goes to zero", key: "lim", means: "The value the ratio settles on as the step shrinks.", example: "as for a derivative" },
+      ],
+      symbolsRule: `<b>The rule:</b> a probability over a short interval, divided by the interval's length, is a <b>rate</b>.`,
+      parts: [
+        { key: "cond", fig: "St Sdt die cond", means: "Chance to fail in the window, for a unit alive at t.", depends: "t, and the width of the window" },
+        { key: "dt", fig: "h", means: "Divide by the window's width.", depends: "makes windows of different width comparable" },
+        { key: "h", fig: "h exact", means: "The rate, and its limit.", depends: "only on t once Δt is small" },
+      ],
+      buildSteps: [
+        { math: `Pr(t &lt; T ≤ t + Δt) = S(t) − S(t + Δt)`, caption: "Alive at t, not alive at t + Δt.", step: 2 },
+        { math: `Pr(t &lt; T ≤ t + Δt | T &gt; t) = (S(t) − S(t + Δt)) / S(t)`, caption: "Among the survivors: divide by S(t).", step: 3 },
+        { math: `${S("s-pred", "h(t)")} ≈ that / Δt`, caption: "Per unit of time. ISLP (11.9) takes the limit Δt → 0.", step: 4, key: "h" },
+        { math: `${S("s-pred", "h(t)")} = f(t) / S(t)`, caption: "The limit of the top ÷ Δt is the density f(t) (11.10).", step: 5 },
+      ],
+      figure: { kind: "ladder", label: "The hazard from the survival function", digits: 4,
+        data: () => HZ.data(),
+        rows: [
+          { key: "St", label: "S(t)", kind: "neutral", unit: "p", full: () => 1, calc: (d) => HZ.S(d.t, d.k), how: (d) => `alive at month ${fmt(d.t, 0)}` },
+          { key: "Sdt", label: "S(t + Δt)", kind: "neutral", unit: "p", calc: (d) => HZ.S(d.t + d.dt, d.k), how: (d) => `alive at month ${fmt(d.t + d.dt, 1)}` },
+          { key: "die", label: "fail in window", kind: "data", unit: "p", calc: (d, v) => v.St - v.Sdt, how: (d, v, t) => `${t(v.St)} − ${t(v.Sdt)}` },
+          { key: "cond", label: "… of survivors", kind: "data", unit: "p", calc: (d, v) => v.die / v.St, how: (d, v, t) => `${t(v.die)} / ${t(v.St)}` },
+          { key: "h", label: "÷ Δt = hazard", kind: "pred", unit: "h", total: true, calc: (d, v) => v.cond / d.dt, how: (d, v, t) => `${t(v.cond)} / ${fmt(d.dt, 2)}` },
+          { key: "exact", label: "exact f(t)/S(t)", kind: "pred", unit: "h", calc: (d) => HZ.h(d.t, d.k), how: () => "the limit Δt → 0" },
+        ],
+        results: [{ token: "h", label: "h(t) ≈", kind: "pred", digits: 4 }, { token: "exact", label: "exact", kind: "pred", digits: 4 }] },
+      steps: [
+        { stage: "St", title: "Alive at t", html: `{St|3} of the disks are still running at month {t|0}.` },
+        { stage: "Sdt", title: "Alive after the window", html: `{Sdt|3} at month {t|0} + {dt|1}.` },
+        { stage: "die", title: "Failed in the window", html: `{St|3} − {Sdt|3} = {die} of <b>all</b> disks.` },
+        { stage: "cond", title: "Among the survivors", html: `{die} / {St|3} = {cond}: the conditional probability.` },
+        { stage: "h", title: "Per month", html: `{cond} / {dt|1} = <b class="s-pred">{h}</b> per month.` },
+        { stage: "exact", title: "The limit", html: `With Δt → 0 the value is {exact}. A window of {dt|1} months gives {h}.` },
+      ],
+      whatIf: [
+        { label: "A tiny window", set: { dt: 0.01 }, step: 5, html: `Δt = 0.01: the estimate moves from {h.before} to <b class="s-pred">{h}</b>, on top of the exact {exact}. That is what “lim” says.` },
+        { label: "A flat hazard", set: { k: 1 }, step: 5, html: `Shape 1 (exponential lifetime): the exact hazard is {exact} = 1/30 at <b>every</b> t. The disk does not age.` },
+        { label: "Ten months later", set: { add: { t: 10 } }, step: 5, html: `At month {t|0}: fewer disks are left (S = {St|3}, was {St.before|3}), but the hazard among them is {exact} (was {exact.before}). S and h tell different stories.` },
+      ],
+      whatIfReset: "Back to the widget's numbers",
+      why: [
+        `<b>Why “given T &gt; t”?</b> A disk that already failed cannot fail again. The question that matters for the ones still running is their risk <b>now</b>.`,
+        `<b>Why a rate and not a probability?</b> “Chance to fail in the next Δt” depends on Δt. Dividing by Δt removes that. ISLP: h(t) is the density of T conditional on T &gt; t.`,
+      ],
+      again: [a1304, { href: "../01-math-toolkit/01-04-derivatives.html", label: "01-04 · Derivatives", note: "the same “shrink the step” limit." }],
+    });
+
+    /* 2. Proportional hazards */
+    EX.ph = AiLab.explain($("ph-formula"), {
+      says: `Hazard = (a baseline that depends only on time) × (a factor that depends only on the features).`,
+      readAloud: [{ say: "the hazard at time t given x-i", key: "h" }, "equals", { say: "the baseline hazard h-zero of t", key: "h0" }, "times", { say: "e to the power of", key: "rr" }, { say: "the sum over j of x-i-j times beta-j", key: "eta" }],
+      symbols: [
+        { symbol: S("s-neutral", "h<sub>0</sub>(t)"), name: "baseline hazard", say: "h zero of t", key: "h0", means: "The hazard when every feature is 0. Any function of time; never specified.", example: "a bathtub curve" },
+        { symbol: S("s-data", "x<sub>ij</sub>"), name: "feature", say: "x i j", key: "x", means: "Feature j of unit i.", example: "heat = 1.5 (15 °C above normal)" },
+        { symbol: S("s-param", "β<sub>j</sub>"), name: "coefficient", say: "beta j", key: "beta", means: "Change of the <b>log</b> hazard per unit of feature j.", example: "0.7" },
+        { symbol: "exp(·)", name: "exponential", say: "e to the power of", key: "rr", means: "Turns a sum into a positive multiplier.", example: "exp(0.7) = 2.01" },
+      ],
+      symbolsRule: `<b>The rule:</b> a sum inside exp(·) is a product outside: exp(a + b) = exp(a) · exp(b). Each feature contributes its own multiplier.`,
+      parts: [
+        { key: "h0", fig: "h0", means: "When: the shape of risk over time.", depends: "time only" },
+        { key: "eta", fig: "eta", means: "The risk score η of this unit.", depends: "features and β only" },
+        { key: "rr", fig: "rr", means: "Relative risk against the baseline.", depends: "constant over time: that is the assumption" },
+        { key: "h", fig: "h", means: "This unit's hazard.", depends: "both" },
+      ],
+      buildSteps: [
+        { math: `η<sub>i</sub> = Σ<sub>j</sub> ${S("s-data", "x<sub>ij</sub>")} ${S("s-param", "β<sub>j</sub>")}`, caption: "A linear score, as in every linear model. No intercept.", step: 1 },
+        { math: `relative risk = exp(η<sub>i</sub>)`, caption: "Positive by construction.", step: 2 },
+        { math: `${S("s-pred", "h(t | x<sub>i</sub>)")} = ${S("s-neutral", "h<sub>0</sub>(t)")} · exp(η<sub>i</sub>)`, caption: "ISLP (11.14).", step: 3, key: "h" },
+        { math: `h(t | x + 1 on feature j) / h(t | x) = e<sup>β<sub>j</sub></sup>`, caption: "h<sub>0</sub>(t) cancels: the ratio does not depend on time.", step: 3 },
+      ],
+      figure: { kind: "ladder", label: "A hazard under proportional hazards", digits: 3,
+        data: () => ({ h0: 0.02, x: 1, beta: PH.beta() }),
+        rows: [
+          { key: "h0", label: "h₀(t)", kind: "neutral", unit: "h", digits: 4, calc: (d) => d.h0, how: () => "the baseline hazard at some moment t (unknown in practice)" },
+          { key: "eta", label: "η = x·β", kind: "param", calc: (d) => d.x * d.beta, how: (d, v, t) => `${t(d.x)} × ${t(d.beta)}` },
+          { key: "rr", label: "exp(η)", kind: "pred", calc: (d, v) => Math.exp(v.eta), full: () => 1, how: (d, v, t) => `e to the power ${t(v.eta)}` },
+          { key: "h", label: "h(t | x)", kind: "pred", unit: "h", digits: 4, total: true, calc: (d, v) => d.h0 * v.rr, how: (d, v, t) => `${fmt(d.h0, 4)} × ${t(v.rr)}` },
+        ],
+        results: [{ token: "rr", label: "relative risk", kind: "pred", digits: 2 }, { token: "h", label: "h(t | x)", kind: "pred", digits: 4 }] },
+      steps: [
+        { stage: "h0", title: "The baseline, right now", html: `Say h<sub>0</sub>(t) = {h0|4} at this moment.` },
+        { stage: "eta", title: "The risk score", html: `x = {x|1}, β = {beta|2}: η = {eta|2}.` },
+        { stage: "rr", title: "The multiplier", html: `exp({eta|2}) = <b class="s-pred">{rr|2}</b>.` },
+        { stage: "h", title: "This unit's hazard", html: `{h0|4} × {rr|2} = <b class="s-pred">{h|4}</b>.` },
+      ],
+      whatIf: [
+        { label: "One more unit of x", set: { add: { x: 1 } }, step: 3, html: `x: {x.before|1} → {x|1}. The relative risk goes from {rr.before|2} to {rr|2}: multiplied by e<sup>β</sup>. And so does the hazard: {h.before|4} → <b class="s-pred">{h|4}</b>.` },
+        { label: "A riskier moment (h₀ × 3)", set: { scale: { h0: 3 } }, step: 3, html: `Later, the baseline is 3 times higher. The hazard triples ({h.before|4} → {h|4}), for <b>everyone</b>. The relative risk stays {rr|2}: that is “proportional”.` },
+        { label: "β = 0", set: { beta: 0 }, step: 3, html: `η = 0, multiplier {rr|2}: the feature has no effect, the unit sits on the baseline.` },
+        { label: "A protective feature", set: { beta: -0.7 }, step: 3, html: `β = −0.7: multiplier <b class="s-pred">{rr|2}</b>. A hazard ratio below 1 means a lower risk.` },
+      ],
+      whatIfReset: "Back to the widget's β",
+      why: [
+        `<b>Why leave h<sub>0</sub>(t) unspecified?</b> You rarely know the shape of risk over time, and with this split you do not need to: the question “what do the features do?” is answered by β alone.`,
+        `<b>Why exp?</b> A hazard cannot be negative. And it makes the effects multiplicative, like odds in logistic regression.`,
+      ],
+      again: [{ href: "../02-classic-ml/02-04-logistic-regression.html", label: "02-04 · Logistic regression", note: "“+1 on x multiplies the odds by e^w”: the same reading." }, a1304],
+    });
+
+    /* 3. The partial likelihood: one factor = a softmax over the risk set */
+    const riskAt = (k) => { const e = TINY.filter((r) => r.d === 1)[k], set = TINY.filter((r) => r.y >= e.y); return { set, correct: set.indexOf(e) }; };
+    EX.pl = AiLab.explain($("pl-formula"), {
+      says: `For each failure: “of everyone still at risk, how likely was it that <b>this</b> unit failed?” Multiply those probabilities.`,
+      readAloud: [{ say: "the partial likelihood of beta", key: "pl" }, "is", { say: "the product over the observed failures i of", key: "prod" }, { say: "e to the score of unit i", key: "top" }, "over", { say: "the sum of e to the score of every unit still at risk at that time", key: "bottom" }],
+      symbols: [
+        { symbol: "PL(β)", name: "partial likelihood", say: "P L of beta", key: "pl", means: "How probable the observed <b>order</b> of failures is under β.", example: "1/90 at β = 0 for the six disks" },
+        { symbol: "i : δ<sub>i</sub> = 1", name: "index set", say: "all i with delta i equal to one", key: "prod", means: "Only the units whose failure was seen.", example: "A, B, D, F" },
+        { symbol: "i′ : y<sub>i′</sub> ≥ y<sub>i</sub>", name: "the risk set", say: "all i-prime whose time is at least y i", key: "bottom", means: "Everyone still under watch when i fails, i itself included.", example: "B, C, D, E, F when B fails" },
+        { symbol: "exp(Σ x β)", name: "relative risk", say: "e to the score", key: "top", means: "The unit's hazard, up to the common factor h<sub>0</sub>.", example: "e^(1.5·β) for disk A" },
+      ],
+      symbolsRule: `<b>The rule:</b> “this one's score ÷ the sum of everyone's” is a softmax. It reads as a probability.`,
+      parts: [
+        { key: "top", fig: "exp correct", means: "The failed unit's relative risk.", depends: "its features and β" },
+        { key: "bottom", fig: "sum", means: "The risk set's total.", depends: "who is still at risk: shrinks with every failure and every censoring" },
+        { key: "share", fig: "p", means: "The probability that it was this unit.", depends: "h<sub>0</sub> has cancelled" },
+        { key: "pl", fig: "loss", means: "The product; its −log is the loss.", depends: "β" },
+      ],
+      buildSteps: [
+        { math: `hazard of i at time y<sub>i</sub>: h<sub>0</sub>(y<sub>i</sub>) · exp(η<sub>i</sub>)`, caption: "From the proportional hazards assumption.", step: 1 },
+        { math: `total hazard of the risk set: Σ<sub>i′</sub> h<sub>0</sub>(y<sub>i</sub>) · exp(η<sub>i′</sub>)`, caption: "Everyone still at risk, at the same moment.", step: 3 },
+        { math: `Pr(i is the one) = exp(η<sub>i</sub>) / Σ<sub>i′</sub> exp(η<sub>i′</sub>)`, caption: "h<sub>0</sub>(y<sub>i</sub>) is in the top and in every term below: it cancels (ISLP 11.15).", step: 4, key: "share" },
+        { math: `PL(β) = ∏ over the failures of that fraction`, caption: "ISLP (11.16). Maximize it over β.", step: 5, key: "pl" },
+      ],
+      figure: { kind: "softmaxFlow", zLabel: "η",
+        data: () => { const { set, correct } = riskAt(0), b = PLW.beta(); return { z: set.map((r) => b * r.x), labels: set.map((r) => r.name), correct }; },
+        results: [{ token: "p.correct", label: "Pr(A fails)", kind: "pred", digits: 3 }, { token: "loss", label: "−log", kind: "loss", digits: 3 }] },
+      steps: [
+        { stage: "logits", title: "The risk set at the first failure", html: `Month 2: all six disks are at risk. Each has a score η = x · β (β from the slider of the curve widget below).` },
+        { stage: "exp", title: "Relative risks", html: `exp(η) for each disk. The largest: {top} with {top.e}.` },
+        { stage: "sum", title: "The risk set's total", html: `Added up: {total}. This is the bottom of the fraction.` },
+        { stage: "divide", title: "Shares", html: `Each disk's share of the total = its chance to be the one that fails now.` },
+        { stage: "loss", title: "The one that did fail", html: `Disk A failed. The model gave it <b class="s-pred">{pct.correct}</b>. Its contribution to the loss: −log = {loss}.` },
+      ],
+      whatIf: [
+        { label: "A riskier moment for all", set: { add: 2 }, step: 4, html: `Add 2 to every score = multiply every hazard by e² ≈ 7.4, as a higher baseline h<sub>0</sub>(t) would. Every share stays the same: A still has <b>{pct.correct}</b> (before: {pct.correct.before}). This is why h<sub>0</sub> drops out.` },
+        { label: "β = 0", set: { equal: true }, step: 4, html: `All scores equal: each of the 6 disks gets 1/6. A: <b>{pct.correct}</b>, −log = {loss}.` },
+        { label: "A runs even hotter", set: { raise: { i: 0, by: 1.5 } }, step: 4, html: `Raise A's score by 1.5: its share goes from {pct.correct.before} to <b>{pct.correct}</b>. The failure that happened looks more expected; the loss falls to {loss}.` },
+        { label: "If cool disk E had failed", set: { correct: 4 }, step: 4, html: `Suppose E (x = 0, the coolest) had been the one to fail. The model gave it only <b>{pct.correct}</b>: a surprise, and a loss of {loss} instead of {loss.before}. Data like that would pull β down.` },
+      ],
+      whatIfReset: "Back to the first failure",
+      why: [
+        `<b>Why does this work without h<sub>0</sub>?</b> It conditions on “a failure happens now” and only asks who. The timing, which is what h<sub>0</sub> governs, is not modelled.`,
+        `<b>Where are the censored units?</b> In the sums at the bottom, for every failure that happened while they were watched.`,
+        `<b>Same loss as a classifier:</b> each failure is a “which class?” question over the risk set, scored with cross-entropy.`,
+      ],
+      again: [a1008, { href: "../01-math-toolkit/01-06-probability-softmax-cross-entropy.html", label: "01-06 · Softmax and cross-entropy", note: "the same picture, for classes." }, a1304],
+    });
+
+    /* 4. The C-index */
+    EX.c = AiLab.explain($("c-formula"), {
+      says: `Among all pairs where you know who failed first, the share in which the model gave the earlier failure the higher risk score.`,
+      readAloud: [{ say: "C", key: "C" }, "equals", { say: "the number of pairs where i-prime stopped first, really failed, and has the higher score", key: "num" }, "divided by", { say: "the number of pairs where i-prime stopped first and really failed", key: "den" }],
+      symbols: [
+        { symbol: S("s-unc", "C"), name: "concordance index", say: "C", key: "C", means: "The share of comparable pairs ranked correctly.", example: "0.733 on ISLP's test set" },
+        { symbol: S("s-pred", "η̂<sub>i</sub>"), name: "eta-hat", say: "eta hat i", key: "num", means: "The fitted risk score Σ x<sub>ij</sub>β̂<sub>j</sub>. Higher = expected to fail sooner.", example: "β̂ × heat" },
+        { symbol: "I(·)", name: "indicator", say: "one if", key: "num", means: "1 if the statement is true, else 0.", example: "counts concordant pairs" },
+        { symbol: S("s-data", "δ<sub>i′</sub>"), name: "status of the earlier unit", say: "delta i prime", key: "delta", means: "1 keeps the pair, 0 drops it.", example: "C was censored at month 5: pairs (C, later ones) are dropped" },
+      ],
+      symbolsRule: `<b>The rule:</b> a sum of indicators is a count. C = one count divided by another.`,
+      parts: [
+        { key: "den", fig: "den", means: "Comparable pairs.", depends: "the censoring pattern, not the model" },
+        { key: "num", fig: "num", means: "Of those, the correctly ranked ones.", depends: "only the ORDER of the scores" },
+        { key: "C", fig: "C", means: "Their ratio.", depends: "0.5 = random, 1 = perfect" },
+      ],
+      buildSteps: [
+        { math: `all pairs with y<sub>i</sub> &gt; y<sub>i′</sub>`, caption: "n(n − 1)/2 of them when no times are tied.", step: 0 },
+        { math: `keep those with ${S("s-data", "δ<sub>i′</sub>")} = 1`, caption: "The earlier one failed, so T<sub>i</sub> &gt; T<sub>i′</sub> is certain.", step: 1 },
+        { math: `count those with ${S("s-pred", "η̂<sub>i′</sub>")} &gt; ${S("s-pred", "η̂<sub>i</sub>")}`, caption: "The model agrees with what happened.", step: 2 },
+        { math: `${S("s-unc", "C")} = concordant / comparable`, caption: "Harrell's C (ISLP 11.7.1).", step: 3, key: "C" },
+      ],
+      figure: { kind: "ladder", label: "The C-index of the six disks", digits: 3,
+        data: () => CW.data(),
+        rows: [
+          { key: "pairs", label: "all pairs", kind: "neutral", unit: "n", digits: 0, calc: (d) => d.pairs, how: () => "6 × 5 / 2" },
+          { key: "den", label: "comparable", kind: "data", unit: "n", digits: 0, calc: (d) => d.den, how: () => "the earlier disk of the pair really failed" },
+          { key: "num", label: "concordant", kind: "pred", unit: "n", digits: 0, calc: (d) => d.num, how: () => "… and it has the higher risk score" },
+          { key: "C", label: "C", kind: "vec2", total: true, calc: (d, v) => (v.den ? v.num / v.den : 0), full: () => 1, how: (d, v) => `${Math.round(v.num)} / ${Math.round(v.den)}` },
+        ],
+        results: [{ token: "C", label: "C", kind: "vec2", digits: 3 }] },
+      steps: [
+        { stage: "pairs", title: "Every pair", html: `Six disks make {pairs|0} pairs.` },
+        { stage: "den", title: "Who failed first is known", html: `In {den|0} of them the earlier disk failed (not censored).` },
+        { stage: "num", title: "The model agrees", html: `In {num|0} of those the earlier failure has the higher score.` },
+        { stage: "C", title: "The share", html: `{num|0} / {den|0} = <b class="s-unc">{C}</b>.` },
+      ],
+      whatIf: [
+        { label: "Flip every score", set: { fn: (d) => ({ num: d.den - d.num }) }, step: 3, html: `Reverse the ranking (−β): concordant and discordant swap. C: {C.before} → <b class="s-unc">{C}</b> = 1 − {C.before}. A C far below 0.5 is a good model with the wrong sign.` },
+        { label: "A perfect ranking", set: { fn: (d) => ({ num: d.den }) }, step: 3, html: `Every comparable pair in the right order: C = <b class="s-unc">{C}</b>. The scores need not be “right”, only ordered right.` },
+        { label: "No censoring", set: { fn: (d) => ({ den: d.pairs, num: Math.round((d.num / Math.max(d.den, 1)) * d.pairs) }) }, step: 3, html: `If all six had failed, all {den|0} pairs would be comparable. With the two censored disks only {den.before|0} of {pairs|0} are: censoring leaves fewer pairs to judge the model on.` },
+      ],
+      whatIfReset: "Back to the widget's β",
+      why: [
+        `<b>Why pairs?</b> A Cox model predicts no single survival time to compare with y. But it does rank units by risk, and a ranking can be checked pair by pair.`,
+        `<b>Why only δ<sub>i′</sub>?</b> The later unit may be censored: it still outlived the earlier failure. Only the earlier one must be a real event.`,
+      ],
+      again: [{ href: "../02-classic-ml/02-06-train-val-test-and-metrics.html", label: "02-06 · AUC", note: "the same pair-counting idea for a classifier." }, a1304],
+    });
+  })();
+</script>
+</body>
+</html>

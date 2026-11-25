@@ -1,0 +1,1187 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>11-03 · Principal components</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page-local color, listed in the colorkey: the scores z (deep teal) = a row's coordinates along the new directions. */
+    .s-score { color: var(--vec2); font-weight: 700; }
+    .c-score { --c: var(--vec2); }
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .readout.tight { gap: 4px 18px; }
+    .plot-text { font: 600 12.5px var(--sans); fill: var(--text-dim); }
+    .plot-text.par { fill: var(--param); font-weight: 700; } .plot-text.state { fill: var(--data); }
+    @media (max-width: 640px) { .plot-text { font-size: 16px; } }
+
+    .pt { stroke: var(--bg-sunken); stroke-width: 1; }
+    .pt.data { fill: var(--data); } .pt.score { fill: var(--vec2); } .pt.val { fill: var(--val); stroke-width: 1.5; } .pt.sel { fill: var(--data); stroke: var(--text); stroke-width: 2; }
+    .dir { stroke: var(--param); stroke-width: 3; stroke-linecap: round; }
+    .dir.best { stroke: var(--neutral); stroke-width: 1.6; stroke-dasharray: 6 5; }
+    .dir.pls { stroke: var(--pred); } .dir.truth { stroke: var(--neutral); stroke-width: 1.8; stroke-dasharray: 3 5; }
+    .stick { stroke: var(--loss); stroke-width: 1.3; opacity: .75; }
+    .foot { fill: var(--vec2); }
+    .load { stroke: var(--param); stroke-width: 2.4; stroke-linecap: round; }
+    .zero-line { stroke: var(--text); stroke-width: 1; opacity: .35; }
+    .ln { fill: none; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+    .ln.score { stroke: var(--vec2); } .ln.cum { stroke: var(--vec2); stroke-dasharray: 6 5; } .ln.val { stroke: var(--val); } .ln.val2 { stroke: var(--val); stroke-dasharray: 6 5; opacity: .8; }
+    .whisk { stroke: var(--val); stroke-width: 1.6; opacity: .6; }
+    .mark-x { stroke: var(--text); stroke-width: 3; stroke-linecap: round; }
+    .cursor { stroke: var(--text); stroke-width: 1.5; opacity: .45; }
+    .floor { stroke: var(--neutral); stroke-width: 1.4; stroke-dasharray: 3 5; }
+    .bar-var { fill: color-mix(in srgb, var(--vec2) 60%, transparent); stroke: var(--vec2); }
+    .bar-err { fill: color-mix(in srgb, var(--loss) 50%, transparent); stroke: var(--loss); }
+    .bar-pcr { fill: color-mix(in srgb, var(--param) 60%, transparent); stroke: var(--param); }
+    .bar-ridge { fill: color-mix(in srgb, var(--neutral) 45%, transparent); stroke: var(--neutral); }
+    .meter2 { display: flex; height: 22px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); margin: 6px 0; }
+    .meter2 i { display: block; height: 100%; } .meter2 .a { background: color-mix(in srgb, var(--vec2) 70%, transparent); } .meter2 .b { background: color-mix(in srgb, var(--loss) 60%, transparent); }
+
+    /* §10 NCI60: one color per cancer type (set inline from the script; the buttons under the plots are the legend) */
+    .nci-pt { stroke: var(--bg-sunken); stroke-width: 1.2; transition: opacity .2s; }
+    .nci-pt.dim { opacity: .2; }
+    .nci-types button { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 4px 9px; }
+    .nci-types i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+    .three { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin: 14px 0; }
+    .three .card { margin: 0; } .three h4 { margin: 0 0 4px; font-size: 15px; } .three p { margin: 0; font-size: 14.5px; }
+    .algo { counter-reset: a; list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 8px; }
+    .algo > li { counter-increment: a; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 9px 12px 9px 42px; position: relative; font-size: 15px; }
+    .algo > li::before { content: counter(a); position: absolute; left: 13px; top: 8px; font: 700 15px var(--mono); color: var(--text-dim); }
+    table.nums td, table.nums th { font-family: var(--mono); font-size: 13px; text-align: right; white-space: nowrap; padding: 6px 8px; }
+    table.nums td:first-child, table.nums th:first-child { text-align: left; }
+    table.nums td.l, table.nums th.l { text-align: left; font-family: var(--sans); white-space: normal; min-width: 170px; }
+    table.nums .par { color: var(--param); } table.nums .sc { color: var(--vec2); }
+    pre { white-space: pre; overflow-x: auto; }
+    pre .k-dim { color: var(--text-dim); } pre .k-out { color: var(--pred); } pre .k-set { color: var(--vec2); }
+    @media (max-width: 640px) { .ex-word .ex-sym { font-size: 1.15rem; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="11-01-subset-selection.html">11-01 Subset selection</a>
+  <a href="11-02-shrinkage-in-depth.html">11-02 Shrinkage</a>
+  <a href="11-03-principal-components.html">11-03 PCA, PCR &amp; PLS</a>
+  <a href="11-04-polynomials-and-splines.html">11-04 Polynomials &amp; splines</a>
+  <a href="11-05-smoothing-splines-and-gams.html">11-05 Smoothing &amp; GAMs</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 11 · Lesson 03 · ~70 min</span>
+  <h1>Principal components: PCA, then PCR and PLS</h1>
+  <p class="lede">Nineteen columns that mostly say the same thing are really three or four. <b>Principal components analysis</b> finds those few directions: new axes, each a weighted mix of the old columns, ordered by how much the data vary along them.
+    <a href="../04-tokens-and-embeddings/04-02-word-embeddings.html#dims">04-02 §7</a> showed PCA as "the best camera angle". Here is the math behind it, how to read its output, and how to use the new axes for regression (<b>PCR</b>, <b>PLS</b>).</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: the rows x, the response y</span>
+    <span class="chip c-param">loadings φ (a direction) · coefficients θ, β</span>
+    <span class="chip c-score">this page: scores z (a row's coordinate on a new axis) · variance kept</span>
+    <span class="chip c-loss">distance to the line / approximation error</span>
+    <span class="chip c-pred">the PLS direction (it used y)</span>
+    <span class="chip c-neutral">settings and counts: M, n, p, λ</span>
+    <span class="chip c-val">cross-validation error</span>
+  </div>
+
+  <div class="callout why">
+    <strong>You have seen correlated columns</strong>
+    A host exports CPU, load average, run-queue length and context switches. Four time series, one story: "how busy is the box". A dashboard with one "busyness" line and one "what is left" line tells you more than four overlapping ones.
+    PCA builds those summary lines for you, and tells you how much of the original movement each one carries.
+  </div>
+
+  <div class="callout math">
+    <strong>Notation (ISLP ↔ this course ↔ scikit-learn)</strong>
+    <span class="mexpr">x<sub>ij</sub></span> = row i, column j of the <b>centered</b> data (n rows, p columns). <span class="s-param">φ<sub>jm</sub></span> = <b>loading</b> of column j on component m; <span class="s-param">φ<sub>m</sub></span> = the whole <b>loading vector</b> (a direction, length 1).
+    <span class="s-score">z<sub>im</sub></span> = <b>score</b> of row i on component m; Z<sub>m</sub> = the m-th <b>principal component</b>. M = how many components you keep.
+    04-02 §7 called the PVE "spread kept by this view". scikit-learn's names are in <a href="#names">§9</a>.
+  </div>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="why">1. Unsupervised: only X, no y</h2>
+  <p>Everything in Modules 02 and 10 had a response y to predict. PCA is <b>unsupervised</b> (<a href="../00-big-picture/00-01-ai-ml-dl-llm.html#four-kinds">00-01 §4</a>): there are only the features X<sub>1</sub> … X<sub>p</sub>, and the goal is to <b>see structure</b>.</p>
+  <ul>
+    <li><b>Looking at the data.</b> With p features there are p(p − 1)/2 scatterplots of pairs: 45 for p = 10. Too many, and each shows a sliver of the information. You want <b>one or two plots</b> that keep most of it.</li>
+    <li><b>ISLP's summary:</b> PCA finds "a low-dimensional representation of a data set that contains as much as possible of the <b>variation</b>". "Interesting" is measured by how much the rows differ along a direction.</li>
+    <li><b>Three uses:</b> visualization (this page) · derived features for a supervised model (<a href="#pcr">§7</a>: principal components regression) · filling in missing values (<a href="../13-clustering-testing-survival/13-02-matrix-completion.html">13-02</a>).</li>
+    <li><b>Harder to judge.</b> There is no y, so no test error and no cross-validation to tell you the picture is "right". Unsupervised results are part of exploring, not a proof.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="pc1">2. The first principal component: the direction of most variance</h2>
+  <p>Take a direction in feature space, a unit vector <span class="s-param">φ<sub>1</sub></span>. Project every row onto it: the row's coordinate along that direction is its <span class="s-score">score</span>. ISLP (12.1, 12.2, 6.19):</p>
+  <div class="formula wrap" id="z-formula">
+    <span class="eq"><span class="s-score" data-sym="z">z<sub>i1</sub></span> = <span class="s-param" data-sym="phi">φ<sub>11</sub></span> <span class="s-data" data-sym="x">x<sub>i1</sub></span> + <span class="s-param" data-sym="phi">φ<sub>21</sub></span> <span class="s-data" data-sym="x">x<sub>i2</sub></span> + … + <span class="s-param" data-sym="phi">φ<sub>p1</sub></span> <span class="s-data" data-sym="x">x<sub>ip</sub></span></span>
+    <span class="eq">with &nbsp; <span class="s-param" data-sym="norm">φ<sub>11</sub>² + φ<sub>21</sub>² + … + φ<sub>p1</sub>² = 1</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">x<sub>ij</sub></dt><dd>the data, with each column <b>centered</b> (its mean subtracted). Only the spread matters, not where the cloud sits.</dd>
+    <dt class="s-param">φ<sub>j1</sub></dt><dd>the <b>loadings</b>: how much of column j goes into the mix. Their squares add up to 1 (a <b>normalized</b> linear combination). Without that rule you could make the variance as large as you like by multiplying all loadings by 1,000.</dd>
+    <dt class="s-score">z<sub>i1</sub></dt><dd>the <b>score</b> of row i: a dot product (<a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>), the length of the row's shadow on the direction.</dd>
+  </dl>
+  <p>The <b>first principal component</b> is the direction whose scores have the <b>largest variance</b> (ISLP 12.3): maximize <span class="mexpr">(1/n) Σ<sub>i</sub> z<sub>i1</sub>²</span> subject to Σφ² = 1. Find it by hand:</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="rot-svg" viewBox="0 0 560 420" role="img" aria-label="A cloud of 100 points with a direction through its center; the points are projected onto the direction"></svg>
+          <p class="legendline"><span class="s-data">●</span> the 100 rows · <span class="s-param">━</span> your direction φ · <span class="s-score">●</span> the scores (shadows on the line) · <span class="s-loss">┃</span> distance from each point to the line · <span class="s-neutral">┄</span> the first principal component</p></div>
+        <div id="rot-a"></div>
+        <div class="btn-row"><button class="primary" id="rot-best">★ Snap to PC1</button><button id="rot-pc2">PC2</button><button id="rot-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight"><span>φ = <b class="s-param" id="rot-phi"></b></span></div>
+        <div class="readout tight"><span><span class="s-score">variance of the scores</span> <b class="s-score" id="rot-var"></b></span><span><span class="s-loss">mean squared distance</span> <b class="s-loss" id="rot-perp"></b></span></div>
+        <div class="meter2" aria-hidden="true"><i class="a" id="rot-ma"></i><i class="b" id="rot-mb"></i></div>
+        <div class="readout tight"><span>sum = total variance <b id="rot-tot"></b></span><span>share kept <b class="s-score" id="rot-share"></b></span></div>
+        <p class="status" id="rot-status"></p>
+        <div class="tryit">
+          <strong>Turn the line</strong>
+          <ol>
+            <li>Slide the angle. The teal dots spread out and bunch up. The teal part of the bar is their variance.</li>
+            <li>Find the angle with the <b>most</b> teal. Then press <b>★ Snap to PC1</b>: you were looking for φ<sub>1</sub> = (0.839, 0.544), ISLP's loading vector (6.19).</li>
+            <li>Watch the red part too. It is smallest exactly where teal is largest: <b>teal + red never changes</b>. More on that in §3.</li>
+            <li>Press <b>PC2</b>: the direction at a right angle, with the least variance.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="muted small"><b>The book …; here …</b> ISLP shows this on an advertising data set (population and ad spending in 100 cities) that is not in the <code>ISLP</code> package. The 100 points here are simulated to have the same first loading vector, (0.839, 0.544), in centered units.</p>
+  <ul>
+    <li><b>How it is computed.</b> No search: the loading vectors are the <b>eigenvectors</b> of the matrix XᵀX (equivalently of the covariance matrix), ordered by eigenvalue, and the eigenvalues are the variances. Software gets them from an <b>eigen decomposition</b> or the closely related <b>singular value decomposition</b> (SVD). ISLP leaves the linear algebra out; the lab at the end of this page does it with <code>np.linalg.eigh</code>.</li>
+    <li><b>Reading the scores</b> (ISLP 6.3.1): a city with a large positive z<sub>i1</sub> has above-average population <b>and</b> ad spending; a negative one, below average in both. One number summarizes two columns.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="closest">3. The same line, seen another way: closest to the data</h2>
+  <p>ISLP 12.2.2: the first loading vector is also <b>the line that is closest to the n points</b>, by average squared (perpendicular) distance. That is the red part of the bar above. The two views are one, because of Pythagoras: for each point,
+    (distance from the center)² = (score)² + (distance to the line)². The left side does not depend on the line, so making the scores as spread out as possible <b>is</b> making the distances as small as possible.</p>
+  <p>With M components you approximate every entry of the table (ISLP 12.5), and the split of the variance is exact (12.11):</p>
+  <div class="formula wrap" id="dec-formula">
+    <span class="eq"><span class="s-data" data-sym="x">x<sub>ij</sub></span> ≈ Σ<sub>m=1…M</sub> <span class="s-score" data-sym="z">z<sub>im</sub></span> <span class="s-param" data-sym="phi">φ<sub>jm</sub></span></span>
+    <span class="eq long"><span class="s-data" data-sym="tot">Σ<sub>j</sub> (1/n) Σ<sub>i</sub> x<sub>ij</sub>²</span> = <span class="s-score" data-sym="kept">Σ<sub>m=1…M</sub> (1/n) Σ<sub>i</sub> z<sub>im</sub>²</span> + <span class="s-loss" data-sym="err">(1/n) Σ<sub>j</sub> Σ<sub>i</sub> ( x<sub>ij</sub> − Σ<sub>m</sub> z<sub>im</sub>φ<sub>jm</sub> )²</span></span>
+    <span class="eq"><span class="live" id="dec-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">left</dt><dd>the <b>total variance</b> of the data: the variances of the p columns added up (12.8).</dd>
+    <dt class="s-score">middle</dt><dd>the variance of the first M principal components (12.9).</dd>
+    <dt class="s-loss">right</dt><dd>the mean squared error of the M-dimensional approximation (12.7).</dd>
+  </dl>
+  <ul>
+    <li>The first <b>two</b> components span the <b>plane</b> closest to the points; the first three, the closest 3-D hyperplane; and so on.</li>
+    <li>Among <b>all</b> ways to write x<sub>ij</sub> ≈ Σ<sub>m</sub> a<sub>im</sub>b<sub>jm</sub> with M terms, the scores and loadings give the smallest squared error (ISLP 12.6): PCA is the <b>best rank-M approximation</b> of the table. That is the same low-rank idea as LoRA's two thin matrices (<a href="../08-training-and-finetuning/08-03-fine-tuning-generation-models.html">08-03</a>), used here to compress data instead of an update.</li>
+    <li>With M = min(n − 1, p) components the approximation is <b>exact</b>: x<sub>ij</sub> = Σ<sub>m</sub> z<sub>im</sub>φ<sub>jm</sub>. PCA then only rotated the axes.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="usarrests">4. More components, on real data: USArrests</h2>
+  <p>The <b>second principal component</b> Z<sub>2</sub> is the normalized mix with the largest variance among all mixes that are <b>uncorrelated</b> with Z<sub>1</sub>. ISLP: that is the same as requiring the direction φ<sub>2</sub> to be <b>perpendicular</b> (orthogonal) to φ<sub>1</sub>. Then Z<sub>3</sub>, perpendicular to both, and so on: at most <b>min(n − 1, p)</b> components.</p>
+  <p>ISLP's example: <b>USArrests</b>. 50 US states (n = 50), p = 4 columns: arrests per 100,000 residents for <code>Murder</code>, <code>Assault</code> and <code>Rape</code>, and <code>UrbanPop</code>, the percent of the population living in cities. Each column is standardized (<a href="11-02-shrinkage-in-depth.html#standardize">11-02 §2</a>) first. The loading vectors (ISLP Table 12.1, recomputed):</p>
+  <div class="table-scroll"><table class="nums" id="load-table"></table></div>
+  <div class="three">
+    <div class="card"><h4>PC1 ≈ "serious crime"</h4><p>About equal weight on Murder, Assault and Rape, much less on UrbanPop. A state with a high z<sub>1</sub> has high crime rates overall.</p></div>
+    <div class="card"><h4>PC2 ≈ "urbanization"</h4><p>Most of its weight on UrbanPop. A high z<sub>2</sub> = a very urban state.</p></div>
+    <div class="card"><h4>What the loadings reveal</h4><p>The three crime columns point the same way: they are <b>correlated</b> with each other. UrbanPop points elsewhere: it is much less correlated with them.</p></div>
+  </div>
+  <p>A <b>biplot</b> draws both things at once: each state at its two scores, and each column as an arrow with its two loadings.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="bi-svg" viewBox="0 0 560 460" role="img" aria-label="Biplot of the USArrests data: the 50 states at their first two principal component scores, and the four variables as loading arrows"></svg>
+          <p class="legendline"><span class="s-data">●</span> a state at (z<sub>1</sub>, z<sub>2</sub>) · <span class="s-param">→</span> a column's loadings (φ<sub>j1</sub>, φ<sub>j2</sub>), drawn longer to be visible</p></div>
+        <div class="pick" id="bi-scale" role="group" aria-label="Scale the columns or not">
+          <button data-s="1" aria-pressed="true">Scaled (sd = 1)</button>
+          <button data-s="0" aria-pressed="false">Unscaled</button>
+        </div>
+        <div class="btn-row"><button id="bi-f1">⇄ Flip the sign of PC1</button><button id="bi-f2">⇅ Flip the sign of PC2</button><button id="bi-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="table-scroll"><table class="nums" id="bi-table"></table></div>
+        <p class="status" id="bi-status"></p>
+        <div class="tryit">
+          <strong>Read it, then break it</strong>
+          <ol>
+            <li><b>Scaled.</b> California, Nevada and Florida sit far right: high crime. North Dakota far left. California is also high up (urban); Mississippi low. Indiana is near (0, 0): average in both.</li>
+            <li>Switch to <b>Unscaled</b>. PC1 is now almost purely <code>Assault</code>: its variance (6,945) dwarfs Murder's (19). The picture is about a unit, not about states.</li>
+            <li>Press a <b>Flip</b> button. Scores and arrows mirror together; nothing real changed. Section 6 explains.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="pve">5. How much did we keep? The proportion of variance explained</h2>
+  <p>Two components instead of four columns: how much information is lost? The <b>proportion of variance explained</b> (PVE) of component m is its variance divided by the total (ISLP 12.10):</p>
+  <div class="formula wrap" id="pve-formula">
+    <span class="eq"><span class="s-score" data-sym="pve">PVE<sub>m</sub></span> = <span class="frac"><span class="s-score" data-sym="var">Σ<sub>i</sub> z<sub>im</sub>²</span><span class="s-data" data-sym="tot">Σ<sub>j</sub> Σ<sub>i</sub> x<sub>ij</sub>²</span></span></span>
+    <span class="eq"><span class="live" id="pve-live"></span></span>
+  </div>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="scree-svg" viewBox="0 0 560 320" role="img" aria-label="Scree plot: proportion of variance explained by each principal component, and the cumulative proportion"></svg>
+          <p class="legendline"><span class="s-score">━●</span> PVE of each component (the <b>scree plot</b>) · <span class="s-score">┄●</span> cumulative PVE · ┃ M</p></div>
+        <div class="pick" id="scree-data" role="group" aria-label="Which data set">
+          <button data-d="us" aria-pressed="true">USArrests (scaled)</button>
+          <button data-d="usraw" aria-pressed="false">USArrests (unscaled)</button>
+          <button data-d="hit" aria-pressed="false">Hitters (19 columns)</button>
+        </div>
+        <div id="scree-m"></div>
+      </div>
+      <div>
+        <div class="readout tight"><span>PVE of component M <b class="s-score" id="scree-pve"></b></span><span>first M together <b class="s-score" id="scree-cum"></b></span><span><span class="s-loss">lost</span> <b class="s-loss" id="scree-lost"></b></span></div>
+        <p class="status" id="scree-status"></p>
+        <div class="tryit">
+          <strong>Look for the elbow</strong>
+          <ol>
+            <li>USArrests, scaled: 62.0% and 24.7%. Two components keep <b>almost 87%</b>; the biplot is a fair summary.</li>
+            <li>The solid line bends after component 2: an <b>elbow</b>. The third explains under 10%, the fourth half of that.</li>
+            <li><b>Hitters</b>: 19 columns, yet 38% + 22% in two components, 89% in six. Baseball statistics are highly redundant.</li>
+            <li><b>Unscaled</b> USArrests: 97% in one component. Not a discovery: it is the Assault column.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <ul>
+    <li>Every PVE is positive, and all min(n − 1, p) of them <b>add up to 1</b>.</li>
+    <li><b>PVE = R².</b> By (12.11), the cumulative PVE of M components equals 1 − RSS/TSS, where RSS is the squared error of the rank-M approximation and TSS the total sum of squares of X: the <b>R² of the approximation</b> (<a href="../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#r2">10-05 §5</a>).</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="more">6. Three things to know before you trust a PCA</h2>
+  <h3 id="scaling">Scaling changes the answer</h3>
+  <p>Linear regression does not care about units: multiply a column by c and its coefficient becomes 1/c times as large. <b>PCA does care</b>, like ridge and the lasso (<a href="11-02-shrinkage-in-depth.html#standardize">11-02 §2</a>), because it chases variance, and variance has units.
+    USArrests' four variances are 18.97 (Murder), 6,945.16 (Assault), 209.5 (UrbanPop) and 87.73 (Rape). Unscaled, PC1 is Assault. Had Assault been counted per 100 people instead of per 100,000, its variance would be tiny and it would vanish from PC1.</p>
+  <ul>
+    <li><b>Default:</b> scale every column to standard deviation 1 before PCA, so the result does not depend on an arbitrary choice of units.</li>
+    <li><b>Exception:</b> columns measured in the <b>same units</b>, such as expression levels of p genes (or pixel intensities). Then the differences in variance are information; you may keep them.</li>
+    <li>Centering is not optional: PCA is always done on centered columns.</li>
+  </ul>
+  <h3 id="unique">Unique, up to a sign</h3>
+  <p>Two software packages give the same loading vectors, except that <b>signs may differ</b>. A loading vector is a direction, and a line has no front or back: −φ spans the same line as φ. The scores flip with it (Var(−Z) = Var(Z)), and the product z<sub>im</sub>φ<sub>jm</sub> in the approximation does not change at all. So never read meaning into the sign of a whole component; read the <b>pattern</b> (which columns go together, which oppose).</p>
+  <p class="muted small">You will meet this at once: the book's lab prints a second loading vector with the opposite sign from the book's own Table 12.1, and today's scikit-learn prints it the other way round again (<a href="#lab-code">§10</a>).</p>
+  <h3 id="how-many">How many components?</h3>
+  <ul>
+    <li><b>For looking at data:</b> no objective answer. Eyeball the <b>scree plot</b> for an elbow; look at the first few components, and keep going only while they show something interesting. ISLP calls this "inherently ad hoc" and subjective: PCA is a tool for exploration.</li>
+    <li><b>For a supervised model:</b> an objective answer exists. Treat M as a <b>tuning parameter</b> and pick it by cross-validation (next section). ISLP: one sign that "supervised analyses tend to be more clearly defined".</li>
+  </ul>
+  <h3 id="other-uses">Other uses</h3>
+  <p>Many methods (regression, classification, clustering) can run on the n × M matrix of scores instead of the full n × p table. It is smaller and often <b>less noisy</b>: the signal tends to sit in the first few components, noise in the rest. Clustering on scores: <a href="../13-clustering-testing-survival/13-01-clustering.html">13-01</a>; before UMAP: <a href="../06-using-llms/06-02-clustering-and-topic-modeling.html#reduce">06-02 §2</a>.</p>
+
+  <!-- ─────────────────────────────── 7 -->
+  <h2 id="pcr">7. Principal components regression (PCR)</h2>
+  <p>The third family of <a href="11-01-subset-selection.html#why">11-01 §1</a>: <b>dimension reduction</b>. Two steps (ISLP 6.16, 6.17):</p>
+  <ol class="algo">
+    <li>Build M &lt; p new predictors, each a linear combination of the old ones: <span class="mexpr"><span class="s-score">Z<sub>m</sub></span> = Σ<sub>j</sub> <span class="s-param">φ<sub>jm</sub></span> X<sub>j</sub></span>.</li>
+    <li>Fit least squares on them: <span class="mexpr">y<sub>i</sub> = <span class="s-param">θ<sub>0</sub></span> + Σ<sub>m=1…M</sub> <span class="s-param">θ<sub>m</sub></span> <span class="s-score">z<sub>im</sub></span> + ε<sub>i</sub></span>. Only M + 1 coefficients instead of p + 1.</li>
+  </ol>
+  <p>Plug step 1 into step 2 and you are back at an ordinary linear model in the original columns, with coefficients that are <b>forced into a pattern</b> (ISLP 6.18):</p>
+  <div class="formula wrap" id="beta-formula">
+    <span class="eq"><span class="s-param" data-sym="beta">β<sub>j</sub></span> = Σ<sub>m=1…M</sub> <span class="s-param" data-sym="theta">θ<sub>m</sub></span> <span class="s-param" data-sym="phi">φ<sub>jm</sub></span></span>
+  </div>
+  <ul>
+    <li>p coefficients are built from only M free numbers θ. That constraint adds <b>bias</b> and removes <b>variance</b>: the trade of this whole module. With M = p nothing is constrained and you get plain least squares.</li>
+    <li><b>PCR</b> = use the first M <b>principal components</b> as the Z's.</li>
+    <li><b>The bet behind PCR:</b> "the directions in which X<sub>1</sub> … X<sub>p</sub> show the most variation are the directions that are associated with Y". Not guaranteed; often close enough.</li>
+  </ul>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="toy-svg" viewBox="0 0 560 420" role="img" aria-label="The 100 points colored by their response, with the first principal component direction, the first PLS direction and the direction that truly drives the response"></svg>
+          <p class="legendline"><span class="s-data">●</span> a row; larger and brighter = larger y · <span class="s-param">━</span> PC1 (never looks at y) · <span class="s-pred">━</span> first PLS direction (§8) · <span class="s-neutral">┄</span> the direction y really depends on</p></div>
+        <div id="toy-a"></div>
+      </div>
+      <div>
+        <div class="table-scroll"><table class="nums" id="toy-table"></table></div>
+        <p class="status" id="toy-status"></p>
+        <div class="tryit">
+          <strong>Break PCR's bet</strong>
+          <ol>
+            <li>At 0° y depends on the high-variance direction. One principal component explains y as well as both columns do. The bet holds.</li>
+            <li>Slide toward 90°. The points do not move, so <b>PC1 does not move</b>. But y now follows the short axis of the cloud. PCR with M = 1 explains nothing.</li>
+            <li>The green line (PLS, next section) turns with y. That is the fix: let y help choose the direction.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <h3 id="pcr-hitters">PCR on Hitters: pick M by cross-validation</h3>
+  <p>The book's lab data again (263 players, 19 predictors, y = salary), with the lab's five folds. In each fold the columns are standardized and the components recomputed on the training rows only (<a href="11-02-shrinkage-in-depth.html#pipeline">11-02 §8</a>).</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="cv-svg" viewBox="0 0 560 340" role="img" aria-label="Five-fold cross-validation error of principal components regression and partial least squares on the Hitters data against the number of components"></svg>
+          <p class="legendline"><span class="s-val">━●</span> the selected method ± 1 SE · <span class="s-val">┄</span> the other two, for comparison · <b>✕</b> its lowest point · M = 19 is least squares · no predictors: 204,139 (off the chart)</p></div>
+        <div class="pick" id="cv-kind" style="--pick: var(--val)" role="group" aria-label="Which method's error bars and readout">
+          <button data-k="pcr" aria-pressed="true">PCR</button>
+          <button data-k="pls" aria-pressed="false">PLS</button>
+          <button data-k="raw" aria-pressed="false">PCR, unscaled</button>
+        </div>
+        <div id="cv-m"></div>
+      </div>
+      <div>
+        <div class="readout tight"><span>CV MSE at M <b class="s-val" id="cv-at"></b></span><span>± SE <b class="s-val" id="cv-se"></b></span></div>
+        <div class="readout tight"><span>lowest at M = <b id="cv-best"></b></span><span>value <b class="s-val" id="cv-bestv"></b></span><span>X variance kept at M <b class="s-score" id="cv-pve"></b></span></div>
+        <p class="status" id="cv-status"></p>
+        <div class="tryit">
+          <strong>One component is nearly enough</strong>
+          <ol>
+            <li>PCR's curve is lowest at <b>M = 17</b> (116,222). But at M = 1 it is already 121,341, far inside one SE. The lab's reading: "a small number of components might suffice".</li>
+            <li>M = 19 is least squares: 122,699. Dropping the two smallest-variance directions helps a little; that is all.</li>
+            <li><b>PLS</b>: lowest at M = 12 (114,685), and again almost as good at 1 to 3.</li>
+            <li><b>PCR, unscaled</b>: the first components are just the columns with the largest numbers (career at-bats). It needs more components to get going.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <ul>
+    <li><b>Bias and variance along M:</b> more components → less bias, more variance: the usual U (ISLP Figure 6.18). PCR does best when the first few components carry the signal (Figure 6.19: a clear minimum at M = 5 when y depends only on the first five).</li>
+    <li>ISLP on <b>Credit</b> (Figure 6.20): the lowest CV error is at M = 10 of 11, "almost no dimension reduction at all". PCR is not magic.</li>
+    <li><b>Not feature selection.</b> Each component mixes <b>all p</b> columns, so a PCR model still needs every original feature. In that sense PCR is a relative of ridge, not of the lasso.</li>
+    <li><b>Standardize first</b> (formula 6.6), unless all columns share a unit: otherwise the high-variance columns run the components.</li>
+  </ul>
+  <h3 id="ridge-pcr">Ridge is a continuous PCR</h3>
+  <p>ISLP's one-liner, made visible. Write the least-squares fit as a sum over principal components. PCR <b>keeps</b> the first M terms and <b>drops</b> the rest (a factor of 1 or 0). Ridge keeps every term but multiplies component m by <span class="mexpr">d<sub>m</sub>/(d<sub>m</sub> + λ)</span>, where d<sub>m</sub> = n × that component's variance: almost 1 for high-variance directions, near 0 for low-variance ones.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="rp-svg" viewBox="0 0 560 280" role="img" aria-label="Shrinkage factor applied to each principal component by PCR and by ridge regression"></svg>
+          <p class="legendline"><span class="s-param">▮</span> PCR: keep (1) or drop (0) · <span class="s-neutral">▮</span> ridge: d<sub>m</sub>/(d<sub>m</sub> + λ) · Hitters, 19 components, largest variance first</p></div>
+        <div id="rp-m"></div>
+        <div id="rp-l"></div>
+      </div>
+      <div>
+        <p class="status" id="rp-status"></p>
+        <p>Both distrust the <b>low-variance directions</b>. That is where least squares is unstable: a small d<sub>m</sub> means the data barely move along that direction, so its coefficient is a ratio of two small numbers. PCR cuts those directions off; ridge fades them out.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ─────────────────────────────── 8 -->
+  <h2 id="pls">8. Partial least squares (PLS): let y choose the directions</h2>
+  <p>PCR's directions are found <b>without y</b> (unsupervised). Nothing guarantees they are the ones that predict y: you broke that in the widget above. <b>Partial least squares</b> is the supervised alternative: same two steps, but the Z's are built using y.</p>
+  <ol class="algo">
+    <li><b>Standardize</b> the p predictors (and usually y).</li>
+    <li><b>First direction.</b> Set each <span class="s-param">φ<sub>j1</sub></span> to the slope of the <b>simple regression of y on X<sub>j</sub> alone</b> (<a href="../02-classic-ml/02-01-linear-regression.html">02-01</a>). For standardized columns that slope is proportional to the correlation between y and X<sub>j</sub>. So <span class="mexpr">Z<sub>1</sub> = Σ<sub>j</sub> φ<sub>j1</sub>X<sub>j</sub></span> puts the most weight on the predictors most related to y.</li>
+    <li><b>Adjust.</b> Regress every X<sub>j</sub> on Z<sub>1</sub> and keep the <b>residuals</b>: what Z<sub>1</sub> has not explained yet.</li>
+    <li><b>Second direction.</b> Compute Z<sub>2</sub> from those residuals exactly as Z<sub>1</sub> was computed from the original columns. Repeat up to M times.</li>
+    <li>Fit <b>least squares of y on Z<sub>1</sub> … Z<sub>M</sub></b>, as in PCR. Pick M by cross-validation.</li>
+  </ol>
+  <ul>
+    <li>ISLP's Figure 6.21 is the green line of the widget in §7: next to PC1, the PLS direction leans toward the predictor that is more correlated with y. It "does not fit the predictors as closely as does PCA, but it does a better job explaining the response".</li>
+    <li><b>In practice</b> PLS "often performs no better than ridge regression or PCR". Using y to pick directions lowers bias, but it can <b>raise variance</b>; the two roughly cancel. On Hitters: best CV MSE 114,685 (PLS), 116,222 (PCR), 115,704 (ridge), 114,691 (lasso). All within one standard error of each other.</li>
+    <li>PLS is popular in <b>chemometrics</b>: spectra with thousands of highly correlated wavelengths and few samples.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 9 -->
+  <h2 id="names">9. The same things under scikit-learn's names</h2>
+  <div class="table-scroll"><table class="calls">
+    <thead><tr><th>ISLP</th><th>scikit-learn <code>PCA</code></th><th>Watch out</th></tr></thead>
+    <tbody>
+      <tr><td>loading vectors <span class="s-param">φ<sub>m</sub></span></td><td><code>pca.components_</code></td><td>one loading vector per <b>row</b>: <code>components_[m, j]</code> = φ<sub>jm</sub> (ISLP's tables have them as columns)</td></tr>
+      <tr><td>scores <span class="s-score">z<sub>im</sub></span></td><td><code>pca.transform(X)</code> (or <code>fit_transform</code>)</td><td>it centers with <code>pca.mean_</code> first; it does <b>not</b> scale</td></tr>
+      <tr><td>variance of component m</td><td><code>pca.explained_variance_</code></td><td>divides by <b>n − 1</b>; ISLP's (12.9) divides by n. USArrests: 2.531 vs 2.480</td></tr>
+      <tr><td>PVE (12.10)</td><td><code>pca.explained_variance_ratio_</code></td><td>a ratio, so the divisor cancels: identical to ISLP</td></tr>
+      <tr><td>number of components M</td><td><code>PCA(n_components=M)</code></td><td>default: all min(n, p) of them (the last one is empty when n ≤ p)</td></tr>
+      <tr><td>"spread kept by this view" (<a href="../04-tokens-and-embeddings/04-02-word-embeddings.html#dims">04-02 §7</a>)</td><td>cumulative sum of <code>explained_variance_ratio_</code></td><td>the same number</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted small">ISLP also uses <b>correlation-based distance</b> between rows (<a href="../13-clustering-testing-survival/13-01-clustering.html">13-01</a>): it is the cosine similarity of <a href="../01-math-toolkit/01-02-dot-product.html#cosine">01-02 §4</a> after centering each row.</p>
+
+  <!-- ─────────────────────────────── 10 -->
+  <h2 id="lab-code">10. ISLP's lab code, call by call</h2>
+  <p>Two labs. Every call was run on today's versions (scikit-learn 1.9.1, statsmodels 0.15); outputs are the book's unless marked.</p>
+  <h3>Lab 12.5.1: PCA on USArrests</h3>
+<pre><code>import numpy as np, pandas as pd, matplotlib.pyplot as plt
+from statsmodels.datasets import get_rdataset
+from sklearn.decomposition import PCA
+from sklearn.preprocessing import StandardScaler
+
+USArrests = get_rdataset('USArrests').data    <span class="k-dim"># downloads the table from an online copy of R's data sets</span>
+USArrests.mean()                              <span class="k-out">→ Murder 7.788 · Assault 170.760 · UrbanPop 65.540 · Rape 21.232</span>
+USArrests.var()                               <span class="k-out">→ 18.970465 · 6945.165714 · 209.518776 · 87.729159</span>   <span class="k-dim"># pandas: ÷ (n − 1)</span>
+
+scaler = StandardScaler(with_std=True, with_mean=True)
+USArrests_scaled = scaler.fit_transform(USArrests)       <span class="k-dim"># mean 0, sd 1 per column</span>
+pcaUS = PCA()                                 <span class="k-dim"># centers by itself, never scales</span>
+pcaUS.fit(USArrests_scaled)
+pcaUS.mean_                                   <span class="k-out">→ array([-0., 0., -0., 0.])</span>
+scores = pcaUS.transform(USArrests_scaled)    <span class="k-dim"># 50 × 4: the scores</span>
+pcaUS.components_                             <span class="k-dim"># 4 × 4: one loading vector per ROW</span>
+<span class="k-out">→ array([[ 0.5359,  0.5832,  0.2782,  0.5434],
+         [ 0.4182,  0.1880, -0.8728, -0.1673],     # the book
+         [-0.3412, -0.2681, -0.3780,  0.8178],
+         [ 0.6492, -0.7434,  0.1339,  0.0890]])</span></code></pre>
+  <ul>
+    <li><b>The book …; here …</b> <code>get_rdataset</code> needs the network, and USArrests is not in the <code>ISLP</code> package. The lab at the end of this page embeds the 50 rows.</li>
+    <li><b>The book …; today …</b> scikit-learn 1.9 prints rows 2 and 4 with the <b>opposite signs</b>: the second row is now <code>[-0.4182, -0.1880, 0.8728, 0.1673]</code>, which is the book's own Table 12.1. Same directions (<a href="#unique">§6</a>); the library changed its sign convention.</li>
+  </ul>
+<pre><code>i, j = 0, 1                                   <span class="k-dim"># which two components to draw</span>
+fig, ax = plt.subplots(1, 1, figsize=(8, 8))
+ax.scatter(scores[:,0], scores[:,1])
+ax.set_xlabel('PC%d' % (i+1)); ax.set_ylabel('PC%d' % (j+1))
+for k in range(pcaUS.components_.shape[1]):   <span class="k-dim"># one arrow per column: a biplot by hand</span>
+    ax.arrow(0, 0, pcaUS.components_[i,k], pcaUS.components_[j,k])
+    ax.text(pcaUS.components_[i,k], pcaUS.components_[j,k], USArrests.columns[k])
+
+scale_arrow = s_ = 2                          <span class="k-dim"># longer arrows</span>
+scores[:,1] *= -1                             <span class="k-dim"># the book: flip PC2 to match Figure 12.1 …</span>
+pcaUS.components_[1] *= -1                    <span class="k-dim"># … scores AND loadings together</span></code></pre>
+  <p class="muted small"><b>The book …; today …</b> with today's signs the first plot already <b>is</b> Figure 12.1; running the two flip lines now mirrors it away from the figure. Flip only if your output needs it.</p>
+<pre><code>scores.std(0, ddof=1)                         <span class="k-out">→ array([1.5909, 1.0050, 0.6032, 0.4207])</span>
+pcaUS.explained_variance_                     <span class="k-out">→ array([2.5309, 1.0100, 0.3638, 0.1770])</span>   <span class="k-dim"># = those sds squared (÷ n − 1)</span>
+pcaUS.explained_variance_ratio_               <span class="k-out">→ array([0.6201, 0.2474, 0.0891, 0.0434])</span>   <span class="k-dim"># the PVEs</span>
+
+ticks = np.arange(pcaUS.n_components_) + 1
+ax.plot(ticks, pcaUS.explained_variance_ratio_, marker='o')            <span class="k-dim"># scree plot</span>
+ax.plot(ticks, pcaUS.explained_variance_ratio_.cumsum(), marker='o')   <span class="k-dim"># cumulative PVE</span>
+np.cumsum(np.array([1, 2, 8, -3]))            <span class="k-out">→ array([ 1,  3, 11,  8])</span>   <span class="k-dim"># cumsum: running total</span></code></pre>
+  <p class="muted small">The lab uses <code>%%capture</code> at the top of a notebook cell to hide a half-finished figure. The four variances add up to 4.08 = 4 × 50/49, not 4: the scaler divided by n, <code>explained_variance_</code> by n − 1.</p>
+  <h3>Lab 6.5.3: PCR and PLS on Hitters</h3>
+  <p><code>X</code> (263 × 19, no intercept column), <code>Y</code>, <code>scaler</code>, <code>kfold</code> and <code>K = 5</code> are those of <a href="11-02-shrinkage-in-depth.html#lab-code">11-02 §10</a>.</p>
+<pre><code>from sklearn.cross_decomposition import PLSRegression
+
+pca = PCA(n_components=2)
+linreg = skl.LinearRegression()               <span class="k-dim"># fits an intercept by default (statsmodels' OLS does not)</span>
+pipe = Pipeline([('pca', pca), ('linreg', linreg)])
+pipe.fit(X, Y)
+pipe.named_steps['linreg'].coef_              <span class="k-out">→ array([0.09846131, 0.4758765])</span>      <span class="k-dim"># θ1, θ2 on UNSCALED components</span>
+
+pipe = Pipeline([('scaler', scaler), ('pca', pca), ('linreg', linreg)])
+pipe.fit(X, Y)
+pipe.named_steps['linreg'].coef_              <span class="k-out">→ array([106.36859204, -21.60350456])</span>  <span class="k-dim"># today: [106.37, +21.60]</span></code></pre>
+  <p class="muted small"><b>The book …; today …</b> θ<sub>2</sub> changed sign because the second loading vector did. The prediction θ<sub>2</sub>z<sub>2</sub> is the same: both factors flipped.</p>
+<pre><code>param_grid = {<span class="k-set">'pca__n_components'</span>: range(1, 20)}
+grid = skm.GridSearchCV(pipe, param_grid, cv=kfold, scoring='neg_mean_squared_error')
+grid.fit(X, Y)                                <span class="k-dim"># scaler + PCA + regression refit in every fold, for M = 1 … 19</span>
+ax.errorbar(param_grid['pca__n_components'], -grid.cv_results_['mean_test_score'],
+            grid.cv_results_['std_test_score'] / np.sqrt(K))                       <span class="k-dim"># the PCR curve of §7: lowest at 17</span>
+
+Xn = np.zeros((X.shape[0], 1))                <span class="k-dim"># PCA refuses n_components=0, so: a column of zeros …</span>
+cv_null = skm.cross_validate(linreg, Xn, Y, cv=kfold, scoring='neg_mean_squared_error')
+-cv_null['test_score'].mean()                 <span class="k-out">→ 204139.31</span>   <span class="k-dim"># … gives the intercept-only model's CV error</span>
+
+pipe.named_steps['pca'].explained_variance_ratio_      <span class="k-out">→ array([0.3831424, 0.21841076])</span>   <span class="k-dim"># 38.31% + 21.84% = 60.15%</span>
+
+pls = PLSRegression(n_components=2, <span class="k-set">scale=True</span>)         <span class="k-dim"># standardizes X and Y itself</span>
+pls.fit(X, Y)
+param_grid = {'n_components': range(1, 20)}
+grid = skm.GridSearchCV(pls, param_grid, cv=kfold, scoring='neg_mean_squared_error')
+grid.fit(X, Y)                                <span class="k-dim"># the PLS curve of §7: lowest at 12</span></code></pre>
+  <ul>
+    <li>The book's text: M = 1 captures 38.31% of the variance <b>of the predictors</b>, M = 2 another 21.84%, M = 6 gives 88.63%, M = 19 gives 100%. (It says "in the predictors and in the response"; <code>explained_variance_ratio_</code> is about X only.)</li>
+    <li>Today's numbers match the book's statements: PCR's CV error is lowest at 17 components (116,222) and "roughly the same" at 1 (121,341); PLS's is lowest at 12 (114,685).</li>
+    <li>The lab's axis label for the PLS plot says "# principal components"; they are PLS components.</li>
+  </ul>
+
+  <h3 id="nci60">Lab 12.5.4, first half: PCA on NCI60 <span class="muted small">(ISLP addition)</span></h3>
+  <p>A wide table: <b>64 cancer cell lines</b> (rows), <b>6,830 gene expression levels</b> each (columns). Every cell line has a cancer type, but PCA does not get it: the labels are only used afterwards, to color the picture.</p>
+<pre><code>NCI60 = load_data('NCI60')                    <span class="k-dim"># from ISLP: a dict</span>
+nci_labs = NCI60['labels']                    <span class="k-dim"># 64 cancer types (one column, 'label')</span>
+nci_data = NCI60['data']                      <span class="k-dim"># array, shape (64, 6830)</span>
+nci_labs.value_counts()                       <span class="k-out">→ NSCLC 9 · RENAL 9 · MELANOMA 8 · BREAST 7 · COLON 7 · LEUKEMIA 6 · OVARIAN 6 · CNS 5 · PROSTATE 2 · five single lines</span>
+
+scaler = StandardScaler()
+nci_scaled = scaler.fit_transform(nci_data)   <span class="k-dim"># every gene: mean 0, sd 1</span>
+nci_pca = PCA()
+nci_scores = nci_pca.fit_transform(nci_scaled)   <span class="k-dim"># fit + transform in one call: 64 × 64 scores</span>
+
+cancer_types = list(np.unique(nci_labs))
+nci_groups = np.array([cancer_types.index(lab) for lab in nci_labs.values])   <span class="k-dim"># type → a number, used as the color</span>
+fig, axes = plt.subplots(1, 2, figsize=(15,6))
+ax = axes[0]; ax.scatter(nci_scores[:,0], nci_scores[:,1], <span class="k-set">c=nci_groups</span>, marker='o', s=50)   <span class="k-dim"># PC1 against PC2</span>
+ax = axes[1]; ax.scatter(nci_scores[:,0], nci_scores[:,2], <span class="k-set">c=nci_groups</span>, marker='o', s=50)   <span class="k-dim"># PC1 against PC3</span>
+
+ticks = np.arange(nci_pca.n_components_) + 1
+ax.plot(ticks, nci_pca.explained_variance_ratio_, marker='o')            <span class="k-dim"># PVE of each component</span>
+ax.plot(ticks, nci_pca.explained_variance_ratio_.cumsum(), marker='o')   <span class="k-dim"># cumulative PVE</span></code></pre>
+  <div class="card">
+    <div class="pair">
+      <div class="stage"><svg id="nci-a" viewBox="0 0 380 320" role="img" aria-label="NCI60 cell lines: score on principal component 1 against component 2, colored by cancer type"></svg></div>
+      <div class="stage"><svg id="nci-b" viewBox="0 0 380 320" role="img" aria-label="NCI60 cell lines: score on principal component 1 against component 3, colored by cancer type"></svg></div>
+    </div>
+    <p class="legendline">One dot = one cell line. Colors = cancer types, <b>in these two plots only</b>. Pick a type:</p>
+    <div class="pick nci-types" id="nci-type" role="group" aria-label="Highlight one cancer type"></div>
+    <p class="status" id="nci-status"></p>
+    <div class="pair">
+      <div class="stage"><svg id="nci-pve" viewBox="0 0 380 280" role="img" aria-label="Proportion of variance explained by each of the 64 principal components of NCI60"></svg></div>
+      <div class="stage"><svg id="nci-cum" viewBox="0 0 380 280" role="img" aria-label="Cumulative proportion of variance explained for NCI60"></svg></div>
+    </div>
+    <div id="nci-m"></div>
+    <div class="readout tight"><span>PVE of component M <b class="s-score" id="nci-pve-m"></b></span><span>first M together <b class="s-score" id="nci-cum-m"></b></span></div>
+    <div class="btn-row"><button id="nci-reset">↺ Reset</button></div>
+  </div>
+  <div class="tryit">
+    <strong>Read ISLP's Figures 12.17 and 12.18</strong>
+    <ol>
+      <li>Pick <b>LEUKEMIA</b>: six lines, all far out on one side of PC1. <b>MELANOMA</b>: seven of its eight sit high on PC2. <b>COLON</b>: all seven below zero on PC1 and on PC2.</li>
+      <li><b>BREAST</b> is scattered, and two of its lines sit among the melanomas. Not every type is one clump: PCA shows that too.</li>
+      <li>M = 7: the first seven components explain <b>38.5%</b> together (ISLP: "around 40%"). "Not a huge amount", says ISLP: with 6,830 genes there is a lot going on.</li>
+      <li>Move M past 7: each further component adds under 3%. ISLP reads an <b>elbow</b> after about the seventh: "little benefit to examining more than seven or so principal components (though even examining seven principal components may be difficult)".</li>
+    </ol>
+  </div>
+  <ul>
+    <li><b>The types were never given</b>, yet equal colors lie together. ISLP: cell lines of one cancer type "tend to have pretty similar gene expression levels". In the lab you measure it: on PC1 and PC2, 69% of the spread is <b>between</b> types; with shuffled labels it is 14%.</li>
+    <li><b>Why PCA here?</b> Without it there are 6,830 × 6,829 / 2 = <b>23,321,035</b> possible scatterplots of two genes, "none of which would have been particularly informative" (ISLP).</li>
+    <li><b>64 rows, so at most 63 components</b> (min(n − 1, p), §2). scikit-learn returns 64; the last one explains 0. Together: 100%.</li>
+    <li><b>The elbow is a judgment call</b> (<a href="#how-many">§6</a>): from component 7 to 8 the PVE goes from 3.1% to 2.7%. No cliff.</li>
+    <li><b>Scaling.</b> The book scales every gene to sd 1, and adds that one "could reasonably argue that it is better not to scale the genes": they share one unit (<a href="#scaling">§6</a>).</li>
+    <li><b>The book …; today …</b> every line above runs unchanged. Signs may differ from the book's figure (<a href="#unique">§6</a>): today's PC2 runs from −26 to +61, a mirror image of Figure 12.17.</li>
+    <li>With p = 6,830, the lab uses the SVD of the 64 × 6,830 table in place of the 6,830 × 6,830 covariance matrix. Same scores and variances.</li>
+  </ul>
+  <p class="muted small">The second half of lab 12.5.4, clustering these cell lines (also on the first five score vectors), is in <a href="../13-clustering-testing-survival/13-01-clustering.html#nci60">13-01 §10</a>. The 64 × 3 scores and the 64 PVEs in the plots were computed with the book's code on today's versions and embedded in the page.</p>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>PCA</b> is unsupervised: it summarizes correlated columns by a few new axes. Center first; scale to sd 1 unless the units are the same.</li>
+      <li><span class="mexpr"><span class="s-score">z<sub>im</sub></span> = Σ<sub>j</sub> <span class="s-param">φ<sub>jm</sub></span> x<sub>ij</sub></span>, Σ<sub>j</sub>φ<sub>jm</sub>² = 1. <span class="s-param">Loadings</span> = a direction; <span class="s-score">scores</span> = the rows' coordinates along it.</li>
+      <li>PC1 = the direction of <b>largest variance</b> = the line <b>closest</b> to the points. Later components are perpendicular (uncorrelated). At most min(n − 1, p).</li>
+      <li>Total variance = variance of the first M components + error of the rank-M approximation. <span class="mexpr"><span class="s-score">PVE<sub>m</sub></span> = Σ<sub>i</sub>z<sub>im</sub>² / Σ<sub>j</sub>Σ<sub>i</sub>x<sub>ij</sub>²</span>; cumulative PVE = R² of the approximation. Scree plot → elbow.</li>
+      <li>Loadings and scores are unique <b>up to sign</b>. A biplot shows both.</li>
+      <li><b>NCI60</b> (64 cell lines × 6,830 genes): the first few score vectors group the cancer types without ever seeing them; seven components explain about 40%, and the scree plot bends there.</li>
+      <li><b>PCR</b>: least squares on the first M components; <span class="mexpr">β<sub>j</sub> = Σ<sub>m</sub> θ<sub>m</sub>φ<sub>jm</sub></span>. Bet: high-variance directions predict y. Not feature selection; ridge is its continuous version. M by cross-validation.</li>
+      <li><b>PLS</b>: directions chosen with y (φ<sub>j1</sub> = slope of y on X<sub>j</sub>, then residualize and repeat). Less bias, more variance; usually no better than ridge or PCR.</li>
+      <li>Code: <code>StandardScaler</code> → <code>PCA()</code>: <code>components_</code> (rows = loadings), <code>transform</code> (scores), <code>explained_variance_ratio_</code> · <code>Pipeline([scaler, pca, linreg])</code> + <code>GridSearchCV</code> over <code>pca__n_components</code> · <code>PLSRegression(n_components, scale=True)</code>.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/11-03_principal_components.py</code></strong><br>
+    You code PCA from scratch on USArrests (center, scale, eigen decomposition, loadings, scores, PVE), check the variance decomposition (12.11) and the sign rule, and see the unscaled PCA collapse onto Assault.
+    Then PCR and the first PLS direction by hand on Hitters, with M chosen by cross-validation. Last, the book's calls: <code>PCA</code>, <code>Pipeline</code>, <code>GridSearchCV</code> and <code>PLSRegression</code> must agree with your numbers.
+    Part 10 is NCI60 (lab 12.5.4): PCA by SVD on 6,830 genes, the PVE and the 7-component mark, and how well the cancer types group on the first two components.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Book</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i>: <b>chapter 12.1–12.2</b> (the challenge of unsupervised learning; principal components, the second interpretation, PVE, scaling, uniqueness, how many, other uses) with lab 12.5.1 and the PCA half of lab 12.5.4 (NCI60), and <b>chapter 6.3</b> (dimension reduction: PCR and PLS) with lab 6.5.3.
+    Matrix completion (12.3) is in <a href="../13-clustering-testing-survival/13-02-matrix-completion.html">13-02</a>, clustering (12.4) in <a href="../13-clustering-testing-survival/13-01-clustering.html">13-01</a>; high dimensions (6.4) were in <a href="11-01-subset-selection.html#high-dim">11-01 §7</a>.
+    <b>The book …; here …</b> ISLP's two-column advertising example (Figures 6.14–6.17, 6.21) is not in the <code>ISLP</code> package: the rotate-the-line and PCR-vs-PLS widgets use 100 simulated points with the same first loading vector. USArrests is embedded (the book downloads it). The Hitters curves are recomputed live with the lab's own folds and match scikit-learn's output.
+    The widgets that rotate the direction, break PCR's assumption and compare ridge's factors with PCR's are additions; so is the remark that PLS equals least squares restricted to a growing set of directions (how this page computes it). ISLP's simulated Figures 6.18–6.19 are described, not redrawn.
+    <br><b>Sources the book cites:</b> Hastie, Tibshirani &amp; Friedman, <i>The Elements of Statistical Learning</i>, Section 3.5 (for "ridge is a continuous version of PCR").
+  </div>
+
+  <div class="next-prev">
+    <a href="11-02-shrinkage-in-depth.html"><small>◀ Previous</small>11-02 · Shrinkage in depth</a>
+    <a class="next" href="11-04-polynomials-and-splines.html"><small>Next ▶</small>11-04 · Polynomials and splines</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+/* Pure math for this lesson. No DOM, so it can be tested from node against NumPy / scikit-learn. */
+const Pc = (() => {
+  function rng(seed) {                           // mulberry32
+    let a = seed >>> 0;
+    const f = () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    f.normal = () => Math.sqrt(-2 * Math.log(1 - f())) * Math.cos(2 * Math.PI * f());
+    return f;
+  }
+  /* Eigen-decomposition of a symmetric matrix (cyclic Jacobi). { values, vectors: one array per eigenvector }, largest first.
+     Sign rule: each vector is flipped so that its entries sum to ≥ 0 (a convention; see "uniqueness"). */
+  function eigSym(A0) {
+    const k = A0.length, A = A0.map((r) => Array.from(r)), V = Array.from({ length: k }, (_, i) => Array.from({ length: k }, (_, j) => (i === j ? 1 : 0)));
+    for (let sweep = 0; sweep < 80; sweep += 1) {
+      let off = 0;
+      for (let i = 0; i < k; i += 1) for (let j = i + 1; j < k; j += 1) off += A[i][j] * A[i][j];
+      if (off < 1e-24) break;
+      for (let a = 0; a < k; a += 1) for (let b = a + 1; b < k; b += 1) {
+        if (Math.abs(A[a][b]) < 1e-300) continue;
+        const theta = (A[b][b] - A[a][a]) / (2 * A[a][b]), t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
+        for (let i = 0; i < k; i += 1) { const x = A[i][a], y = A[i][b]; A[i][a] = c * x - s * y; A[i][b] = s * x + c * y; }
+        for (let i = 0; i < k; i += 1) { const x = A[a][i], y = A[b][i]; A[a][i] = c * x - s * y; A[b][i] = s * x + c * y; }
+        for (let i = 0; i < k; i += 1) { const x = V[i][a], y = V[i][b]; V[i][a] = c * x - s * y; V[i][b] = s * x + c * y; }
+      }
+    }
+    const order = Array.from({ length: k }, (_, i) => i).sort((i, j) => A[j][j] - A[i][i]);
+    return { values: order.map((i) => A[i][i]), vectors: order.map((i) => { const v = V.map((row) => row[i]); return v.reduce((s, x) => s + x, 0) < 0 ? v.map((x) => -x) : v; }) };
+  }
+  const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+  const allRows = (d) => Array.from({ length: d.length }, (_, i) => i);
+
+  /* PCA of a table (rows × p). scale = true: every column divided by its sd first. Variances divide by n, as ISLP's (12.8)–(12.10);
+     scikit-learn's explained_variance_ divides by n − 1 (the ratio, the PVE, is the same). */
+  function pca(table, scale = true) {
+    const n = table.length, p = table[0].length, mean = [], sd = [];
+    for (let j = 0; j < p; j += 1) { let s = 0, q = 0; for (const r of table) s += r[j]; for (const r of table) q += (r[j] - s / n) ** 2; mean.push(s / n); sd.push(Math.sqrt(q / n)); }
+    const X = table.map((r) => r.map((v, j) => (v - mean[j]) / (scale ? sd[j] : 1)));
+    const C = Array.from({ length: p }, (_, a) => Array.from({ length: p }, (_, b) => { let s = 0; for (const r of X) s += r[a] * r[b]; return s / n; }));
+    const e = eigSym(C), total = e.values.reduce((s, v) => s + v, 0);
+    return { n, p, mean, sd, X, loadings: e.vectors, variances: e.values, total, pve: e.values.map((v) => v / total), scores: X.map((r) => e.vectors.map((phi) => dot(phi, r))) };
+  }
+  /* Mean squared error of the rank-M approximation x_ij ≈ Σ_m z_im φ_jm, summed over the p columns (the last term of ISLP 12.11). */
+  function approxError(P, M) {
+    let s = 0;
+    for (let i = 0; i < P.n; i += 1) for (let j = 0; j < P.p; j += 1) { let a = 0; for (let m = 0; m < M; m += 1) a += P.scores[i][m] * P.loadings[m][j]; s += (P.X[i][j] - a) ** 2; }
+    return s / P.n;
+  }
+
+  /* ── a 2-D toy with ISLP's first loading vector (6.19): φ1 = (0.839, 0.544). 100 points, centered. ── */
+  const PHI1 = [0.839, 0.544].map((v) => v / Math.hypot(0.839, 0.544));
+  const TOY = (() => {
+    const r = rng(11), raw = Array.from({ length: 100 }, () => [r.normal(), r.normal()]);
+    const P0 = pca(raw, false), s1 = 1.3, s2 = 0.45;            // make the sample covariance exact: sd 1.3 along φ1, 0.45 across
+    return P0.scores.map(([a, b]) => { const u = (a / Math.sqrt(P0.variances[0])) * s1, v = (b / Math.sqrt(P0.variances[1])) * s2; return [u * PHI1[0] - v * PHI1[1], u * PHI1[1] + v * PHI1[0]]; });
+  })();
+  const TOY_NOISE = (() => { const r = rng(5); return TOY.map(() => r.normal()); })();
+  /* Project the toy points on the direction at this angle (degrees). */
+  function along(deg, data = TOY) {
+    const t = (deg * Math.PI) / 180, phi = [Math.cos(t), Math.sin(t)], n = data.length;
+    let va = 0, pe = 0;
+    const z = data.map((x) => { const s = dot(phi, x), d = x[0] * -phi[1] + x[1] * phi[0]; va += (s * s) / n; pe += (d * d) / n; return s; });
+    return { phi, z, variance: va, perp: pe, total: va + pe };
+  }
+  const TOY_PCA = pca(TOY, false), TOY_DEG = (Math.atan2(PHI1[1], PHI1[0]) * 180) / Math.PI;
+  /* y depends on the direction at angle deg from PC1 (0 = along PC1, 90 = along PC2). PCR with one component vs PLS with one. */
+  function toyRegression(deg, noise = 0.5) {
+    const t = (deg * Math.PI) / 180, n = TOY.length, sc = TOY_PCA.scores, s1 = Math.sqrt(TOY_PCA.variances[0]), s2 = Math.sqrt(TOY_PCA.variances[1]);
+    const y0 = sc.map((z, i) => (Math.cos(t) * z[0]) / s1 + (Math.sin(t) * z[1]) / s2 + noise * TOY_NOISE[i]), ybar = y0.reduce((a, b) => a + b, 0) / n, y = y0.map((v) => v - ybar);
+    const tss = dot(y, y);
+    const r2on = (dir) => { const z = TOY.map((x) => dot(dir, x)), zy = dot(z, y), zz = dot(z, z); return (zy * zy) / (zz * tss); };
+    const w = [0, 1].map((j) => dot(TOY.map((x) => x[j]), y)), wl = Math.hypot(w[0], w[1]) || 1, pls = w.map((v) => v / wl);
+    /* full least squares on both columns */
+    const a = dot(TOY.map((x) => x[0]), TOY.map((x) => x[0])), b = dot(TOY.map((x) => x[0]), TOY.map((x) => x[1])), d = dot(TOY.map((x) => x[1]), TOY.map((x) => x[1]));
+    const det = a * d - b * b, b1 = (d * w[0] - b * w[1]) / det, b2 = (a * w[1] - b * w[0]) / det, r2full = (b1 * w[0] + b2 * w[1]) / tss;
+    const truth = [Math.cos(t) / s1 * PHI1[0] - Math.sin(t) / s2 * PHI1[1], Math.cos(t) / s1 * PHI1[1] + Math.sin(t) / s2 * PHI1[0]], tl = Math.hypot(truth[0], truth[1]);
+    return { y, pcr: r2on(PHI1), pls: r2on(pls), full: r2full, plsDir: pls, truthDir: truth.map((v) => v / tl) };
+  }
+
+  /* ── USArrests (50 states): Murder, Assault, UrbanPop, Rape. Not in the ISLP package; the book fetches it from R. ── */
+  const US_NAMES = ["Murder", "Assault", "UrbanPop", "Rape"];
+  const US_RAW = "Alabama,13.2,236,58,21.2;Alaska,10,263,48,44.5;Arizona,8.1,294,80,31;Arkansas,8.8,190,50,19.5;California,9,276,91,40.6;Colorado,7.9,204,78,38.7;Connecticut,3.3,110,77,11.1;Delaware,5.9,238,72,15.8;Florida,15.4,335,80,31.9;Georgia,17.4,211,60,25.8;Hawaii,5.3,46,83,20.2;Idaho,2.6,120,54,14.2;Illinois,10.4,249,83,24;Indiana,7.2,113,65,21;Iowa,2.2,56,57,11.3;Kansas,6,115,66,18;Kentucky,9.7,109,52,16.3;Louisiana,15.4,249,66,22.2;Maine,2.1,83,51,7.8;Maryland,11.3,300,67,27.8;Massachusetts,4.4,149,85,16.3;Michigan,12.1,255,74,35.1;Minnesota,2.7,72,66,14.9;Mississippi,16.1,259,44,17.1;Missouri,9,178,70,28.2;Montana,6,109,53,16.4;Nebraska,4.3,102,62,16.5;Nevada,12.2,252,81,46;New Hampshire,2.1,57,56,9.5;New Jersey,7.4,159,89,18.8;New Mexico,11.4,285,70,32.1;New York,11.1,254,86,26.1;North Carolina,13,337,45,16.1;North Dakota,0.8,45,44,7.3;Ohio,7.3,120,75,21.4;Oklahoma,6.6,151,68,20;Oregon,4.9,159,67,29.3;Pennsylvania,6.3,106,72,14.9;Rhode Island,3.4,174,87,8.3;South Carolina,14.4,279,48,22.5;South Dakota,3.8,86,45,12.8;Tennessee,13.2,188,59,26.9;Texas,12.7,201,80,25.5;Utah,3.2,120,80,22.9;Vermont,2.2,48,32,11.2;Virginia,8.5,156,63,20.7;Washington,4,145,73,26.2;West Virginia,5.7,81,39,9.3;Wisconsin,2.6,53,66,10.8;Wyoming,6.8,161,60,15.6".split(";").map((row) => row.split(","));
+  const STATES = US_RAW.map((r) => r[0]), US = US_RAW.map((r) => r.slice(1).map(Number));
+  const US_PCA = { scaled: pca(US, true), raw: pca(US, false) };
+
+  /* ── Hitters (263 players, 19 predictors, Salary) with scikit-learn's KFold(5, shuffle=True, random_state=0) ── */
+  const H_NAMES = ["AtBat", "Hits", "HmRun", "Runs", "RBI", "Walks", "Years", "CAtBat", "CHits", "CHmRun", "CRuns", "CRBI", "CWalks", "League[N]", "Division[W]", "PutOuts", "Assists", "Errors", "NewLeague[N]"];
+  const HIT = "315,81,7,24,38,39,14,3449,835,69,321,414,375,1,1,632,43,10,1,475;479,130,18,66,72,76,3,1624,457,63,224,266,263,0,1,880,82,14,0,480;496,141,20,65,78,37,11,5628,1575,225,828,838,354,1,0,200,11,3,1,500;321,87,10,39,42,30,2,396,101,12,48,46,33,1,0,805,40,4,1,91.5;594,169,4,74,51,35,11,4408,1133,19,501,336,194,0,1,282,421,25,0,750;185,37,1,23,8,21,2,214,42,1,30,9,24,1,0,76,127,7,0,70;298,73,0,24,24,7,3,509,108,0,41,37,12,0,1,121,283,9,0,100;323,81,6,26,32,8,2,341,86,6,32,34,8,1,1,143,290,19,1,75;401,92,17,49,66,65,13,5206,1332,253,784,890,866,0,0,0,0,0,0,1100;574,159,21,107,75,59,10,4631,1300,90,702,504,488,0,0,238,445,22,0,517.143;202,53,4,31,26,27,9,1876,467,15,192,186,161,1,1,304,45,11,1,512.5;418,113,13,48,61,47,4,1512,392,41,205,204,203,1,0,211,11,7,1,550;239,60,0,30,11,22,6,1941,510,4,309,103,207,0,0,121,151,6,0,700;196,43,7,29,27,30,13,3231,825,36,376,290,238,1,0,80,45,8,1,240;568,158,20,89,75,73,15,8068,2273,177,1045,993,732,1,1,105,290,10,1,775;190,46,2,24,8,15,5,479,102,5,65,23,39,0,1,102,177,16,0,175;127,32,8,16,22,14,8,727,180,24,67,82,56,1,1,202,22,2,1,135;413,92,16,72,48,65,1,413,92,16,72,48,65,1,0,280,9,5,1,100;426,109,3,55,43,62,1,426,109,3,55,43,62,0,1,361,22,2,1,115;472,116,16,60,62,74,6,1924,489,67,242,251,240,1,1,518,55,3,1,600;629,168,18,73,102,40,18,8424,2464,164,1008,1072,402,0,0,1067,157,14,0,776.667;587,163,4,92,51,70,6,2695,747,17,442,198,317,0,0,434,9,3,0,765;324,73,4,32,18,22,7,1931,491,13,291,108,180,1,0,222,3,3,1,708.333;474,129,10,50,56,40,10,2331,604,61,246,327,166,1,1,732,83,13,1,750;550,152,6,92,37,81,5,2308,633,32,349,182,308,1,1,262,329,16,1,625;513,137,20,90,95,90,14,5201,1382,166,763,734,784,0,1,267,5,3,0,900;419,108,6,55,36,22,3,591,149,8,80,46,31,1,1,226,7,4,1,110;583,168,17,83,80,56,5,1646,452,44,219,208,136,0,0,109,292,25,0,612.5;204,49,6,23,25,12,7,1309,308,27,126,132,66,0,1,419,46,5,0,300;379,106,10,38,60,30,14,6207,1906,146,859,803,571,1,1,72,170,24,1,850;268,60,5,24,25,15,2,350,78,5,34,29,18,1,1,442,59,6,1,90;181,41,1,15,21,33,2,232,50,4,20,29,45,0,0,326,29,5,0,67.5;217,46,7,32,19,9,4,694,160,32,86,76,32,0,0,307,25,1,0,180;254,68,2,28,26,22,6,999,236,21,108,117,118,0,0,359,30,4,0,305;416,132,7,57,49,33,3,932,273,24,113,121,80,1,1,73,177,18,1,215;205,57,8,34,32,9,5,756,192,32,117,107,51,0,0,58,4,4,0,247.5;526,146,13,71,70,84,6,2648,715,77,352,342,289,1,1,303,9,9,1,815;457,101,14,42,63,22,17,6521,1767,281,1003,977,619,0,1,389,39,4,0,875;214,53,2,30,29,23,2,226,59,2,32,32,27,1,0,109,7,3,1,70;591,168,19,80,72,39,9,4478,1307,113,634,563,319,0,1,67,147,4,0,1200;403,101,12,45,53,39,12,5150,1429,166,747,666,526,0,0,316,6,5,0,675;405,102,18,49,85,20,6,950,231,29,99,138,64,1,1,161,10,3,1,415;244,58,9,28,25,35,4,1335,333,49,164,179,194,1,1,142,14,2,1,340;313,78,6,32,41,12,12,3742,968,35,409,321,170,1,1,106,206,7,1,416.667;627,177,25,98,81,70,6,3210,927,133,529,472,313,0,0,240,482,13,0,1350;416,113,24,58,69,16,1,416,113,24,58,69,16,0,0,203,70,10,0,90;155,44,6,21,23,15,16,6631,1634,98,698,661,777,1,0,53,88,3,1,275;236,56,0,27,15,11,4,1115,270,1,116,64,57,0,1,125,199,13,0,230;216,53,1,31,15,22,4,926,210,9,118,69,114,1,1,73,152,11,1,225;585,139,31,93,94,62,17,7546,1982,315,1141,1179,727,0,0,0,0,0,0,950;199,53,5,29,22,21,3,514,120,8,57,40,39,0,1,152,3,5,0,75;521,142,20,67,86,45,4,815,205,22,99,103,78,0,0,107,242,23,0,105;311,81,3,42,30,26,17,8247,2198,100,950,909,690,1,1,153,223,10,1,320;512,131,26,69,96,52,14,5347,1397,221,712,815,548,0,1,119,216,12,0,850;507,122,29,78,85,91,18,7761,1947,347,1175,1152,1380,0,0,808,108,2,0,535;529,137,26,86,97,97,15,6661,1785,291,1082,949,989,0,0,280,10,5,0,933.333;424,119,6,57,46,13,9,3651,1046,32,461,301,112,0,0,224,286,8,1,850;351,97,4,55,29,39,4,1258,353,16,196,110,117,1,1,226,7,3,0,210;388,103,15,59,47,39,6,2174,555,80,285,274,186,0,1,182,9,4,0,325;339,96,4,37,29,23,4,1064,290,11,123,108,55,0,1,104,213,9,0,275;255,70,7,49,35,43,15,6311,1661,154,1019,608,820,1,0,51,54,8,1,450;677,238,31,117,113,53,5,2223,737,93,349,401,171,0,0,1377,100,6,0,1975;614,163,29,89,83,75,11,5017,1388,266,813,822,617,1,1,303,6,6,1,1900;329,83,9,50,39,56,9,3828,948,145,575,528,635,0,1,276,6,2,0,600;637,174,31,89,116,56,14,6727,2024,247,978,1093,495,1,1,278,9,9,1,1041.67;280,82,16,44,45,47,2,428,113,25,61,70,63,0,0,148,4,2,0,110;155,41,12,21,29,22,16,5409,1338,181,746,805,875,0,1,165,9,1,0,260;458,114,13,67,57,48,4,1350,298,28,160,123,122,0,1,246,389,18,0,475;314,83,13,39,46,16,5,1457,405,28,156,159,76,0,1,533,40,4,0,431.5;475,123,27,76,93,72,4,1810,471,108,292,343,267,1,0,226,10,6,1,1220;317,78,7,35,35,32,1,317,78,7,35,35,32,0,0,45,122,26,0,70;511,138,25,76,96,61,3,592,164,28,87,110,71,0,1,157,7,8,0,145;382,119,13,54,58,36,12,2133,594,41,287,294,227,1,1,59,156,9,1,595;565,148,24,90,104,77,14,7287,2083,305,1135,1234,791,0,0,292,9,5,0,1861.46;415,115,27,97,71,68,3,711,184,45,156,119,99,1,1,274,2,7,1,300;424,110,15,70,47,36,7,2130,544,38,335,174,258,1,1,292,6,3,1,490;495,151,17,61,84,78,10,5624,1679,275,884,1015,709,0,0,1045,88,13,0,2460;233,49,2,41,23,18,8,1350,336,7,166,122,106,0,0,102,132,10,0,375;566,154,22,76,84,43,14,6100,1583,131,743,693,300,0,1,316,439,10,0,750;641,198,31,101,108,41,5,2129,610,92,297,319,117,0,0,269,17,10,0,1175;215,51,4,19,18,11,1,215,51,4,19,18,11,0,0,116,5,12,0,70;441,128,16,70,73,80,14,6675,2095,209,1072,1050,695,0,1,97,218,16,0,1500;325,76,16,33,52,37,5,1506,351,71,195,219,214,1,1,726,87,3,0,385;490,125,24,81,105,62,13,6063,1646,271,847,999,680,1,0,869,62,8,1,1925.57;574,152,31,91,101,64,3,985,260,53,148,173,95,1,1,1253,111,11,1,215;596,171,34,91,108,52,6,2862,728,107,361,401,224,0,1,118,334,21,0,900;472,118,12,63,54,30,4,793,187,14,102,80,50,0,1,228,377,26,0,155;283,77,14,45,47,26,16,6840,1910,259,915,1067,546,0,1,144,6,5,0,700;408,94,4,42,36,66,9,3573,866,59,429,365,410,1,1,282,487,19,1,535;327,85,3,30,44,20,8,2140,568,16,216,208,93,0,0,91,185,12,0,362.5;370,96,21,49,46,60,15,6986,1972,231,1070,955,921,1,0,137,5,9,1,733.333;354,77,16,36,55,41,20,8716,2172,384,1172,1267,1057,1,1,83,174,16,1,200;539,139,5,93,58,69,5,1469,369,12,247,126,198,0,1,462,9,7,0,400;340,84,11,62,33,47,5,1516,376,42,284,141,219,1,0,185,8,4,0,400;510,126,2,42,44,35,11,5562,1578,44,703,519,256,1,1,207,358,20,1,737.5;282,78,13,37,51,29,5,1649,453,73,211,280,138,0,1,670,57,5,0,500;380,120,5,54,51,31,8,3118,900,92,444,419,240,0,1,237,8,1,0,600;584,158,15,70,84,42,5,2358,636,58,265,316,134,1,0,331,20,4,1,662.5;570,169,21,72,88,38,7,3754,1077,140,492,589,263,0,1,295,15,5,0,950;306,104,14,50,58,25,7,2954,822,55,313,377,187,1,0,116,222,15,1,750;220,54,10,30,39,31,5,1185,299,40,145,154,128,1,0,50,136,20,1,297.5;278,70,7,22,37,18,18,7186,2081,190,935,1088,643,0,1,0,0,0,0,325;445,99,1,46,24,29,4,618,129,1,72,31,48,0,1,278,415,16,0,87.5;143,39,5,18,30,15,9,639,151,16,80,97,61,1,1,138,15,1,1,175;185,40,4,23,11,18,3,524,125,7,58,37,47,1,0,97,2,2,1,90;589,170,40,107,108,69,6,2325,634,128,371,376,238,0,0,368,20,3,0,1237.5;343,103,6,48,36,40,15,4338,1193,70,581,421,325,0,0,211,56,13,0,430;438,103,2,65,32,71,2,440,103,2,67,32,71,0,1,276,7,9,1,100;600,144,33,85,117,65,2,696,173,38,101,130,69,0,1,319,4,14,0,165;663,200,29,108,121,32,4,1447,404,57,210,222,68,0,0,241,8,6,0,250;232,55,9,34,23,45,12,4405,1213,194,702,705,625,1,0,623,35,3,1,1300;479,133,10,48,72,55,17,7472,2147,153,980,1032,854,1,1,237,5,4,1,773.333;528,132,21,61,74,41,6,2641,671,97,273,383,226,1,0,885,105,8,1,1008.33;160,39,8,18,31,22,14,2128,543,56,304,268,298,0,0,33,3,0,0,275;599,183,10,80,74,32,5,2482,715,27,330,326,158,0,0,231,374,18,0,775;497,136,7,58,38,26,11,3871,1066,40,450,367,241,0,0,304,347,10,0,850;210,70,13,32,51,28,15,4040,1130,97,544,462,551,0,0,0,0,0,0,365;151,41,4,26,21,19,2,288,68,9,45,39,35,0,1,28,56,2,0,95;278,86,4,33,38,45,1,278,86,4,33,38,45,1,1,102,4,2,1,110;341,95,6,48,42,20,10,2964,808,81,379,428,221,1,1,158,4,5,1,100;537,147,23,58,88,47,10,2744,730,97,302,351,174,1,0,92,257,20,1,277.5;399,102,3,56,34,34,5,670,167,4,89,48,54,0,1,211,9,3,0,80;309,94,5,37,32,26,13,4618,1330,57,616,522,436,1,0,161,3,3,1,600;616,163,27,83,107,32,3,1437,377,65,181,227,82,0,1,110,308,15,0,200;579,174,7,67,78,58,6,3053,880,32,366,337,218,1,0,280,479,5,1,657;165,39,2,13,9,16,3,196,44,2,18,10,18,0,1,332,19,2,1,75;618,200,20,98,110,62,13,7127,2163,351,1104,1289,564,0,0,330,16,8,0,2412.5;257,66,5,31,26,32,14,3910,979,33,518,324,382,1,1,87,166,14,0,250;315,76,13,35,60,25,3,630,151,24,68,94,55,1,0,498,39,13,1,155;591,157,16,90,78,26,4,2020,541,52,310,226,91,1,0,290,440,25,1,640;404,92,11,54,49,18,6,1354,325,30,188,135,63,0,0,222,5,5,0,300;315,73,5,23,37,16,4,450,108,6,38,46,28,0,1,227,15,3,0,110;429,91,12,41,42,57,13,5590,1397,83,578,579,644,0,1,686,46,4,1,825;453,101,3,46,43,61,3,948,218,6,96,72,91,1,1,249,444,16,1,195;184,47,5,20,28,18,11,3327,890,74,419,382,304,1,1,49,2,0,1,450;591,184,20,83,79,38,5,1689,462,40,219,195,82,1,1,303,12,5,1,630;181,58,6,34,23,22,1,181,58,6,34,23,22,1,1,88,0,3,1,86.5;441,118,28,84,86,68,8,2723,750,126,433,420,309,0,0,190,2,2,0,1300;490,150,21,69,58,35,14,6126,1839,121,983,707,600,0,0,96,5,3,1,1000;551,171,13,94,83,94,13,6090,1840,128,969,900,917,1,0,1199,149,5,1,1800;550,147,29,85,91,71,6,2816,815,117,405,474,319,0,1,1218,104,10,0,1310;283,74,4,34,29,22,10,3919,1062,85,505,456,283,1,1,145,5,7,1,737.5;560,161,26,89,96,66,4,1789,470,65,233,260,155,1,1,332,9,8,1,625;328,91,12,51,43,33,2,342,94,12,51,44,33,1,0,145,59,8,1,125;586,159,12,72,79,53,9,3082,880,83,363,477,295,1,0,181,13,4,1,1043.33;503,136,5,62,48,83,10,3423,970,20,408,303,414,1,1,65,258,8,1,725;344,85,24,69,64,88,7,911,214,64,150,156,187,0,1,0,0,0,0,300;680,223,31,119,96,34,3,1928,587,35,262,201,91,0,1,429,8,6,0,365;279,64,0,31,26,30,1,279,64,0,31,26,30,1,1,107,205,16,1,75;484,127,20,66,65,67,7,3006,844,116,436,458,377,1,0,1231,80,7,1,1183.33;431,127,8,77,45,58,2,667,187,9,117,64,88,1,0,283,8,3,1,202.5;283,70,8,33,37,27,12,4479,1222,94,557,483,307,0,0,156,2,2,0,225;491,141,11,77,47,37,15,4291,1240,84,615,430,340,0,0,239,8,2,0,525;199,52,9,26,28,21,6,805,191,30,113,119,87,1,1,235,22,5,1,265;589,149,21,89,86,64,7,3558,928,102,513,471,351,0,0,371,6,6,0,787.5;327,84,22,53,62,38,10,4273,1123,212,577,700,334,0,0,483,48,6,1,800;464,128,28,67,94,52,13,5829,1552,210,740,840,452,0,1,0,0,0,0,587.5;338,92,18,42,60,21,3,682,185,36,88,112,50,0,0,0,0,0,0,145;584,157,20,95,73,63,10,4704,1320,93,724,522,576,0,0,276,421,11,0,420;216,54,2,27,25,33,1,216,54,2,27,25,33,1,1,317,36,1,1,75;625,179,4,94,60,65,5,1696,476,12,216,163,166,0,0,303,450,14,0,575;489,131,19,77,55,34,7,2051,549,62,300,263,153,0,1,310,9,9,0,780;209,56,12,22,36,19,2,216,58,12,24,37,19,1,0,201,6,3,1,90;407,93,8,47,30,30,2,969,230,14,121,69,68,1,1,172,317,25,1,150;490,148,14,64,78,49,13,3400,1000,113,445,491,301,0,0,0,0,0,1,700;442,131,18,68,77,33,6,1416,398,47,210,203,136,0,0,233,7,7,0,550;288,65,8,30,36,27,9,2815,698,55,315,325,189,1,0,259,30,10,0,650;209,54,3,25,14,12,1,209,54,3,25,14,12,0,1,102,6,3,0,68;303,71,3,18,30,36,3,344,76,3,20,36,45,1,0,468,47,6,1,100;330,77,19,47,53,27,6,1928,516,90,247,288,161,1,1,149,8,6,1,670;504,120,28,71,71,54,3,1085,259,54,150,167,114,0,0,103,283,19,0,175;258,60,8,28,33,18,3,638,170,17,80,75,36,0,1,358,32,8,0,137;20,1,0,0,0,0,2,41,9,2,6,7,4,1,0,78,220,6,1,2127.33;374,94,5,36,26,62,7,1968,519,26,181,199,288,1,1,756,64,15,1,875;211,43,10,26,35,39,3,498,116,14,59,55,78,0,1,463,32,8,0,120;299,75,6,38,23,26,3,580,160,8,71,33,44,1,0,212,1,2,1,140;576,167,8,89,49,57,4,822,232,19,132,83,79,1,0,325,12,8,1,210;381,110,9,61,45,32,7,3015,834,40,451,249,168,1,0,228,7,5,1,800;288,76,7,34,37,15,4,1644,408,16,198,120,113,1,1,203,3,3,1,240;369,93,9,43,42,49,5,1258,323,54,181,177,157,0,0,149,1,6,0,350;547,137,2,58,47,12,2,1038,271,3,129,80,24,0,1,261,459,22,0,175;572,152,18,105,49,65,2,978,249,36,168,91,101,0,1,325,13,3,0,200;514,144,0,67,54,79,9,4739,1169,13,583,374,528,1,0,229,453,15,1,1940;359,80,15,45,48,63,7,1493,359,61,176,202,175,1,1,682,93,13,1,700;526,163,12,88,50,77,4,1556,470,38,245,167,174,0,1,250,11,1,0,750;313,83,9,43,41,30,14,5885,1543,104,751,714,535,1,1,58,141,23,1,450;540,135,30,82,88,55,1,540,135,30,82,88,55,0,1,157,6,14,0,172;437,123,9,62,55,40,9,4139,1203,79,676,390,364,0,0,82,170,15,0,1260;237,52,0,15,25,30,24,14053,4256,160,2165,1314,1566,1,1,523,43,6,1,750;236,56,6,41,19,21,5,1257,329,24,166,125,105,0,0,172,1,4,0,190;473,154,6,61,48,29,6,1966,566,29,250,252,178,0,0,846,84,9,0,580;309,72,0,33,31,26,5,354,82,0,41,32,26,1,0,117,269,12,1,130;271,77,5,35,29,33,12,4933,1358,48,630,435,403,0,1,62,90,3,0,450;357,96,7,50,45,39,5,1394,344,43,178,192,136,0,1,167,2,4,0,300;216,56,4,22,18,15,12,2796,665,43,266,304,198,0,0,391,44,4,0,250;256,70,13,42,36,44,16,7058,1845,312,965,1128,990,1,0,41,118,8,0,1050;466,108,33,75,86,72,3,652,142,44,102,109,102,0,0,286,8,8,0,215;327,68,13,42,29,45,18,3949,939,78,438,380,466,0,0,659,53,7,0,400;341,110,9,45,49,46,9,2331,658,50,249,322,274,0,0,251,9,4,0,560;608,160,28,130,74,89,8,4071,1182,103,862,417,708,0,0,426,4,6,0,1670;419,101,18,65,58,92,20,9528,2510,548,1509,1659,1342,0,1,0,0,0,0,487.5;376,82,21,42,60,35,5,1770,408,115,238,299,157,0,1,0,0,0,0,425;486,145,11,51,76,40,11,3967,1102,67,410,497,284,1,0,88,204,16,0,500;246,76,5,35,39,13,6,912,234,12,102,96,80,0,0,44,0,1,0,250;205,52,8,31,27,17,12,5134,1323,56,643,445,459,0,0,155,3,2,0,400;348,90,11,50,45,43,10,2288,614,43,295,273,269,0,0,60,176,6,0,450;523,135,8,52,44,52,9,3368,895,39,377,284,296,1,1,367,475,19,1,750;312,68,2,32,22,24,1,312,68,2,32,22,24,0,0,86,150,15,0,70;496,119,8,57,33,21,7,3358,882,36,365,280,165,1,1,155,371,29,1,875;126,27,3,8,10,5,4,239,49,3,16,13,14,1,0,190,2,9,1,190;275,68,5,42,42,61,6,961,238,16,128,104,172,1,0,181,3,2,1,191;627,178,14,68,76,46,6,3146,902,74,494,345,242,1,0,309,492,5,1,740;394,86,1,38,28,36,4,1089,267,3,94,71,76,1,0,203,369,16,1,250;208,57,8,32,25,18,3,653,170,17,98,54,62,1,0,42,94,13,1,140;382,101,16,50,55,22,1,382,101,16,50,55,22,0,1,200,7,6,0,97.5;459,113,20,59,57,68,12,5348,1369,155,713,660,735,0,1,0,0,0,0,740;549,149,7,73,47,42,1,549,149,7,73,47,42,1,1,255,450,17,1,140;288,63,3,25,33,16,10,2682,667,38,315,259,204,0,1,135,257,7,0,341.667;522,163,9,82,46,62,13,7037,2019,153,1043,827,535,0,0,352,9,1,0,1000;512,117,29,54,88,43,6,1750,412,100,204,276,155,0,1,1236,98,18,0,100;220,66,5,20,28,13,3,290,80,5,27,31,15,0,1,281,21,3,0,90;522,140,16,73,77,60,4,730,185,22,93,106,86,1,0,1320,166,17,1,200;461,112,18,54,54,35,2,680,160,24,76,75,49,0,1,111,226,11,0,135;581,145,17,66,68,21,2,831,210,21,106,86,40,1,0,320,465,32,1,155;530,159,3,82,50,47,6,1619,426,11,218,149,163,0,1,196,354,15,0,475;557,142,21,58,81,23,18,8759,2583,271,1138,1299,478,1,1,1160,53,7,1,1450;439,96,0,44,36,65,4,711,148,1,68,56,99,1,0,229,406,22,1,150;453,103,8,53,33,52,2,507,123,8,63,39,58,0,1,289,407,6,0,105;528,122,1,67,45,51,4,1716,403,12,211,146,155,0,1,209,372,17,0,350;633,210,6,91,56,59,6,3070,872,19,420,230,274,1,1,367,432,16,1,90;562,169,17,88,73,53,8,3181,841,61,450,342,373,0,0,351,442,17,0,530;281,76,3,42,25,20,8,2658,657,48,324,300,179,0,0,106,144,7,0,341.667;593,152,23,69,75,53,6,2765,686,133,369,384,321,0,1,315,10,6,0,940;687,213,10,91,65,27,4,1518,448,15,196,137,89,0,0,294,445,13,0,350;368,103,3,48,28,54,8,1897,493,9,207,162,198,1,1,209,246,3,1,326.667;263,70,1,26,23,30,4,888,220,9,83,82,86,1,0,81,147,4,1,250;642,211,14,107,59,52,5,2364,770,27,352,230,193,1,1,337,19,4,1,740;265,68,8,26,30,29,7,1337,339,32,135,163,128,1,1,92,5,3,0,425;559,141,2,48,61,73,8,3162,874,16,421,349,359,1,0,352,414,9,1,925;520,120,17,53,44,21,4,927,227,22,106,80,52,0,1,70,144,11,0,185;19,4,1,2,3,1,1,19,4,1,2,3,1,1,1,692,70,8,0,920;205,43,2,24,17,20,7,854,219,12,105,99,71,1,0,131,6,1,1,286.667;193,47,10,21,29,24,6,1136,256,42,129,139,106,0,1,299,13,5,0,245;213,61,4,17,22,3,17,4061,1145,83,488,491,244,0,1,178,45,4,0,235;510,147,10,56,52,53,7,2872,821,63,307,340,174,1,0,810,99,18,1,1150;578,138,1,56,59,34,3,1399,357,7,149,161,87,1,0,133,371,20,1,160;441,113,5,76,52,76,5,1546,397,17,226,149,191,0,1,160,290,11,0,425;172,42,3,17,14,15,10,4086,1150,57,579,363,406,1,1,65,0,0,1,900;127,32,4,14,25,12,19,8396,2402,242,1048,1348,819,1,1,167,18,6,1,500;279,69,4,35,31,32,4,1359,355,31,180,148,158,1,0,133,173,9,1,277.5;480,112,18,50,71,44,7,3031,771,110,338,406,239,1,0,94,270,16,1,750;600,139,0,94,29,60,2,1236,309,1,201,69,110,1,0,300,12,9,1,160;610,186,19,107,98,74,6,2728,753,69,399,366,286,1,0,1182,96,13,1,1300;360,81,5,37,44,37,7,2268,566,41,279,257,246,1,0,170,284,3,1,525;387,124,1,67,27,36,7,1775,506,6,272,125,194,1,0,186,290,17,1,550;580,207,8,107,71,105,5,2778,978,32,474,322,417,0,0,121,267,19,0,1600;408,117,11,66,41,34,1,408,117,11,66,41,34,1,1,942,72,11,1,120;593,172,22,82,100,57,1,593,172,22,82,100,57,0,1,1222,139,15,0,165;497,127,7,65,48,37,5,2703,806,32,379,311,138,1,0,325,9,3,1,700;492,136,5,76,50,94,12,5511,1511,39,897,451,875,0,0,313,381,20,0,875;475,126,3,61,43,52,6,1700,433,7,217,93,146,0,1,37,113,7,0,385;573,144,9,85,60,78,8,3198,857,97,470,420,332,0,0,1314,131,12,0,960;631,170,9,77,44,31,11,4908,1457,30,775,357,249,0,1,408,4,3,0,1000".split(";").map((row) => row.split(",").map(Number));
+  const KF = "23211030042301211312040314103414413340341232102422221320234021201311324140010434244032244113022211243031230110012234141333020004302333010121434322044203100021022013342403304244240202130432121144040413033300204234231044130411133213401341112003402423441420134144232|10001000000110000011000000010101011100110000100000010000001000100000000001000011000001001011010100010010000010101000000010010000001010000010000000010000000000000001100110100010100010100000001010100001000001000010000000011000100010000000001111100000000100001100001|92329401224992231499421211194919199942990102921132093423329213940300100229303499030049149499494944394291003193929332404292190312119394103192300302490242411020042319921991904393923393931221009494901019441309100293032021499442914493032143349999913401100941329933049".split("|")[0].split("").map(Number);
+  /* centered cross-products of some rows, then the standardized problem G = X̃ᵀX̃, b = X̃ᵀ(y − ȳ) */
+  function problem(rows, scale = true) {
+    const m = HIT[0].length, p = m - 1, n = rows.length, mean = new Array(m).fill(0), S = Array.from({ length: m }, () => new Array(m).fill(0));
+    for (const i of rows) for (let a = 0; a < m; a += 1) mean[a] += HIT[i][a] / n;
+    for (const i of rows) { const r = HIT[i]; for (let a = 0; a < m; a += 1) { const da = r[a] - mean[a]; for (let b = a; b < m; b += 1) S[a][b] += da * (r[b] - mean[b]); } }
+    for (let a = 0; a < m; a += 1) for (let b = 0; b < a; b += 1) S[a][b] = S[b][a];
+    const sd = Array.from({ length: p }, (_, j) => (scale ? Math.sqrt(S[j][j] / n) : 1));
+    return { n, p, mean, sd, yy: S[p][p], G: Array.from({ length: p }, (_, a) => Array.from({ length: p }, (_, b) => S[a][b] / (sd[a] * sd[b]))), b: Array.from({ length: p }, (_, a) => S[a][p] / sd[a]) };
+  }
+  function mseOn(P, beta, rows) {
+    const p = P.p; let s = 0;
+    for (const i of rows) { let pred = P.mean[p]; for (let j = 0; j < p; j += 1) pred += (beta[j] * (HIT[i][j] - P.mean[j])) / P.sd[j]; s += (HIT[i][p] - pred) ** 2; }
+    return s / rows.length;
+  }
+  /* PCR: least squares on the first M principal components. θ_m = (φ_mᵀ X̃ᵀy) / (n·variance_m); β = Σ_m θ_m φ_m (ISLP 6.18).
+     Returns { betas: [β for M = 0 … p], theta, e } */
+  function pcrPath(P) {
+    const e = eigSym(P.G), theta = e.vectors.map((phi, m) => (e.values[m] > 1e-9 * e.values[0] ? dot(phi, P.b) / e.values[m] : 0));
+    const betas = [new Array(P.p).fill(0)];
+    for (let m = 0; m < P.p; m += 1) betas.push(betas[m].map((v, j) => v + theta[m] * e.vectors[m][j]));
+    return { betas, theta, e };
+  }
+  /* Solve A x = b for a small symmetric positive definite A (Cholesky). */
+  function solveSPD(A, b) {
+    const k = b.length, L = Array.from({ length: k }, () => new Float64Array(k));
+    for (let i = 0; i < k; i += 1) for (let j = 0; j <= i; j += 1) {
+      let s = A[i][j];
+      for (let t = 0; t < j; t += 1) s -= L[i][t] * L[j][t];
+      L[i][j] = i === j ? Math.sqrt(Math.max(s, 1e-300)) : s / L[j][j];
+    }
+    const z = new Float64Array(k), x = new Float64Array(k);
+    for (let i = 0; i < k; i += 1) { let s = b[i]; for (let t = 0; t < i; t += 1) s -= L[i][t] * z[t]; z[i] = s / L[i][i]; }
+    for (let i = k - 1; i >= 0; i -= 1) { let s = z[i]; for (let t = i + 1; t < k; t += 1) s -= L[t][i] * x[t]; x[i] = s / L[i][i]; }
+    return Array.from(x);
+  }
+  /* PLS (one response): the fit with M components is the least-squares fit restricted to the M directions
+     span{b, Gb, G²b, …}, b = X̃ᵀy (the first one is ISLP's φ1: each predictor's simple-regression slope, up to a factor).
+     W = an orthonormal basis of that span (each new direction = G × the last one, made perpendicular to the earlier ones);
+     β_M = W (WᵀGW)⁻¹ Wᵀb. Returns [β for M = 0 … maxM]. */
+  function plsPath(P, maxM = P.p) {
+    const p = P.p, mul = (v) => P.G.map((row) => dot(row, v)), W = [], betas = [new Array(p).fill(0)];
+    let v = Array.from(P.b);
+    for (let m = 0; m < maxM; m += 1) {
+      for (let pass = 0; pass < 2; pass += 1) for (const w of W) { const c = dot(w, v); v = v.map((x, j) => x - c * w[j]); }
+      const len = Math.sqrt(dot(v, v));
+      if (len < 1e-10 * Math.sqrt(dot(P.b, P.b))) { betas.push(Array.from(betas[betas.length - 1])); continue; }
+      W.push(v.map((x) => x / len));
+      const GW = W.map(mul), A = W.map((wi) => GW.map((gw) => dot(wi, gw))), c = solveSPD(A, W.map((w) => dot(w, P.b)));
+      betas.push(Array.from({ length: p }, (_, j) => W.reduce((sum, w, i) => sum + c[i] * w[j], 0)));
+      v = GW[W.length - 1];
+    }
+    return betas;
+  }
+  /* 5-fold CV of PCR or PLS for M = 0 … 19 components; everything (scaling, PCA / PLS directions) is refit in each fold. */
+  function cvComponents(kind, scale = true, K = 5) {
+    const folds = [];
+    for (let f = 0; f < K; f += 1) {
+      const tr = allRows(HIT).filter((i) => KF[i] !== f), te = allRows(HIT).filter((i) => KF[i] === f), P = problem(tr, scale);
+      const betas = kind === "pcr" ? pcrPath(P).betas : plsPath(P);
+      folds.push(betas.map((beta) => mseOn(P, beta, te)));
+    }
+    const count = folds[0].length, mean = [], se = [];
+    for (let m = 0; m < count; m += 1) { const v = folds.map((f) => f[m]), mu = v.reduce((a, b) => a + b, 0) / K; mean.push(mu); se.push(Math.sqrt(v.reduce((a, b) => a + (b - mu) ** 2, 0) / K) / Math.sqrt(K)); }
+    let best = 1;
+    for (let m = 1; m < count; m += 1) if (mean[m] < mean[best]) best = m;
+    return { mean, se, best, folds };
+  }
+  const H_ALL = problem(allRows(HIT)), H_PCR = pcrPath(H_ALL), H_PLS = plsPath(H_ALL);
+  const H_PVE = H_PCR.e.values.map((v) => v / H_PCR.e.values.reduce((a, b) => a + b, 0));
+  /* ridge in this standardized problem: β = Σ_m [d_m / (d_m + λ)] θ_m φ_m. The factor per component: */
+  const ridgeFactors = (lambda) => H_PCR.e.values.map((d) => d / (d + lambda));
+  const rssOf = (P, beta) => { let s = P.yy; for (let i = 0; i < P.p; i += 1) { s -= 2 * beta[i] * P.b[i]; for (let j = 0; j < P.p; j += 1) s += beta[i] * beta[j] * P.G[i][j]; } return Math.max(s, 0); };
+
+  return { rng, eigSym, dot, pca, approxError, TOY, PHI1, TOY_DEG, TOY_PCA, along, toyRegression, US_NAMES, STATES, US, US_PCA,
+    H_NAMES, HIT, KF, problem, mseOn, pcrPath, plsPath, cvComponents, H_ALL, H_PCR, H_PLS, H_PVE, ridgeFactors, rssOf };
+})();
+if (typeof module !== "undefined") module.exports = Pc;
+</script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, clamp, fmt, svg } = AiLab;
+  const EX = {};
+  const big = (v) => Math.round(v).toLocaleString("en-US");
+  const pct = (v, d = 1) => `${fmt(100 * v, d)}%`;
+  const S = (cls, t) => `<span class="${cls}">${t}</span>`;
+  const pathD = (pts) => pts.map((q, i) => `${i ? "L" : "M"}${q[0].toFixed(1)},${q[1].toFixed(1)}`).join("");
+  const setLine = (node, x1, y1, x2, y2) => { node.setAttribute("x1", x1); node.setAttribute("y1", y1); node.setAttribute("x2", x2); node.setAttribute("y2", y2); };
+  const cross = (layer, x, y) => svg("path", { class: "mark-x", d: `M${x - 8},${y - 8}L${x + 8},${y + 8}M${x - 8},${y + 8}L${x + 8},${y - 8}` }, layer);
+  const pick = (id, attr, fn) => $(id).addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; AiLab.pressOne($(id), attr, b.getAttribute(attr)); fn(b.getAttribute(attr)); });
+  const XR = 3.6, YR = (3.6 * 366) / 500;                   // equal units on both axes of a 560 × 420 plot
+  const sq = { xMin: -XR, xMax: XR, yMin: -YR, yMax: YR, xTicks: [-3, -2, -1, 0, 1, 2, 3], yTicks: [-2, -1, 0, 1, 2] };
+
+  /* ── 2. Rotate the direction ── */
+  const ROT = { deg: 80, sel: 37 };
+  (() => {
+    const p = AiLab.plot($("rot-svg"), { ...sq, xLabel: "column 1 (centered)", yLabel: "column 2 (centered)" });
+    const best = svg("line", { class: "dir best" }, p.layer), sticks = svg("g", {}, p.layer), pts = svg("g", {}, p.layer), line = svg("line", { class: "dir" }, p.layer), feet = svg("g", {}, p.layer);
+    setLine(best, p.x(-4 * Pc.PHI1[0]), p.y(-4 * Pc.PHI1[1]), p.x(4 * Pc.PHI1[0]), p.y(4 * Pc.PHI1[1]));
+    Pc.TOY.forEach((x, i) => svg("circle", { class: i === ROT.sel ? "pt sel" : "pt data", cx: p.x(x[0]), cy: p.y(x[1]), r: i === ROT.sel ? 5 : 3.2 }, pts));
+    ROT.phi = () => { const t = (ROT.deg * Math.PI) / 180; return [Math.cos(t), Math.sin(t)]; };
+    function render() {
+      const r = Pc.along(ROT.deg), [c, s] = r.phi;
+      setLine(line, p.x(-4 * c), p.y(-4 * s), p.x(4 * c), p.y(4 * s));
+      sticks.replaceChildren(); feet.replaceChildren();
+      Pc.TOY.forEach((x, i) => { const fx = r.z[i] * c, fy = r.z[i] * s; svg("line", { class: "stick", x1: p.x(x[0]), y1: p.y(x[1]), x2: p.x(fx), y2: p.y(fy) }, sticks); svg("circle", { class: "foot", cx: p.x(fx), cy: p.y(fy), r: 2.4 }, feet); });
+      setText("rot-phi", `(${fmt(c, 3)}, ${fmt(s, 3)})`); setText("rot-var", fmt(r.variance, 3)); setText("rot-perp", fmt(r.perp, 3)); setText("rot-tot", fmt(r.total, 3)); setText("rot-share", pct(r.variance / r.total));
+      $("rot-ma").style.width = `${(100 * r.variance) / r.total}%`; $("rot-mb").style.width = `${(100 * r.perp) / r.total}%`;
+      const st = $("rot-status"), top = Pc.TOY_PCA.variances[0], d = Math.abs(((ROT.deg - Pc.TOY_DEG + 90) % 180 + 180) % 180 - 90);
+      if (d < 0.6) { st.className = "status good"; st.textContent = `This is PC1: the scores' variance is at its maximum, ${fmt(top, 2)} of ${fmt(r.total, 3)} (${pct(top / r.total)}), and the mean squared distance at its minimum.`; }
+      else if (Math.abs(d - 90) < 0.6) { st.className = "status slow"; st.textContent = `This is PC2, at a right angle to PC1: the direction with the least variance (${pct(r.variance / r.total)}).`; }
+      else { st.className = "status"; st.textContent = `${fmt(d, 0)}° away from PC1. This direction keeps ${pct(r.variance / r.total)} of the variance; PC1 keeps ${pct(top / r.total)}.`; }
+      if (EX.z) EX.z.refresh();
+    }
+    const aS = AiLab.slider($("rot-a"), { label: "angle of the direction φ", kind: "param", min: 0, max: 180, step: 1, value: 80, format: (v) => `${v}°`, onInput: (v) => { ROT.deg = v; render(); } });
+    $("rot-best").addEventListener("click", () => { ROT.deg = Pc.TOY_DEG; aS.set(Math.round(ROT.deg)); render(); });
+    $("rot-pc2").addEventListener("click", () => { ROT.deg = Pc.TOY_DEG + 90; aS.set(Math.round(ROT.deg)); render(); });
+    $("rot-reset").addEventListener("click", () => { ROT.deg = 80; aS.reset(); render(); });
+    render();
+  })();
+
+  /* ── 4. USArrests: loadings and the biplot ── */
+  (() => {
+    const sc = Pc.US_PCA.scaled;
+    setHtml("load-table", `<thead><tr><th></th><th>PC1</th><th>PC2</th><th>PC3</th><th>PC4</th></tr></thead><tbody>${
+      Pc.US_NAMES.map((name, j) => `<tr><td>${name}</td>${sc.loadings.map((phi) => `<td class="par">${fmt(phi[j], 4)}</td>`).join("")}</tr>`).join("")}
+      <tr><td>variance (÷ n)</td>${sc.variances.map((v) => `<td class="sc">${fmt(v, 3)}</td>`).join("")}</tr>
+      <tr><td>PVE</td>${sc.pve.map((v) => `<td class="sc">${pct(v)}</td>`).join("")}</tr></tbody>`);
+    const LABELS = ["California", "Nevada", "Florida", "North Dakota", "Mississippi", "Indiana", "Vermont", "Hawaii"];
+    let scaled = true, f1 = 1, f2 = 1;
+    const node = $("bi-svg");
+    function render() {
+      const P = scaled ? Pc.US_PCA.scaled : Pc.US_PCA.raw;
+      node.replaceChildren();
+      const xr = scaled ? 3.4 : 190, yr = scaled ? 2.9 : 75, k = scaled ? 2.3 : 150;
+      const p = AiLab.plot(node, { xMin: -xr, xMax: xr, yMin: -yr, yMax: yr, xTicks: scaled ? [-3, -2, -1, 0, 1, 2, 3] : [-150, -75, 0, 75, 150], yTicks: scaled ? [-2, -1, 0, 1, 2] : [-50, 0, 50], xLabel: `PC1 score  (${pct(P.pve[0])} of the variance)`, yLabel: `PC2 score  (${pct(P.pve[1])})` });
+      setLine(svg("line", { class: "zero-line" }, p.layer), p.x(-xr), p.y(0), p.x(xr), p.y(0)); setLine(svg("line", { class: "zero-line" }, p.layer), p.x(0), p.y(-yr), p.x(0), p.y(yr));
+      P.scores.forEach((z, i) => {
+        const x = p.x(f1 * z[0]), y = p.y(f2 * z[1]);
+        svg("circle", { class: "pt data", cx: x, cy: y, r: 3.4 }, p.layer);
+        if (LABELS.includes(Pc.STATES[i])) svg("text", { class: "plot-text state", x: clamp(x + 6, 50, 470), y: y - 5 }, p.layer).textContent = Pc.STATES[i];
+      });
+      Pc.US_NAMES.forEach((name, j) => {
+        const ax = f1 * P.loadings[0][j] * k, ay = f2 * P.loadings[1][j] * (scaled ? k : k * 0.45);
+        setLine(svg("line", { class: "load", "marker-end": AiLab.arrowhead({ id: "load-head", size: 5, refX: 7, fill: "var(--param)" }) }, p.layer), p.x(0), p.y(0), p.x(ax), p.y(ay));
+        svg("text", { class: "plot-text par", x: clamp(p.x(ax) + (ax < 0 ? -8 : 8), 60, 500), y: p.y(ay) + (ay < 0 ? 16 : -6), "text-anchor": ax < 0 ? "end" : "start" }, p.layer).textContent = name;
+      });
+      setHtml("bi-table", `<thead><tr><th>loadings</th><th>PC1</th><th>PC2</th></tr></thead><tbody>${
+        Pc.US_NAMES.map((name, j) => `<tr><td>${name}</td><td class="par">${fmt(f1 * P.loadings[0][j], 3)}</td><td class="par">${fmt(f2 * P.loadings[1][j], 3)}</td></tr>`).join("")}
+        <tr><td>PVE</td><td class="sc">${pct(P.pve[0])}</td><td class="sc">${pct(P.pve[1])}</td></tr></tbody>`);
+      const st = $("bi-status"), flipped = f1 < 0 || f2 < 0;
+      st.className = scaled ? (flipped ? "status slow" : "status good") : "status bad";
+      st.textContent = !scaled ? `Unscaled: PC1 has loading ${fmt(Math.abs(P.loadings[0][1]), 3)} on Assault and takes ${pct(P.pve[0])} of the variance. It mostly re-reports the column with the biggest numbers.`
+        : flipped ? "Signs flipped: a mirror image. Distances between states, the angle between arrows, the PVEs: all unchanged. Both pictures are correct PCA output."
+          : `Scaled: PC1 (${pct(P.pve[0])}) weights the three crime columns about equally; PC2 (${pct(P.pve[1])}) is mostly UrbanPop.`;
+    }
+    pick("bi-scale", "data-s", (v) => { scaled = v === "1"; render(); });
+    $("bi-f1").addEventListener("click", () => { f1 = -f1; render(); });
+    $("bi-f2").addEventListener("click", () => { f2 = -f2; render(); });
+    $("bi-reset").addEventListener("click", () => { f1 = 1; f2 = 1; scaled = true; AiLab.pressOne($("bi-scale"), "data-s", "1"); render(); });
+    render();
+  })();
+
+  /* ── 10. NCI60 (ISLP lab 12.5.4): scores on PC1–PC3 and the PVEs, computed with the book's code (StandardScaler + PCA, scikit-learn 1.9.1) and embedded.
+        One row per cell line: type index, PC1, PC2, PC3. Types 9–13 are single lines (two K562 and two MCF7 repeats, one unknown). ── */
+  (() => {
+    const TYPES = ["BREAST", "CNS", "COLON", "LEUKEMIA", "MELANOMA", "NSCLC", "OVARIAN", "PROSTATE", "RENAL", "K562A-repro", "K562B-repro", "MCF7A-repro", "MCF7D-repro", "UNKNOWN"];
+    const COLORS = ["#f47fb5", "#58a6ff", "#e3b341", "#ff7b72", "#a371f7", "#3fb950", "#14b8a6", "#ffa657", "#b9dc6e"], OTHER = "#8b949e";
+    const ROWS = "1,19.8,-3.6,-9.8;1,23.1,-6.4,-13.5;1,27.5,-2.5,-3.5;8,42.8,9.8,-0.9;0,55.4,5.2,-21.1;1,27.2,-6.8,-21.8;1,31.4,-3.9,-30.4;0,22.3,-10.4,-18.8;5,14.3,-16.1,-19.8;5,29.7,-24.0,-5.9;8,30.7,-9.9,8.0;8,34.4,-9.7,-6.8;8,17.0,-14.9,-9.8;8,25.2,-16.9,6.2;8,29.1,-18.2,-0.6;8,21.9,-23.9,3.2;8,13.4,-24.4,-4.2;0,17.7,-14.4,-25.0;5,34.0,-4.5,0.1;8,16.7,-5.3,-24.7;13,4.7,-15.9,-14.1;6,9.9,-25.8,-23.4;4,2.9,-2.9,-13.4;7,-4.5,-2.3,-1.6;6,-4.0,-8.8,12.1;6,13.1,-6.8,14.8;6,-4.0,-7.6,5.6;6,12.1,-24.8,1.4;6,4.9,-15.5,15.9;7,5.4,-15.0,4.6;5,20.0,-5.0,14.1;5,4.2,-12.1,7.5;5,-0.8,-4.0,8.3;3,-26.7,17.6,-4.8;10,-51.9,8.2,-35.9;9,-55.7,9.9,-36.8;3,-58.5,12.8,-40.1;3,-55.6,10.0,-20.6;3,-69.8,1.3,-31.2;3,-59.9,-0.6,-25.8;3,-25.7,6.8,-24.7;2,-15.0,-9.1,6.6;2,-37.2,-10.3,7.5;2,-26.8,-15.9,13.4;2,-20.0,-18.0,19.5;2,-18.2,-9.6,19.4;2,-29.1,-7.6,35.4;2,-21.1,-21.4,18.4;11,-38.6,-12.8,45.3;0,-35.8,-6.1,46.9;12,-30.7,-7.7,41.7;0,-11.7,-2.0,39.4;5,-0.2,-17.6,25.9;5,-7.5,-2.7,4.3;5,-14.7,-3.1,-9.9;4,2.6,53.3,17.3;0,8.9,58.9,1.1;0,5.3,61.1,6.1;4,17.9,40.3,9.0;4,18.0,47.2,5.4;4,4.4,42.3,8.7;4,23.0,36.1,18.1;4,19.2,50.4,4.2;4,13.2,35.1,3.4".split(";").map((r) => r.split(",").map(Number));
+    const PVE = [0.11359,0.06756,0.05752,0.04248,0.03735,0.03619,0.03066,0.02686,0.02529,0.02376,0.02357,0.02164,0.02049,0.01979,0.01915,0.01772,0.01663,0.01611,0.01594,0.01560,0.01507,0.01480,0.01436,0.01363,0.01324,0.01275,0.01259,0.01210,0.01181,0.01121,0.01083,0.01045,0.01026,0.00988,0.00974,0.00931,0.00915,0.00896,0.00873,0.00843,0.00814,0.00790,0.00739,0.00720,0.00709,0.00690,0.00678,0.00647,0.00641,0.00601,0.00566,0.00563,0.00539,0.00513,0.00512,0.00482,0.00438,0.00410,0.00369,0.00321,0.00255,0.00244,0.00239,0.00000];
+    const CUM = []; PVE.reduce((sum, v) => { CUM.push(sum + v); return sum + v; }, 0);
+    const group = (t) => Math.min(t, 9), colorOf = (t) => (t < 9 ? COLORS[t] : OTHER);
+    const GROUPS = [...TYPES.slice(0, 9), "single lines"];
+    const round = (v) => fmt(v, 0);
+    const dots = [];
+    const scatter = (id, col, yMin, yMax, yTicks, yLabel) => {
+      const q = AiLab.plot($(id), { xMin: -78, xMax: 64, yMin, yMax, xTicks: [-60, -30, 0, 30, 60], yTicks, xLabel: "PC1 score", yLabel });
+      setLine(svg("line", { class: "zero-line" }, q.layer), q.x(-78), q.y(0), q.x(64), q.y(0)); setLine(svg("line", { class: "zero-line" }, q.layer), q.x(0), q.y(yMin), q.x(0), q.y(yMax));
+      ROWS.forEach((row) => {
+        const dot = svg("circle", { class: "nci-pt", cx: q.x(row[1]), cy: q.y(row[col]), r: 5.5, fill: colorOf(row[0]) }, q.layer);
+        svg("title", {}, dot).textContent = `${TYPES[row[0]]}: PC1 ${round(row[1])}, PC2 ${round(row[2])}, PC3 ${round(row[3])}`;
+        dots.push([dot, group(row[0])]);
+      });
+    };
+    scatter("nci-a", 2, -34, 68, [-25, 0, 25, 50], "PC2 score");
+    scatter("nci-b", 3, -48, 56, [-25, 0, 25, 50], "PC3 score");
+    $("nci-type").innerHTML = `<button data-g="all" aria-pressed="true">All 64</button>${GROUPS.map((name, g) => `<button data-g="${g}" aria-pressed="false"><i style="background:${g < 9 ? COLORS[g] : OTHER}"></i>${name}</button>`).join("")}`;
+    function showType(key) {
+      const g = key === "all" ? -1 : Number(key), rows = ROWS.filter((row) => g < 0 || group(row[0]) === g);
+      dots.forEach(([dot, dg]) => dot.classList.toggle("dim", g >= 0 && dg !== g));
+      AiLab.pressOne($("nci-type"), "data-g", key);
+      const mean = (col) => rows.reduce((sum, row) => sum + row[col], 0) / rows.length, span = (col) => `${round(Math.min(...rows.map((row) => row[col])))} to ${round(Math.max(...rows.map((row) => row[col])))}`;
+      $("nci-status").textContent = g < 0 ? "64 cell lines, colored by cancer type. PCA never saw the colors."
+        : g === 9 ? "Five single lines: two repeats of the leukemia line K562, two of the breast line MCF7, and one of unknown type. Each repeat pair lands close together."
+          : `${GROUPS[g]}: ${rows.length} cell lines. PC1 ${span(1)} (average ${round(mean(1))}) · PC2 ${span(2)} (average ${round(mean(2))}) · PC3 ${span(3)} (average ${round(mean(3))}).`;
+    }
+    $("nci-type").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) showType(b.dataset.g); });
+
+    const curve = (id, values, yMax, yTicks, yLabel) => {
+      const q = AiLab.plot($(id), { xMin: 0, xMax: 65, yMin: 0, yMax, xTicks: [1, 10, 20, 30, 40, 50, 64], yTicks: yTicks.map((v) => ({ at: v, label: `${v}%` })), xLabel: "principal component", yLabel });
+      const cursor = svg("line", { class: "cursor" }, q.layer);
+      svg("path", { class: "ln score", d: pathD(values.map((v, i) => [q.x(i + 1), q.y(100 * v)])) }, q.layer);
+      values.forEach((v, i) => svg("circle", { class: "pt score", cx: q.x(i + 1), cy: q.y(100 * v), r: 2.6 }, q.layer));
+      const mark = svg("circle", { class: "pt sel", r: 6 }, q.layer);
+      return (m) => { setLine(cursor, q.x(m), q.y(0), q.x(m), q.y(yMax)); mark.setAttribute("cx", q.x(m)); mark.setAttribute("cy", q.y(100 * values[m - 1])); };
+    };
+    const movePve = curve("nci-pve", PVE, 12, [0, 3, 6, 9, 12], "PVE"), moveCum = curve("nci-cum", CUM, 104, [0, 25, 50, 75, 100], "cumulative PVE");
+    function showM() {
+      const m = mS.value;
+      movePve(m); moveCum(m);
+      setText("nci-pve-m", pct(PVE[m - 1])); setText("nci-cum-m", pct(CUM[m - 1]));
+    }
+    const mS = AiLab.slider($("nci-m"), { symbol: "M", label: "components", kind: "neutral", min: 1, max: 64, step: 1, value: 7, format: (v) => String(v), onInput: showM });
+    $("nci-reset").addEventListener("click", () => { mS.set(7); showM(); showType("all"); });
+    showM(); showType("all");
+  })();
+
+  /* ── 5. Scree plot ── */
+  const SCREE = { m: 2 };
+  (() => {
+    const SETS = { us: { pve: Pc.US_PCA.scaled.pve, name: "USArrests, scaled" }, usraw: { pve: Pc.US_PCA.raw.pve, name: "USArrests, unscaled" }, hit: { pve: Pc.H_PVE, name: "Hitters, scaled" } };
+    let which = "us";
+    const node = $("scree-svg");
+    function render() {
+      const { pve, name } = SETS[which], k = pve.length, m = SCREE.m = clamp(mS.value, 1, k);
+      const cum = []; pve.reduce((s, v) => { cum.push(s + v); return s + v; }, 0);
+      node.replaceChildren();
+      const p = AiLab.plot(node, { xMin: 0.5, xMax: k + 0.5, yMin: 0, yMax: 1.04, xTicks: Array.from({ length: k }, (_, i) => i + 1).filter((t) => k <= 6 || t % 2 === 1), yTicks: [0, 0.25, 0.5, 0.75, 1], xLabel: "principal component", yLabel: "proportion of variance" });
+      setLine(svg("line", { class: "cursor" }, p.layer), p.x(m), p.y(0), p.x(m), p.y(1.04));
+      svg("path", { class: "ln cum", d: pathD(cum.map((v, i) => [p.x(i + 1), p.y(v)])) }, p.layer);
+      svg("path", { class: "ln score", d: pathD(pve.map((v, i) => [p.x(i + 1), p.y(v)])) }, p.layer);
+      pve.forEach((v, i) => { svg("circle", { class: "pt score", cx: p.x(i + 1), cy: p.y(v), r: 4.5 }, p.layer); svg("circle", { class: "pt score", cx: p.x(i + 1), cy: p.y(cum[i]), r: 3.2 }, p.layer); });
+      setText("scree-pve", pct(pve[m - 1])); setText("scree-cum", pct(cum[m - 1])); setText("scree-lost", pct(1 - cum[m - 1]));
+      const us = Pc.US_PCA.scaled, M4 = Math.min(m, 4);
+      setHtml("dec-live", `USArrests, M = ${M4}: &nbsp;${fmt(us.total, 2)} = ${fmt(us.variances.slice(0, M4).reduce((a, b) => a + b, 0), 3)} + ${fmt(Pc.approxError(us, M4), 3)}`);
+      setHtml("pve-live", `USArrests, m = ${M4}: &nbsp;= ${fmt(us.variances[M4 - 1], 3)} / ${fmt(us.total, 2)} = ${fmt(us.pve[M4 - 1], 4)}`);
+      const st = $("scree-status");
+      st.className = "status";
+      st.textContent = `${name}: component ${m} explains ${pct(pve[m - 1])}; the first ${m} together ${pct(cum[m - 1])}. Keeping ${m} of ${k} loses ${pct(1 - cum[m - 1])} of the variance.`;
+      for (const key of ["dec", "pve"]) if (EX[key]) EX[key].refresh();
+    }
+    const mS = AiLab.slider($("scree-m"), { symbol: "M", label: "components kept", kind: "neutral", min: 1, max: 19, step: 1, value: 2, format: (v) => String(clamp(v, 1, SETS[which].pve.length)), onInput: render });
+    pick("scree-data", "data-d", (v) => { which = v; mS.set(clamp(mS.value, 1, SETS[v].pve.length)); render(); });
+    render();
+  })();
+
+  /* ── 7. PCR's bet, and PLS ── */
+  (() => {
+    const p = AiLab.plot($("toy-svg"), { ...sq, xLabel: "column 1 (centered)", yLabel: "column 2 (centered)" });
+    const pts = svg("g", {}, p.layer), truth = svg("line", { class: "dir truth" }, p.layer), pc = svg("line", { class: "dir" }, p.layer), pls = svg("line", { class: "dir pls" }, p.layer);
+    setLine(pc, p.x(-4 * Pc.PHI1[0]), p.y(-4 * Pc.PHI1[1]), p.x(4 * Pc.PHI1[0]), p.y(4 * Pc.PHI1[1]));
+    function render() {
+      const r = Pc.toyRegression(aS.value), lo = Math.min(...r.y), hi = Math.max(...r.y);
+      pts.replaceChildren();
+      Pc.TOY.forEach((x, i) => { const t = (r.y[i] - lo) / (hi - lo); svg("circle", { class: "pt data", cx: p.x(x[0]), cy: p.y(x[1]), r: (2 + 5 * t).toFixed(1), "fill-opacity": (0.25 + 0.75 * t).toFixed(2) }, pts); });
+      setLine(pls, p.x(-2.6 * r.plsDir[0]), p.y(-2.6 * r.plsDir[1]), p.x(2.6 * r.plsDir[0]), p.y(2.6 * r.plsDir[1]));
+      setLine(truth, p.x(-3.2 * r.truthDir[0]), p.y(-3.2 * r.truthDir[1]), p.x(3.2 * r.truthDir[0]), p.y(3.2 * r.truthDir[1]));
+      setHtml("toy-table", `<thead><tr><th class="l">Model</th><th>R² (training)</th></tr></thead><tbody>
+        <tr><td class="l">${S("s-param", "PCR")}, M = 1: y on the PC1 scores</td><td>${fmt(r.pcr, 3)}</td></tr>
+        <tr><td class="l">${S("s-pred", "PLS")}, M = 1: y on the PLS scores</td><td>${fmt(r.pls, 3)}</td></tr>
+        <tr><td class="l">least squares on both columns (= M = 2)</td><td>${fmt(r.full, 3)}</td></tr></tbody>`);
+      const st = $("toy-status");
+      if (r.pcr > 0.9 * r.full) { st.className = "status good"; st.textContent = "y follows the direction of most variance. PCR's bet holds: one component does the work of two columns."; }
+      else if (r.pcr < 0.25 * r.full) { st.className = "status bad"; st.textContent = `PC1 keeps ${pct(Pc.TOY_PCA.pve[0])} of the variance of X and explains ${pct(r.pcr, 0)} of y. High variance in X is not the same as being useful for y. PLS with one component: ${pct(r.pls, 0)}.`; }
+      else { st.className = "status slow"; st.textContent = `PCR with one component gets R² ${fmt(r.pcr, 2)}, PLS ${fmt(r.pls, 2)}, both columns ${fmt(r.full, 2)}. The PLS line has turned toward the direction that matters for y.`; }
+    }
+    const aS = AiLab.slider($("toy-a"), { label: "what y depends on: PC1 (0°) … PC2 (90°)", kind: "data", min: 0, max: 90, step: 5, value: 0, format: (v) => `${v}°`, onInput: render });
+    render();
+  })();
+
+  /* ── 7b. CV of PCR and PLS on Hitters ── */
+  const CVC = { pcr: Pc.cvComponents("pcr"), pls: Pc.cvComponents("pls"), raw: Pc.cvComponents("pcr", false) };
+  const CVM = { m: 2 };
+  (() => {
+    let kind = "pcr";
+    const Y0 = 95000, Y1 = 165000, NAME = { pcr: "PCR", pls: "PLS", raw: "PCR on unscaled columns" };
+    const p = AiLab.plot($("cv-svg"), { xMin: 0.5, xMax: 19.5, yMin: Y0, yMax: Y1, xTicks: [1, 3, 5, 7, 9, 11, 13, 15, 17, 19], yTicks: [100000, 120000, 140000, 160000].map((v) => ({ at: v, label: `${v / 1000}k` })), xLabel: "number of components M", yLabel: "CV MSE" });
+    const g = svg("g", {}, p.layer);
+    function render() {
+      const m = CVM.m = mS.value, r = CVC[kind];
+      g.replaceChildren();
+      setLine(svg("line", { class: "cursor" }, g), p.x(m), p.y(Y0), p.x(m), p.y(Y1));
+      for (const other of ["pcr", "pls", "raw"]) if (other !== kind) svg("path", { class: "ln val2", style: "stroke-width:1.4;opacity:.45", d: pathD(CVC[other].mean.slice(1).map((v, i) => [p.x(i + 1), p.y(v)])) }, g);
+      for (let i = 1; i <= 19; i += 1) setLine(svg("line", { class: "whisk" }, g), p.x(i), p.y(clamp(r.mean[i] - r.se[i], Y0, Y1)), p.x(i), p.y(clamp(r.mean[i] + r.se[i], Y0, Y1)));
+      svg("path", { class: "ln val", d: pathD(r.mean.slice(1).map((v, i) => [p.x(i + 1), p.y(v)])) }, g);
+      r.mean.slice(1).forEach((v, i) => svg("circle", { class: "pt val", cx: p.x(i + 1), cy: p.y(v), r: i + 1 === m ? 6 : 3.6 }, g));
+      cross(g, p.x(r.best), p.y(r.mean[r.best]));
+      setText("cv-at", big(r.mean[m])); setText("cv-se", big(r.se[m])); setText("cv-best", String(r.best)); setText("cv-bestv", big(r.mean[r.best]));
+      setText("cv-pve", kind === "pcr" ? pct(Pc.H_PVE.slice(0, m).reduce((a, b) => a + b, 0)) : "–");
+      const st = $("cv-status"), within = r.mean[m] <= r.mean[r.best] + r.se[r.best];
+      st.className = within ? "status good" : "status slow";
+      st.textContent = `${NAME[kind]}, M = ${m}: CV MSE ${big(r.mean[m])}. The lowest is ${big(r.mean[r.best])} at M = ${r.best} (± ${big(r.se[r.best])}). ${within ? "M = " + m + " is within one standard error of it." : "That is more than one standard error above it."}`;
+      if (EX.beta) EX.beta.refresh();
+    }
+    const mS = AiLab.slider($("cv-m"), { symbol: "M", label: "components", kind: "neutral", min: 1, max: 19, step: 1, value: 2, format: (v) => String(v), onInput: render });
+    pick("cv-kind", "data-k", (v) => { kind = v; render(); });
+    render();
+  })();
+
+  /* ── 7c. Ridge = continuous PCR ── */
+  (() => {
+    const d = Pc.H_PCR.e.values;
+    const p = AiLab.plot($("rp-svg"), { xMin: 0.4, xMax: 19.6, yMin: 0, yMax: 1.05, xTicks: [1, 3, 5, 7, 9, 11, 13, 15, 17, 19], yTicks: [0, 0.5, 1], xLabel: "principal component (largest variance first)", yLabel: "factor" });
+    const g = svg("g", {}, p.layer);
+    function render() {
+      const M = mS.value, lambda = 10 ** lS.value, rf = Pc.ridgeFactors(lambda);
+      g.replaceChildren();
+      const w = (p.x(1) - p.x(0)) * 0.36;
+      for (let m = 1; m <= 19; m += 1) {
+        const pf = m <= M ? 1 : 0;
+        svg("rect", { class: "bar-pcr", x: (p.x(m) - w).toFixed(1), width: w.toFixed(1), y: p.y(pf).toFixed(1), height: Math.max(p.y(0) - p.y(pf), 1).toFixed(1) }, g);
+        svg("rect", { class: "bar-ridge", x: p.x(m).toFixed(1), width: w.toFixed(1), y: p.y(rf[m - 1]).toFixed(1), height: Math.max(p.y(0) - p.y(rf[m - 1]), 1).toFixed(1) }, g);
+      }
+      const eff = rf.reduce((a, b) => a + b, 0), st = $("rp-status");
+      st.className = "status";
+      st.textContent = `PCR keeps ${M} components at full strength and drops ${19 - M}. Ridge with λ = ${big(lambda)} multiplies component 1 by ${fmt(rf[0], 2)} and component 19 by ${fmt(rf[18], 3)}; its factors add up to ${fmt(eff, 1)}, the “effective number of components” it uses (d₁ = ${big(d[0])}, d₁₉ = ${fmt(d[18], 2)}).`;
+    }
+    const mS = AiLab.slider($("rp-m"), { symbol: "M", label: "PCR: components kept", kind: "param", min: 0, max: 19, step: 1, value: 6, format: (v) => String(v), onInput: render });
+    const lS = AiLab.slider($("rp-l"), { symbol: "λ", label: "ridge penalty (ISLP scale, log)", kind: "neutral", min: -1, max: 4, step: 0.1, value: 1.5, format: (v) => (v < 1 ? fmt(10 ** v, 2) : big(10 ** v)), onInput: render });
+    render();
+  })();
+
+  /* ── Explainers ── */
+  (() => {
+    const us = Pc.US_PCA.scaled;
+    const a0402 = { href: "../04-tokens-and-embeddings/04-02-word-embeddings.html", label: "04-02 §7 · PCA as the best view", note: "the same projection on 300-dimensional word vectors." };
+    const a0102 = { href: "../01-math-toolkit/01-02-dot-product.html", label: "01-02 · The dot product", note: "a score is a dot product with a unit vector: the length of a shadow." };
+    const a1102 = { href: "11-02-shrinkage-in-depth.html", label: "11-02 · Ridge", note: "shrinks the same low-variance directions that PCR drops." };
+
+    EX.z = AiLab.explain($("z-formula"), {
+      says: `A score is a weighted sum of one row's (centered) values. <b>The weights are the loadings; together they are a direction of length 1.</b>`,
+      readAloud: [[{ say: "z i one", key: "z" }, "equals", { say: "phi one-one", key: "phi" }, "times", { say: "x i one", key: "x" }, "plus", { say: "phi two-one", key: "phi" }, "times", { say: "x i two", key: "x" }, "and so on"],
+        ["with", { say: "the squared loadings adding up to one", key: "norm" }]],
+      symbols: [
+        { symbol: S("s-score", "z<sub>i1</sub>"), name: "score", say: "z i one", key: "z", means: "Row i's coordinate along the first component.", example: "3.06 for the highlighted point at PC1" },
+        { symbol: S("s-param", "φ<sub>j1</sub>"), name: "loading", say: "phi j one", key: "phi", means: "The weight of column j in component 1.", example: "0.839 and 0.544" },
+        { symbol: S("s-data", "x<sub>ij</sub>"), name: "centered value", say: "x i j", key: "x", means: "Row i, column j, minus the column's mean.", example: "how far above or below average" },
+        { symbol: S("s-param", "Σφ² = 1"), name: "normalization", say: "the squared loadings add up to one", key: "norm", means: "The loading vector has length 1: it only says <b>where</b> to look.", example: "0.839² + 0.544² = 1" },
+      ],
+      symbolsRule: `<b>The rule:</b> first index = which column, second index = which component. φ<sub>21</sub> = column 2's weight in component 1.`,
+      parts: [
+        { key: "phi", fig: "a", means: "The direction.", depends: "the whole data set (it is the same for every row)" },
+        { key: "x", fig: "b", means: "One row.", depends: "that row only" },
+        { key: "z", fig: "prod sum result", means: "The row's shadow on the direction.", depends: "both" },
+      ],
+      buildSteps: [
+        { math: `x<sub>ij</sub> ← x<sub>ij</sub> − x̄<sub>j</sub>`, caption: "Center every column first.", step: 0 },
+        { math: `φ<sub>j1</sub> x<sub>ij</sub>`, caption: "Weight each value by its column's loading.", step: 1 },
+        { math: `z<sub>i1</sub> = Σ<sub>j</sub> φ<sub>j1</sub> x<sub>ij</sub>`, caption: "Add up: one number per row. ISLP (12.2).", step: 2, key: "z" },
+        { math: `maximize (1/n) Σ<sub>i</sub> z<sub>i1</sub>² &nbsp;subject to&nbsp; Σ<sub>j</sub> φ<sub>j1</sub>² = 1`, caption: "PCA picks the loadings that spread the n scores out the most. ISLP (12.3).", step: 2 },
+      ],
+      figure: { kind: "dotSum", data: () => ({ a: ROT.phi(), b: Pc.TOY[ROT.sel] }), aLabel: "φ", bLabel: "x", aKind: "param", bKind: "data", names: ["column 1", "column 2"], resultLabel: "z", resultKind: "vec2", digits: 3 },
+      steps: [
+        { stage: "pairs", title: "A direction and a row", html: `The widget's direction φ = ({a1}, {a2}) and the outlined point x = ({b1}, {b2}).` },
+        { stage: "multiply", title: "Loading × value", html: `{a1} × {b1} = {p1} and {a2} × {b2} = {p2}.` },
+        { stage: "sum", title: "Add up: the score", html: `z = {p1|s} + {p2|s} = <b class="s-score">{sum}</b>. That is where this point's shadow falls on the line.` },
+      ],
+      whatIf: [
+        { label: "Turn φ to PC1", set: { a: Pc.PHI1 }, step: 2, html: `With φ<sub>1</sub> = (0.839, 0.544) this point's score is <b class="s-score">{sum}</b> (was {sum.before}). Over all 100 points this direction gives the scores the largest variance.` },
+        { label: "Double the loadings", set: { scaleA: 2 }, step: 2, html: `Every score doubles ({sum.before} → {sum}), so the variance of the scores would be <b>4×</b> larger without anything having been learned. That is why PCA demands Σφ² = 1.` },
+        { label: "Flip the sign of φ", set: { scaleA: -1 }, step: 2, html: `The score becomes {sum}: same size, other side. −φ is the same line, and the scores' variance is unchanged. PCA cannot tell φ from −φ.` },
+        { label: "φ = (1, 0)", set: { a: [1, 0] }, step: 2, html: `The "direction" is just column 1: the score is the point's first value, {sum}. Picking one original column is a special case of a loading vector.` },
+      ],
+      whatIfReset: "Back to the widget's direction",
+      why: [
+        `<b>Why a linear combination?</b> It is a change of axes: the new variable is something you can compute for any new row with p multiplications.`,
+        `<b>Why variance?</b> A direction along which all rows look the same tells you nothing about how they differ.`,
+        `<b>Why center?</b> Otherwise "most variance" would mostly measure how far the cloud is from the origin.`,
+      ],
+      again: [a0102, a0402, { href: "../01-math-toolkit/01-03-matrices.html", label: "01-03 · Matrices", note: "all scores at once: Z = X·Φ, one matrix product." }],
+    });
+
+    EX.dec = AiLab.explain($("dec-formula"), {
+      says: `The variance of the data splits into <b>what the first M components keep</b> and <b>what the approximation loses</b>. Nothing else.`,
+      readAloud: [[{ say: "x i j", key: "x" }, "is approximately the sum over m of", { say: "z i m", key: "z" }, "times", { say: "phi j m", key: "phi" }],
+        [{ say: "the total variance", key: "tot" }, "equals", { say: "the variance of the first M components", key: "kept" }, "plus", { say: "the mean squared error of the approximation", key: "err" }]],
+      symbols: [
+        { symbol: S("s-data", "x<sub>ij</sub>"), name: "centered data", say: "x i j", key: "x", means: "The table, columns centered (and here scaled).", example: "50 × 4 for USArrests" },
+        { symbol: S("s-score", "z<sub>im</sub>"), name: "score", say: "z i m", key: "z", means: "Row i on component m.", example: "California: 2.52 on PC1" },
+        { symbol: S("s-param", "φ<sub>jm</sub>"), name: "loading", say: "phi j m", key: "phi", means: "Column j in component m.", example: "0.536 for Murder in PC1" },
+        { symbol: "M", name: "number of components", say: "M", means: "How many components you keep.", example: "2 for a plot" },
+      ],
+      symbolsRule: `<b>The rule:</b> Σ<sub>m</sub> z<sub>im</sub>φ<sub>jm</sub> rebuilds the table from M thin pieces: scores (n × M) times loadings (p × M).`,
+      parts: [
+        { key: "tot", fig: "total", means: "All the variation there is.", depends: "the data (4 for four standardized columns)" },
+        { key: "kept", fig: "kept r2", means: "The part the M components carry.", depends: "grows with M" },
+        { key: "err", symbol: `<span class="s-loss">(1/n) Σ<sub>j</sub> Σ<sub>i</sub> ( x<sub>ij</sub> − … )²</span>`, fig: "err", means: "The part the picture hides. The … is Σ<sub>m</sub> z<sub>im</sub>φ<sub>jm</sub>: cell (i, j) rebuilt from the M components.", depends: "shrinks with M; 0 at M = min(n − 1, p)" },
+      ],
+      buildSteps: [
+        { math: `(1/n) Σ<sub>i</sub> Σ<sub>j</sub> x<sub>ij</sub>²`, caption: "Total variance: mean squared distance of the rows from the center. (12.8)", step: 0, key: "tot" },
+        { math: `(1/n) Σ<sub>i</sub> Σ<sub>m≤M</sub> z<sub>im</sub>²`, caption: "Squared lengths along the M kept directions. (12.9)", step: 1, key: "kept" },
+        { math: `(1/n) Σ<sub>i</sub> Σ<sub>j</sub> (x<sub>ij</sub> − Σ<sub>m</sub> z<sub>im</sub>φ<sub>jm</sub>)²`, caption: "Squared distances from the M-dimensional plane. (12.7)", step: 2, key: "err" },
+        { math: `total = kept + lost`, caption: "Pythagoras, row by row, then averaged. ISLP (12.11).", step: 3 },
+      ],
+      figure: { kind: "ladder", label: "USArrests: the variance budget", digits: 3,
+        data: () => ({ M: Math.min(SCREE.m, 4) }),
+        rows: [
+          { key: "total", label: "total variance", kind: "data", unit: "v", calc: () => us.total, how: () => "4 standardized columns, variance 1 each" },
+          { key: "kept", label: "first M PCs", kind: "vec2", unit: "v", calc: (d) => us.variances.slice(0, Math.round(d.M)).reduce((a, b) => a + b, 0), how: (d) => us.variances.slice(0, Math.round(d.M)).map((v) => fmt(v, 3)).join(" + ") || "no component kept" },
+          { key: "err", label: "approx. error", kind: "loss", unit: "v", calc: (d) => Pc.approxError(us, Math.round(d.M)), how: (d) => `mean squared miss of the rank-${Math.round(d.M)} rebuild of the table, summed over the 4 columns` },
+          { key: "sum", label: "kept + lost", kind: "neutral", unit: "v", total: true, calc: (d, v) => v.kept + v.err, how: (d, v, t) => `${t(v.kept)} + ${t(v.err)}` },
+          { key: "r2", label: "kept share", kind: "vec2", calc: (d, v) => v.kept / v.total, full: () => 1, how: (d, v, t) => `${t(v.kept)} / ${t(v.total)} = the cumulative PVE = R² of the rebuild` },
+        ],
+        results: [{ token: "r2", label: "cumulative PVE", kind: "vec2" }] },
+      steps: [
+        { stage: "total", title: "What there is", html: `Total variance: <b class="s-data">{total}</b>.` },
+        { stage: "kept", title: "What M components keep", html: `With M = {M|0}: <b class="s-score">{kept}</b>.` },
+        { stage: "err", title: "What is lost", html: `Rebuild the table from {M|0} components and compare: mean squared error <b class="s-loss">{err}</b>.` },
+        { stage: "sum", title: "They add up", html: `{kept} + {err} = {sum}: the total again.` },
+        { stage: "r2", title: "As a share", html: `{kept} / {total} = <b class="s-score">{r2}</b>.` },
+      ],
+      whatIf: [
+        { label: "M = 0", set: { M: 0 }, step: 4, html: `No component: the "approximation" is the column means. Everything is lost: error {err} = the total.` },
+        { label: "M = 1", set: { M: 1 }, step: 4, html: `One number per state keeps {r2} of the variance.` },
+        { label: "M = 2", set: { M: 2 }, step: 4, html: `Two numbers per state: {r2}. This is the biplot.` },
+        { label: "M = 4", set: { M: 4 }, step: 4, html: `All four components: error {err}. The table is rebuilt exactly; PCA has only turned the axes.` },
+      ],
+      whatIfReset: "Back to the slider's M",
+      why: [
+        `<b>Two goals, one solution.</b> The total is fixed, so maximizing the kept variance and minimizing the lost one are the same problem.`,
+        `<b>It is compression.</b> n·M + p·M numbers stand in for n·p.`,
+      ],
+      again: [{ href: "../13-clustering-testing-survival/13-02-matrix-completion.html", label: "13-02 · Matrix completion", note: "the same low-rank rebuild, used to guess missing cells." }, { href: "../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#r2", label: "10-05 · R²", note: "TSS = explained + RSS: the same split for a regression." }, a0402],
+    });
+
+    EX.pve = AiLab.explain($("pve-formula"), {
+      says: `One component's share of all the variance in the table.`,
+      readAloud: [{ say: "P V E of component m", key: "pve" }, "equals", { say: "the sum of its squared scores", key: "var" }, "over", { say: "the sum of all squared entries of the centered table", key: "tot" }],
+      symbols: [
+        { symbol: S("s-score", "PVE<sub>m</sub>"), name: "proportion of variance explained", say: "P V E", key: "pve", means: "Between 0 and 1; all of them add up to 1.", example: "0.620 for PC1 of USArrests" },
+        { symbol: S("s-score", "Σ<sub>i</sub> z<sub>im</sub>²"), name: "sum of squared scores", say: "sum of the squared scores", key: "var", means: "n × the variance of component m.", example: "50 × 2.480" },
+        { symbol: S("s-data", "Σ<sub>j</sub>Σ<sub>i</sub> x<sub>ij</sub>²"), name: "total sum of squares", say: "sum of all squared entries", key: "tot", means: "n × the total variance.", example: "50 × 4" },
+      ],
+      symbolsRule: `<b>The rule:</b> top and bottom both carry a factor n (or n − 1 in scikit-learn). It cancels: the PVE does not depend on that choice.`,
+      parts: [
+        { key: "var", fig: "var", means: "This component's variance.", depends: "largest for m = 1, then falling" },
+        { key: "tot", fig: "total", means: "Everything.", depends: "the data" },
+        { key: "pve", fig: "pve cum", means: "The share.", depends: "their ratio" },
+      ],
+      buildSteps: [
+        { math: `(1/n) Σ<sub>i</sub> z<sub>im</sub>²`, caption: "Variance explained by component m. (12.9)", step: 0, key: "var" },
+        { math: `Σ<sub>j</sub> (1/n) Σ<sub>i</sub> x<sub>ij</sub>²`, caption: "Total variance. (12.8)", step: 1, key: "tot" },
+        { math: `PVE<sub>m</sub> = Σ<sub>i</sub> z<sub>im</sub>² / Σ<sub>j</sub>Σ<sub>i</sub> x<sub>ij</sub>²`, caption: "Divide. ISLP (12.10).", step: 2, key: "pve" },
+        { math: `PVE<sub>1</sub> + … + PVE<sub>M</sub>`, caption: "Cumulative PVE: what the first M keep together.", step: 3 },
+      ],
+      figure: { kind: "ladder", label: "USArrests: PVE of one component", digits: 3,
+        data: () => ({ m: Math.min(SCREE.m, 4), n: 50 }),
+        rows: [
+          { key: "var", label: "variance of PC m", kind: "vec2", unit: "v", calc: (d) => us.variances[clamp(Math.round(d.m), 1, 4) - 1], how: (d) => `(1/n) Σ z², component ${Math.round(d.m)}` },
+          { key: "total", label: "total variance", kind: "data", unit: "v", calc: () => us.total, how: () => "sum of the 4 column variances" },
+          { key: "pve", label: "PVE", kind: "vec2", total: true, calc: (d, v) => v.var / v.total, full: () => 1, how: (d, v, t) => `${t(v.var)} / ${t(v.total)}` },
+          { key: "cum", label: "cumulative", kind: "vec2", calc: (d) => us.pve.slice(0, clamp(Math.round(d.m), 1, 4)).reduce((a, b) => a + b, 0), full: () => 1, how: (d) => us.pve.slice(0, clamp(Math.round(d.m), 1, 4)).map((v) => fmt(v, 3)).join(" + ") },
+          { key: "sk", label: "sklearn variance", kind: "neutral", calc: (d, v) => (v.var * d.n) / (d.n - 1), full: () => 3, how: (d, v, t) => `${t(v.var)} × ${Math.round(d.n)}/${Math.round(d.n - 1)}: explained_variance_ divides by n − 1` },
+        ],
+        results: [{ token: "pve", label: "PVE", kind: "vec2" }, { token: "cum", label: "cumulative", kind: "vec2" }] },
+      steps: [
+        { stage: "var", title: "The component's variance", html: `Component {m|0}: variance <b class="s-score">{var}</b>.` },
+        { stage: "total", title: "The total", html: `Total variance: {total}.` },
+        { stage: "pve", title: "The share", html: `{var} / {total} = <b class="s-score">{pve}</b>.` },
+        { stage: "cum", title: "Together with the earlier ones", html: `Components 1 to {m|0} keep <b class="s-score">{cum}</b>.` },
+        { stage: "sk", title: "What scikit-learn prints", html: `<code>explained_variance_</code> shows {sk} for this component (÷ n − 1); <code>explained_variance_ratio_</code> shows the same {pve}.` },
+      ],
+      whatIf: [
+        { label: "Component 1", set: { m: 1 }, step: 3, html: `PVE = <b class="s-score">{pve}</b>: ISLP's 62.0%.` },
+        { label: "Component 2", set: { m: 2 }, step: 3, html: `PVE = {pve} (24.7%); with the first: <b class="s-score">{cum}</b>, "almost 87%".` },
+        { label: "Component 4", set: { m: 4 }, step: 3, html: `PVE = {pve}: "essentially worthless" in ISLP's words. Cumulative: {cum}.` },
+        { label: "Divide by n − 1 everywhere", set: { n: 2 }, step: 4, html: `An extreme case to make it visible: with n = 2 the n − 1 version of the variance is twice as large ({sk} vs {var}). The PVE is still {pve}: the factor cancels.` },
+      ],
+      whatIfReset: "Back to the slider's component",
+      why: [
+        `<b>Why a share?</b> "Variance 2.48" means nothing by itself; "62% of all there is" does.`,
+        `<b>It only describes X.</b> A high PVE does not say the component is useful for predicting some y (Section 7).`,
+      ],
+      again: [a0402, { href: "../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#r2", label: "10-05 · R²", note: "the cumulative PVE is the R² of rebuilding X from M components." }, { href: "../06-using-llms/06-02-clustering-and-topic-modeling.html", label: "06-02 §2", note: "reducing dimensions before clustering." }],
+    });
+
+    const J = 1, MM = 3;                                  // the coefficient of Hits, built from 3 components
+    EX.beta = AiLab.explain($("beta-formula"), {
+      says: `Each original coefficient is a mix of the M component coefficients, weighted by that column's loadings. <b>p coefficients, only M free numbers.</b>`,
+      readAloud: [{ say: "beta j", key: "beta" }, "equals the sum over the M components of", { say: "theta m", key: "theta" }, "times", { say: "phi j m", key: "phi" }],
+      symbols: [
+        { symbol: S("s-param", "β<sub>j</sub>"), name: "beta j", say: "beta j", key: "beta", means: "The coefficient of original column j that the fit implies.", example: "for Hits" },
+        { symbol: S("s-param", "θ<sub>m</sub>"), name: "theta m", say: "theta m", key: "theta", means: "The least-squares coefficient of component m.", example: "106.4 for PC1 on Hitters" },
+        { symbol: S("s-param", "φ<sub>jm</sub>"), name: "loading", say: "phi j m", key: "phi", means: "How much column j contributes to component m.", example: "0.196 for Hits in PC1" },
+      ],
+      symbolsRule: `<b>The rule:</b> ŷ = Σ<sub>m</sub> θ<sub>m</sub> z<sub>m</sub> = Σ<sub>m</sub> θ<sub>m</sub> Σ<sub>j</sub> φ<sub>jm</sub> x<sub>j</sub> = Σ<sub>j</sub> (Σ<sub>m</sub> θ<sub>m</sub>φ<sub>jm</sub>) x<sub>j</sub>. Collect what multiplies x<sub>j</sub>.`,
+      parts: [
+        { key: "theta", fig: "a", means: "Fitted with y: M numbers.", depends: "y and the scores" },
+        { key: "phi", fig: "b", means: "Fixed before the regression: from PCA (or PLS).", depends: "X only (PCA)" },
+        { key: "beta", fig: "prod sum result", means: "What the model does with column j.", depends: "both; cannot move freely" },
+      ],
+      buildSteps: [
+        { math: `z<sub>m</sub> = Σ<sub>j</sub> φ<sub>jm</sub> x<sub>j</sub>`, caption: "The new predictors. (6.16)", step: 0 },
+        { math: `ŷ = θ<sub>0</sub> + Σ<sub>m</sub> θ<sub>m</sub> z<sub>m</sub>`, caption: "Least squares on them. (6.17)", step: 0 },
+        { math: `β<sub>j</sub> = Σ<sub>m</sub> θ<sub>m</sub> φ<sub>jm</sub>`, caption: "The same model written in the original columns. (6.18)", step: 2, key: "beta" },
+      ],
+      figure: { kind: "dotSum", data: () => ({ a: Pc.H_PCR.theta.slice(0, MM), b: Pc.H_PCR.e.vectors.slice(0, MM).map((phi) => phi[J]) }), aLabel: "θ", bLabel: "φ (Hits)", aKind: "param", bKind: "param", names: ["PC1", "PC2", "PC3"], resultLabel: "β Hits", resultKind: "param", digits: 2 },
+      steps: [
+        { stage: "pairs", title: "Three components, one column", html: `Hitters, M = 3: the fitted θ are {a1}, {a2}, {a3}. The loadings of <code>Hits</code> on those components are {b1}, {b2}, {b3}.` },
+        { stage: "multiply", title: "θ × loading", html: `Each component passes a share of its coefficient on to Hits: {p1}, {p2}, {p3}.` },
+        { stage: "sum", title: "Add up", html: `β<sub>Hits</sub> = <b class="s-param">{sum}</b> (salary in $1,000s per standard deviation of Hits).` },
+      ],
+      whatIf: [
+        { label: "Drop component 3 (M = 2)", set: { zeroA: 2 }, step: 2, html: `θ<sub>3</sub> = 0: β<sub>Hits</sub> = {sum} (was {sum.before}). Fewer components → the coefficients are tied together more tightly.` },
+        { label: "Only component 1 (M = 1)", set: { fn: (r) => ({ ...r, a: [r.a[0], 0, 0] }) }, step: 2, html: `With M = 1 every β<sub>j</sub> is θ<sub>1</sub> × φ<sub>j1</sub>: all 19 coefficients are one number times a fixed pattern. β<sub>Hits</sub> = {sum}.` },
+        { label: "Flip the sign of component 2", set: { fn: (r) => ({ ...r, a: [r.a[0], -r.a[1], r.a[2]], b: [r.b[0], -r.b[1], r.b[2]] }) }, step: 2, html: `Loading and θ flip together (the book's −21.6 vs today's +21.6): the product, and so β<sub>Hits</sub> = {sum}, does not change.` },
+      ],
+      whatIfReset: "Back to M = 3",
+      why: [
+        `<b>Why constrain?</b> 19 free coefficients on 263 rows wobble. M free numbers wobble less. The price is bias if y needs a pattern the M components cannot form.`,
+        `<b>M = p</b> lifts the constraint: any β can be written this way, and PCR is least squares.`,
+      ],
+      again: [a1102, { href: "11-01-subset-selection.html", label: "11-01 · Subset selection", note: "another constraint: some β<sub>j</sub> are forced to 0." }, { href: "../08-training-and-finetuning/08-03-fine-tuning-generation-models.html", label: "08-03 · LoRA", note: "also: many weights expressed through a few free numbers." }],
+    });
+  })();
+</script>
+</body>
+</html>

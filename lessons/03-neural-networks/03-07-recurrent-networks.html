@@ -1,0 +1,830 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>03-07 · Recurrent networks</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page-local color: the memory A (hidden state) that an RNN carries from step to step. Listed in the colorkey. */
+    .c-vec2 { --c: var(--vec2); } .s-vec2 { color: var(--vec2); font-weight: 700; }
+    .s-neutral { font-weight: 700; }
+    pre .k-data { color: var(--data); } pre .k-param { color: var(--param); } pre .k-pred { color: var(--pred); }
+    pre .k-mem { color: var(--vec2); } pre .k-dim { color: var(--text-dim); }
+
+    /* 1. bag of words */
+    .bow-row { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+    .cell { min-width: 44px; padding: 3px 4px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg-sunken); text-align: center; font: 12px var(--mono); color: var(--text-dim); transition: background .3s, border-color .3s; }
+    .cell b { display: block; font-size: 15px; color: var(--text-dim); }
+    .cell.on { border-color: var(--data); background: color-mix(in srgb, var(--data) 18%, transparent); color: var(--text); }
+    .cell.on b { color: var(--data); }
+    .cell.pad b { color: var(--neutral); } .cell.cut { opacity: .3; text-decoration: line-through; }
+    .cell.slot { border-style: dashed; }
+    .lbl { font: 600 12px var(--mono); color: var(--text-dim); text-transform: uppercase; letter-spacing: .06em; margin: 10px 0 2px; }
+
+    /* charts */
+    svg .ln-train { fill: none; stroke: var(--train); stroke-width: 2.2; } svg .ln-val { fill: none; stroke: var(--val); stroke-width: 2.2; }
+    svg .ln-test { fill: none; stroke: var(--test); stroke-width: 2.2; }
+    svg .ln-test.flat { stroke-dasharray: 6 4; }
+    svg .cursor { stroke: var(--text); stroke-width: 1.2; stroke-dasharray: 3 3; }
+    svg .star { fill: var(--val); font: 700 17px var(--sans); }
+    svg .note { font: 600 12px var(--sans); fill: var(--text); }
+    svg .fade-rnn { fill: none; stroke: var(--neutral); stroke-width: 2.5; } svg .fade-lstm { fill: none; stroke: var(--vec2); stroke-width: 2.5; }
+    svg .dot-rnn { fill: var(--neutral); } svg .dot-lstm { fill: var(--vec2); }
+
+    .res th, .res td { padding: 7px 9px; } .res td.n { font-family: var(--mono); text-align: right; white-space: nowrap; } .res th.n { text-align: right; }
+
+    @media (max-width: 640px) { svg .note { font-size: 17px; } svg .star { font-size: 22px; } .cell { min-width: 38px; font-size: 11px; } }
+    @media (max-width: 640px) { td:first-child code { overflow-wrap: anywhere; } td:first-child:has(> code) { min-width: 10.5em; } #count-formula .eq { white-space: normal; } }   /* a long call must not push the text column off a phone */
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="03-01-the-neuron.html">03-01 Neuron</a>
+  <a href="03-02-activation-functions.html">03-02 Activations</a>
+  <a href="03-03-layers-and-forward-pass.html">03-03 Layers</a>
+  <a href="03-04-backpropagation.html">03-04 Backprop</a>
+  <a href="03-05-training-loop-in-pytorch.html">03-05 PyTorch loop</a>
+  <a href="03-06-convolutional-networks.html">03-06 CNNs</a>
+  <a href="03-07-recurrent-networks.html">03-07 RNNs</a>
+  <a href="03-08-time-series-forecasting.html">03-08 Time series</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 03 · Lesson 07 · ~50 min</span>
+  <h1>Recurrent networks</h1>
+  <p class="lede">A review is a sequence of words, and the order carries meaning: "not good" is not "good". First you classify reviews while ignoring the order (bag-of-words). Then you meet the <b>recurrent network</b>: one small cell that reads the words one at a time and keeps a memory.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: words, ids, X</span>
+    <span class="chip c-param">parameters: E, W, U, B, β</span>
+    <span class="chip c-pred">prediction: O, P(positive)</span>
+    <span class="chip c-loss">loss / error</span>
+    <span class="chip c-grad">gradient</span>
+    <span class="chip c-neutral">settings you pick: L, m, K, λ, epochs</span>
+    <span class="chip c-vec2">this page: the memory A (hidden state)</span>
+    <span class="chip c-train">train</span><span class="chip c-val">validation</span><span class="chip c-test">test</span>
+  </div>
+
+  <div class="callout">
+    <strong>Where we left off (03-06)</strong>
+    A <a href="03-06-convolutional-networks.html">CNN</a> uses the structure of an image: one small filter, reused at every position.
+    An RNN does the same for a sequence: one small cell, reused at every step.
+  </div>
+
+  <div class="callout book">
+    <strong>ISLP's names → this course</strong>
+    <span class="s-data">X<sub>ℓ</sub></span> = the ℓ-th element of a sequence (ℓ = 1 … <span class="s-neutral">L</span>).
+    <span class="s-vec2">A<sub>ℓ</sub></span> = the hidden activations after step ℓ: our hidden layer h of <a href="03-03-layers-and-forward-pass.html">03-03</a>, here called the <b>memory</b> or hidden state.
+    <span class="s-pred">O<sub>ℓ</sub></span> = the output after step ℓ. <span class="s-param">W</span>, <span class="s-param">U</span>, <span class="s-param">B</span> = three weight matrices; ISLP's β and w<sub>k0</sub> are our weights and biases.
+    <span class="s-neutral">K</span> = hidden units (ISLP uses K for several things; here it is never "classes"). <span class="s-neutral">m</span> = embedding size, <span class="s-neutral">D</span> = dictionary size.
+    <b>Accuracy</b> = share correct (ML habit); <b>error rate</b> = 1 − accuracy (statistics habit).
+  </div>
+
+  <!-- ─────────────────────────────── 1. Bag of words -->
+  <h2 id="bag-of-words">1. Documents as numbers: the bag-of-words</h2>
+  <p>The book's data: <b>IMDb</b> movie reviews. 25,000 for training, 25,000 for testing, half positive and half negative. The label is the <b>sentiment</b>. A review can have any length, slang, typos. A model needs numbers of a fixed size. Turning a document into features is called <b>featurizing</b>.</p>
+  <p>The simplest way: a <b>bag-of-words</b>. Take a dictionary of <span class="s-neutral">M</span> words. For each review write 1 if the word occurs, else 0.</p>
+
+  <div class="card">
+    <div class="btn-row pick" id="bow-pick">
+      <button data-r="0" aria-pressed="true">Review A</button>
+      <button data-r="1">Review B</button>
+      <button data-r="2">Review C</button>
+      <button id="bow-shuffle">🔀 Shuffle the words</button>
+      <button id="bow-reset">↺ Reset</button>
+    </div>
+    <div class="lbl">the review, after the dictionary</div>
+    <div><span class="toks" id="bow-toks"></span></div>
+    <div class="lbl">its feature vector: one slot per dictionary word</div>
+    <div class="bow-row" id="bow-vec"></div>
+    <div class="lbl">stored sparse: only the positions of the 1s</div>
+    <pre id="bow-sparse" style="margin: 4px 0"></pre>
+    <p class="status" id="bow-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>Find the flaw</strong>
+    <ol>
+      <li>Review A has a word that is not in the dictionary. It becomes <code>&lt;UNK&gt;</code> (unknown). Every review starts with <code>&lt;START&gt;</code>.</li>
+      <li>Press <b>Shuffle the words</b>. The vector does not change. The bag has no order.</li>
+      <li>Compare <b>Review B</b> and <b>Review C</b>. Opposite meaning, the same vector.</li>
+    </ol>
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The dictionary is cut</h4><p>The book keeps the <b>10,000</b> most frequent words of the training reviews. All others become <code>&lt;UNK&gt;</code>. The feature vector has length 10,000.</p></div>
+    <div class="card"><h4>Mostly zeros</h4><p>The training matrix is 25,000 × 10,000 = 250 million cells. Only <b>1.3%</b> are 1: about 3.3 million. Such a matrix is <b>sparse</b>.</p></div>
+    <div class="card"><h4>Sparse format</h4><p>Store only where the non-zeros are. Here all non-zeros are 1, so the positions are enough. Dense float32: 250 M × 4 bytes ≈ 0.93 GB. Sparse: a few tens of MB.</p></div>
+  </div>
+  <p class="muted small">Here presence only (0 / 1), as in ISLP. Counting how often each word occurs, or its relative frequency, are the other common choices: <a href="../04-tokens-and-embeddings/04-03-from-bag-of-words-to-contextual-embeddings.html#bow">04-03 §1</a> uses counts. Real systems cut text into tokens, not words: <a href="../04-tokens-and-embeddings/04-01-tokenization.html">04-01</a>.</p>
+
+  <!-- ─────────────────────────────── 2. Lasso vs neural net -->
+  <h2 id="two-sequences">2. Two classifiers on the bag: lasso and a small network</h2>
+  <p>The book fits two models on the 10,000 bag-of-words features, with 2,000 of the training reviews set aside for <span class="s-val">validation</span>:</p>
+  <div class="grid">
+    <div class="card"><h4>Lasso logistic regression</h4><p>Logistic regression (<a href="../02-classic-ml/02-04-logistic-regression.html">02-04</a>) with an L1 penalty <span class="s-neutral">λ</span> (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#regularization">02-05 §4</a>). A big λ sets most word weights to exactly 0. One fit per λ: a <b>path</b> of 50 models, from "no words" to "all words".</p></div>
+    <div class="card"><h4>A two-class neural network</h4><p>10,000 inputs → 16 ReLU units → 16 ReLU units → 1 output. Trained with SGD. One model per <b>epoch</b>: also a sequence of models, from "knows nothing" to "memorized the training set".</p></div>
+  </div>
+
+  <div class="card">
+    <div class="pair">
+      <div class="stage"><svg id="fig-lasso" viewBox="0 0 400 300" role="img" aria-label="Accuracy of the lasso against minus log lambda"></svg>
+        <p class="stage-caption"><b>Lasso.</b> Left = strong penalty, few words. Right = weak penalty, many words.</p></div>
+      <div class="stage"><svg id="fig-nn" viewBox="0 0 400 300" role="img" aria-label="Accuracy of the neural network against epochs"></svg>
+        <p class="stage-caption"><b>Neural net.</b> Each epoch = one more pass over the training reviews. Dashed: the test accuracy of the last epoch.</p></div>
+    </div>
+    <div class="controls"><div id="fig-lam"></div></div>
+    <div class="readout">
+      <span>words kept <b class="s-param" id="fig-nz"></b></span>
+      <span><span class="s-train">train</span> <b id="fig-tr"></b></span>
+      <span><span class="s-val">validation</span> <b id="fig-va"></b></span>
+      <span><span class="s-test">test</span> <b id="fig-te"></b></span>
+    </div>
+    <p class="status muted" id="fig-status"></p>
+    <div class="btn-row"><button class="primary" id="fig-play">▶ Walk the path</button><button id="fig-reset">↺ Reset</button></div>
+    <p class="muted small"><b>Not IMDb.</b> The book's Figure 10.11 uses the real reviews, whose download host could not be reached when this page was built. These curves are measured on the lab's <b>synthetic stand-in</b> corpus (5,000 training, 1,000 validation, 3,000 test reviews, the same 10,003 word ids), with the book's code. The shapes are the book's; the numbers are not. On IMDb the book reports about <b>88%</b> test accuracy for both models.</p>
+  </div>
+  <div class="grid">
+    <div class="card"><h4>Training accuracy only goes up</h4><p>Along both sequences the <span class="s-train">training</span> accuracy rises to 100%. It cannot tell you where to stop.</p></div>
+    <div class="card"><h4>Validation picks the model</h4><p>The <span class="s-val">validation</span> curve peaks, then falls: overfitting. Take the model at the ★, then score it once on the <span class="s-test">test</span> set (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html">02-06</a>).</p></div>
+    <div class="card"><h4>λ and epochs do the same job</h4><p>A smaller λ and more epochs both let the model fit the training data harder. Stopping early is a form of regularization (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#early-stopping">02-05 §5</a>).</p></div>
+  </div>
+
+  <p>The book's lasso path with scikit-learn:</p>
+  <pre><code>((X_train, Y_train), (X_valid, Y_valid), (X_test, Y_test)) = load_sparse(validation=2000, random_state=0, root='data/IMDB')
+
+lam_max = np.abs(X_train.T * (Y_train - Y_train.mean())).max()      <span class="k-dim"># the smallest λ that still zeroes every weight</span>
+lam_val = lam_max * np.exp(np.linspace(np.log(1), np.log(1e-4), 50))  <span class="k-dim"># 50 values, from λ_max down to λ_max / 10,000</span>
+
+logit = LogisticRegression(penalty='l1', C=1/lam_max, solver='liblinear', warm_start=True, fit_intercept=True)
+coefs, intercepts = [], []
+for l in lam_val:
+    logit.C = 1/l                         <span class="k-dim"># scikit-learn's C is 1 / λ</span>
+    logit.fit(X_train, Y_train)           <span class="k-dim"># warm_start: begin from the previous λ's weights</span>
+    coefs.append(logit.coef_.copy())
+    intercepts.append(logit.intercept_)</code></pre>
+  <div class="callout warn">
+    <strong>λ in the book, C in the code (and one deprecated argument)</strong>
+    <ul>
+      <li>ISLP's text talks about the penalty <span class="s-neutral">λ</span>: bigger = stronger. scikit-learn's <code>LogisticRegression</code> takes <code>C</code> = 1 / λ: <b>bigger C = weaker penalty</b>. Its objective is C × (sum of the losses) + the penalty, with no 1/n.</li>
+      <li>This course writes the penalty on the <b>mean</b> loss (02-05 §4). The same λ is then n times stronger than in a sum-of-losses formula. That is why the book plots −log(λ / n) on the x-axis.</li>
+      <li>The book: <code>penalty='l1'</code>. Today (scikit-learn 1.8 and later): a FutureWarning, <code>penalty</code> will be removed. Write <code>l1_ratio=1</code> instead. The lab does.</li>
+      <li><code>solver='liblinear'</code> handles the sparse matrix and the L1 penalty well. <code>np.squeeze(coefs)</code> afterwards removes a useless extra dimension.</li>
+    </ul>
+  </div>
+
+  <h3>A two-class network is a non-linear logistic regression</h3>
+  <p>With two output scores <span class="s-pred">Z<sub>0</sub></span> and <span class="s-pred">Z<sub>1</sub></span> and a softmax (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>), only their difference matters:</p>
+  <div class="formula sm">
+    <span class="eq">log <span class="frac"><span>Pr(Y = 1 | X)</span><span>Pr(Y = 0 | X)</span></span> = <span class="s-pred">Z<sub>1</sub></span> − <span class="s-pred">Z<sub>0</sub></span></span>
+    <span class="eq cont">= (<span class="s-param">β<sub>10</sub></span> − <span class="s-param">β<sub>00</sub></span>) + Σ<sub>ℓ</sub> (<span class="s-param">β<sub>1ℓ</sub></span> − <span class="s-param">β<sub>0ℓ</sub></span>) <span class="s-vec2">A<sub>ℓ</sub></span></span>
+  </div>
+  <p class="muted small">ISLP (10.15). The log-odds are linear in the last hidden layer <span class="s-vec2">A</span>: logistic regression (<a href="../02-classic-ml/02-04-logistic-regression.html#log-odds">02-04 §6</a>) on learned features. And the softmax is redundant: for K classes K − 1 sets of weights are enough. So the code uses <b>one</b> output and a sigmoid: <code>SimpleModule.binary_classification</code>, loss <code>BCEWithLogitsLoss</code> (03-05 §5).</p>
+
+  <div class="callout why">
+    <strong>What the bag cannot see: context</strong>
+    Two fixes. <b>Bag of n-grams</b>: also count pairs of neighboring words (2-grams). "Blissfully long" is praise, "blissfully short" is not. The dictionary explodes.
+    Or treat the review as a <b>sequence</b> and let the model read the words in order. That is the rest of this lesson.
+  </div>
+
+  <!-- ─────────────────────────────── 3. The RNN -->
+  <h2 id="rnn">3. The recurrent network: one cell, reused at every step</h2>
+  <p>Many kinds of data are sequences: documents, weather and sensor readings, prices, speech and music, handwriting. A <b>recurrent neural network</b> (RNN) takes a sequence <span class="mexpr"><span class="s-data">X</span> = {<span class="s-data">X<sub>1</sub></span>, <span class="s-data">X<sub>2</sub></span>, …, <span class="s-data">X<sub>L</sub></span>}</span> and processes it one element at a time.</p>
+  <p>It keeps a vector <span class="s-vec2">A</span>, the <b>hidden state</b>. At every step it mixes the new element with the old state:</p>
+  <div class="formula" id="rnn-formula">
+    <span class="eq"><span class="s-vec2" data-sym="A">A<sub>ℓ</sub></span> = <span data-sym="g">g</span>( <span class="s-param" data-sym="w0">w<sub>0</sub></span> + <span data-sym="in"><span class="s-param" data-sym="W">W</span> <span class="s-data" data-sym="X">X<sub>ℓ</sub></span></span> + <span data-sym="mem"><span class="s-param" data-sym="U">U</span> <span class="s-vec2" data-sym="prev">A<sub>ℓ−1</sub></span></span> )</span>
+    <span class="eq"><span class="s-pred" data-sym="O">O<sub>ℓ</sub></span> = <span class="s-param" data-sym="b0">β<sub>0</sub></span> + <span data-sym="out"><span class="s-param" data-sym="B">β</span> · <span class="s-vec2">A<sub>ℓ</sub></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">X<sub>ℓ</sub></dt><dd>the ℓ-th element: a vector of p numbers (one word, one day).</dd>
+    <dt class="s-vec2">A<sub>ℓ</sub></dt><dd>the memory after step ℓ: K numbers. <span class="s-vec2">A<sub>0</sub></span> = all zeros.</dd>
+    <dt class="s-param">W, U, w<sub>0</sub></dt><dd>the cell's weights: K × p for the input, K × K for the memory, K intercepts. <b>The same at every step.</b></dd>
+    <dt class="s-param">β<sub>0</sub>, β</dt><dd>the output layer B: K + 1 weights.</dd>
+    <dt class="s-pred">O<sub>ℓ</sub></dt><dd>the prediction after step ℓ. Usually only the last one, <span class="s-pred">O<sub>L</sub></span>, is used.</dd>
+  </dl>
+  <p class="muted small">ISLP (10.16) and (10.17), written with matrices. Unit by unit: <span class="mexpr"><span class="s-vec2">A<sub>ℓk</sub></span> = g(<span class="s-param">w<sub>k0</sub></span> + Σ<sub>j</sub> <span class="s-param">w<sub>kj</sub></span><span class="s-data">X<sub>ℓj</sub></span> + Σ<sub>s</sub> <span class="s-param">u<sub>ks</sub></span><span class="s-vec2">A<sub>ℓ−1,s</sub></span>)</span>. g is an activation such as ReLU or tanh (<a href="03-02-activation-functions.html">03-02</a>). For a yes / no answer a sigmoid follows <span class="s-pred">O</span>.
+    The explainer uses the tiny network of the picture below. Pick its step: <span class="btn-row pick" id="rnn-step" style="display:inline-flex;margin:0;vertical-align:middle"><button data-s="0">word 1</button><button data-s="1">word 2</button><button data-s="2">word 3</button><button data-s="3" aria-pressed="true">word 4</button></span></p>
+
+  <p>The same network drawn once per step is called <b>unrolled</b>. Follow one review through it:</p>
+  <div class="card">
+    <div id="unroll-scene"></div>
+    <p class="muted small">A toy RNN with hand-set weights so the numbers are easy to follow: word vectors of size <span class="s-neutral">m</span> = 2, <span class="s-neutral">K</span> = 2 hidden units, g = tanh. Every number is computed on this page by equations (10.16) and (10.17).
+      The tile "memory A" shows the first of the two hidden units. Step 9 uses a 60-word review; step 10 adds a second track that keeps 98% of its content per step (a simplified LSTM cell state).</p>
+  </div>
+  <div class="grid">
+    <div class="card"><h4>Weight sharing</h4><p><span class="s-param">W</span>, <span class="s-param">U</span>, <span class="s-param">B</span> do not depend on ℓ. A review of 5 words and one of 500 use the same knobs. Like one convolution filter used on every patch (<a href="03-06-convolutional-networks.html#channels">03-06 §3</a>).</p></div>
+    <div class="card"><h4>The loss looks only at the end</h4><p>For a number as target: <span class="mexpr">(<span class="s-data">Y</span> − <span class="s-pred">O<sub>L</sub></span>)²</span>, summed over all n sequences (ISLP 10.18, 10.19). Still every <span class="s-data">X<sub>ℓ</sub></span> matters: it reaches <span class="s-pred">O<sub>L</sub></span> through the chain of <span class="s-vec2">A</span>s, and backprop follows that chain back (<a href="03-04-backpropagation.html">03-04</a>).</p></div>
+    <div class="card"><h4>Why keep O<sub>1</sub> … O<sub>L−1</sub>?</h4><p>They are free (same <span class="s-param">B</span>), they show the prediction evolving, and some tasks need all of them: when the answer is a sequence too, such as a translation.</p></div>
+  </div>
+
+  <!-- ─────────────────────────────── 4. Count -->
+  <h2 id="count">4. Counting the knobs</h2>
+  <p>The simple RNN "has relatively few parameters" (ISLP). With <span class="s-neutral">K</span> hidden units and <span class="s-neutral">m</span> numbers per word:</p>
+  <div class="formula" id="count-formula">
+    <span class="eq"><span data-sym="total">knobs</span> = <span data-sym="W"><span class="s-neutral" data-sym="K">K</span> × (<span class="s-neutral" data-sym="m">m</span> + 1)</span> + <span data-sym="U"><span class="s-neutral">K</span> × <span class="s-neutral">K</span></span> + <span data-sym="B">(<span class="s-neutral">K</span> + 1)</span> + <span data-sym="E"><span class="s-neutral">m</span> × <span class="s-neutral" data-sym="D">D</span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-param">K × (m + 1)</dt><dd><span class="s-param">W</span> with its intercepts: each hidden unit listens to the m numbers of the word.</dd>
+    <dt class="s-param">K × K</dt><dd><span class="s-param">U</span>: each hidden unit listens to all K units of the previous step.</dd>
+    <dt class="s-param">K + 1</dt><dd><span class="s-param">B</span>: one output. ISLP counts 2(K + 1) for a two-class softmax; the lab's code uses one output.</dd>
+    <dt class="s-param">m × D</dt><dd><span class="s-param">E</span>: the embedding table (next section), if it is learned. "By far the biggest cost".</dd>
+  </dl>
+  <p class="muted small">The sequence length <span class="s-neutral">L</span> is not in the formula.</p>
+
+  <!-- ─────────────────────────────── 5. Embeddings and padding -->
+  <h2 id="embedding">5. Words in, as vectors: embedding, truncating, padding</h2>
+  <p>What is <span class="s-data">X<sub>ℓ</sub></span> for a word? A one-hot vector has 10,000 slots: 9,999 zeros and a single 1. Far too wide. Instead give each word <span class="s-neutral">m</span> real numbers: an <b>embedding</b>. <span class="s-neutral">m</span> is "in the low 100s, or even less".</p>
+  <div class="grid">
+    <div class="card"><h4>The matrix E</h4><p>ISLP: a matrix <span class="s-param">E</span> of size m × 10,000, one column per word. Multiplying it with a one-hot vector picks one column. In code it is a table lookup by word id: <code>nn.Embedding</code>. The full story is <a href="../04-tokens-and-embeddings/04-02-word-embeddings.html#lookup">04-02 §1</a>.</p></div>
+    <div class="card"><h4>Learned for the task</h4><p>With enough labeled documents, <span class="s-param">E</span> is trained together with the network: the <b>embedding layer</b>. Backprop reaches into the table.</p></div>
+    <div class="card"><h4>Or pretrained and frozen</h4><p>Put in a ready-made <span class="s-param">E</span> (word2vec, GloVe) and do not train it: <b>weight freezing</b>. Words with similar meaning sit close together there (<a href="../04-tokens-and-embeddings/04-02-word-embeddings.html#classifier">04-02 §4</a>).</p></div>
+  </div>
+  <div class="callout">
+    <strong>ISLP says word2vec and GloVe are "a variant of principal components analysis"</strong>
+    That is the book's one-line summary. More exactly: GloVe factorizes a table of word co-occurrence counts, which is close in spirit to PCA. word2vec trains a small classifier that predicts neighboring words (04-02 §4 trains one live). Both end with the same thing: one dense vector per word.
+  </div>
+  <p>Reviews differ in length, a batch tensor does not. The book's rule: keep the <b>last</b> <span class="s-neutral">L</span> words; if a review is shorter, <b>pad with zeros in front</b>.</p>
+  <div class="card">
+    <div class="controls"><div id="pad-n"></div></div>
+    <div class="lbl">the review: word ids</div>
+    <div class="bow-row" id="pad-in"></div>
+    <div class="lbl">what the network gets: exactly L = 8 ids</div>
+    <div class="bow-row" id="pad-out"></div>
+    <p class="status muted" id="pad-status"></p>
+    <div class="btn-row"><button id="pad-reset">↺ Reset</button></div>
+  </div>
+  <p class="muted small">Why the end and not the start? The prediction comes from the last memory <span class="s-vec2">A<sub>L</sub></span>. Zeros in front are read first and do little harm; real words then come last, close to the prediction. The book uses <span class="s-neutral">L</span> = 500: more than 90% of the reviews are shorter. id 0 = padding. Transformers pad too, at the other end and with a mask (<a href="../04-tokens-and-embeddings/04-01-tokenization.html">04-01</a>).</p>
+
+  <!-- ─────────────────────────────── 6. Washing out, LSTM -->
+  <h2 id="lstm">6. The result, the problem, and the LSTM</h2>
+  <p>The book's simple RNN on IMDb: embedding <span class="s-neutral">m</span> = 32 (learned), one recurrent layer with <span class="s-neutral">K</span> = 32, dropout. Test accuracy: "a disappointing <b>76%</b>". With GloVe vectors: slightly worse. The bag-of-words models got 88%.</p>
+  <p>Why? In a long sequence an early signal must pass through every later step. Each step squashes and mixes it. It gets <b>washed out</b> before it reaches <span class="s-vec2">A<sub>L</sub></span> (<a href="#unroll-9">step 9 of the picture</a>).</p>
+  <div class="card">
+    <div class="stage"><svg id="fade-chart" viewBox="0 0 640 290" role="img" aria-label="How much of a signal is left after a number of steps"></svg>
+      <p class="stage-caption">A one-number model of the chain: each step multiplies what is left of an old signal by a factor. <span class="s-neutral">Gray</span>: simple RNN. <span class="s-vec2">Teal</span>: an LSTM's long-term track.</p></div>
+    <div class="controls"><div id="fade-rnn"></div><div id="fade-lstm"></div></div>
+    <div class="readout">
+      <span>after 100 steps: simple RNN <b class="s-neutral" id="fade-a"></b></span>
+      <span>LSTM track <b class="s-vec2" id="fade-b"></b></span>
+      <span>after 500 steps: LSTM track <b class="s-vec2" id="fade-c"></b></span>
+    </div>
+    <div class="btn-row"><button id="fade-reset">↺ Reset</button></div>
+  </div>
+  <p>The fix the book uses: <b>LSTM</b>, "long short-term memory". The cell keeps <b>two tracks</b> of hidden activations: a short-term one (like <span class="s-vec2">A</span>) and a long-term one that is changed only a little at each step. So <span class="s-vec2">A<sub>ℓ</sub></span> gets input from far back and from close by. ISLP stops there. One level deeper:</p>
+  <div class="formula sm">
+    <span class="eq"><span class="s-vec2">c<sub>ℓ</sub></span> = <span class="s-neutral">f<sub>ℓ</sub></span> · <span class="s-vec2">c<sub>ℓ−1</sub></span> + <span class="s-neutral">i<sub>ℓ</sub></span> · <span class="s-vec2">c̃<sub>ℓ</sub></span></span>
+    <span class="eq"><span class="s-vec2">A<sub>ℓ</sub></span> = <span class="s-neutral">o<sub>ℓ</sub></span> · tanh(<span class="s-vec2">c<sub>ℓ</sub></span>)</span>
+  </div>
+  <div class="grid">
+    <div class="card"><h4>c: the long-term track</h4><p>Updated by "keep a share of the old, add a share of the new". No squashing in between. If the keep-share <span class="s-neutral">f</span> stays near 1, a signal survives hundreds of steps.</p></div>
+    <div class="card"><h4>f, i, o: three gates</h4><p>Each is a small sigmoid layer (0 … 1) that looks at <span class="s-data">X<sub>ℓ</sub></span> and <span class="s-vec2">A<sub>ℓ−1</sub></span>. <b>f</b>orget: how much old to keep. <b>i</b>nput: how much new to write. <b>o</b>utput: how much to show.</p></div>
+    <div class="card"><h4>4 times the knobs</h4><p>The three gates and the candidate <span class="s-vec2">c̃</span> each have their own W, U and intercepts. So an LSTM cell has 4 × the simple cell's weights: 8,448 for m = K = 32 in PyTorch.</p></div>
+  </div>
+  <div class="table-scroll"><table class="res">
+    <tr><th>Model on IMDb (the book)</th><th>Uses word order?</th><th class="n">Test accuracy</th></tr>
+    <tr><td>Lasso logistic regression on bag-of-words</td><td>no</td><td class="n">≈ 88%</td></tr>
+    <tr><td>Dense net 10,000 → 16 → 16 → 1 on bag-of-words</td><td>no</td><td class="n">≈ 88% (lab run, last epoch: 85.5%)</td></tr>
+    <tr><td>Simple RNN, m = 32, K = 32</td><td>yes</td><td class="n">76%</td></tr>
+    <tr><td>LSTM, m = 32, K = 32</td><td>yes</td><td class="n">87% (lab run: 84.8%)</td></tr>
+    <tr><td>Leading models, early 2020</td><td>yes</td><td class="n">&gt; 95%</td></tr>
+  </table></div>
+  <div class="callout why">
+    <strong>Read the table honestly</strong>
+    The LSTM fixed the simple RNN, and only <b>matched</b> the bag-of-words. At this size, on this task, word order bought nothing, and LSTMs "take a long time to train". The models above 95% are large pretrained ones. The step that made them possible is <b>attention</b>: every word looks directly at every other word, with no chain to wash out in (<a href="../05-transformers/05-01-attention.html">05-01</a>). Classifying text with such models: <a href="../06-using-llms/06-01-text-classification.html">06-01</a>.
+  </div>
+
+  <!-- ─────────────────────────────── 7. The book's code -->
+  <h2 id="code">7. The book's code: IMDb with Lightning</h2>
+  <p>ISLP ships the reviews already turned into numbers, in three forms:</p>
+  <div class="table-scroll"><table>
+    <tr><th>Loader (<code>ISLP.torch.imdb</code>)</th><th>Gives</th><th>For</th></tr>
+    <tr><td><code>load_tensor(root=…)</code></td><td>bag-of-words as a <b>sparse</b> torch tensor, 25,000 × 10,003</td><td>the dense net</td></tr>
+    <tr><td><code>load_sparse(validation=2000, random_state=0, root=…)</code></td><td>the same as a SciPy sparse matrix, split into train / validation / test</td><td>scikit-learn's lasso</td></tr>
+    <tr><td><code>load_sequential(root=…)</code></td><td>word ids, the last 500 per review, zeros in front</td><td>the RNN / LSTM</td></tr>
+    <tr><td><code>load_lookup(root=…)</code></td><td>a dict id → word, to read a review back</td><td>checking</td></tr>
+  </table></div>
+  <pre><code>(imdb_seq_train, imdb_seq_test) = load_sequential(root='data/IMDB')
+padded_sample = np.asarray(imdb_seq_train.tensors[0][0])      <span class="k-dim"># a TensorDataset keeps its tensors in .tensors: [0] = X, [1] = Y</span>
+sample_review = padded_sample[padded_sample > 0][:12]         <span class="k-dim"># drop the padding zeros</span>
+lookup = load_lookup(root='data/IMDB')
+' '.join(lookup[i] for i in sample_review)
+<span class="k-dim"># "&lt;START&gt; this film was just brilliant casting location scenery story direction everyone's"</span></code></pre>
+  <p>First the bag-of-words network of section 2:</p>
+  <pre><code>(imdb_train, imdb_test) = load_tensor(root='data/IMDB')
+imdb_dm = SimpleDataModule(imdb_train, imdb_test, validation=2000,       <span class="k-dim"># 2,000 training reviews become validation data</span>
+                           num_workers=min(6, max_num_workers), batch_size=512)
+
+class IMDBModel(nn.Module):
+    def __init__(self, input_size):
+        super(IMDBModel, self).__init__()
+        self.<span class="k-param">dense1</span> = nn.Linear(input_size, 16)
+        self.activation = nn.ReLU()
+        self.<span class="k-param">dense2</span> = nn.Linear(16, 16)
+        self.<span class="k-param">output</span> = nn.Linear(16, 1)
+    def forward(self, x):
+        val = x
+        for _map in [self.<span class="k-param">dense1</span>, self.activation, self.<span class="k-param">dense2</span>, self.activation, self.<span class="k-param">output</span>]:
+            val = _map(val)
+        return torch.flatten(val)                 <span class="k-dim"># [B, 1] → [B]: one logit per review</span>
+
+imdb_model = IMDBModel(imdb_test.tensors[0].size()[1])                    <span class="k-dim"># 10,003 inputs</span>
+imdb_optimizer = RMSprop(imdb_model.parameters(), lr=0.001)
+imdb_module = SimpleModule.binary_classification(imdb_model, optimizer=imdb_optimizer)
+imdb_trainer = Trainer(deterministic=True, max_epochs=30, logger=imdb_logger, callbacks=[ErrorTracker()])
+imdb_trainer.fit(imdb_module, datamodule=imdb_dm)
+imdb_trainer.test(imdb_module, datamodule=imdb_dm)     <span class="k-dim"># [{'test_loss': 1.0863, 'test_accuracy': 0.8550}]</span></code></pre>
+  <p class="muted small">10,003 × 16 + 16 + 16 × 16 + 16 + 16 + 1 = 160,353 knobs. After all 30 epochs the test accuracy is 85.5%; at its best epoch (picked on validation data) the book's figure shows about 88%. The book draws the lasso panel and this panel in two notebook cells: <code>%%capture</code> at the top of the first cell holds the half-finished figure back, and a last line <code>fig</code> shows it.</p>
+  <p>10,000 words + 3 special ids (padding, <code>&lt;START&gt;</code>, <code>&lt;UNK&gt;</code>) = 10,003. Now the sequence model:</p>
+  <pre><code>class LSTMModel(nn.Module):
+    def __init__(self, input_size):
+        super(LSTMModel, self).__init__()
+        self.<span class="k-param">embedding</span> = nn.Embedding(input_size, 32)                        <span class="k-dim"># E: 10,003 rows × m = 32</span>
+        self.<span class="k-param">lstm</span> = nn.LSTM(input_size=32, hidden_size=32, batch_first=True)  <span class="k-dim"># K = 32</span>
+        self.<span class="k-param">dense</span> = nn.Linear(32, 1)                                        <span class="k-dim"># B: one logit</span>
+    def forward(self, x):
+        <span class="k-mem">val</span>, (h_n, c_n) = self.<span class="k-param">lstm</span>(self.<span class="k-param">embedding</span>(<span class="k-data">x</span>))    <span class="k-dim"># x [B, 500] ids → [B, 500, 32] → val [B, 500, 32]</span>
+        return torch.flatten(self.<span class="k-param">dense</span>(<span class="k-mem">val</span>[:, -1]))        <span class="k-dim"># only the last step: A_L → O_L</span>
+
+lstm_model = LSTMModel(X_test.shape[-1])                      <span class="k-dim"># 10,003</span>
+summary(lstm_model, input_data=imdb_seq_train.tensors[0][:10],
+        col_names=['input_size', 'output_size', 'num_params'])</code></pre>
+  <pre><code>Layer (type:depth-idx)   Input Shape     Output Shape     Param #
+LSTMModel                [10, 500]       [10]             --
+  Embedding: 1-1         [10, 500]       [10, 500, 32]    320,096      <span class="k-dim"># 10,003 × 32</span>
+  LSTM: 1-2              [10, 500, 32]   [10, 500, 32]    8,448        <span class="k-dim"># 4 × (32·32 + 32·32 + 32 + 32)</span>
+  Linear: 1-3            [10, 32]        [10, 1]          33
+Total params: 328,577</code></pre>
+  <pre><code>imdb_seq_dm = SimpleDataModule(imdb_seq_train, imdb_seq_test, validation=2000,
+                               batch_size=300, num_workers=min(6, max_num_workers))
+lstm_module = SimpleModule.binary_classification(lstm_model)       <span class="k-dim"># BCEWithLogitsLoss + accuracy; default optimizer RMSprop</span>
+lstm_trainer = Trainer(deterministic=True, max_epochs=20, logger=lstm_logger, callbacks=[ErrorTracker()])
+lstm_trainer.fit(lstm_module, datamodule=imdb_seq_dm)
+lstm_trainer.test(lstm_module, datamodule=imdb_seq_dm)             <span class="k-dim"># [{'test_loss': 0.8178, 'test_accuracy': 0.8476}]</span></code></pre>
+  <div class="table-scroll"><table>
+    <tr><th>Call</th><th>What it does</th></tr>
+    <tr><td><code>nn.Embedding(10003, 32)</code></td><td>A table with one row of 32 numbers per id. Input: integer ids. Output: their rows. Learned.</td></tr>
+    <tr><td><code>nn.LSTM(32, 32, batch_first=True)</code></td><td>The LSTM cell, run over all steps. Returns the short-term memory after <b>every</b> step (<code>val</code>) and the two final tracks <code>(h_n, c_n)</code>.</td></tr>
+    <tr><td><code>val[:, -1]</code></td><td>For each review, the memory after the last word. With front padding, the last position is always a real word.</td></tr>
+    <tr><td><code>SimpleModule.binary_classification(model)</code></td><td>ISLP's Lightning wrapper (<a href="03-05-training-loop-in-pytorch.html#packaged">03-05 §11</a>) for a yes / no target with one logit. <code>ErrorTracker()</code> collects the validation and test predictions of all batches.</td></tr>
+    <tr><td><code>summary(…)</code></td><td><code>torchinfo</code>: runs one batch through the model and prints each layer's shapes and knob count.</td></tr>
+  </table></div>
+  <div class="callout warn">
+    <strong>The book …; today …</strong>
+    <ul>
+      <li><b>The data.</b> The loaders download from ISLP's own host (<code>imdb.jtaylor.su.domains</code>). It did not answer when this lesson was built, so the calls above are shown as printed in the book and were <b>not re-run here</b>. The lab asks through <code>islp_data.fetch("imdb")</code>; if the host is down it says so and uses a small synthetic stand-in.</li>
+      <li><b>Sparse batches.</b> The book feeds <code>load_tensor</code>'s sparse tensor straight into <code>SimpleDataModule</code>. Today's PyTorch (2.15 here) refuses: "Batches of sparse tensors are not currently supported by the default collate_fn". Today: make it dense first (<code>X.to_dense()</code>, about 1 GB of RAM for 25,000 reviews). Checked on a synthetic sparse tensor.</li>
+      <li><code>nn.RNN</code> and <code>nn.LSTM</code> keep <b>two</b> intercept vectors per unit (<code>bias_ih</code>, <code>bias_hh</code>). So PyTorch shows K more knobs per gate than ISLP's formula.</li>
+      <li><code>seed_everything</code>: import it from <code>pytorch_lightning</code>, not from <code>pytorch_lightning.utilities.seed</code>. <code>num_workers &gt; 0</code> in a script needs <code>if __name__ == "__main__":</code> on Python 3.14.</li>
+      <li>The book's text says the LSTM reaches 87%; its printed lab output is 84.8%. Runs differ.</li>
+    </ul>
+  </div>
+
+  <!-- ─────────────────────────────── 8. Variations -->
+  <h2 id="variations">8. Beyond the simple RNN</h2>
+  <div class="grid">
+    <div class="card"><h4>1-D convolution</h4><p>Treat the sequence of word vectors as an image that is one "pixel" high. A filter slides along it and learns short phrases. The CNN of <a href="03-06-convolutional-networks.html">03-06</a>, in one dimension.</p></div>
+    <div class="card"><h4>Stacked layers</h4><p>The sequence <span class="s-vec2">A<sub>1</sub> … A<sub>L</sub></span> of one recurrent layer becomes the input sequence of the next (<code>num_layers=2</code>).</p></div>
+    <div class="card"><h4>Bidirectional</h4><p>One RNN reads left to right, a second right to left; their memories are joined (<code>bidirectional=True</code>). Each position then knows both sides.</p></div>
+    <div class="card"><h4>Seq2Seq</h4><p>Input and output are both sequences, as in translation. One RNN reads, a second one writes; the hidden state carries the meaning across: <a href="../05-transformers/05-02-multi-head-attention-and-transformer-block.html#enc-dec">05-02 §7</a>.</p></div>
+  </div>
+  <p class="muted small">ISLP: the algorithms that fit RNNs "can be complex and computationally costly"; good software hides most of it. Systems you use daily (the book names Google Translate) were built by teams of skilled engineers and trained with massive compute and data. One long series of numbers instead of many documents is the next lesson.</p>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Bag-of-words</b>: one 0 / 1 slot per dictionary word. 25,000 × 10,000, 1.3% non-zero → stored <b>sparse</b>. No word order.</li>
+      <li>Lasso (a path over <span class="s-neutral">λ</span>) and a small net (a path over epochs) both overfit; <span class="s-val">validation</span> picks the point. Both ≈ 88% on IMDb. scikit-learn's <code>C</code> = 1 / λ.</li>
+      <li><b>RNN</b>: <span class="mexpr"><span class="s-vec2">A<sub>ℓ</sub></span> = g(<span class="s-param">w<sub>0</sub></span> + <span class="s-param">W</span><span class="s-data">X<sub>ℓ</sub></span> + <span class="s-param">U</span><span class="s-vec2">A<sub>ℓ−1</sub></span>)</span>, <span class="mexpr"><span class="s-pred">O<sub>ℓ</sub></span> = <span class="s-param">β<sub>0</sub></span> + <span class="s-param">β</span>·<span class="s-vec2">A<sub>ℓ</sub></span></span>. The same <span class="s-param">W, U, B</span> at every step; the prediction comes from <span class="s-pred">O<sub>L</sub></span>.</li>
+      <li>Knobs: K(m + 1) + K² + (K + 1), plus m × D for a learned embedding. The length L does not count.</li>
+      <li>Words enter as <b>embeddings</b> (m numbers each). Keep the last L words, pad with zeros in front.</li>
+      <li>Simple RNN on IMDb: 76%. Early words are <b>washed out</b>. The <b>LSTM</b> adds a long-term track with gates: 87%.</li>
+      <li>Code: <code>nn.Embedding</code> → <code>nn.LSTM(batch_first=True)</code> → <code>val[:, -1]</code> → <code>nn.Linear</code>; 328,577 knobs, 320,096 of them in the embedding.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/03-07_recurrent_networks.py</code></strong><br>
+    You write the bag-of-words and the pad / truncate rule, the RNN cell in NumPy (checked against <code>nn.RNN</code>, number for number), the book's <code>LSTMModel</code> (328,577 knobs), the lasso path, and the Lightning training call. Then three models compete on the same reviews.
+    IMDb is tried first (<code>islp_data.fetch("imdb")</code>, size printed before any download). If its host is down the lab says so and runs on a synthetic stand-in corpus (the IMDb branch could not be tested for that reason: only the stand-in run is verified) where "not good" / "not bad" make word order matter. Filled, on the stand-in: under a minute on your GPU; it prints the device.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>An Introduction to Statistical Learning (ISLP), Chapter 10</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor. <b>10.4</b> <i>"Document Classification"</i>, <b>10.5</b> <i>"Recurrent Neural Networks"</i>, <b>10.5.1</b> <i>"Sequential Models for Document Classification"</i>, <b>10.5.3</b> <i>"Summary of RNNs"</i>, and labs <b>10.9.5</b> and <b>10.9.6</b> (IMDb half).
+    Same models and code as the book. Changed or added here: the bag-of-words demo uses three made-up reviews and a 16-word dictionary; the lasso / network curves are from the lab's synthetic stand-in, not IMDb (labeled); the unrolled picture uses a toy RNN with m = K = 2; the LSTM equations, the fade chart and the PyTorch notes are extras; three API changes are labeled.
+    For embeddings in depth see Hands-On LLMs ch 2 (<a href="../04-tokens-and-embeddings/04-02-word-embeddings.html">04-02</a>).
+    <br><b>Sources the book cites:</b> IMDb data: Maas et al., <i>"Learning word vectors for sentiment analysis"</i>, ACL (2011) ·
+    word2vec: Mikolov, Chen, Corrado &amp; Dean (2013) · GloVe: Pennington, Socher &amp; Manning (2014) ·
+    the preprocessed data comes from the <code>keras</code> package (Chollet &amp; Allaire, <i>Deep Learning with R</i>, 2018).
+  </div>
+
+  <div class="next-prev">
+    <a href="03-06-convolutional-networks.html"><small>◀ Previous</small>03-06 · Convolutional networks</a>
+    <a class="next" href="03-08-time-series-forecasting.html"><small>Next ▶</small>03-08 · Time series forecasting</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, clamp, fmt, num, svg, chip, player, pressOne, esc } = AiLab;
+  const EX = {}, LIVE = { step: 3 };
+  const refresh = (...names) => names.forEach((name) => { if (EX[name]) EX[name].refresh(); });
+  const f2 = (v) => fmt(v, 2), f3 = (v) => fmt(v, 3), pct = (v) => `${fmt(v * 100, 1)}%`, big = (v) => Math.round(v).toLocaleString("en-US");
+  const pathOf = (points) => points.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
+  const sigmoid = (z) => 1 / (1 + Math.exp(-z));
+
+  /* ── 1. Bag of words: a 16-word dictionary, three reviews ── */
+  {
+    const DICT = ["the", "film", "was", "not", "good", "bad", "it", "this", "just", "brilliant", "plot", "actor", "story", "i", "loved", "boring"];
+    const REVIEWS = ["this film was just brilliant casting", "the film was not good it was bad", "the film was not bad it was good"];
+    let which = 0, order = null;
+    function render(note) {
+      const words = REVIEWS[which].split(" "), shown = order ? order.map((i) => words[i]) : words;
+      const present = new Set(words.filter((word) => DICT.includes(word)));
+      setHtml("bow-toks", chip("<START>", "special") + shown.map((word) => (DICT.includes(word) ? chip(word) : chip("<UNK>", "unk"))).join(""));
+      setHtml("bow-vec", DICT.map((word) => `<span class="cell ${present.has(word) ? "on" : ""}"><b>${present.has(word) ? 1 : 0}</b>${esc(word)}</span>`).join(""));
+      const at = DICT.map((word, i) => (present.has(word) ? i : -1)).filter((i) => i >= 0);
+      setText("bow-sparse", `positions: [${at.join(", ")}]\n${at.length} numbers instead of ${DICT.length}`);
+      const twin = which > 0 ? ` Reviews B and C give the same ${at.length} positions: the bag cannot tell "not good … bad" from "not bad … good".` : "";
+      $("bow-status").className = "status " + (which > 0 ? "bad" : "muted");
+      setText("bow-status", (note || `${present.size} of ${DICT.length} dictionary words are present.`) + twin);
+    }
+    $("bow-pick").addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-r]"); if (!button) return;
+      which = Number(button.dataset.r); order = null; pressOne($("bow-pick"), "data-r", String(which)); render();
+    });
+    $("bow-shuffle").addEventListener("click", () => {
+      const n = REVIEWS[which].split(" ").length; order = AiLab.shuffled(n, Date.now() % 1000 + 1);
+      render("Shuffled. The words changed places, the vector did not.");
+    });
+    $("bow-reset").addEventListener("click", () => { which = 0; order = null; pressOne($("bow-pick"), "data-r", "0"); render(); });
+    render();
+  }
+
+  /* ── 2. Lasso path and network epochs. Measured by fig1011.py / the lab on the SYNTHETIC stand-in corpus (not IMDb):
+     lam = −log(λ / n) for the 50 λ values; lasso.* = accuracy of each model of the path; nz = words with a non-zero weight;
+     nnTrain / nnVal = accuracy per epoch of the 10,003 → 16 → 16 → 1 net; nnTest = its test accuracy after the last epoch. ── */
+  const FIG = {"lam":[4.65,4.83,5.02,5.21,5.4,5.59,5.77,5.96,6.15,6.34,6.53,6.71,6.9,7.09,7.28,7.47,7.65,7.84,8.03,8.22,8.41,8.59,8.78,8.97,9.16,9.35,9.53,9.72,9.91,10.1,10.29,10.47,10.66,10.85,11.04,11.22,11.41,11.6,11.79,11.98,12.16,12.35,12.54,12.73,12.92,13.11,13.29,13.48,13.67,13.86],"lasso":{"train":[0.503,0.702,0.813,0.857,0.89,0.907,0.921,0.929,0.936,0.939,0.941,0.944,0.947,0.949,0.951,0.952,0.954,0.957,0.96,0.963,0.967,0.973,0.979,0.986,0.993,0.999,0.999,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0],"val":[0.479,0.655,0.747,0.815,0.855,0.881,0.879,0.889,0.901,0.905,0.912,0.912,0.913,0.913,0.913,0.914,0.912,0.914,0.913,0.908,0.906,0.906,0.897,0.895,0.897,0.889,0.888,0.885,0.881,0.877,0.878,0.879,0.877,0.876,0.874,0.874,0.876,0.876,0.878,0.879,0.879,0.879,0.882,0.881,0.882,0.882,0.883,0.887,0.883,0.883],"test":[0.496,0.663,0.766,0.818,0.847,0.869,0.882,0.89,0.894,0.897,0.903,0.907,0.911,0.912,0.914,0.913,0.914,0.916,0.916,0.914,0.912,0.909,0.907,0.905,0.901,0.9,0.899,0.898,0.897,0.895,0.896,0.896,0.895,0.895,0.895,0.895,0.894,0.895,0.893,0.892,0.893,0.893,0.893,0.892,0.893,0.894,0.893,0.892,0.893,0.892]},"nz":[1,35,108,184,255,296,327,343,367,384,399,412,427,439,450,463,479,503,531,578,637,690,759,814,856,902,938,969,992,1021,1038,1056,1054,1087,1105,1122,1114,1139,1154,1159,1176,1185,1196,1216,1237,1265,1292,1304,1332,1365],"best":15,"nnTrain":[0.768,0.935,0.957,0.965,0.972,0.976,0.981,0.984,0.987,0.989,0.992,0.995,0.995,0.996,0.997,0.998,0.998,0.998,0.999,0.999,0.999,0.999,0.999,0.999,1.0,1.0,1.0,1.0,1.0,1.0],"nnVal":[0.897,0.926,0.926,0.926,0.921,0.923,0.917,0.916,0.916,0.917,0.915,0.916,0.918,0.918,0.913,0.917,0.913,0.917,0.909,0.919,0.917,0.915,0.907,0.913,0.913,0.911,0.913,0.912,0.911,0.91],"nnTest":0.892};
+  {
+    const yOpt = { yMin: 0.45, yMax: 1.0, yTicks: [0.5, 0.6, 0.7, 0.8, 0.9, 1], yLabel: "accuracy" };
+    const lp = AiLab.plot($("fig-lasso"), { ...yOpt, xMin: 4.4, xMax: 14.1, xTicks: [6, 8, 10, 12, 14], xLabel: "−log(λ / n)   →   weaker penalty" });
+    ["train", "val", "test"].forEach((name) => svg("path", { class: `ln-${name}`, d: pathOf(FIG.lasso[name].map((v, i) => [lp.x(FIG.lam[i]), lp.y(v)])) }, lp.layer));
+    svg("text", { class: "star", x: lp.x(FIG.lam[FIG.best]), y: lp.y(FIG.lasso.val[FIG.best]) - 8, "text-anchor": "middle" }, lp.layer).textContent = "★";
+    const cursor = svg("line", { class: "cursor", y1: lp.y(0.45), y2: lp.y(1) }, lp.layer);
+    const np_ = AiLab.plot($("fig-nn"), { ...yOpt, xMin: 0.5, xMax: 30.5, xTicks: [1, 5, 10, 15, 20, 25, 30], xLabel: "epochs" });
+    svg("path", { class: "ln-train", d: pathOf(FIG.nnTrain.map((v, i) => [np_.x(i + 1), np_.y(v)])) }, np_.layer);
+    svg("path", { class: "ln-val", d: pathOf(FIG.nnVal.map((v, i) => [np_.x(i + 1), np_.y(v)])) }, np_.layer);
+    svg("line", { class: "ln-test flat", x1: np_.x(0.5), x2: np_.x(30.5), y1: np_.y(FIG.nnTest), y2: np_.y(FIG.nnTest) }, np_.layer);
+    const nnBest = FIG.nnVal.indexOf(Math.max(...FIG.nnVal));
+    svg("text", { class: "star", x: np_.x(nnBest + 1), y: np_.y(FIG.nnVal[nnBest]) - 8, "text-anchor": "middle" }, np_.layer).textContent = "★";
+    svg("text", { class: "note", "text-anchor": "end", x: np_.x(30), y: np_.y(0.62) }, np_.layer).textContent = `★ epoch ${nnBest + 1}: validation ${f3(FIG.nnVal[nnBest])}`;
+    svg("text", { class: "note", "text-anchor": "end", x: np_.x(30), y: np_.y(0.55) }, np_.layer).textContent = `test after epoch 30: ${f3(FIG.nnTest)}`;
+    const slider = AiLab.slider($("fig-lam"), { symbol: "λ", label: "which model of the lasso path (1 = strongest penalty)", kind: "neutral", min: 1, max: 50, step: 1, value: FIG.best + 1, format: (v) => `number ${v} of 50`, onInput: () => { walk.stop(); render(); } });
+    function render() {
+      const i = slider.value - 1;
+      cursor.setAttribute("x1", lp.x(FIG.lam[i])); cursor.setAttribute("x2", lp.x(FIG.lam[i]));
+      setText("fig-nz", `${big(FIG.nz[i])} of 10,003`); setText("fig-tr", f3(FIG.lasso.train[i])); setText("fig-va", f3(FIG.lasso.val[i])); setText("fig-te", f3(FIG.lasso.test[i]));
+      setText("fig-status", i === FIG.best ? "★ The best validation accuracy. This is the model you would ship." : i < FIG.best ? "Penalty too strong: too few words, the model underfits." : "Penalty too weak: training accuracy keeps climbing, validation falls. Overfitting.");
+    }
+    const walk = player($("fig-play"), "▶ Walk the path", () => { if (slider.value >= 50) return false; slider.set(slider.value + 1); render(); return true; }, 140);
+    $("fig-play").addEventListener("click", () => { if (walk.running) { walk.stop(); return; } if (slider.value >= 50) { slider.set(1); render(); } walk.start(); });
+    $("fig-reset").addEventListener("click", () => { walk.stop(); slider.reset(); render(); });
+    render();
+  }
+
+  /* ── The toy RNN of the picture and of the first explainer: m = 2, K = 2, g = tanh, hand-set weights ── */
+  const TOY = {
+    E: { "this": [0.1, 0], "film": [0, 0.2], "was": [0, 0], "brilliant": [1.5, 0.3], "the": [0, 0] },
+    W: [[1.2, 0], [0, 1]], w0: [0, 0], U: [[0.6, 0], [0.2, 0.5]], beta: [2.5, 0.3], beta0: 0,
+  };
+  const dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0);
+  function runRnn(words, model = TOY) {
+    let A = [0, 0];
+    return words.map((word) => {
+      const x = model.E[word], prev = A;
+      const z = model.W.map((row, k) => model.w0[k] + dot(row, x) + dot(model.U[k], prev));
+      A = z.map(Math.tanh);
+      const O = model.beta0 + dot(model.beta, A);
+      return { word, x, prev, z, A, O, p: sigmoid(O) };
+    });
+  }
+  const REVIEW = ["this", "film", "was", "brilliant"], RUN = runRnn(REVIEW);
+  const LONG_N = 60, LONG = runRnn(["brilliant", ...Array(LONG_N - 1).fill("the")]);
+  const KEEP = 0.98;                                                   /* the long-term track of step 10 keeps 98% per step */
+  const TRACK = Array.from({ length: LONG_N }, (_, i) => LONG[0].A[0] * KEEP ** i);
+  const trackO = TOY.beta[0] * Math.tanh(TRACK[LONG_N - 1]), trackP = sigmoid(trackO);
+
+  /* ── 3. The unrolled RNN as a system ── */
+  {
+    const X0 = 62, DX = 122, cellAt = (i) => X0 + i * DX;
+    const cells = [0, 1, 2, 3];
+    const tiles = (step, word, a, o, p, alert) => ({ step, word, a, o, p: alert ? { value: p, tone: "loss" } : p });
+    const vec = (v) => `[${v.map((value) => fmt(value, 2)).join(", ")}]`;
+    const detailOf = (i) => { const r = RUN[i]; return [
+      `<span class="ln">X${i + 1} = E["${r.word}"]         = <span class="in">${vec(r.x)}</span></span>`,
+      `<span class="ln">A${i}                        = <span class="kv">${vec(r.prev)}</span>${i === 0 ? "   (nothing read yet)" : ""}</span>`,
+      `<span class="ln on">A${i + 1} = tanh(W·X${i + 1} + U·A${i}) = <span class="kv">${vec(r.A)}</span></span>`,
+      `<span class="ln">O${i + 1} = β·A${i + 1}               = <span class="out">${fmt(r.O, 2)}</span>   →  P(positive) = <span class="out">${pct(r.p)}</span></span>`].join("\n"); };
+    const stateAt = (upto, extra = {}) => {
+      const nodes = {}, wires = {}, flows = [];
+      cells.forEach((i) => {
+        if (i <= upto) nodes[`a${i}`] = { badge: `O${"₁₂₃₄"[i]} = ${fmt(RUN[i].O, 2)}`, badgeTone: i === upto ? "pred" : "neutral", bar: Math.abs(RUN[i].A[0]), barText: `A = ${fmt(RUN[i].A[0], 2)}` };
+      });
+      flows.push({ wire: `x${upto}`, packet: "tok", count: 2, period: 1.8 });
+      if (upto > 0) flows.push({ wire: `u${upto - 1}`, packet: "mem", count: 2, period: 1.8 });
+      wires[`x${upto}`] = { label: "W" };
+      if (upto > 0) wires[`u${upto - 1}`] = { label: "U" };
+      return { focus: [`x${upto}`, `a${upto}`, ...(upto > 0 ? [`a${upto - 1}`] : [])], nodes: { ...nodes, ...(extra.nodes || {}) }, wires: { ...wires, ...(extra.wires || {}) }, flows: extra.flows || flows };
+    };
+    const all = () => { const nodes = {}; cells.forEach((i) => { nodes[`a${i}`] = { badge: `O${"₁₂₃₄"[i]} = ${fmt(RUN[i].O, 2)}`, badgeTone: i === 3 ? "pred" : "neutral", bar: Math.abs(RUN[i].A[0]), barText: `A = ${fmt(RUN[i].A[0], 2)}` }; }); return nodes; };
+    const forward = [0, 1, 2, 3].flatMap((i) => [{ wire: `x${i}`, packet: "tok", once: true, delay: i * 0.9, period: 0.8 }, ...(i < 3 ? [{ wire: `u${i}`, packet: "mem", once: true, delay: i * 0.9 + 0.5, period: 0.8 }] : [])]).concat([{ wire: "out", packet: "pred", once: true, delay: 3.4, period: 0.8 }]);
+    const last = RUN[3], longLast = LONG[LONG_N - 1];
+    const longNodes = (fixed) => ({
+      x0: { label: "brilliant", sub: "word 1" }, x1: { label: "the", sub: "word 2" }, x2: { label: "… the …", sub: "words 3 to 59" }, x3: { label: "the", sub: `word ${LONG_N}` },
+      a0: { bar: Math.abs(LONG[0].A[0]), barText: `A = ${fmt(LONG[0].A[0], 2)}`, sub: "step 1" },
+      a1: { bar: fixed ? TRACK[1] : Math.abs(LONG[1].A[0]), barText: fixed ? `c = ${fmt(TRACK[1], 2)}` : `A = ${fmt(LONG[1].A[0], 2)}`, sub: "step 2" },
+      a2: { bar: fixed ? TRACK[29] : Math.abs(LONG[29].A[0]), barText: fixed ? `c = ${fmt(TRACK[29], 2)}` : `A = ${fmt(LONG[29].A[0], 7)}`, sub: "step 30" },
+      a3: { bar: fixed ? TRACK[LONG_N - 1] : Math.abs(longLast.A[0]), barText: fixed ? `c = ${fmt(TRACK[LONG_N - 1], 2)}` : `A = ${fmt(longLast.A[0], 2)}`, sub: `step ${LONG_N}`, ...(fixed ? { badge: "LSTM", badgeTone: "pred" } : { tone: "loss", badge: "forgot" }) },
+    });
+
+    AiLab.scene($("unroll-scene"), {
+      id: "unroll", label: "An RNN unrolled over four words: each word enters its copy of the cell, the memory A is carried to the right, the last cell gives the prediction",
+      size: { w: 620, h: 392 }, narrow: { layout: "column", gap: 92 },
+      nodes: [
+        ...cells.flatMap((i) => [
+          { id: `x${i}`, x: cellAt(i), y: 312, kind: "data", icon: "text", shape: "flat", label: REVIEW[i], sub: `word ${i + 1}` },
+          { id: `a${i}`, x: cellAt(i), y: 176, kind: "param", icon: "loop", label: "cell", sub: "same W, U", labelAt: "above", bar: { label: "memory A", kind: "vec2", w: 84 }, barAt: [0, -92], badgeAt: [0, -116],
+            narrow: { labelAt: "right" } },
+        ]),
+        { id: "y", x: 556, y: 176, kind: "pred", icon: "target", label: "P(positive)", sub: "sigmoid of O", labelAt: "above", badgeAt: [0, 62], narrow: { labelAt: "right" } },
+      ],
+      wires: [
+        ...cells.map((i) => ({ id: `x${i}`, from: `x${i}`, to: `a${i}`, labelOffset: [16, 0], labelAnchor: "start" })),
+        ...[0, 1, 2].map((i) => ({ id: `u${i}`, from: `a${i}`, to: `a${i + 1}`, labelOffset: [0, 16] })),
+        { id: "out", from: "a3", to: "y", labelOffset: [0, 16] },
+      ],
+      packets: {
+        tok: { kind: "data", label: "word vector X" },
+        mem: { kind: "vec2", label: "memory A, carried to the next step" },
+        pred: { kind: "pred", label: "output O" },
+        grad: { kind: "grad", label: "gradient, on the way back" },
+      },
+      legend: [{ kind: "vec2", label: "memory A (unit 1)", shape: "bar" }],
+      metrics: [
+        { id: "step", label: "Step ℓ" },
+        { id: "word", label: "Word", kind: "data" },
+        { id: "a", label: "Memory A", kind: "vec2", digits: 2, fixed: true },
+        { id: "o", label: "Output O", kind: "pred", digits: 2, fixed: true },
+        { id: "p", label: "P(positive)", kind: "pred", digits: 0, unit: "%" },
+      ],
+      detailTitle: "The numbers of this step", detailClass: "code",
+      steps: [
+        { name: "Sequence", title: "A review is a sequence of four words",
+          body: ["Each word waits as a vector <span class='in'>X</span> of 2 numbers (its embedding, section 5).", "The orange cell is drawn four times. It is <b>one</b> cell: the same weights at every step."],
+          tip: "Left of the equal sign in ISLP's Figure 10.12 is the cell with a loop arrow. This is the unrolled version on the right.",
+          metrics: tiles(0, "–", "–", "–", "–"),
+          detail: REVIEW.map((word, i) => `<span class="ln">X${i + 1} = E["${word}"]${" ".repeat(10 - word.length)} = <span class="in">${vec(TOY.E[word])}</span></span>`).join("\n"),
+          state: { focus: ["x0", "x1", "x2", "x3"], flows: [] } },
+        ...[0, 1, 2, 3].map((i) => ({
+          name: `Word ${i + 1}`,
+          title: i === 0 ? "Word 1: the memory starts empty" : i === 3 ? "Word 4: a strong word arrives" : `Word ${i + 1}: new word + old memory`,
+          body: i === 0 ? [`“${REVIEW[0]}” goes in through <span class='par'>W</span>. There is no memory yet: A₀ = [0, 0].`, `Out comes <span class='kv'>A₁</span>, and an output <span class='out'>O₁</span> = ${f2(RUN[0].O)}: a first, weak guess.`]
+            : i === 3 ? [`“${REVIEW[3]}” has a large vector. <span class='kv'>A₄</span> jumps to ${f2(RUN[3].A[0])}.`, `<span class='out'>O₄</span> = ${f2(RUN[3].O)}: P(positive) = ${pct(RUN[3].p)}.`]
+            : [`“${REVIEW[i]}” enters through <span class='par'>W</span>. The old memory <span class='kv'>A${"₁₂₃"[i - 1]}</span> enters through <span class='par'>U</span>.`, `Both are added and squashed by tanh: <span class='kv'>A${"₁₂₃₄"[i]}</span> = ${f2(RUN[i].A[0])}. A neutral word: the memory fades a little.`],
+          tip: i === 0 ? "Every step produces an O. They are free: the same output weights B." : i === 3 ? "The same W and U as in steps 1 to 3. Only the inputs differ." : "U·A is the only way anything from earlier words reaches this step.",
+          changes: [["+", `A${"₁₂₃₄"[i]} = ${vec(RUN[i].A)}`], ["~", `P(positive) ${i === 0 ? "50.0%" : pct(RUN[i - 1].p)} → ${pct(RUN[i].p)}`]],
+          metrics: tiles(i + 1, REVIEW[i], RUN[i].A[0], RUN[i].O, RUN[i].p * 100), detail: detailOf(i), state: stateAt(i) })),
+        { name: "Predict", title: "Only the last output is used",
+          body: [`The review's label is predicted from <span class='out'>O₄</span> alone: sigmoid(${f2(last.O)}) = <b>${pct(last.p)}</b> positive.`, "O₁, O₂, O₃ were intermediate guesses. In the code: <code>val[:, -1]</code>."],
+          tip: "The whole review has been squeezed into A₄: two numbers here, 32 in the book's model.",
+          changes: [["+", `prediction: ${pct(last.p)} positive`]],
+          metrics: tiles(4, REVIEW[3], last.A[0], last.O, last.p * 100), detail: detailOf(3),
+          state: { focus: ["a3", "y"], nodes: { ...all(), y: { badge: pct(last.p), badgeTone: "pred" } }, wires: { out: { label: "B" } }, flows: [{ wire: "out", packet: "pred", count: 2, period: 1.6 }] } },
+        { name: "Shared", tag: "idea", title: "Four steps, one set of weights",
+          body: ["W (2 × 2), U (2 × 2), two intercepts, and B (2 + 1): <b>13 knobs</b>, whether the review has 4 words or 400.", "That is weight sharing: the cell learns one rule for \"how to update my memory with a word\"."],
+          tip: { label: "Key idea", html: "A CNN shares a filter across positions. An RNN shares a cell across time." },
+          changes: [["~", "knobs: 13, for any length L"]],
+          metrics: tiles(4, "all 4", last.A[0], last.O, last.p * 100), detail: `<span class="ln"><span class="par">W</span> = [[1.2, 0], [0, 1]]      <span class="par">U</span> = [[0.6, 0], [0.2, 0.5]]</span>\n<span class="ln"><span class="par">w0</span> = [0, 0]                <span class="par">β</span> = [2.5, 0.3],  <span class="par">β0</span> = 0</span>\n<span class="ln on">2·(2 + 1) + 2·2 + (2 + 1) = 13 knobs</span>`,
+          state: { cycle: 5.5, nodes: { ...all(), y: { badge: pct(last.p), badgeTone: "pred" } }, wires: { x0: { label: "W" }, x1: { label: "W" }, x2: { label: "W" }, x3: { label: "W" }, u0: { label: "U" }, u1: { label: "U" }, u2: { label: "U" }, out: { label: "B" } }, flows: forward } },
+        { name: "Learn", title: "Learning: the error walks back along the chain",
+          body: ["The loss compares the prediction with the true label. Backprop sends the <span class='s-grad'>gradient</span> from O₄ back through A₄, A₃, A₂, A₁.", "W and U collect a share at <b>every</b> step and are updated once. This is called backpropagation through time."],
+          tip: "Same chain rule as 03-04. The chain is just as long as the sequence.",
+          changes: [["+", "one gradient per shared weight, summed over the 4 steps"]],
+          metrics: tiles(4, "all 4", last.A[0], last.O, last.p * 100), detail: `<span class="ln">loss = −log P(true label)          <span class="out">${f3(-Math.log(last.p))}</span> if the review is positive</span>\n<span class="ln on">∂loss/∂W = share at step 4 + step 3 + step 2 + step 1</span>\n<span class="ln">each step back multiplies by U and by tanh′: a factor below 1 here</span>`,
+          state: { cycle: 5, nodes: { ...all(), y: { badge: "loss", badgeTone: "loss" } },
+            flows: [{ wire: "-out", packet: "grad", once: true, period: 0.8 }, ...[2, 1, 0].map((i, k) => ({ wire: `-u${i}`, packet: "grad", once: true, delay: 0.8 + k * 0.8, period: 0.8 })), ...[3, 2, 1, 0].map((i, k) => ({ wire: `-x${i}`, packet: "grad", once: true, delay: 0.8 + k * 0.8, period: 0.7 }))] } },
+        { name: "Washed out", tag: "problem", title: `Break it: “brilliant” is word 1 of ${LONG_N}`,
+          body: [`Same cell. The review now starts with “brilliant”, then ${LONG_N - 1} neutral words. Each step multiplies the old memory by about 0.6.`,
+            `After step 1: A = ${f2(LONG[0].A[0])}. After step 30: ${fmt(LONG[29].A[0], 7)}. At the end: ${f2(longLast.A[0])}. The prediction is ${pct(longLast.p)}: a coin flip.`],
+          tip: "The gradient fades the same way on the way back, so the cell also cannot <b>learn</b> to use early words.",
+          changes: [["!", `the key word is ${LONG_N - 1} steps away from the output`], ["~", `Memory A ${f2(LONG[0].A[0])} → ${f2(longLast.A[0])}`], ["~", `P(positive) ${pct(LONG[0].p)} → ${pct(longLast.p)}`]],
+          metrics: tiles(LONG_N, "the", { value: longLast.A[0], tone: "loss" }, longLast.O, longLast.p * 100, true),
+          detail: [0, 1, 2, 4, 9, 29, LONG_N - 1].map((i) => `<span class="ln ${i === LONG_N - 1 ? "bad" : ""}">step ${String(i + 1).padStart(2, " ")}   ${LONG[i].word.padEnd(9, " ")}   A = <span class="kv">${fmt(LONG[i].A[0], i > 8 ? 7 : 3)}</span>   P = <span class="out">${pct(LONG[i].p)}</span></span>`).join("\n"),
+          state: { nodes: { ...longNodes(false), y: { badge: pct(longLast.p), badgeTone: "loss" } }, wires: { u0: { label: "× 0.6" }, u1: { label: "28 more steps", tone: "loss" }, u2: { label: "30 more steps", tone: "loss" } },
+            flows: [{ path: ["x0", "u0"], packet: "tok", count: 2, period: 2.4 }, { wire: "u1", packet: "mem", count: 1, period: 3.2 }] } },
+        { name: "LSTM", tag: "fix", title: "Fix: a second, long-term track",
+          body: [`An LSTM cell also carries a cell state <span class='kv'>c</span>. It is updated by "keep most of the old, add a little new", with no squashing. Here it keeps ${KEEP * 100}% per step.`,
+            `After ${LONG_N} steps ${f2(TRACK[LONG_N - 1])} of the ${f2(TRACK[0])} is left. The prediction: <b>${pct(trackP)}</b> positive.`],
+          tip: "How much to keep is itself computed by a small layer, the forget gate, and learned (section 6).",
+          changes: [["+", "cell state c: the long-term track"], ["~", `signal left after ${LONG_N} steps: ${f2(longLast.A[0])} → ${f2(TRACK[LONG_N - 1])}`], ["~", `P(positive) ${pct(longLast.p)} → ${pct(trackP)}`]],
+          metrics: tiles(LONG_N, "the", TRACK[LONG_N - 1], trackO, trackP * 100),
+          detail: [0, 1, 2, 4, 9, 29, LONG_N - 1].map((i) => `<span class="ln ${i === LONG_N - 1 ? "new" : ""}">step ${String(i + 1).padStart(2, " ")}   ${LONG[i].word.padEnd(9, " ")}   c = <span class="kv">${fmt(TRACK[i], 3)}</span>   (simple RNN: ${fmt(LONG[i].A[0], i > 8 ? 7 : 3)})</span>`).join("\n"),
+          state: { nodes: { ...longNodes(true), a0: { ...longNodes(true).a0, label: "LSTM cell" }, a1: { ...longNodes(true).a1, label: "LSTM cell" }, a2: { ...longNodes(true).a2, label: "LSTM cell" }, a3: { ...longNodes(true).a3, label: "LSTM cell" }, y: { badge: pct(trackP), badgeTone: "pred" } },
+            wires: { u0: { label: "A and c" }, u1: { label: `c × ${KEEP}` }, u2: { label: `c × ${KEEP}` }, out: { label: "B" } },
+            flows: [{ path: ["x0", "u0", "u1", "u2"], packet: "mem", count: 3, period: 3.6 }, { wire: "out", packet: "pred", count: 1, period: 2 }] } },
+        { name: "Recap", tag: "idea", title: "Read, update the memory, repeat; predict at the end",
+          body: ["One cell, reused for every element. The memory A is the only link between steps.", "Simple cell: old signals fade fast. LSTM: an extra track that fades slowly."],
+          tip: { label: "Key idea", html: "Everything the model knows about the sequence must fit into the memory vector. Attention (05-01) removes that bottleneck." },
+          metrics: tiles(4, REVIEW[3], last.A[0], last.O, last.p * 100), detail: detailOf(3),
+          state: { cycle: 5.5, nodes: { ...all(), y: { badge: pct(last.p), badgeTone: "pred" } }, flows: forward } },
+      ],
+    });
+  }
+  $("rnn-step").addEventListener("click", (event) => { const button = event.target.closest("button"); if (!button) return; LIVE.step = Number(button.dataset.s); pressOne($("rnn-step"), "data-s", String(LIVE.step)); refresh("rnn"); });
+
+  /* ── 5. Pad or truncate to L = 8 ── */
+  {
+    const IDS = [1, 14, 22, 16, 43, 530, 973, 1622, 1385, 65, 458, 4468], NAMES = ["<START>", "this", "film", "was", "just", "brilliant", "casting", "location", "scenery", "story", "direction", "everyone's"], LEN = 8;
+    const slider = AiLab.slider($("pad-n"), { symbol: "n", label: "words in the review", kind: "data", min: 2, max: 12, step: 1, value: 5, format: (v) => `${v}`, onInput: render });
+    function render() {
+      const n = slider.value, cutFrom = Math.max(0, n - LEN);
+      setHtml("pad-in", IDS.slice(0, n).map((id, i) => `<span class="cell on ${i < cutFrom ? "cut" : ""}"><b>${id}</b>${esc(NAMES[i])}</span>`).join(""));
+      const kept = IDS.slice(cutFrom, n), zeros = LEN - kept.length;
+      setHtml("pad-out", Array(zeros).fill(`<span class="cell pad slot"><b>0</b>pad</span>`).join("") + kept.map((id, i) => `<span class="cell on"><b>${id}</b>${esc(NAMES[cutFrom + i])}</span>`).join(""));
+      setText("pad-status", n < LEN ? `${n} words < L: ${zeros} zero${zeros > 1 ? "s" : ""} in front.` : n === LEN ? "Exactly L words: nothing to do." : `${n} words > L: the first ${cutFrom} ${cutFrom > 1 ? "are" : "is"} dropped, the last ${LEN} stay.`);
+    }
+    $("pad-reset").addEventListener("click", () => { slider.reset(); render(); });
+    render();
+  }
+
+  /* ── 6. How fast a signal fades: factor^steps ── */
+  {
+    const p = AiLab.plot($("fade-chart"), { xMin: 0, xMax: 100, yMin: 0, yMax: 1.02, xTicks: [0, 20, 40, 60, 80, 100], yTicks: [0, 0.25, 0.5, 0.75, 1], xLabel: "steps between the word and the prediction", yLabel: "share of the signal left" });
+    const a = svg("path", { class: "fade-rnn" }, p.layer), b = svg("path", { class: "fade-lstm" }, p.layer);
+    const steps = Array.from({ length: 101 }, (_, i) => i);
+    const s1 = AiLab.slider($("fade-rnn"), { label: "simple RNN: factor per step", kind: "neutral", min: 0.3, max: 0.99, step: 0.01, value: 0.6, onInput: render });
+    const s2 = AiLab.slider($("fade-lstm"), { label: "LSTM: share of c kept per step (forget gate)", kind: "vec2", min: 0.9, max: 0.999, step: 0.001, value: 0.98, format: (v) => fmt(v, 3), onInput: render });
+    const tiny = (v) => (v >= 0.005 ? f2(v) : v === 0 ? "0" : v.toExponential(1).replace("e-", " × 10⁻").replace(/⁻(\d+)/, (m, d) => "⁻" + [...d].map((c) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[c]).join("")));
+    function render() {
+      a.setAttribute("d", pathOf(steps.map((n) => [p.x(n), p.y(s1.value ** n)]))); b.setAttribute("d", pathOf(steps.map((n) => [p.x(n), p.y(s2.value ** n)])));
+      setText("fade-a", tiny(s1.value ** 100)); setText("fade-b", tiny(s2.value ** 100)); setText("fade-c", tiny(s2.value ** 500));
+    }
+    $("fade-reset").addEventListener("click", () => { s1.reset(); s2.reset(); render(); });
+    render();
+  }
+
+  /* ── Formula explainers ── */
+  {
+    const S = {
+      A: `<span class="s-vec2">A<sub>ℓ</sub></span>`, prev: `<span class="s-vec2">A<sub>ℓ−1</sub></span>`, X: `<span class="s-data">X<sub>ℓ</sub></span>`, W: `<span class="s-param">W</span>`, U: `<span class="s-param">U</span>`,
+      w0: `<span class="s-param">w<sub>0</sub></span>`, O: `<span class="s-pred">O<sub>ℓ</sub></span>`, beta: `<span class="s-param">β</span>`, b0: `<span class="s-param">β<sub>0</sub></span>`,
+      K: `<span class="s-neutral">K</span>`, m: `<span class="s-neutral">m</span>`, D: `<span class="s-neutral">D</span>`,
+    };
+    const M0301 = `<a href="03-01-the-neuron.html">03-01</a>`, M0303 = `<a href="03-03-layers-and-forward-pass.html">03-03</a>`;
+
+    /* 1. One step of the toy RNN, for hidden unit 1 (and the output, which uses both units) */
+    const stepData = () => { const r = RUN[LIVE.step]; return { x1: r.x[0], x2: r.x[1], p1: r.prev[0], p2: r.prev[1], w11: TOY.W[0][0], w12: TOY.W[0][1], u11: TOY.U[0][0], u12: TOY.U[0][1], w0: TOY.w0[0], other: r.A[1], b1: TOY.beta[0], b2: TOY.beta[1], l: LIVE.step + 1 }; };
+    EX.rnn = AiLab.explain($("rnn-formula"), {
+      says: `The new memory = <b>the new input, plus the old memory</b>, each through its own weights, then squashed. The output is a weighted sum of the memory.`,
+      readAloud: [
+        [{ say: "A l", key: "A" }, "equals", { say: "g of", key: "g" }, { say: "w zero", key: "w0" }, "plus", { say: "W times X l", key: "in" }, "plus", { say: "U times A l minus one", key: "mem" }],
+        [{ say: "O l", key: "O" }, "equals", { say: "beta zero", key: "b0" }, "plus", { say: "beta times A l", key: "out" }],
+      ],
+      symbols: [
+        { symbol: S.X, name: "the input at step ℓ", say: "X l", key: "X", means: "One element of the sequence: a vector (a word's embedding, a day's measurements).", example: "One log line of a stream." },
+        { symbol: S.prev, name: "the previous memory", say: "A, l minus one", key: "prev", means: "What the cell kept from all earlier steps. At step 1 it is all zeros.", example: "The running state of a parser." },
+        { symbol: S.A, name: "the new memory (hidden state)", say: "A l", key: "A", means: "K numbers. Handed to the next step and to the output layer.", example: "<code>state = update(state, event)</code>" },
+        { symbol: S.W, name: "input weights", say: "W", key: "W", means: "K × p: how the new input enters each hidden unit.", example: "<code>weight_ih</code> in PyTorch." },
+        { symbol: S.U, name: "memory weights", say: "U", key: "U", means: "K × K: how the old memory enters each hidden unit.", example: "<code>weight_hh</code> in PyTorch." },
+        { symbol: S.w0, name: "intercepts", say: "w zero", key: "w0", means: "One bias per hidden unit.", example: "Here 0." },
+        { symbol: "g", name: "activation", say: "g of …", key: "g", means: `A bend (03-02). ISLP: "such as ReLU". PyTorch's <code>nn.RNN</code>: tanh by default, which keeps the memory between −1 and 1.`, example: "tanh(0.5) = 0.46" },
+        { symbol: S.O, name: "the output at step ℓ", say: "O l", key: "O", means: "A number computed from the memory by the output weights β.", example: "The running score of a review." },
+      ],
+      symbolsRule: `<b>The rule:</b> the subscript ℓ counts steps. No weight carries an ℓ: ${S.W}, ${S.U}, ${S.beta} are the same at every step.`,
+      parts: [
+        { key: "in", fig: "inp", means: "The new input's contribution.", depends: "this step's word and W" },
+        { key: "mem", fig: "mem", means: "The old memory's contribution.", depends: "everything read so far, and U" },
+        { key: "w0", fig: "z", means: "A constant offset per unit.", depends: "training" },
+        { key: "g", fig: "a", means: "Squashes the sum.", depends: "your choice of activation" },
+        { key: "A", fig: "a", means: "The memory after this step.", depends: "input, old memory, W, U" },
+        { key: "out", fig: "o", means: "A weighted sum of the memory.", depends: "the memory and β" },
+        { key: "O", fig: "o", means: "The prediction so far.", depends: "the memory" },
+      ],
+      buildSteps: [
+        { math: `h = g( w·x + b )`, caption: `${M0301}: one neuron. A weighted sum of the inputs, a bias, a bend.` },
+        { math: `h = g( b + ${S.W} x )`, caption: `${M0303}: a layer of K neurons. One row of W per neuron.`, step: 0 },
+        { math: `${S.A} = g( ${S.w0} + ${S.W} ${S.X} + ${S.U} ${S.prev} )`, caption: "New: the layer also listens to its own output from the step before. That is the recurrence.", step: 1, key: "mem" },
+        { math: `${S.O} = ${S.b0} + ${S.beta} · ${S.A}`, caption: `An ordinary output layer on top of the memory (${M0303}).`, step: 4, key: "O" },
+        { math: `${S.A.replace("ℓ", "0")} = 0, then ℓ = 1, 2, …, L`, caption: "Run it along the sequence. The prediction is the last output." },
+      ],
+      figure: { kind: "ladder", label: "One step of the recurrent cell for hidden unit 1: input part, memory part, their sum, the squash, the output", digits: 2,
+        data: stepData,
+        rows: [
+          { key: "inp", label: "W·X (input)", kind: "data", unit: "z", calc: (d) => d.w11 * d.x1 + d.w12 * d.x2, how: (d, v, t) => `${t(d.w11)} × ${t(d.x1)} + ${t(d.w12)} × ${t(d.x2)}` },
+          { key: "mem", label: "U·A (memory)", kind: "vec2", unit: "z", calc: (d) => d.u11 * d.p1 + d.u12 * d.p2, how: (d, v, t) => `${t(d.u11)} × ${t(d.p1)} + ${t(d.u12)} × ${t(d.p2)}` },
+          { key: "z", label: "sum + w₀", kind: "neutral", unit: "z", total: true, calc: (d, v) => d.w0 + v.inp + v.mem, how: (d, v, t) => `${t(d.w0)} + ${t(v.inp)} + ${t(v.mem)}` },
+          { key: "a", label: "A = tanh(sum)", kind: "vec2", unit: "z", calc: (d, v) => Math.tanh(v.z), how: (d, v, t) => `tanh(${t(v.z)})` },
+          { key: "o", label: "O = β·A", kind: "pred", total: true, calc: (d, v) => d.b1 * v.a + d.b2 * d.other, how: (d, v, t) => `${t(d.b1)} × ${t(v.a)} + ${t(d.b2)} × ${t(d.other)} (unit 2)` },
+        ],
+        results: [{ token: "a", label: "A (unit 1)", kind: "vec2", digits: 2 }, { token: "o", label: "O", kind: "pred", digits: 2 }] },
+      steps: [
+        { stage: "inp", title: "The new word, through W", html: `Step {l|0} of the toy review. The word's vector is [{x1}, {x2}]. Through row 1 of W: <b>{inp}</b>.` },
+        { stage: "mem", title: "The old memory, through U", html: `The memory from the step before is [{p1}, {p2}]. Through row 1 of U: <b class="s-vec2">{mem}</b>. At word 1 this is 0: nothing has been read.` },
+        { stage: "z", title: "Add", html: `{w0} + {inp} + {mem|s} = <b>{z}</b>. Input and memory are simply added.` },
+        { stage: "a", title: "g: squash", html: `tanh({z}) = <b class="s-vec2">{a}</b>. This is the new memory of unit 1. It goes to the next step.` },
+        { stage: "o", title: "The output", html: `β · A = {b1} × {a} + {b2} × {other} = <b class="s-pred">{o}</b>. Unit 2 is computed the same way with its own rows of W and U.` },
+      ],
+      whatIf: [
+        { label: "An empty word after a strong memory", set: { x1: 0, x2: 0, p1: 0.9, p2: 0 }, step: 4, html: `X = 0, A(ℓ−1) = 0.9. Nothing new comes in; the memory part is {mem}. A = <b class="s-vec2">{a}</b>: the old memory is carried on, but shrunk. Each such step shrinks it again: this is how signals wash out.` },
+        { label: "The same, with U = 0", set: { x1: 0, x2: 0, p1: 0.9, p2: 0, u11: 0, u12: 0 }, step: 4, html: `Without U the old memory has no way in: the memory part is {mem}, A = <b class="s-vec2">{a}</b>. The cell would be a plain layer that sees only the current word.` },
+        { label: "This word after a strong memory", set: { p1: 0.9 }, step: 4, html: `The memory part grows from {mem.before} to {mem}. A = {a}, O = {o} (before {o.before}). The same word, another output: the answer depends on what came before.` },
+        { label: "A negative word: X = (−1.5, 0.3)", set: { x1: -1.5, x2: 0.3 }, step: 4, html: `The input part turns negative: {inp}. A = <b class="s-vec2">{a}</b>, O = <b class="s-pred">{o}</b> (before: {o.before}). The output goes below 0: "negative".` },
+      ],
+      whatIfReset: "Back to the picked word",
+      why: [
+        `<b>Why feed the output back in?</b> It gives the layer a memory without adding a layer per step. The depth comes from time.`,
+        `<b>Why the same weights at every step?</b> Far fewer knobs, any sequence length, and what is learned about a word at position 3 also holds at position 300.`,
+        `<b>Why squash with g?</b> Without it the whole chain is one linear map (03-02). With tanh the memory also stays bounded.`,
+      ],
+      again: [
+        { href: "03-08-time-series-forecasting.html", label: "03-08 Time series", note: "the same cell with 3 inputs per day and K = 12." },
+        { href: "../05-transformers/05-02-multi-head-attention-and-transformer-block.html", label: "05-02 Transformer block", note: "two RNNs and one context vector: the model that attention replaced." },
+      ],
+    });
+
+    /* 2. Parameter count of the simple RNN, the book's sizes */
+    EX.count = AiLab.explain($("count-formula"), {
+      says: `Count three small matrices of the cell and the output, then the embedding table. <b>The table dwarfs everything else.</b>`,
+      readAloud: [{ say: "the knobs", key: "total" }, "equal", { say: "K times m plus one", key: "W" }, "plus", { say: "K times K", key: "U" }, "plus", { say: "K plus one", key: "B" }, "plus", { say: "m times D", key: "E" }],
+      symbols: [
+        { symbol: S.K, name: "hidden units", say: "K", key: "K", means: "The size of the memory A.", example: "The book: 32 for IMDb, 12 for the NYSE series." },
+        { symbol: S.m, name: "inputs per step", say: "m", key: "m", means: "Numbers per element: the embedding size for words. ISLP writes p for a general sequence.", example: "32 for IMDb, 3 for NYSE (v, r, z)." },
+        { symbol: S.D, name: "dictionary size", say: "D", key: "D", means: "How many different words have a row in the embedding table.", example: "10,000 (10,003 with the special ids)." },
+        { symbol: "+ 1", name: "the intercept", say: "plus one", means: "One bias per unit, counted with W.", example: "ISLP's w<sub>k0</sub> and β<sub>0</sub>." },
+      ],
+      symbolsRule: `<b>The rule:</b> a matrix that maps a inputs to b outputs has a × b weights. The sequence length L appears nowhere.`,
+      parts: [
+        { key: "W", fig: "w", means: "Input weights and intercepts of the cell.", depends: "K and m" },
+        { key: "U", fig: "u", means: "Memory weights: unit to unit.", depends: "K only, squared" },
+        { key: "B", fig: "b", means: "The output layer for one number.", depends: "K" },
+        { key: "E", fig: "e", means: "The embedding table, if it is learned.", depends: "m and the dictionary size D" },
+        { key: "total", fig: "cell all", means: "Everything training has to find.", depends: "K, m, D. Not L" },
+      ],
+      buildSteps: [
+        { math: `knobs of a layer = out × (in + 1)`, caption: `${M0303}: every unit has one weight per input and one bias.` },
+        { math: `${S.W}: ${S.K} × (${S.m} + 1)`, caption: "The cell as a layer on the current input.", step: 0, key: "W" },
+        { math: `${S.U}: ${S.K} × ${S.K}`, caption: "The same K units also listen to the K old memory values.", step: 1, key: "U" },
+        { math: `B: ${S.K} + 1`, caption: "One output unit on top of the memory.", step: 2, key: "B" },
+        { math: `E: ${S.m} × ${S.D}`, caption: "One vector of m numbers for each of the D words.", step: 4, key: "E" },
+      ],
+      figure: { kind: "ladder", label: "The parameter count of a simple RNN: W, U, B, the cell total, the embedding, everything", digits: 0,
+        data: () => ({ K: 32, m: 32, D: 10000 }),
+        rows: [
+          { key: "w", label: "W: K(m+1)", kind: "param", unit: "c", calc: (d) => d.K * (d.m + 1), format: big, how: (d) => `${d.K} × (${d.m} + 1)` },
+          { key: "u", label: "U: K·K", kind: "param", unit: "c", calc: (d) => d.K * d.K, format: big, how: (d) => `${d.K} × ${d.K}` },
+          { key: "b", label: "B: K+1", kind: "param", unit: "c", calc: (d) => d.K + 1, format: big, how: (d) => `${d.K} + 1` },
+          { key: "cell", label: "cell + output", kind: "param", unit: "all", total: true, calc: (d, v) => v.w + v.u + v.b, format: big, how: (d, v) => `${big(v.w)} + ${big(v.u)} + ${big(v.b)}` },
+          { key: "e", label: "E: m·D", kind: "param", unit: "all", calc: (d) => d.m * d.D, format: big, how: (d) => `${d.m} × ${big(d.D)}` },
+          { key: "all", label: "all knobs", kind: "param", unit: "all", total: true, calc: (d, v) => v.cell + v.e, format: big, how: (d, v) => `${big(v.cell)} + ${big(v.e)}` },
+        ],
+        results: [{ token: "cell", label: "cell + output", kind: "param", digits: 0 }, { token: "all", label: "all knobs", kind: "param", digits: 0 }] },
+      steps: [
+        { stage: "w", title: "W: the input side", html: `The book's IMDb model: K = {K|0} hidden units, m = {m|0} numbers per word. {K|0} × ({m|0} + 1) = <b class="s-param">{w.text}</b>.` },
+        { stage: "u", title: "U: the memory side", html: `{K|0} × {K|0} = <b class="s-param">{u.text}</b>. Each unit listens to every unit of the step before.` },
+        { stage: "b", title: "B: the output", html: `{K|0} + 1 = <b class="s-param">{b.text}</b> for one output number. (ISLP counts 2(K + 1) = 66 for a two-class softmax.)` },
+        { stage: "cell", title: "The whole recurrent part", html: `{w.text} + {u.text} + {b.text} = <b class="s-param">{cell.text}</b>. This handles a review of any length.` },
+        { stage: "e", title: "E: the embedding table", html: `{m|0} numbers for each word of the dictionary: <b class="s-param">{e.text}</b>. Look at the bars: the cell is barely visible next to it.` },
+        { stage: "all", title: "Everything", html: `{cell.text} + {e.text} = <b class="s-param">{all.text}</b>. More than 99% of the knobs are word vectors.` },
+      ],
+      whatIf: [
+        { label: "The NYSE model: K = 12, m = 3, no embedding", set: { K: 12, m: 3, D: 0 }, step: 5, html: `12 × 4 + 12 × 12 + 13 = <b class="s-param">{cell.text}</b>: the book's 205 for the forecaster of 03-08. Numbers need no embedding table.` },
+        { label: "Double the memory: K = 64", set: { K: 64 }, step: 5, html: `W doubles ({w.text.before} → {w.text}); U goes × 4 ({u.text.before} → {u.text}). Cell: {cell.text.before} → {cell.text}. The total barely moves: {all.text}.` },
+        { label: "A dictionary of 100,000 words", set: { D: 100000 }, step: 5, html: `E: {e.text.before} → <b class="s-param">{e.text}</b>. The cell stays {cell.text}. Dictionary size is what makes text models big.` },
+        { label: "Frozen pretrained embedding", set: { D: 0 }, step: 5, html: `If E is not trained (weight freezing), only <b class="s-param">{cell.text}</b> knobs are learned. Much less data is needed.` },
+      ],
+      whatIfReset: "Back to the book's sizes",
+      why: [
+        `<b>Why is L missing?</b> The same W, U, B are reused at each step. Longer sequences cost time, not knobs.`,
+        `<b>Why K × K?</b> The memory is fully connected to itself: every unit can influence every unit one step later.`,
+        `<b>Why does PyTorch show a little more?</b> <code>nn.RNN</code> keeps a second intercept vector (K extra). An LSTM has four such cells: 4 × (K·m + K·K + 2K) = 8,448 for K = m = 32.`,
+      ],
+      again: [
+        { href: "03-03-layers-and-forward-pass.html", label: "03-03 Layers", note: "the out × in + out rule this count is built from." },
+        { href: "../04-tokens-and-embeddings/04-02-word-embeddings.html", label: "04-02 Word embeddings", note: "the table E, and where its numbers come from." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,951 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>13-02 · Matrix completion: fill the holes with a low-rank fit</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* The 50 × 4 matrix as a strip (section 1): one column of four cells per state */
+    .strip rect { stroke: var(--bg-sunken); stroke-width: 1; }
+    .strip .c-obs { fill: color-mix(in srgb, var(--data) 55%, var(--bg-sunken)); }
+    .strip .c-hole { fill: var(--bg-sunken); stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 3 2; }
+    .strip .c-mean { fill: var(--neutral); }
+    .strip .c-fit { fill: var(--pred); }
+    .strip .c-gone { fill: color-mix(in srgb, var(--loss) 30%, var(--bg-sunken)); }
+    .strip text { fill: var(--text-dim); font: 600 11px var(--mono); }
+    @media (max-width: 640px) { .strip text { font-size: 20px; } }
+
+    /* The table of the 20 states with a hole (section 5) and the ratings table (section 7) */
+    .cells { border-collapse: separate; border-spacing: 3px; font: 13px var(--mono); margin: 4px auto; }
+    .cells th { font: 700 11.5px var(--mono); color: var(--text-dim); padding: 2px 4px; text-transform: none; letter-spacing: 0; border: 0; text-align: center; }
+    .cells th.rowh { text-align: right; white-space: nowrap; }
+    .cells td { padding: 3px 6px; border-radius: 5px; text-align: right; border: 1.5px solid transparent; min-width: 52px; white-space: nowrap; }
+    .cells td.obs { background: color-mix(in srgb, var(--data) 16%, var(--bg-sunken)); color: var(--data); }
+    .cells td.imp { background: color-mix(in srgb, var(--pred) 16%, var(--bg-sunken)); color: var(--pred); border: 1.5px dashed var(--pred); font-weight: 700; }
+    .cells td.imp.mean { background: color-mix(in srgb, var(--neutral) 16%, var(--bg-sunken)); color: var(--text); border-color: var(--neutral); }
+    .cells td.truth { color: var(--data); background: none; border: 1.5px solid color-mix(in srgb, var(--data) 45%, transparent); }
+    .cells td.pickme { outline: 2.5px solid var(--text); outline-offset: 1px; }
+    .cells.rate td { text-align: center; min-width: 40px; cursor: pointer; }
+    .cells.rate th.mv { writing-mode: vertical-rl; transform: rotate(180deg); text-align: left; padding: 4px 2px; font-size: 12px; white-space: nowrap; }
+    .cells.rate td.top { box-shadow: 0 0 0 2.5px var(--pred); }
+    .scroll-y { max-height: 470px; overflow-y: auto; }
+    .ob { fill: var(--pred); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .ob.mean { fill: var(--neutral); }
+    .ob-tag { fill: var(--text-dim); font: 600 11.5px var(--mono); }
+    .diag { stroke: var(--neutral); stroke-width: 1.5; stroke-dasharray: 6 5; }
+    .ln { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+    .ln.loss { stroke: var(--loss); }
+    .dot.loss { fill: var(--loss); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .hbar { fill: var(--pred); opacity: .85; } .hbar.gold { fill: var(--neutral); opacity: .7; }
+    .svg-note { fill: var(--text-dim); font: 600 12.5px var(--sans); }
+    .svg-note.pred { fill: var(--pred); }
+    @media (max-width: 640px) { .svg-note, .ob-tag { font-size: 15px; } }
+    .bars { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 10px; align-items: center; font: 13.5px var(--mono); margin: 10px 0; }
+    .bars .track { height: 16px; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+    .bars .fill { height: 100%; background: var(--val); transition: width .2s; }
+    .bars .fill.loss { background: var(--loss); }
+    .bars .fill.par { background: var(--param); } .bars .fill.neg { background: color-mix(in srgb, var(--param) 45%, var(--bg-sunken)); }
+    .bars b { text-align: right; }
+    .bars .best { color: var(--pred); }
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .readout.col { flex-direction: column; gap: 4px; }
+    .readout.tight { gap: 4px 18px; }
+    pre.out { border-left: 3px solid var(--pred); color: var(--text-dim); }
+    td code, table .mono { white-space: nowrap; }
+    /* Explainer dictionary on a phone: a slightly smaller symbol (the symbol column itself is sized by style.css). */
+    @media (max-width: 640px) { .ex-word .ex-sym { font-size: 1.15rem; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="13-01-clustering.html">13-01 Clustering</a>
+  <a href="13-02-matrix-completion.html">13-02 Matrix completion</a>
+  <a href="13-03-multiple-testing.html">13-03 Multiple testing</a>
+  <a href="13-04-survival-curves.html">13-04 Survival curves</a>
+  <a href="13-05-cox-model.html">13-05 Cox model</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 13 · Lesson 02 · ~40 min</span>
+  <h1>Matrix completion: fill the holes with a low-rank fit</h1>
+  <p class="lede">Real tables have <b>missing cells</b>. If the columns are correlated, the cells you have say a lot about the cells you lack.
+    You will fill 20 holes with ISLP's Algorithm 12.1, watch it converge, break it with holes that are not random, and see why the same idea recommends movies.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: the cells you observed</span>
+    <span class="chip c-param">learned: scores a, loadings b</span>
+    <span class="chip c-pred">output: the fit x̂, the imputed cells</span>
+    <span class="chip c-loss">error: the objective (12.14), a miss</span>
+    <span class="chip c-grad">gradient / update (not on this page)</span>
+    <span class="chip c-neutral">settings you pick: M, the threshold · the mean fill</span>
+    <span class="chip c-val">this page: error on held-out cells (validation)</span>
+  </div>
+
+  <div class="callout warn">
+    <strong>Letters that mean something else here</strong>
+    This lesson follows ISLP sections 12.3 and 12.5.2 and keeps their letters.
+    <div class="table-scroll"><table>
+      <tr><th>Here (ISLP)</th><th>Means</th><th>Elsewhere in this course</th></tr>
+      <tr><td>n × p matrix <span class="s-data">X</span></td><td>n observations (rows), p features (columns)</td><td>examples and d features (02-01). p is not a probability.</td></tr>
+      <tr><td><span class="s-neutral">M</span></td><td>how many principal components the fit may use: its <b>rank</b></td><td>the number of components in <a href="../11-model-selection-and-nonlinear/11-03-principal-components.html">11-03</a></td></tr>
+      <tr><td><span class="s-neutral">O</span></td><td>the set of <b>observed</b> cells (i, j). "(i, j) ∉ O" = a missing cell</td><td>new</td></tr>
+      <tr><td><span class="s-param">a<sub>im</sub></span>, <span class="s-param">b<sub>jm</sub></span></td><td>score of row i and loading of column j on component m</td><td>z<sub>im</sub> and φ<sub>jm</sub> in 11-03; a row of an embedding table in <a href="../04-tokens-and-embeddings/04-02-word-embeddings.html">04-02</a></td></tr>
+      <tr><td><span class="s-data">x̃</span></td><td>the filled-in ("completed") matrix the algorithm works on</td><td>new</td></tr>
+      <tr><td>impute</td><td>fill in a missing value with an estimate</td><td>new</td></tr>
+    </table></div>
+  </div>
+
+  <div class="callout why">
+    <strong>Where a backend engineer meets this</strong>
+    A metrics agent was down for an hour. A survey field was optional. A sensor dropped packets. And the big one: a table of users × items where each user touched 1% of the items.
+    Most learning methods in this course refuse a table with holes. You have to do something first.
+  </div>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="missing">1. A table with holes: three things you can do</h2>
+  <p>ISLP's example: the <code>USArrests</code> data. 50 states, 4 columns (Murder, Assault, UrbanPop, Rape): 200 numbers.
+    Suppose <b>20 of the 200</b> are lost. Below: each state is one column of four cells.</p>
+  <div class="card">
+    <div class="btn-row pick" id="opt-pick">
+      <button data-v="holes" aria-pressed="true">the holes</button>
+      <button data-v="drop" aria-pressed="false">① drop the rows</button>
+      <button data-v="mean" aria-pressed="false">② fill with the column mean</button>
+      <button data-v="fit" aria-pressed="false">③ fill with a low-rank fit</button>
+    </div>
+    <div class="stage"><svg id="opt-svg" class="strip" viewBox="0 0 760 132" role="img" aria-label="The 50 by 4 data matrix with 20 missing cells"></svg>
+      <p class="legendline"><span class="s-data">■</span> observed · ▢ missing · <span class="s-loss">■</span> thrown away · <span class="s-neutral">■</span> column mean · <span class="s-pred">■</span> imputed by the fit</p></div>
+    <div class="readout tight">
+      <span>rows you can use <b id="opt-rows"></b></span>
+      <span>observed numbers thrown away <b id="opt-lost"></b></span>
+      <span>typical miss on the 20 filled cells <b id="opt-rmse"></b></span>
+    </div>
+    <p class="status" id="opt-status"></p>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>Option</th><th>How</th><th>The catch</th></tr>
+    <tr><td>① Drop the rows</td><td>keep only complete rows</td><td>wasteful: 10% of the cells are missing, 40% of the rows go. With more holes, nothing is left.</td></tr>
+    <tr><td>② Mean fill</td><td>replace a missing x<sub>ij</sub> with the mean of the observed values of column j</td><td>common and convenient, but it ignores what the <b>other columns of that row</b> say</td></tr>
+    <tr><td>③ Matrix completion</td><td>use the correlation between the columns: fit principal components to the cells you have, read the holes off the fit</td><td>needs correlated columns, and holes that are random (section 2)</td></tr>
+  </table></div>
+  <p class="muted small">The data is standardized first (each column: mean 0, standard deviation 1), as in ISLP. So a "miss" of 1.0 is one standard deviation of that column.
+    The filled matrix can then go into any method: linear regression, LDA (<a href="../10-statistical-learning/10-07-generative-classifiers.html">10-07</a>), clustering (<a href="13-01-clustering.html">13-01</a>).</p>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="random">2. Why is the cell empty? Random vs informative</h2>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>Missing at random</th><th>Informative missingness</th><th>Missing by necessity</th></tr>
+    <tr><td>ISLP's example</td><td>the patient's weight is missing because the scale's battery was flat</td><td>the weight is missing because the patient was <b>too heavy</b> for the scale</td><td>customers × movies ratings: nobody watches the whole catalog</td></tr>
+    <tr><td>Devops example</td><td>one scrape in fifty times out, for no reason linked to the value</td><td>the latency metric is missing <b>because</b> the host was overloaded</td><td>users × features: most users never touch most features</td></tr>
+    <tr><td>Does the hole tell you about the value?</td><td>no</td><td><b>yes</b>: the fact that it is missing is itself data</td><td>partly (people rate what they chose to watch)</td></tr>
+    <tr><td>Matrix completion?</td><td>✓ suitable</td><td>✗ <b>not suitable</b> (ISLP). See the break-it steps in section 4.</td><td>✓ this is what recommender systems do (section 7)</td></tr>
+  </table></div>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="objective">3. The objective: fit only what you can see</h2>
+  <p><a href="../11-model-selection-and-nonlinear/11-03-principal-components.html">11-03</a> showed the second face of PCA (ISLP 12.6): the first <span class="s-neutral">M</span> components give the
+    <b>closest rank-M approximation</b> of the data matrix, <span class="mexpr"><span class="s-data">x<sub>ij</sub></span> ≈ <span class="s-neutral">Σ<sub>m</sub></span> <span class="s-param">a<sub>im</sub></span><span class="s-param">b<sub>jm</sub></span></span>.
+    With holes, ISLP changes one thing (12.12): the squared misses are added up over the <b>observed</b> cells only.</p>
+  <div class="formula wrap" id="obj-formula">
+    <span class="eq"><span data-sym="min">minimize<sub><span class="s-param">A</span>, <span class="s-param">B</span></sub></span></span>
+    <span class="eq"><span data-sym="loss"><span data-sym="sumO"><span class="big s-neutral">Σ</span><sub>(i, j) ∈ <span data-sym="O">O</span></sub></span>
+      ( <span class="s-data" data-sym="x">x<sub>ij</sub></span> − <span data-sym="fit"><span class="big s-neutral">Σ</span><sub>m=1…<span class="s-neutral" data-sym="M">M</span></sub> <span class="s-param" data-sym="a">a<sub>im</sub></span><span class="s-param" data-sym="b">b<sub>jm</sub></span></span> )<sup>2</sup></span></span>
+    <span class="eq"><span class="live" id="obj-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">O</dt><dd>the observed cells. A hole adds nothing to the sum: there is no x<sub>ij</sub> to miss.</dd>
+    <dt class="s-param">a<sub>im</sub></dt><dd>score of row i on component m. The n × M matrix <span class="s-param">A</span>.</dd>
+    <dt class="s-param">b<sub>jm</sub></dt><dd>loading of column j on component m. The p × M matrix <span class="s-param">B</span>.</dd>
+    <dt class="s-pred">x̂<sub>ij</sub></dt><dd><span class="mexpr">= <span class="s-neutral">Σ<sub>m</sub></span> <span class="s-param">â<sub>im</sub></span><span class="s-param">b̂<sub>jm</sub></span></span>: the fit. It exists for <b>every</b> cell, also the missing ones. That is the imputation.</dd>
+    <dt class="s-neutral">M</dt><dd>the rank: how many components. Small M = a strong claim that the columns move together.</dd>
+  </dl>
+  <ul>
+    <li><b>Two results at once.</b> Solve it and you get (1) an estimate for every hole and (2) approximate principal component scores and loadings, as if the data were complete.</li>
+    <li><b>No closed form.</b> With complete data the eigen decomposition solves it in one go (11-03). With holes it no longer applies, and an exact solution is hard. Algorithm 12.1 is a simple loop that usually gets a good one.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="hard-impute">4. Algorithm 12.1 (Hard-Impute): guess, fit, overwrite, repeat</h2>
+  <p>The trick: PCA needs a complete matrix, so <b>make one</b>, and let the fit improve the made-up cells. The scene runs it on the 20 holes of the book's lab. Every number is computed in this page.</p>
+  <div class="card">
+    <div id="hi-scene"></div>
+  </div>
+  <div class="callout">
+    <strong>Algorithm 12.1: iterative algorithm for matrix completion</strong>
+    <ol>
+      <li>Make a complete matrix <span class="s-data">X̃</span>: an observed cell keeps its value, a missing cell gets <span class="s-neutral">x̄<sub>j</sub></span>, the mean of the observed values of its column (<a href="#hi-2">step 2</a>).</li>
+      <li>Repeat until the objective (12.14) stops going down:
+        <br>(a) compute the first <span class="s-neutral">M</span> principal components of <span class="s-data">X̃</span>. They solve (12.13): the same least-squares problem, over <b>all</b> n·p cells of X̃ (<a href="#hi-3">step 3</a>);
+        <br>(b) overwrite each <b>missing</b> cell of X̃ with its fitted value <span class="mexpr"><span class="s-neutral">Σ<sub>m</sub></span> <span class="s-param">â<sub>im</sub></span><span class="s-param">b̂<sub>jm</sub></span></span> (<a href="#hi-4">step 4</a>);
+        <br>(c) compute the objective (12.14): the squared misses of the fit on the <b>observed</b> cells (<a href="#hi-5">step 5</a>).</li>
+      <li>Return the missing cells of X̃: the imputed values.</li>
+    </ol>
+  </div>
+  <ul>
+    <li><b>The name.</b> ISLP's footnote: the algorithm is called "Hard-Impute" in Mazumder, Hastie &amp; Tibshirani (2010).</li>
+    <li><b>Guarantee.</b> Each round of step 2 lowers the objective (12.14). But the loop may stop at a solution that is not the global optimum of (12.12).</li>
+    <li><b>Why it works.</b> In round 1 the holes hold column means, which drag the fit toward "average". Round 2 fits to better guesses, so the fit of the observed cells improves too. And so on.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="watch">5. Watch the 20 holes fill in</h2>
+  <p>The same run, cell by cell. We removed these 20 values ourselves, so we know the <span class="s-data">truth</span> and can score the guesses. In real life you cannot.</p>
+  <div class="card">
+    <div class="btn-row pick" id="run-m">
+      <button data-m="1" aria-pressed="true">M = 1</button>
+      <button data-m="2" aria-pressed="false">M = 2</button>
+      <button data-m="3" aria-pressed="false">M = 3</button>
+      <button data-m="4" aria-pressed="false">M = 4</button>
+    </div>
+    <div class="two-col">
+      <div>
+        <div class="scroll-y"><table class="cells" id="run-table"></table></div>
+        <p class="legendline"><span class="s-data">■</span> observed · <span class="s-neutral">▢</span> mean fill · <span class="s-pred">▢</span> imputed · last column: the true value of the hole. Only the 20 states with a hole are shown.</p>
+        <div class="btn-row">
+          <button class="primary" id="run-play">▶ Run</button>
+          <button id="run-step">Step</button>
+          <button id="run-new">🎲 New holes</button>
+          <button id="run-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="stage"><svg id="run-svg" viewBox="0 0 560 400" role="img" aria-label="Imputed value against true value for the 20 holes"></svg>
+          <p class="legendline"><span class="s-pred">●</span> one hole: imputed vs true (as ISLP's Fig. 12.5) · ┅ perfect</p></div>
+        <div class="readout tight">
+          <span>iteration <b id="run-it"></b></span>
+          <span><span class="s-loss">objective ÷ |O|</span> <b class="s-loss" id="run-mss"></b></span>
+          <span>relative change <b id="run-rel"></b></span>
+          <span>correlation with the truth <b id="run-cor"></b></span>
+          <span>typical miss (RMSE) <b id="run-rmse"></b></span>
+        </div>
+        <p class="status" id="run-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Fill them yourself</strong>
+    <ol>
+      <li><b>Step</b> once: mean fill becomes a real guess. The dots leave their four horizontal lines (one per column mean) and move toward the diagonal.</li>
+      <li><b>▶ Run</b> to the end: 9 iterations, correlation 0.71, the book's number.</li>
+      <li><b>M = 2</b>: a bit better here. <b>M = 3</b>: the objective gets tiny, yet the imputations are <b>worse</b> than with M = 1: the fit bends to the observed cells and invents the rest. (The page stops after 40 iterations. It is still drifting: after 500 the typical miss is 2.18, twice that of mean fill.) <b>M = 4</b>: nothing moves at all (section 6 says why).</li>
+    </ol>
+  </div>
+
+  <h3 id="how-good">How good is that?</h3>
+  <p>One run proves little. ISLP repeats the experiment 100 times, each time with 20 new random holes, and compares with a <b>gold standard</b> that cheats:
+    the rank-1 fit computed from the <b>complete</b> data, <span class="mexpr">x̂<sub>ij</sub> = z<sub>i1</sub>φ<sub>j1</sub></span>.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="tr-svg" viewBox="0 0 560 300" role="img" aria-label="Histogram of the correlation over 100 trials"></svg>
+          <p class="legendline"><span class="s-pred">■</span> Hard-Impute (M = 1) · <span class="s-neutral">■</span> gold standard: uses the values we hid · x axis: correlation between true and estimated values of the 20 holes</p></div>
+        <div class="btn-row">
+          <button class="primary" id="tr-run">▶ Run 100 trials</button>
+          <button id="tr-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="readout col">
+          <span>Hard-Impute: mean <b class="s-pred" id="tr-hi"></b></span>
+          <span>gold standard: mean <b id="tr-gold"></b></span>
+        </div>
+        <p class="status" id="tr-status"></p>
+        <p class="muted small">ISLP's numbers: <b>0.63 ± 0.11</b> for the imputation, <b>0.79 ± 0.08</b> for the gold standard. Ours differ in the second decimal: other random holes.</p>
+      </div>
+    </div>
+  </div>
+  <ul>
+    <li>The imputation does worse than the method that sees everything. It has to: it works with less. But it is "still pretty good" (ISLP), and the gold standard cannot be used on real holes.</li>
+    <li>The principal components survive too (ISLP's Fig. 12.6): over the 100 trials, the first component's scores and loadings computed from the imputed matrix lie close to the ones from the complete data.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="choose-m">6. Choosing M: hide a few more cells</h2>
+  <p>M is a setting. The objective cannot choose it: more components always fit the observed cells better.
+    ISLP's answer is the validation idea of <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html">02-06</a> and <a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html">10-09</a>:
+    <b>remove some cells you do know</b>, impute them with each M, and keep the M that recovers them best.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="bars" id="m-bars"></div>
+        <div class="btn-row">
+          <button class="primary" id="m-new">🎲 Hide 20 other cells</button>
+          <button id="m-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <p class="status" id="m-status"></p>
+        <p class="muted small"><span class="s-val">■</span> typical miss (RMSE) on 20 extra cells that were hidden on top of the 20 real holes ·
+          <span class="s-loss">■</span> the objective ÷ |O| on the cells the fit saw. The red bar always shrinks with M. The amber one does not.</p>
+      </div>
+    </div>
+  </div>
+  <div class="callout warn">
+    <strong>M = p fits everything and imputes nothing</strong>
+    With M = 4 = p the "approximation" of the filled matrix X̃ is X̃ itself. Step 2(b) overwrites each hole with the value it already has: the column mean. The objective is 0 and the imputation is plain mean fill.
+    A low rank is not a shortcut here. It <b>is</b> the method: only a fit that cannot copy every cell is forced to use the other columns.
+  </div>
+  <ul>
+    <li><b>Four columns is very few.</b> ISLP: USArrests is "on the low end" for this method. That is why the demo removes at most one value per state and uses M = 1.</li>
+    <li>With holes in the validation cells too, every row here keeps at least two observed values.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 7 -->
+  <h2 id="recommender">7. Recommender systems: the same fit, 99% holes</h2>
+  <p>ISLP's story: Netflix let customers rate the movies they had seen, from 1 to 5. One early data set: <b>n = 480,189</b> customers × <b>p = 17,770</b> movies.
+    A customer had rated about 200 movies on average, so <b>99%</b> of the matrix was missing. Recommending = imputing: predict the rating of a movie the customer has <b>not</b> seen.</p>
+  <p>Why it can work: your movies overlap with other people's movies, and some of those people share your taste. Their ratings of what you have not seen say something about you.</p>
+  <div class="formula sm wrap" id="rec-formula">
+    <span class="eq"><span class="s-pred" data-sym="xhat">x̂<sub>ij</sub></span> = <span data-sym="sum"><span class="big s-neutral">Σ</span><sub>m=1…<span class="s-neutral" data-sym="M">M</span></sub></span> <span class="s-param" data-sym="a">â<sub>im</sub></span> <span class="s-param" data-sym="b">b̂<sub>jm</sub></span></span>
+    <span class="eq"><span class="live" id="rec-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-param">â<sub>im</sub></dt><dd>how strongly customer i belongs to <b>clique</b> m: the group of customers who enjoy movies of genre m.</dd>
+    <dt class="s-param">b̂<sub>jm</sub></dt><dd>how strongly movie j belongs to <b>genre</b> m (ISLP: Romance, Western, Action).</dd>
+    <dt class="s-pred">x̂<sub>ij</sub></dt><dd>the predicted rating: a dot product (<a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>) of the customer's row and the movie's row.</dd>
+  </dl>
+  <p>A toy version (ratings made up for this page): 8 customers, 8 movies, 27 of 64 cells empty. Algorithm 12.1 with <span class="s-neutral">M</span> = 2, on the raw ratings.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="table-scroll"><table class="cells rate" id="rec-table"></table></div>
+        <p class="legendline"><span class="s-data">■</span> a rating the customer gave · <span class="s-pred">▢</span> predicted · green ring: the best unseen movie per customer. Click a cell.</p>
+        <div class="btn-row pick" id="rec-m">
+          <button data-m="1" aria-pressed="false">M = 1</button>
+          <button data-m="2" aria-pressed="true">M = 2</button>
+          <button data-m="3" aria-pressed="false">M = 3</button>
+          <button id="rec-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <p class="panel-title" style="font:700 13.5px var(--sans);margin:0 0 4px">Component 2 of each movie: <span class="s-param">b̂<sub>j2</sub></span></p>
+        <div class="bars" id="rec-bars"></div>
+        <p class="status" id="rec-status"></p>
+      </div>
+    </div>
+  </div>
+  <ul>
+    <li><b>Nobody told it the genres.</b> With M = 2, component 2 has one sign for the four action movies and the other for the four romances. It found that from ratings alone.</li>
+    <li><b>Cliques and genres are a reading aid.</b> Component 1 here is "how much everybody likes it". The components are only defined up to sign and rotation, so they need not line up with human genre names.</li>
+    <li><b>Predictions can leave the scale</b> (5.2, −0.2). The table clips them to 1 … 5. Only the order matters for a recommendation.</li>
+    <li><b>Scale.</b> ISLP: models like Algorithm 12.1 are at the heart of many recommender systems, with special algorithms that exploit the many holes. A 480,189 × 17,770 matrix has 8.5 billion cells; only the 1% that exist are stored and touched.</li>
+  </ul>
+  <div class="callout">
+    <strong>You have built a recommender before: 04-02</strong>
+    <a href="../04-tokens-and-embeddings/04-02-word-embeddings.html#beyond">04-02 §8</a> recommends songs from radio playlists: word2vec learns one vector per song, and "similar" = nearest neighbors.
+    Same core idea: <b>one small vector per user and per item</b>, learned from who-liked-what. The differences:
+    <div class="table-scroll"><table>
+      <tr><th></th><th>04-02: playlist embeddings</th><th>Here: matrix completion</th></tr>
+      <tr><td>Data</td><td>sequences: which songs appear near each other</td><td>a table: customer × movie ratings</td></tr>
+      <tr><td>Learns</td><td>a vector per song, by a yes/no classifier</td><td>a vector per customer (<span class="s-param">a<sub>i</sub></span>) and per movie (<span class="s-param">b<sub>j</sub></span>), by least squares</td></tr>
+      <tr><td>Recommends</td><td>songs near the ones you played</td><td>the unseen movies with the highest <span class="s-pred">x̂<sub>ij</sub></span></td></tr>
+    </table></div>
+  </div>
+  <div class="callout why">
+    <strong>Our addition: what you would use in practice</strong>
+    ISLP ends the lab with "look to more specialized Python implementations". Some names:
+    <ul>
+      <li>scikit-learn: <code>SimpleImputer(strategy="mean")</code> (option ② of section 1), <code>KNNImputer</code> (fill from the most similar rows, <a href="../10-statistical-learning/10-03-k-nearest-neighbors.html">10-03</a>),
+        <code>IterativeImputer</code> (predict each column from the others, in rounds).
+        <code>SimpleImputer</code> and <code>KNNImputer</code> import straight from <code>sklearn.impute</code>. <code>IterativeImputer</code> is still experimental (checked on scikit-learn 1.9.1): it needs one extra line first.
+<pre><code>from sklearn.experimental import enable_iterative_imputer   # this line first: it switches the class on
+from sklearn.impute import IterativeImputer</code></pre></li>
+      <li><b>Soft-Impute</b> (the same 2010 paper): shrink the singular values instead of cutting them off at M. A soft threshold instead of a hard cut: what the lasso is to subset selection (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#regularization">02-05 §4</a>).</li>
+      <li>Recommenders: alternating least squares or gradient descent on (12.12) with a penalty on a and b, looping only over the observed cells.</li>
+    </ul>
+    <b>Fit the imputer on training rows only</b> (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#leakage">02-06 §2</a>): column means and loadings computed with the test rows are a leak.
+  </div>
+
+  <!-- ─────────────────────────────── 8 -->
+  <h2 id="lab-code">8. The book's code (ISLP lab 12.5.2)</h2>
+  <p>The book writes Algorithm 12.1 by hand in NumPy. Outputs below were run for this course (NumPy 2.5, scikit-learn 1.9.1).</p>
+<pre><code>import numpy as np
+from statsmodels.datasets import get_rdataset
+from sklearn.preprocessing import StandardScaler
+
+USArrests = get_rdataset('USArrests').data            # downloads the R dataset: needs a network
+scaler = StandardScaler(with_std=True, with_mean=True)
+USArrests_scaled = scaler.fit_transform(USArrests)    # each column: mean 0, standard deviation 1
+
+X = USArrests_scaled
+U, D, V = np.linalg.svd(X, full_matrices=False)
+U.shape, D.shape, V.shape</code></pre>
+<pre class="out"><code>((50, 4), (4,), (4, 4))</code></pre>
+  <div class="table-scroll"><table class="calls">
+    <tr><th>Piece</th><th>What it is</th></tr>
+    <tr><td><code>np.linalg.svd(X)</code></td><td>the singular value decomposition: X = U · diag(D) · V. A general algorithm that solves the rank-M problem (12.6). No centering: X must be centered already.</td></tr>
+    <tr><td><code>V</code></td><td>its <b>rows</b> are the loading vectors: the same as <code>PCA().components_</code>, up to a sign flip per row.</td></tr>
+    <tr><td><code>U</code></td><td>the scores, each column scaled to sum of squares 1. <code>U * D[None, :]</code> gives the PCA scores back (again up to sign).</td></tr>
+    <tr><td><code>D</code></td><td>the singular values, largest first: 11.14, 7.03, 4.22, 2.94. D² ÷ n is the variance of each component.</td></tr>
+    <tr><td><code>full_matrices=False</code></td><td>for a tall matrix, U gets the shape of X (50 × 4), not 50 × 50.</td></tr>
+  </table></div>
+<pre><code>n_omit = 20
+np.random.seed(15)
+r_idx = np.random.choice(np.arange(X.shape[0]), n_omit, replace=False)   # 20 different states
+c_idx = np.random.choice(np.arange(X.shape[1]), n_omit, replace=True)    # one column for each
+Xna = X.copy()
+Xna[r_idx, c_idx] = np.nan                    # the 20 holes
+
+def low_rank(X, M=1):                         # the best rank-M approximation
+    U, D, V = np.linalg.svd(X)
+    L = U[:, :M] * D[None, :M]                # scores of the first M components
+    return L.dot(V[:M])                       # scores × loadings
+
+Xhat = Xna.copy()                             # step 1: X-tilde
+Xbar = np.nanmean(Xhat, axis=0)               # column means over the observed cells
+Xhat[r_idx, c_idx] = Xbar[c_idx]
+
+thresh = 1e-7
+rel_err = 1
+count = 0
+ismiss = np.isnan(Xna)                        # True where a cell is missing
+mssold = np.mean(Xhat[~ismiss]**2)
+mss0 = np.mean(Xna[~ismiss]**2)
+
+while rel_err &gt; thresh:
+    count += 1
+    Xapp = low_rank(Xhat, M=1)                # step 2(a)
+    Xhat[ismiss] = Xapp[ismiss]               # step 2(b)
+    mss = np.mean(((Xna - Xapp)[~ismiss])**2) # step 2(c): (12.14) ÷ the number of observed cells
+    rel_err = (mssold - mss) / mss0
+    mssold = mss
+    print("Iteration: {0}, MSS:{1:.3f}, Rel.Err {2:.2e}".format(count, mss, rel_err))
+
+np.corrcoef(Xapp[ismiss], X[ismiss])[0, 1]</code></pre>
+<pre class="out"><code>Iteration: 1, MSS:0.395, Rel.Err 5.99e-01
+Iteration: 2, MSS:0.382, Rel.Err 1.33e-02
+Iteration: 3, MSS:0.381, Rel.Err 1.44e-03
+Iteration: 4, MSS:0.381, Rel.Err 1.79e-04
+Iteration: 5, MSS:0.381, Rel.Err 2.58e-05
+Iteration: 6, MSS:0.381, Rel.Err 4.22e-06
+Iteration: 7, MSS:0.381, Rel.Err 7.65e-07
+Iteration: 8, MSS:0.381, Rel.Err 1.48e-07
+Iteration: 9, MSS:0.381, Rel.Err 2.95e-08
+0.711</code></pre>
+  <div class="table-scroll"><table class="calls">
+    <tr><th>Call / line</th><th>What it does</th></tr>
+    <tr><td><code>np.random.choice(a, 20, replace=False)</code></td><td>20 <b>different</b> rows. With <code>replace=True</code> for the columns, each chosen row loses exactly one cell, so every row keeps at least three values.</td></tr>
+    <tr><td><code>Xna[r_idx, c_idx] = np.nan</code></td><td>pairs the two index lists: cell (r_idx[k], c_idx[k]) for each k. <code>np.nan</code> is NumPy's marker for "missing".</td></tr>
+    <tr><td><code>np.nanmean(X, axis=0)</code></td><td>column means that skip the missing cells. Plain <code>np.mean</code> would return a missing value for a column with a hole.</td></tr>
+    <tr><td><code>np.isnan</code>, <code>~ismiss</code></td><td>a True/False matrix marking the holes; <code>~</code> flips it. <code>X[~ismiss]</code> = the observed cells as one flat array.</td></tr>
+    <tr><td><code>mss0</code></td><td>the mean square of the observed cells: the size of the data. Dividing by it makes the stopping rule independent of the units.</td></tr>
+    <tr><td><code>rel_err</code></td><td>how much the objective fell in this round, relative to mss0. Stop below <code>thresh = 1e-7</code>.</td></tr>
+    <tr><td><code>np.corrcoef(a, b)[0, 1]</code></td><td>the correlation between the 20 imputed and the 20 true values.</td></tr>
+  </table></div>
+  <div class="callout warn">
+    <strong>The book …; today / the output …</strong>
+    <ul>
+      <li><b>"After eight iterations".</b> The book's text says the relative error falls below the threshold after eight iterations. Its own output (and today's) shows <b>nine</b> lines:
+        after iteration 8 the value is 1.48e-07, still above 1e-07, so the loop runs once more.</li>
+      <li><b>Signs.</b> The book prints <code>V</code> with a first row of negative numbers and <code>pcaUS.components_</code> with positive ones. Today some other rows differ in sign too. A loading vector and its negative describe the same direction; products score × loading do not change.</li>
+      <li><b><code>get_rdataset</code> needs a network.</b> The lab file embeds the 50 × 4 table instead, so it runs offline.</li>
+      <li><b><code>low_rank</code> does not center.</b> X was centered before the holes were made; the filled matrix X̃ is not re-centered inside the loop. The book does it this way; so do the lab and this page.</li>
+    </ul>
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>Missing cells: drop rows (wasteful), mean fill (ignores the other columns), or <b>matrix completion</b> (uses the correlation between columns).</li>
+      <li>Only for holes that are <b>random</b>. If the reason for the hole depends on the value (too heavy for the scale), the imputation is biased.</li>
+      <li>Objective (12.12): squared misses of a rank-<span class="s-neutral">M</span> fit <span class="mexpr"><span class="s-neutral">Σ<sub>m</sub></span> <span class="s-param">a<sub>im</sub></span><span class="s-param">b<sub>jm</sub></span></span>, over the <span class="s-data">observed</span> cells only.</li>
+      <li><b>Algorithm 12.1 (Hard-Impute)</b>: mean fill → PCA of the filled matrix → overwrite the holes with the <span class="s-pred">fit</span> → repeat until the <span class="s-loss">objective</span> stops falling.</li>
+      <li>USArrests, 20 holes, M = 1: correlation 0.71 in the lab; 0.63 ± 0.11 over 100 runs, against 0.79 ± 0.08 for the unattainable gold standard.</li>
+      <li>Choose <span class="s-neutral">M</span> by hiding extra known cells (<span class="s-val">validation</span>). M = p imputes nothing.</li>
+      <li>Recommender systems are matrix completion with 99% holes: <span class="s-param">â<sub>im</sub></span> = clique, <span class="s-param">b̂<sub>jm</sub></span> = genre.</li>
+      <li>Code: <code>np.linalg.svd</code>, <code>low_rank</code>, <code>np.nanmean</code>, <code>np.isnan</code>, the <code>while rel_err &gt; thresh</code> loop.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/13-02_matrix_completion.py</code></strong><br>
+    You code <code>low_rank</code> with the SVD, the mean fill, the objective, one Hard-Impute step and the whole loop, and reproduce the book's nine iterations and its 0.711 on the embedded USArrests table.
+    Then: the 100-trial comparison with the gold standard, choosing M with held-out cells, informative holes, and the toy recommender.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>ISLP, Chapter 12 (sections 12.3, 12.2.5, lab 12.5.2)</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i> (2023), "Unsupervised Learning":
+    "Missing Values and Matrix Completion" (principal components with missing values, Algorithm 12.1, the USArrests experiment with Fig. 12.5–12.6, recommender systems and Table 12.2),
+    "Other Uses for Principal Components", and the lab part "Matrix Completion".
+    PCA itself (12.2) is <a href="../11-model-selection-and-nonlinear/11-03-principal-components.html">11-03</a>; clustering (12.4) is <a href="13-01-clustering.html">13-01</a>.
+    <br><b>Substitutions:</b> the 100-trial experiment is rerun in this page with its own random holes (ISLP's numbers are quoted next to it) · the Netflix table is replaced by a made-up 8 × 8 ratings table ·
+    the informative-holes experiment (Assault above 250 not recorded) and the "respect the known limit" fix are our additions: ISLP only states that the method is not suitable there.
+    <br><b>Sources the book cites:</b> Mazumder, Hastie &amp; Tibshirani (2010), "Spectral regularization algorithms for learning large incomplete matrices", <i>Journal of Machine Learning Research</i> 11, 2287–2322.
+  </div>
+
+  <div class="next-prev">
+    <a href="13-01-clustering.html"><small>◀ Previous</small>13-01 · Clustering</a>
+    <a class="next" href="13-03-multiple-testing.html"><small>Next ▶</small>13-03 · Multiple testing</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+  /* USArrests (R datasets; McNeil 1977): arrests per 100,000 residents in 1973 for Murder, Assault and Rape, and UrbanPop = percent of the
+     population living in urban areas. 50 states × 4 columns. The book's lab loads it with get_rdataset('USArrests'). */
+  const USA = { cols: ["Murder", "Assault", "UrbanPop", "Rape"], states: ["AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY"],
+    X: [[13.2,236,58,21.2],[10.0,263,48,44.5],[8.1,294,80,31.0],[8.8,190,50,19.5],[9.0,276,91,40.6],[7.9,204,78,38.7],[3.3,110,77,11.1],[5.9,238,72,15.8],[15.4,335,80,31.9],[17.4,211,60,25.8],[5.3,46,83,20.2],[2.6,120,54,14.2],[10.4,249,83,24.0],[7.2,113,65,21.0],[2.2,56,57,11.3],[6.0,115,66,18.0],[9.7,109,52,16.3],[15.4,249,66,22.2],[2.1,83,51,7.8],[11.3,300,67,27.8],[4.4,149,85,16.3],[12.1,255,74,35.1],[2.7,72,66,14.9],[16.1,259,44,17.1],[9.0,178,70,28.2],[6.0,109,53,16.4],[4.3,102,62,16.5],[12.2,252,81,46.0],[2.1,57,56,9.5],[7.4,159,89,18.8],[11.4,285,70,32.1],[11.1,254,86,26.1],[13.0,337,45,16.1],[0.8,45,44,7.3],[7.3,120,75,21.4],[6.6,151,68,20.0],[4.9,159,67,29.3],[6.3,106,72,14.9],[3.4,174,87,8.3],[14.4,279,48,22.5],[3.8,86,45,12.8],[13.2,188,59,26.9],[12.7,201,80,25.5],[3.2,120,80,22.9],[2.2,48,32,11.2],[8.5,156,63,20.7],[4.0,145,73,26.2],[5.7,81,39,9.3],[2.6,53,66,10.8],[6.8,161,60,15.6]] };
+  /* The 20 cells the book"s lab removes: np.random.seed(15), then r_idx (rows) and c_idx (columns). */
+  const BOOK_HOLES = [[35, 3], [37, 3], [41, 0], [26, 1], [38, 0], [43, 1], [3, 3], [33, 1], [30, 0], [36, 0], [14, 3], [16, 1], [20, 1], [9, 0], [44, 0], [47, 2], [49, 2], [22, 0], [25, 1], [42, 2]];
+  /* ── Matrix completion in ~90 lines: ISLP's Algorithm 12.1 (Hard-Impute) as the book's lab codes it. A missing cell is null.
+     No DOM in here (checked in Node against the book's NumPy code). ── */
+  const MC = (() => {
+    function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+    const copy = (X) => X.map((row) => [...row]);
+    /* each column: minus its mean, ÷ its standard deviation (÷ n), as StandardScaler. Returns { Z, mean, sd } */
+    function standardize(X) {
+      const n = X.length, p = X[0].length, mean = [], sd = [];
+      for (let j = 0; j < p; j += 1) { let s = 0; for (const row of X) s += row[j]; mean[j] = s / n; let q = 0; for (const row of X) q += (row[j] - mean[j]) ** 2; sd[j] = Math.sqrt(q / n); }
+      return { Z: X.map((row) => row.map((v, j) => (v - mean[j]) / sd[j])), mean, sd };
+    }
+    /* eigenvectors of a symmetric matrix (Jacobi rotations), sorted by eigenvalue, largest first: { values, vectors (as columns) } */
+    function eigSym(S) {
+      const p = S.length, A = copy(S), V = A.map((_, i) => A.map((__, j) => (i === j ? 1 : 0)));
+      for (let sweep = 0; sweep < 60; sweep += 1) {
+        let off = 0; for (let i = 0; i < p; i += 1) for (let j = i + 1; j < p; j += 1) off += A[i][j] ** 2;
+        if (off < 1e-22) break;
+        for (let a = 0; a < p; a += 1) for (let b = a + 1; b < p; b += 1) {
+          if (Math.abs(A[a][b]) < 1e-300) continue;
+          const theta = (A[b][b] - A[a][a]) / (2 * A[a][b]), t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
+          for (let k = 0; k < p; k += 1) { const x = A[k][a], y = A[k][b]; A[k][a] = c * x - s * y; A[k][b] = s * x + c * y; }
+          for (let k = 0; k < p; k += 1) { const x = A[a][k], y = A[b][k]; A[a][k] = c * x - s * y; A[b][k] = s * x + c * y; }
+          for (let k = 0; k < p; k += 1) { const x = V[k][a], y = V[k][b]; V[k][a] = c * x - s * y; V[k][b] = s * x + c * y; }
+        }
+      }
+      const order = A.map((_, i) => i).sort((i, j) => A[j][j] - A[i][i]);
+      return { values: order.map((i) => A[i][i]), vectors: V.map((row) => order.map((i) => row[i])) };
+    }
+    /* The best rank-M approximation of X (no centering, as the lab's low_rank): scores A (n × M) and loadings B (p × M), X ≈ A Bᵀ.
+       B = the first M eigenvectors of XᵀX (the right singular vectors), A = X B. */
+    function factor(X, M) {
+      const p = X[0].length, S = Array.from({ length: p }, (_, a) => Array.from({ length: p }, (__, b) => { let s = 0; for (const row of X) s += row[a] * row[b]; return s; }));
+      const eig = eigSym(S), B = eig.vectors.map((row) => row.slice(0, M));
+      const A = X.map((row) => Array.from({ length: M }, (_, m) => { let s = 0; for (let j = 0; j < p; j += 1) s += row[j] * B[j][m]; return s; }));
+      return { A, B, d2: eig.values };
+    }
+    const product = (A, B) => A.map((a) => B.map((b) => a.reduce((s, v, m) => s + v * b[m], 0)));
+    const lowRank = (X, M) => { const f = factor(X, M); return product(f.A, f.B); };
+    /* Algorithm 12.1. Xna: a matrix with null in the missing cells.
+       frames[0] = step 1 (mean fill). frames[k] = after iteration k: { Xhat, Xapp, A, B, mss, rel }.
+       mss = the objective (12.14) ÷ the number of observed cells; rel = (mss before − mss) ÷ mss0, the lab's stopping rule. */
+    function hardImpute(Xna, M = 1, thresh = 1e-7, maxIter = 500) {
+      const n = Xna.length, p = Xna[0].length, miss = Xna.map((row) => row.map((v) => v === null)), xbar = [];
+      for (let j = 0; j < p; j += 1) { let s = 0, c = 0; for (const row of Xna) if (row[j] !== null) { s += row[j]; c += 1; } xbar[j] = s / c; }
+      let Xhat = Xna.map((row) => row.map((v, j) => (v === null ? xbar[j] : v)));
+      let obs = 0, sq = 0; for (let i = 0; i < n; i += 1) for (let j = 0; j < p; j += 1) if (!miss[i][j]) { obs += 1; sq += Xna[i][j] ** 2; }
+      const mss0 = sq / obs; let mssold = mss0, rel = 1;
+      const frames = [{ Xhat: copy(Xhat), Xapp: null, mss: mss0, rel: null }];
+      while (rel > thresh && frames.length <= maxIter) {
+        const f = factor(Xhat, M), Xapp = product(f.A, f.B);
+        Xhat = Xhat.map((row, i) => row.map((v, j) => (miss[i][j] ? Xapp[i][j] : v)));
+        let e = 0; for (let i = 0; i < n; i += 1) for (let j = 0; j < p; j += 1) if (!miss[i][j]) e += (Xna[i][j] - Xapp[i][j]) ** 2;
+        const mss = e / obs; rel = (mssold - mss) / mss0; mssold = mss;
+        frames.push({ Xhat: copy(Xhat), Xapp, A: f.A, B: f.B, mss, rel });
+      }
+      return { frames, miss, xbar, mss0, obs, last: frames[frames.length - 1], iters: frames.length - 1 };
+    }
+    function corr(a, b) {
+      const ma = a.reduce((s, v) => s + v, 0) / a.length, mb = b.reduce((s, v) => s + v, 0) / b.length; let sab = 0, saa = 0, sbb = 0;
+      for (let k = 0; k < a.length; k += 1) { sab += (a[k] - ma) * (b[k] - mb); saa += (a[k] - ma) ** 2; sbb += (b[k] - mb) ** 2; }
+      return saa > 0 && sbb > 0 ? sab / Math.sqrt(saa * sbb) : 0;
+    }
+    const rmse = (a, b) => Math.sqrt(a.reduce((s, v, k) => s + (v - b[k]) ** 2, 0) / a.length);
+    /* knock out the cells [[row, column], …] */
+    const withHoles = (X, holes) => { const out = X.map((row) => [...row]); for (const [i, j] of holes) out[i][j] = null; return out; };
+    /* the book's recipe: k different rows at random, one random column in each */
+    function randomHoles(n, p, k, r) {
+      const rows = Array.from({ length: n }, (_, i) => i); for (let i = n - 1; i > 0; i -= 1) { const j = Math.floor(r() * (i + 1)); [rows[i], rows[j]] = [rows[j], rows[i]]; }
+      return rows.slice(0, k).map((i) => [i, Math.floor(r() * p)]);
+    }
+    const at = (X, holes) => holes.map(([i, j]) => X[i][j]);
+    return { rng, copy, standardize, eigSym, factor, product, lowRank, hardImpute, corr, rmse, withHoles, randomHoles, at };
+  })();
+
+  /* A toy ratings table (made up for this page, in the style of ISLP's Table 12.2): 8 customers × 8 movies, 1 (worst) … 5 (best), null = not rated. */
+  const RATE = { movies: ["Car Chase", "Space War", "The Heist", "Kung Fu Night", "The Wedding", "Love Letters", "Paris in May", "First Kiss"],
+    kind: ["action", "action", "action", "action", "romance", "romance", "romance", "romance"],
+    R: [[5, 4, null, 5, 1, null, 2, null], [4, null, 5, 4, null, 1, null, 2], [null, 5, 4, null, 2, 1, null, 1], [1, null, 2, null, 5, 4, null, 5],
+        [null, 1, null, 2, 4, null, 5, 4], [2, 1, null, null, null, 5, 4, null], [5, null, 4, null, 4, null, 5, null], [null, 2, 1, null, null, 2, null, 1]] };
+</script>
+<script>
+  const { $, setText, setHtml, clamp, fmt, num, svg } = AiLab;
+  AiLab.markCurrentNav();
+
+  const EX = {};
+  const f1 = (v) => fmt(v, 1), f2 = (v) => fmt(v, 2), f3 = (v) => fmt(v, 3);
+  const sci = (v) => (v === null || v === undefined ? "–" : v.toExponential(2).replace("-", "−"));
+  const sum = (list) => list.reduce((s, v) => s + v, 0), mean = (list) => sum(list) / list.length;
+  const refresh = (...keys) => { for (const key of keys) if (EX[key]) EX[key].refresh(); };
+  const onPick = (id, attr, fn) => $(id).addEventListener("click", (e) => { const b = e.target.closest(`button[${attr}]`); if (b) fn(b.getAttribute(attr)); });
+
+  /* The standardized table and the book's run: 20 holes, M = 1. */
+  const STD = MC.standardize(USA.X), Z = STD.Z, N = Z.length, P = 4;
+  const BOOK = MC.hardImpute(MC.withHoles(Z, BOOK_HOLES), 1);
+  const score = (run, holes, frame = run.last) => { const got = MC.at(frame.Xhat, holes), truth = MC.at(Z, holes); return { rmse: MC.rmse(got, truth), corr: MC.corr(got, truth) }; };
+  const BOOK_END = score(BOOK, BOOK_HOLES), BOOK_MEAN = score(BOOK, BOOK_HOLES, BOOK.frames[0]);
+
+  /* ══ 1. Three options ══ */
+  (function options() {
+    const node = $("opt-svg"), isHole = Z.map(() => [false, false, false, false]); for (const [i, j] of BOOK_HOLES) isHole[i][j] = true;
+    const W = 760, left = 104, cw = (W - left - 6) / N, ch = 22, top = 24;
+    function render(view) {
+      node.replaceChildren();
+      USA.cols.forEach((name, j) => { svg("text", { x: left - 6, y: top + j * ch + 15, "text-anchor": "end" }, node).textContent = name; });
+      for (let i = 0; i < N; i += 1) {
+        const holed = isHole[i].some(Boolean);
+        if (i % 7 === 0) svg("text", { x: left + i * cw + cw / 2, y: 14, "text-anchor": "middle" }, node).textContent = USA.states[i];
+        for (let j = 0; j < P; j += 1) {
+          const cls = view === "drop" && holed ? (isHole[i][j] ? "c-hole" : "c-gone") : !isHole[i][j] ? "c-obs" : view === "mean" ? "c-mean" : view === "fit" ? "c-fit" : "c-hole";
+          svg("rect", { class: cls, x: left + i * cw + 1, y: top + j * ch + 1, width: cw - 2, height: ch - 2, rx: 2 }, node);
+        }
+      }
+      const rows = view === "drop" ? "30 of 50" : view === "holes" ? "30 complete of 50" : "50 of 50";
+      setText("opt-rows", rows); setText("opt-lost", view === "drop" ? "60" : "0");
+      setText("opt-rmse", view === "mean" ? f2(BOOK_MEAN.rmse) : view === "fit" ? f2(BOOK_END.rmse) : "–");
+      const s = $("opt-status"); s.className = `status${view === "fit" ? " good" : ""}`;
+      s.textContent = view === "holes" ? "20 holes in 20 different states: 10% of the cells."
+        : view === "drop" ? "20 states are gone, and with them 60 numbers that were fine. 40% of the rows for 10% of the cells."
+        : view === "mean" ? `Every hole in a column gets the same number. Typical miss: ${f2(BOOK_MEAN.rmse)} standard deviations.`
+        : `Each hole gets its own value, built from the other three columns of its state. Typical miss: ${f2(BOOK_END.rmse)}: ${Math.round((1 - BOOK_END.rmse / BOOK_MEAN.rmse) * 100)}% less than mean fill.`;
+    }
+    onPick("opt-pick", "data-v", (v) => { AiLab.pressOne($("opt-pick"), "data-v", v); render(v); });
+    render("holes");
+  })();
+
+  /* ══ 5. The run, cell by cell ══ */
+  const runState = { M: 1, holes: BOOK_HOLES, run: BOOK, f: 0, seed: 0 };
+  const objNums = (run = runState.run, frame = run.frames[runState.f]) => {
+    /* frame 0 has no fit yet: as in the lab, the starting value is the plain sum of squares of the observed cells (a fit of 0) */
+    let sq = 0;
+    if (!frame.Xapp) sq = run.mss0 * run.obs;
+    else for (let i = 0; i < N; i += 1) for (let j = 0; j < P; j += 1) if (!run.miss[i][j]) sq += (Z[i][j] - frame.Xapp[i][j]) ** 2;
+    return { cells: N * P, holes: N * P - run.obs, sq };
+  };
+  (function runWidget() {
+    const plot = AiLab.plot($("run-svg"), { xMin: -2.6, xMax: 3, yMin: -2.6, yMax: 3, xTicks: [-2, -1, 0, 1, 2, 3], yTicks: [-2, -1, 0, 1, 2, 3], xLabel: "true value", yLabel: "imputed value", pad: { left: 52, right: 12, top: 12, bottom: 44 } });
+    svg("line", { class: "diag", x1: plot.x(-2.6), y1: plot.y(-2.6), x2: plot.x(3), y2: plot.y(3) }, plot.layer);
+    const layer = svg("g", {}, plot.layer);
+    function build() { const st = runState; st.run = st.M === 1 && st.holes === BOOK_HOLES ? BOOK : MC.hardImpute(MC.withHoles(Z, st.holes), st.M, 1e-7, 40); }
+    function render() {
+      const st = runState, frame = st.run.frames[st.f], last = st.f === st.run.frames.length - 1;
+      const rows = [...st.holes].sort((a, b) => a[0] - b[0]);
+      setHtml("run-table", `<tr><th></th>${USA.cols.map((c) => `<th>${c}</th>`).join("")}<th>truth</th></tr>` + rows.map(([i, j]) =>
+        `<tr><th class="rowh">${USA.states[i]}</th>${Z[i].map((v, c) => (c === j ? `<td class="imp${st.f === 0 ? " mean" : ""}">${f2(frame.Xhat[i][c])}</td>` : `<td class="obs">${f2(v)}</td>`)).join("")}<td class="truth">${f2(Z[i][j])}</td></tr>`).join(""));
+      layer.replaceChildren();
+      for (const [i, j] of st.holes) {
+        const x = plot.x(Z[i][j]), y = plot.y(clamp(frame.Xhat[i][j], -2.6, 3));
+        svg("circle", { class: `ob${st.f === 0 ? " mean" : ""}`, cx: x, cy: y, r: 6.5 }, layer);
+        if (st.f > 0) svg("text", { class: "ob-tag", x: x + 9, y: y + 4 }, layer).textContent = USA.states[i];   // at step 0 every hole sits on the line y = 0 (its column mean): 20 names on one line are unreadable
+      }
+      const sc = score(st.run, st.holes, frame);
+      setText("run-it", st.f); setText("run-mss", f3(frame.mss)); setText("run-rel", sci(frame.rel)); setText("run-cor", st.f === 0 ? "–" : f3(sc.corr)); setText("run-rmse", f3(sc.rmse));
+      const s = $("run-status"); s.className = `status${last ? " good" : ""}`;
+      s.textContent = st.f === 0 ? "Step 1: every hole holds its column mean. The objective is the mean square of the observed cells."
+        : !last ? `Iteration ${st.f}: fit ${st.M} component${st.M > 1 ? "s" : ""}, overwrite the holes, score the observed cells.`
+        : st.M === 4 ? "M = 4 = p: the fit reproduces the filled matrix exactly. The holes keep their column means. Objective 0, nothing imputed."
+        : st.run.frames[st.f].rel > 1e-7 ? `Stopped by the page after ${st.f} iterations: the objective is still creeping down.`
+        : `Converged after ${st.f} iterations: the relative change ${sci(frame.rel)} is below 1e−7.`;
+      const o = objNums(); setHtml("obj-live", `${o.cells - o.holes} observed cells: Σ = <span class="s-loss">${f2(o.sq)}</span> → ÷ ${o.cells - o.holes} = ${f3(o.sq / (o.cells - o.holes))}`);
+      refresh("obj");
+    }
+    const go = (f) => { runState.f = clamp(f, 0, runState.run.frames.length - 1); render(); };
+    const restart = () => { build(); go(0); };
+    const play = AiLab.player($("run-play"), "▶ Run", () => { const end = runState.run.frames.length - 1; if (runState.f >= end) return false; go(runState.f + 1); return runState.f < end; }, 420);
+    $("run-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (runState.f >= runState.run.frames.length - 1) go(0); play.start(); });
+    $("run-step").addEventListener("click", () => { play.stop(); go(runState.f >= runState.run.frames.length - 1 ? 0 : runState.f + 1); });
+    $("run-new").addEventListener("click", () => { play.stop(); runState.seed += 1; runState.holes = MC.randomHoles(N, P, 20, MC.rng(40 + runState.seed)); restart(); });
+    $("run-reset").addEventListener("click", () => { play.stop(); runState.seed = 0; runState.holes = BOOK_HOLES; runState.M = 1; AiLab.pressOne($("run-m"), "data-m", "1"); restart(); });
+    onPick("run-m", "data-m", (m) => { play.stop(); runState.M = Number(m); AiLab.pressOne($("run-m"), "data-m", m); restart(); });
+    restart();
+  })();
+
+  /* ══ 5b. 100 trials ══ */
+  (function trials() {
+    const node = $("tr-svg"), FULL1 = MC.lowRank(Z, 1); let hi = [], gold = [], r = MC.rng(1);
+    const lo = 0.2, bw = 0.05, bins = 16;
+    function render() {
+      node.replaceChildren();
+      const count = (list) => { const c = new Array(bins).fill(0); for (const v of list) c[clamp(Math.floor((v - lo) / bw), 0, bins - 1)] += 1; return c; };
+      const a = count(hi), b = count(gold), top = Math.max(10, ...a, ...b);
+      const p = AiLab.plot(node, { xMin: lo, xMax: lo + bins * bw, yMin: 0, yMax: top * 1.08, xTicks: [0.2, 0.4, 0.6, 0.8, 1], yTicks: [0, Math.round(top / 2), top], xLabel: "correlation", pad: { left: 40, right: 12, top: 12, bottom: 44 } });
+      const w = (p.x(lo + bw) - p.x(lo)) / 2 - 1;
+      for (let k = 0; k < bins; k += 1) {
+        const x = p.x(lo + k * bw) + 1;
+        if (a[k]) svg("rect", { class: "hbar", x, y: p.y(a[k]), width: w, height: p.y(0) - p.y(a[k]) }, p.layer);
+        if (b[k]) svg("rect", { class: "hbar gold", x: x + w, y: p.y(b[k]), width: w, height: p.y(0) - p.y(b[k]) }, p.layer);
+      }
+      const sd = (list) => { const m = mean(list); return Math.sqrt(mean(list.map((v) => (v - m) ** 2))); };
+      setText("tr-hi", hi.length ? `${f2(mean(hi))} ± ${f2(sd(hi))}` : "–"); setText("tr-gold", gold.length ? `${f2(mean(gold))} ± ${f2(sd(gold))}` : "–");
+      const s = $("tr-status"); s.className = `status${hi.length === 100 ? " good" : ""}`;
+      s.textContent = hi.length === 0 ? "No trials yet." : hi.length < 100 ? `${hi.length} trials …` : `100 trials. The imputation is behind the gold standard by ${f2(mean(gold) - mean(hi))} on average, and it varies more from run to run.`;
+    }
+    function batch() {
+      for (let k = 0; k < 10 && hi.length < 100; k += 1) {
+        const holes = MC.randomHoles(N, P, 20, r), run = MC.hardImpute(MC.withHoles(Z, holes), 1), truth = MC.at(Z, holes);
+        hi.push(MC.corr(MC.at(run.last.Xapp, holes), truth)); gold.push(MC.corr(MC.at(FULL1, holes), truth));
+      }
+      render(); return hi.length < 100;
+    }
+    const clear = () => { hi = []; gold = []; r = MC.rng(1); };
+    const play = AiLab.player($("tr-run"), "▶ Run 100 trials", batch, 120);
+    $("tr-run").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (hi.length >= 100) clear(); play.start(); });
+    $("tr-reset").addEventListener("click", () => { play.stop(); clear(); render(); });
+    render();
+  })();
+
+  /* ══ 6. Choosing M ══ */
+  (function chooseM() {
+    let seed = 1;
+    function render() {
+      const r = MC.rng(300 + seed), taken = new Set(BOOK_HOLES.map(([i, j]) => `${i},${j}`)), extra = [];
+      for (const [i] of MC.randomHoles(N, P, 20, r)) { const free = [0, 1, 2, 3].filter((j) => !taken.has(`${i},${j}`)); extra.push([i, free[Math.floor(r() * free.length)]]); }
+      const Xna = MC.withHoles(Z, [...BOOK_HOLES, ...extra]), truth = MC.at(Z, extra);
+      const rows = [1, 2, 3, 4].map((M) => { const run = MC.hardImpute(Xna, M, 1e-7, 200); return { M, val: MC.rmse(MC.at(run.last.Xhat, extra), truth), obj: run.last.mss }; });
+      const best = rows.reduce((a, b) => (b.val < a.val ? b : a)), top = Math.max(...rows.map((q) => q.val), BOOK.mss0);
+      setHtml("m-bars", rows.map((q) => `<span class="${q === best ? "best" : ""}">M = ${q.M}${q === best ? " ✓" : ""}</span><div class="track"><div class="fill" style="width:${(q.val / top) * 100}%"></div></div><b class="s-val">${f3(q.val)}</b>
+        <span></span><div class="track"><div class="fill loss" style="width:${(q.obj / top) * 100}%"></div></div><b class="s-loss">${f3(q.obj)}</b>`).join(""));
+      setText("m-status", `Held-out cells pick M = ${best.M} (miss ${f3(best.val)}). M = 4 gives ${f3(rows[3].val)}: exactly mean fill.`);
+    }
+    $("m-new").addEventListener("click", () => { seed += 1; render(); });
+    $("m-reset").addEventListener("click", () => { seed = 1; render(); });
+    render();
+  })();
+
+  /* ══ 7. The toy recommender ══ */
+  const recState = { M: 2, pick: [0, 5], run: null };
+  const clip = (v) => clamp(v, 1, 5);
+  (function recommender() {
+    const users = RATE.R.length, items = RATE.movies.length;
+    function render() {
+      const st = recState; st.run = MC.hardImpute(RATE.R, st.M, 1e-7, 2000);
+      const last = st.run.last, tops = RATE.R.map((row, i) => { let best = -1; row.forEach((v, j) => { if (v === null && (best < 0 || last.Xhat[i][j] > last.Xhat[i][best])) best = j; }); return best; });
+      setHtml("rec-table", `<tr><th></th>${RATE.movies.map((m) => `<th class="mv">${m}</th>`).join("")}</tr>` + RATE.R.map((row, i) =>
+        `<tr><th class="rowh">Customer ${i + 1}</th>${row.map((v, j) => `<td data-i="${i}" data-j="${j}" class="${v === null ? "imp" : "obs"}${tops[i] === j ? " top" : ""}${st.pick[0] === i && st.pick[1] === j ? " pickme" : ""}">${v === null ? f1(clip(last.Xhat[i][j])) : v}</td>`).join("")}</tr>`).join(""));
+      const comp = Math.min(st.M, 2) - 1, vals = last.B.map((b) => b[comp]), top = Math.max(...vals.map(Math.abs));
+      setHtml("rec-bars", RATE.movies.map((m, j) => `<span>${m}</span><div class="track"><div class="fill ${vals[j] >= 0 ? "par" : "neg"}" style="width:${(Math.abs(vals[j]) / top) * 100}%"></div></div><b class="s-param">${fmt(vals[j], 2)}</b>`).join(""));
+      const [i, j] = st.pick, seen = RATE.R[i][j] !== null, raw = last.Xapp[i][j];
+      const terms = last.A[i].map((a, m) => `<span class="s-param">${f2(a)}</span> · <span class="s-param">${f2(last.B[j][m])}</span>`).join(" + ");
+      setHtml("rec-live", `customer ${i + 1}, "${RATE.movies[j]}": ${terms} = <span class="s-pred">${f2(raw)}</span>`);
+      const signs = [0, 1].map((g) => new Set(vals.slice(g * 4, g * 4 + 4).map((v) => Math.sign(v)))), split = st.M >= 2 && signs[0].size === 1 && signs[1].size === 1 && [...signs[0]][0] !== [...signs[1]][0];
+      setText("rec-status", `Customer ${i + 1}, "${RATE.movies[j]}" (${RATE.kind[j]}): ${seen ? `rated ${RATE.R[i][j]}; the fit says ${f2(raw)}` : `not seen; predicted ${f2(raw)}`}. Recommend to customer ${i + 1}: "${RATE.movies[tops[i]]}". `
+        + (st.M === 1 ? "With M = 1 there is one component: \"how good is this movie for everybody\". No taste yet (the bars show component 1)." : split ? "Component 2: action movies on one side of zero, romances on the other." : "Component 2 no longer separates the two genres cleanly."));
+      refresh("rec");
+    }
+    $("rec-table").addEventListener("click", (e) => { const td = e.target.closest("td[data-i]"); if (!td) return; recState.pick = [Number(td.dataset.i), Number(td.dataset.j)]; render(); });
+    onPick("rec-m", "data-m", (m) => { recState.M = Number(m); AiLab.pressOne($("rec-m"), "data-m", m); render(); });
+    $("rec-reset").addEventListener("click", () => { recState.M = 2; recState.pick = [0, 5]; AiLab.pressOne($("rec-m"), "data-m", "2"); render(); });
+    render();
+  })();
+
+  /* ══ 4. Scene: Algorithm 12.1 on the book's 20 holes, then holes that are not random ══ */
+  const INFO = (() => {
+    const col = 1, limit = 250, holes = []; USA.X.forEach((row, i) => { if (row[col] > limit) holes.push([i, col]); });
+    const run = MC.hardImpute(MC.withHoles(Z, holes), 1), raw = (v) => v * STD.sd[col] + STD.mean[col];
+    const truth = MC.at(USA.X, holes), imputed = MC.at(run.last.Xhat, holes).map(raw), fixed = imputed.map((v) => Math.max(v, limit));
+    return { limit, holes, run, truth, imputed, fixed, obsMean: raw(run.xbar[col]), fullMean: STD.mean[col], low: imputed.filter((v, k) => v < truth[k]).length,
+      rmseZ: MC.rmse(MC.at(run.last.Xhat, holes), MC.at(Z, holes)), rmseFixedZ: MC.rmse(fixed.map((v) => (v - STD.mean[col]) / STD.sd[col]), MC.at(Z, holes)) };
+  })();
+  (function scene() {
+    const F = BOOK.frames, [hi, hj] = BOOK_HOLES[2], name = `${USA.states[hi]} · ${USA.cols[hj]}`;
+    const fit1 = MC.factor(F[0].Xhat, 1), app1 = MC.product(fit1.A, fit1.B), flip = fit1.B[0][0] < 0 ? -1 : 1;
+    const rmseAt = (k) => score(BOOK, BOOK_HOLES, F[k]).rmse;
+    const Mx = (iter, mss, rel, miss) => ({ iter, mss, rel, miss });
+    const cell = (k) => `<span class="ln">${name}: truth <span class="in">${f2(Z[hi][hj])}</span> · in X̃ now: <span class="${k === 0 ? "srv" : "out"}">${f2(F[k].Xhat[hi][hj])}</span></span>`;
+    const iterLine = (k, cls = "") => `<span class="ln${cls}">Iteration: ${k}, MSS:${F[k].mss.toFixed(3)}, Rel.Err ${F[k].rel.toExponential(2).replace(/e([+-])(\d)$/, "e$10$2")}</span>`;
+    const end = F.length - 1;
+    AiLab.scene($("hi-scene"), {
+      id: "hi", label: "Hard-Impute fills the missing cells of a matrix in a loop", size: { w: 620, h: 400 }, narrow: "column",
+      nodes: [
+        { id: "x", x: 80, y: 90, kind: "data", icon: "table", shape: "cylinder", label: "Data with holes", sub: "50 × 4, 20 missing" },
+        { id: "fill", x: 240, y: 90, kind: "neutral", icon: "knobs", label: "Mean fill", sub: "step 1, once" },
+        { id: "xt", x: 410, y: 90, kind: "data", icon: "table", shape: "flat", label: "X̃ complete", sub: "holes hold guesses" },
+        { id: "pca", x: 545, y: 205, kind: "param", icon: "model", label: "Rank-M PCA", sub: "2(a): scores, loadings" },
+        { id: "fit", x: 410, y: 315, kind: "pred", icon: "target", label: "Fit x̂", sub: "a value for every cell" },
+        { id: "obj", x: 170, y: 315, kind: "neutral", icon: "search", label: "Objective", sub: "2(c): observed cells only" },
+      ],
+      wires: [
+        { id: "x-f", from: "x", to: "fill" }, { id: "f-t", from: "fill", to: "xt" }, { id: "t-p", from: "xt", to: "pca" }, { id: "p-fit", from: "pca", to: "fit" },
+        { id: "fit-t", from: "fit", to: "xt", labelAt: 0.5, labelOffset: [-12, 0], labelAnchor: "end" }, { id: "fit-o", from: "fit", to: "obj" }, { id: "x-o", from: "x", to: "obj", dashed: true },
+      ],
+      packets: { obs: { kind: "data", label: "observed values" }, guess: { kind: "neutral", label: "mean-fill guesses" }, par: { kind: "param", label: "scores and loadings" }, est: { kind: "pred", label: "fitted values" } },
+      metrics: [{ id: "iter", label: "Iteration" }, { id: "mss", label: "Obj. ÷ |O|", digits: 3, fixed: true }, { id: "rel", label: "Rel. change", format: (v) => (typeof v === "number" ? sci(v) : v) }, { id: "miss", label: "Miss on holes", digits: 2, fixed: true }],
+      detailTitle: "Numbers of this step", detailClass: "code",
+      steps: [
+        { name: "Holes", title: "20 of 200 cells are missing",
+          body: ["USArrests, standardized. 20 states lost one value each. (We removed them, with the book's random seed, so the truth is known.)", "PCA cannot run on this: it needs every cell."],
+          metrics: Mx("–", "–", "–", "–"),
+          detail: `<span class="ln">observed cells |O| = <span class="in">180</span> · missing = 20</span>\n<span class="ln">${name}: truth <span class="in">${f2(Z[hi][hj])}</span> · in the table: missing</span>`,
+          state: { focus: ["x"], nodes: { x: { badge: "20 holes" } } } },
+        { name: "Mean fill", title: "Step 1: fill each hole with its column mean",
+          body: ["Take the mean of the <b>observed</b> values of each column and write it into that column's holes. Now the matrix X̃ is complete.", `A weak guess: the same number for every hole in a column. On our 20 holes it misses by ${f2(BOOK_MEAN.rmse)} standard deviations on average.`],
+          tip: "\"Miss on holes\" is known only because we made the holes ourselves. The algorithm never sees it.",
+          changes: [["+", "a complete matrix X̃"]],
+          metrics: Mx(0, F[0].mss, "–", BOOK_MEAN.rmse),
+          detail: `<span class="ln">column means of the observed cells: ${BOOK.xbar.map((v) => `<span class="srv">${f2(v)}</span>`).join("  ")}</span>\n${cell(0)}`,
+          state: { focus: ["x", "fill", "xt"], nodes: { xt: { badge: "20 guesses" } }, flows: [{ wire: "x-f", packet: "obs", count: 3, period: 2.4 }, { wire: "f-t", packet: "obs", count: 2, period: 2.4 }, { wire: "f-t", packet: "guess", count: 1, period: 2.4, phase: 0.5 }] } },
+        { name: "Fit 2(a)", title: "Step 2(a): one principal component of X̃",
+          body: ["PCA of the filled matrix with M = 1: one loading per column, one score per state. It solves (12.13), least squares over all 200 cells.", "The loadings say: Murder, Assault and Rape rise and fall together, UrbanPop a little."],
+          changes: [["+", "50 scores, 4 loadings"]],
+          metrics: Mx(1, F[0].mss, "–", BOOK_MEAN.rmse),
+          detail: `<span class="ln">loadings b̂: ${fit1.B.map((b) => `<span class="par">${f2(flip * b[0])}</span>`).join("  ")}</span>\n<span class="ln">score â of ${USA.states[hi]}: <span class="par">${f2(flip * fit1.A[hi][0])}</span></span>\n<span class="ln on">fit for ${name}: ${f2(flip * fit1.A[hi][0])} × ${f2(flip * fit1.B[hj][0])} = <span class="out">${f2(app1[hi][hj])}</span></span>`,
+          state: { focus: ["xt", "pca", "fit"], nodes: { pca: { badge: "M = 1" } }, flows: [{ wire: "t-p", packet: "obs", count: 3, period: 2.2 }, { wire: "p-fit", packet: "par", count: 2, period: 2.2, phase: 0.3 }] } },
+        { name: "Overwrite", title: "Step 2(b): overwrite the holes with the fit",
+          body: ["Only the 20 missing cells of X̃ change. The 180 observed cells keep their real values.", `The guess for ${name} moves from the column mean to a value built from that state's other three columns.`],
+          changes: [["~", `${name}: ${f2(F[0].Xhat[hi][hj])} → ${f2(F[1].Xhat[hi][hj])} (truth ${f2(Z[hi][hj])})`], ["~", `miss on holes ${f2(BOOK_MEAN.rmse)} → ${f2(rmseAt(1))}`]],
+          metrics: Mx(1, F[0].mss, "–", rmseAt(1)),
+          detail: `${cell(0)}\n${cell(1).replace('class="ln"', 'class="ln on"')}`,
+          state: { focus: ["fit", "xt"], wires: { "fit-t": { label: "20 cells" } }, nodes: { xt: { badge: "20 new guesses" } }, flows: [{ wire: "fit-t", packet: "est", count: 3, period: 2 }] } },
+        { name: "Score", title: "Step 2(c): how well does the fit match what we observed?",
+          body: ["The objective (12.14): squared misses of the fit, added up over the <b>observed</b> cells. The lab divides by 180 and calls it MSS.", `Before any fit it was ${f3(F[0].mss)} (the plain mean square of the observed cells). Now ${f3(F[1].mss)}: one component explains about 60% of it.`],
+          changes: [["~", `objective ÷ |O|: ${f3(F[0].mss)} → ${f3(F[1].mss)}`]],
+          metrics: Mx(1, F[1].mss, F[1].rel, rmseAt(1)),
+          detail: `<span class="ln">mss0 = ${F[0].mss.toFixed(3)}</span>\n${iterLine(1, " on")}\n<span class="ln">rel. change = (${f3(F[0].mss)} − ${f3(F[1].mss)}) ÷ ${f3(F[0].mss)} = ${f3(F[1].rel)}</span>`,
+          state: { focus: ["fit", "obj", "x"], nodes: { obj: { badge: f3(F[1].mss) } }, flows: [{ wire: "fit-o", packet: "est", count: 2, period: 2.2 }, { wire: "x-o", packet: "obs", count: 2, period: 2.2, phase: 0.4 }] } },
+        { name: "Again", title: "Iteration 2: fit again, on better guesses",
+          body: ["X̃ now holds better values in its holes, so its first component is a little different, and so are the fitted values. Overwrite, score.", `The objective drops again, by much less: ${f3(F[1].mss)} → ${f3(F[2].mss)}.`],
+          changes: [["~", `objective ÷ |O|: ${f3(F[1].mss)} → ${f3(F[2].mss)}`], ["~", `${name}: ${f2(F[1].Xhat[hi][hj])} → ${f2(F[2].Xhat[hi][hj])}`]],
+          metrics: Mx(2, F[2].mss, F[2].rel, rmseAt(2)),
+          detail: `${iterLine(1)}\n${iterLine(2, " on")}\n${cell(2)}`,
+          state: { nodes: { obj: { badge: f3(F[2].mss) } }, flows: [{ path: ["t-p", "p-fit", "fit-t"], packet: "est", count: 3, period: 3.2 }, { wire: "fit-o", packet: "est", count: 1, period: 2.2 }] } },
+        { name: "Done", title: `Iteration ${end}: the objective has stopped falling`,
+          body: [`The lab stops when the relative change is below 1e−7. That happens in iteration ${end}.`, `Step 3: return the 20 imputed cells. Their correlation with the truth is <b>${f3(BOOK_END.corr)}</b>; the typical miss is ${f2(BOOK_END.rmse)}, against ${f2(BOOK_MEAN.rmse)} for mean fill.`],
+          changes: [["~", `miss on holes ${f2(BOOK_MEAN.rmse)} → ${f2(BOOK_END.rmse)}`]],
+          metrics: Mx(end, F[end].mss, F[end].rel, BOOK_END.rmse),
+          detail: F.slice(1).map((_, k) => iterLine(k + 1, k + 1 === end ? " on" : "")).join("\n"),
+          state: { focus: ["xt", "fit", "obj"], nodes: { xt: { badge: "20 imputed" }, obj: { badge: "converged" } }, flows: [{ path: ["t-p", "p-fit", "fit-t"], packet: "est", count: 2, period: 3.6 }] } },
+        { name: "Not random", tag: "problem", title: `Break it: Assault above ${INFO.limit} was never recorded`,
+          body: [`New holes, with a reason: the ${INFO.holes.length} states with more than ${INFO.limit} assault arrests per 100,000 have no value. "Too heavy for the scale."`,
+            `Mean fill starts from ${f1(INFO.obsMean)}, the mean of the states that <b>were</b> recorded (all states: ${f1(INFO.fullMean)}). The loop ends at an average of <b>${f1(mean(INFO.imputed))}</b>. The truth: ${f1(mean(INFO.truth))}. ${INFO.low} of ${INFO.holes.length} imputed values are too low.`,
+            "And nothing warns you: the objective only looks at observed cells, and it looks fine."],
+          changes: [["!", `imputed mean ${f1(mean(INFO.imputed))} vs true mean ${f1(mean(INFO.truth))}`]],
+          metrics: { iter: INFO.run.iters, mss: INFO.run.last.mss, rel: INFO.run.last.rel, miss: { value: INFO.rmseZ, tone: "loss" } },
+          detail: INFO.holes.slice(0, 6).map(([i], k) => `<span class="ln">${USA.states[i]} · Assault: truth <span class="in">${num(INFO.truth[k], 0)}</span> · imputed <span class="bad">${num(INFO.imputed[k], 0)}</span></span>`).join("\n") + `\n<span class="ln">… ${INFO.holes.length - 6} more</span>`,
+          state: { focus: ["x", "xt", "fit"], nodes: { x: { sub: `Assault > ${INFO.limit}: missing`, badge: `${INFO.holes.length} holes`, tone: "loss" }, xt: { badge: "biased low", tone: "loss" } }, wires: { "fit-t": { tone: "loss" } },
+            flows: [{ path: ["t-p", "p-fit", "fit-t"], packet: "est", count: 2, period: 3.6 }] } },
+        { name: "Use why", tag: "fix", title: "Fix: use the reason for the hole",
+          body: ["ISLP: with informative missingness this method is not suitable. No setting of the algorithm repairs it. What helps is <b>knowledge about the hole</b>.",
+            `Here we know the rule: a missing value is above ${INFO.limit}. Our addition: never impute below that limit. The imputed mean rises to ${f1(mean(INFO.fixed))}. Better; still below ${f1(mean(INFO.truth))}.`,
+            "In general: keep a \"was missing\" flag as its own column, and model values known only to be above a limit as <b>censored</b> (13-04)."],
+          tip: { label: "Good to know", html: `"Known only to be above a limit" is called censoring. Survival analysis is built on it: <a href="13-04-survival-curves.html">13-04</a>.` },
+          changes: [["+", `rule: imputed value ≥ ${INFO.limit}`], ["~", `miss on holes ${f2(INFO.rmseZ)} → ${f2(INFO.rmseFixedZ)}`]],
+          metrics: Mx(INFO.run.iters, INFO.run.last.mss, INFO.run.last.rel, INFO.rmseFixedZ),
+          detail: INFO.holes.slice(0, 6).map(([i], k) => `<span class="ln">${USA.states[i]} · Assault: truth <span class="in">${num(INFO.truth[k], 0)}</span> · imputed <span class="out">${num(INFO.fixed[k], 0)}</span>${INFO.fixed[k] > INFO.imputed[k] ? `   ← was ${num(INFO.imputed[k], 0)}` : ""}</span>`).join("\n") + `\n<span class="ln">… ${INFO.holes.length - 6} more</span>`,
+          state: { focus: ["x", "xt", "fit"], nodes: { x: { sub: `Assault > ${INFO.limit}: missing`, badge: "reason known" }, xt: { badge: `≥ ${INFO.limit}` } }, flows: [{ path: ["t-p", "p-fit", "fit-t"], packet: "est", count: 2, period: 3.6 }] } },
+      ],
+    });
+  })();
+
+  /* ══ Formula explainers ══ */
+  const L1103 = { href: "../11-model-selection-and-nonlinear/11-03-principal-components.html", label: "11-03 · Principal components", note: "scores, loadings and the best rank-M approximation." };
+  const withM = (M) => { const run = MC.hardImpute(MC.withHoles(Z, runState.holes), M, 1e-7, 40); return objNums(run, run.last); };
+  EX.obj = AiLab.explain($("obj-formula"), {
+    says: "Find scores and loadings whose products come as close as possible to the data, judged only on the cells that were observed.",
+    readAloud: [{ say: "choose the matrices A and B that minimize", key: "min" }, { say: "the sum over the observed cells i, j", key: "sumO" }, "of the square of", { say: "the observed value x i j", key: "x" }, "minus",
+      { say: "the sum over the M components of a i m times b j m", key: "fit" }],
+    symbols: [
+      { symbol: `<span class="s-neutral">O</span>`, name: "the observed set", say: "O", means: "all (row, column) pairs that have a value", example: "180 of 200 cells", key: "O" },
+      { symbol: `<span class="s-neutral">Σ</span><sub>(i, j) ∈ O</sub>`, name: "sum over observed cells", say: "sum over i, j in O", means: "one term per observed cell; holes are skipped", example: "<code>SUM(…) WHERE x IS NOT NULL</code>", key: "sumO" },
+      { symbol: `<span class="s-data">x<sub>ij</sub></span>`, name: "an observed value", say: "x i j", means: "row i, column j of the data", example: "Alabama's murder rate, standardized", key: "x" },
+      { symbol: `<span class="s-param">a<sub>im</sub></span>`, name: "score", say: "a i m", means: "where row i sits on component m", example: "how \"high-crime\" a state is", key: "a" },
+      { symbol: `<span class="s-param">b<sub>jm</sub></span>`, name: "loading", say: "b j m", means: "how much column j follows component m", example: "0.58 for Assault", key: "b" },
+      { symbol: `<span class="s-neutral">M</span>`, name: "rank", say: "M", means: "the number of components", example: "1", key: "M" },
+      { symbol: `<span class="s-param">A</span>, <span class="s-param">B</span>`, name: "the unknowns", say: "A and B", means: "all scores (n × M) and all loadings (p × M)", example: "50 + 4 numbers for M = 1", key: "min" },
+    ],
+    symbolsRule: `<b>The rule:</b> "minimize over A, B" = A and B are the knobs. Everything else in the formula is data or a setting.`,
+    parts: [
+      { key: "O", fig: "obs", means: "Which cells count.", depends: "where the holes are" },
+      { key: "fit", means: "The fit for cell (i, j): row i's scores times column j's loadings.", depends: "A, B and M" },
+      { key: "loss", symbol: `<span class="big s-neutral">Σ</span><sub>(i, j) ∈ O</sub> ( <span class="s-data">x<sub>ij</sub></span> − fit )<sup>2</sup>`, fig: "sq", means: "Total squared miss on the observed cells: the objective. “fit” is the row above.", depends: "the fit and the observed data" },
+      { key: "M", means: "More components can only lower the objective.", depends: "your choice" },
+    ],
+    buildSteps: [
+      { math: `<span class="s-data">x<sub>ij</sub></span> ≈ <span class="s-neutral">Σ</span><sub>m=1…M</sub> <span class="s-param">a<sub>im</sub></span><span class="s-param">b<sub>jm</sub></span>`, caption: "The low-rank idea of 11-03: every cell is (nearly) a sum of M products.", key: "fit" },
+      { math: `( <span class="s-data">x<sub>ij</sub></span> − <span class="s-neutral">Σ</span><sub>m</sub> <span class="s-param">a<sub>im</sub></span><span class="s-param">b<sub>jm</sub></span> )<sup>2</sup>`, caption: "The squared miss on one cell.", key: "x" },
+      { math: `<span class="s-neutral">Σ</span><sub>i=1…n</sub> <span class="s-neutral">Σ</span><sub>j=1…p</sub> ( … )<sup>2</sup>`, caption: "Complete data: add over all n·p cells. PCA minimizes this (12.6).", step: 1 },
+      { math: `<span class="s-neutral">Σ</span><sub>(i, j) ∈ O</sub> ( … )<sup>2</sup>`, caption: "With holes: add over the observed cells only (12.12). This is what Algorithm 12.1 lowers.", step: 3, key: "sumO" },
+      { math: `<span class="s-pred">x̂<sub>ij</sub></span> = <span class="s-neutral">Σ</span><sub>m</sub> <span class="s-param">â<sub>im</sub></span><span class="s-param">b̂<sub>jm</sub></span> for (i, j) ∉ O`, caption: "The pay-off: the fit also has a value where the data has a hole." },
+    ],
+    figure: { kind: "ladder", label: "The objective at the widget's current iteration", digits: 2, data: () => objNums(),
+      rows: [
+        { key: "cells", label: "all cells n·p", kind: "data", unit: "c", digits: 0, calc: (d) => d.cells, how: () => "50 states × 4 columns" },
+        { key: "obs", label: "observed |O|", kind: "data", unit: "c", digits: 0, calc: (d) => d.cells - d.holes, how: (d) => `${d.cells} − ${d.holes} holes` },
+        { key: "sq", label: "Σ over O", kind: "loss", calc: (d) => d.sq, how: () => "squared misses of the fit on the observed cells: the objective (12.14)" },
+        { key: "mss", label: "÷ |O|", kind: "loss", digits: 3, total: true, full: () => 1, calc: (d, v) => v.sq / v.obs, how: (d, v, t) => `${t(v.sq)} ÷ ${v.obs}: the lab's MSS` },
+      ] },
+    steps: [
+      { stage: "start", title: "The run of section 5", html: "The numbers follow the widget of section 5: its holes, its M, its current iteration." },
+      { stage: "cells", title: "All cells", html: "{cells|0} cells in the table." },
+      { stage: "obs", title: "Only the observed ones count", html: "{holes|0} are missing, so the sum has <b>{obs|0}</b> terms." },
+      { stage: "sq", title: "Squared misses, added up", html: `For each observed cell: (value − fit)². Total: <b class="s-loss">{sq}</b>. (At iteration 0 there is no fit yet: the sum is the squares of the observed values themselves.)` },
+      { stage: "mss", title: "Per cell: {mss|3}", html: `{sq} ÷ {obs|0} = <b class="s-loss">{mss|3}</b>. The data is standardized, so about 1 means "no better than the mean".` },
+    ],
+    whatIf: [
+      { label: "After the loop has converged (M = 1)", set: { fn: () => withM(1) }, step: 4, html: `Objective per cell: {mss.before|3} → <b class="s-loss">{mss|3}</b>. One component explains most of what the observed cells do.` },
+      { label: "Two components (M = 2)", set: { fn: () => withM(2) }, step: 4, html: `<b class="s-loss">{mss|3}</b>: lower than with one component. It always is: more knobs, closer fit. That says nothing about the holes yet.` },
+      { label: "M = 4: as many components as columns", set: { fn: () => withM(4) }, step: 4, html: `<b class="s-loss">{mss|3}</b>. A perfect fit of the observed cells, and the holes still hold their column means. A zero objective can mean "nothing learned".` },
+    ],
+    whatIfReset: "Back to the widget's iteration",
+    why: [
+      `<b>Why only observed cells?</b> A hole has no value to miss. Counting the made-up fill would reward the fit for agreeing with our own guess.`,
+      `<b>Why low rank?</b> It is the assumption that columns move together. Without it a hole could be anything.`,
+      `<b>Why a loop?</b> PCA needs a complete matrix. So complete it, fit, and let the fit correct the completion.`,
+    ],
+    again: [L1103, { href: "../02-classic-ml/02-02-loss-functions.html", label: "02-02 · Loss functions", note: "squared misses, added up." }],
+  });
+
+  const REC2 = MC.hardImpute(RATE.R, 2, 1e-7, 2000).last;
+  EX.rec = AiLab.explain($("rec-formula"), {
+    says: "A predicted rating is a dot product: how much the customer likes each genre, times how much the movie belongs to it, added up.",
+    readAloud: [{ say: "the predicted rating of customer i for movie j", key: "xhat" }, "is", { say: "the sum over the M components", key: "sum" }, { say: "of the customer's clique strength a i m", key: "a" }, "times", { say: "the movie's genre strength b j m", key: "b" }],
+    symbols: [
+      { symbol: `<span class="s-pred">x̂<sub>ij</sub></span>`, name: "predicted rating", say: "x-hat i j", means: "the fit for customer i and movie j", example: "4.5", key: "xhat" },
+      { symbol: `<span class="s-param">â<sub>im</sub></span>`, name: "clique strength", say: "a-hat i m", means: "how much customer i goes for component m", example: "a fan of action", key: "a" },
+      { symbol: `<span class="s-param">b̂<sub>jm</sub></span>`, name: "genre strength", say: "b-hat j m", means: "how much movie j carries component m", example: "a pure action movie", key: "b" },
+      { symbol: `<span class="s-neutral">M</span>`, name: "number of components", say: "M", means: "how many clique / genre pairs the model has", example: "2", key: "M" },
+    ],
+    symbolsRule: `<b>The rule:</b> a hat (x̂, â) = estimated from data.`,
+    parts: [
+      { key: "a", fig: "a", means: "One short vector per customer.", depends: "that customer's ratings, and everybody else's" },
+      { key: "b", fig: "b", means: "One short vector per movie.", depends: "that movie's ratings" },
+      { key: "sum", fig: "prod sum", means: "Multiply slot by slot, add.", depends: "both vectors" },
+      { key: "xhat", fig: "result", means: "The predicted rating.", depends: "the dot product" },
+    ],
+    buildSteps: [
+      { math: `<span class="s-param">â<sub>i</sub></span> = ( <span class="s-param">â<sub>i1</sub></span>, …, <span class="s-param">â<sub>iM</sub></span> )`, caption: "Each customer is M numbers.", step: 0, key: "a" },
+      { math: `<span class="s-param">b̂<sub>j</sub></span> = ( <span class="s-param">b̂<sub>j1</sub></span>, …, <span class="s-param">b̂<sub>jM</sub></span> )`, caption: "Each movie is M numbers.", key: "b" },
+      { math: `<span class="s-pred">x̂<sub>ij</sub></span> = <span class="s-param">â<sub>i</sub></span> · <span class="s-param">b̂<sub>j</sub></span>`, caption: "Their dot product is the predicted rating.", step: 2, key: "xhat" },
+    ],
+    figure: { kind: "dotSum", data: () => { const [i, j] = recState.pick; return { a: [...REC2.A[i]], b: [...REC2.B[j]] }; },
+      aLabel: "customer", bLabel: "movie", aKind: "param", bKind: "param", names: ["comp. 1", "comp. 2"], resultLabel: "x̂", resultKind: "pred", digits: 2 },
+    steps: [
+      { stage: "pairs", title: "The two vectors", html: "The customer and the movie picked in the table, from the fit with M = 2." },
+      { stage: "multiply", title: "Component by component", html: "Each product is one component's vote. The biggest: component {big}, {big.val}." },
+      { stage: "sum", title: "Add them: {total}", html: `The predicted rating: <b class="s-pred">{total}</b>.` },
+    ],
+    whatIf: [
+      { label: "A twice as intense customer", set: { scaleA: 2 }, step: 2, html: `Every product doubles: {sum.before} → <b class="s-pred">{total}</b>. Predictions are not held inside 1 … 5.` },
+      { label: "Opposite taste on component 2", set: { fn: (row) => ({ a: row.a.map((v, k) => (k === 1 ? -v : v)), b: row.b }) }, step: 2, html: `Component 2's vote flips its sign: {sum.before} → <b class="s-pred">{total}</b>. An action fan and a romance fan differ in exactly this slot.` },
+      { label: "Only component 1 counts", set: { fn: (row) => ({ a: row.a.map((v, k) => (k === 0 ? v : 0)), b: row.b }) }, step: 2, html: `<b class="s-pred">{total}</b>: what is left is "how generous is this customer × how liked is this movie". No taste.` },
+    ],
+    whatIfReset: "Back to the picked cell",
+    why: [
+      `<b>Why a product?</b> A movie that is strongly action only pleases a customer who strongly likes action. Big × big = high rating; big × opposite sign = low.`,
+      `<b>Why a sum?</b> A movie can be part action, part romance. Each part adds its own vote.`,
+    ],
+    again: [{ href: "../01-math-toolkit/01-02-dot-product.html", label: "01-02 · Dot product", note: "multiply pairs, add them up." }, { href: "../04-tokens-and-embeddings/04-02-word-embeddings.html#beyond", label: "04-02 §8 · Embeddings beyond words", note: "song vectors from playlists." }],
+  });
+</script>
+</body>
+</html>

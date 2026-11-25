@@ -1,0 +1,1228 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>10-03 · k-nearest neighbors</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page-local colors: the two classes. Both are true labels (data); the two hues only tell them apart. */
+    :root { --cA: var(--data); --cB: #c0ca33; }
+    .c-cB { --c: var(--cB); } .s-cA { color: var(--cA); font-weight: 700; } .s-cB { color: var(--cB); font-weight: 700; }
+    .pa { fill: var(--cA); stroke: var(--bg-sunken); stroke-width: 1.2; }
+    .pb { fill: var(--cB); stroke: var(--bg-sunken); stroke-width: 1.2; }
+    .pa.nb, .pb.nb { stroke: var(--text); stroke-width: 2.5; }
+    .b-knn { fill: none; stroke: var(--pred); stroke-width: 2.4; stroke-linecap: round; }
+    .b-bayes { fill: none; stroke: var(--text); stroke-width: 2; stroke-dasharray: 6 5; opacity: .85; }
+    .ring { fill: color-mix(in srgb, var(--neutral) 9%, transparent); stroke: var(--neutral); stroke-width: 1.5; stroke-dasharray: 5 5; }
+    .link { stroke: var(--text); stroke-width: 1.4; opacity: .7; }
+    .probe line { stroke: var(--text); stroke-width: 3.2; stroke-linecap: round; }
+    g.handle .knob.ghost { fill: transparent; stroke: var(--text); stroke-width: 1.5; }
+
+    .ln { fill: none; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+    .ln.train { stroke: var(--train); } .ln.val { stroke: var(--val); } .ln.test { stroke: var(--test); }
+    .ln.faint { opacity: .3; stroke-width: 1.4; }
+    .ln.dash { stroke-dasharray: 7 5; }
+    .floor { stroke: var(--neutral); stroke-width: 1.5; stroke-dasharray: 4 5; }
+    .cursor { stroke: var(--text); stroke-width: 1.5; opacity: .55; }
+    .mark.train { fill: var(--train); } .mark.val { fill: var(--val); } .mark.test { fill: var(--test); }
+    .mark { stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .star { fill: var(--val); font: 700 16px var(--sans); }
+    .note { font: 600 12.5px var(--sans); fill: var(--text-dim); }
+    .truth-line { stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 7 6; fill: none; }
+    .knn-line { stroke: var(--pred); stroke-width: 2.4; fill: none; stroke-linejoin: round; }
+    .ls-line { stroke: var(--pred); stroke-width: 2; fill: none; stroke-dasharray: 3 5; stroke-linecap: round; }
+    .x0-line { stroke: var(--text); stroke-width: 1.4; stroke-dasharray: 3 4; }
+    .pt.nb { stroke: var(--text); stroke-width: 2.5; }
+    .hat { fill: var(--pred); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .plabel { font: 700 12px var(--mono); fill: var(--text); paint-order: stroke; stroke: var(--bg-sunken); stroke-width: 3px; }
+    @media (max-width: 640px) { .note, .plabel { font-size: 16px; } .star { font-size: 20px; } }
+
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .readout.tight { gap: 4px 18px; }
+    .fold-strip { display: grid; grid-template-columns: repeat(40, 1fr); gap: 2px; margin: 10px 0; }
+    .fold-strip i { display: block; aspect-ratio: 1; border-radius: 2px; background: var(--train); opacity: .55; }
+    .fold-strip i.held { background: var(--val); opacity: 1; }
+    .fold-strip i.idle { background: var(--neutral); opacity: .35; }
+    .fold-strip, .stage:has(#cv-svg) { max-width: 680px; }  /* the one chart without a side column: keep it the size of the others */
+
+    /* confusion table */
+    .cm { border-collapse: separate; border-spacing: 4px; width: auto; margin: 8px 0; font: 14px var(--mono); }
+    .cm th, .cm td { border: 0; padding: 6px 10px; text-align: center; text-transform: none; letter-spacing: 0; }
+    .cm td { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 6px; font-size: 1.15rem; font-weight: 700; min-width: 64px; }
+    .cm td.ok { color: var(--pred); } .cm td.bad { color: var(--loss); }
+    .cm td.focus { outline: 2px solid var(--text); }
+    .cm .side { color: var(--text-dim); font-size: 12px; text-align: right; }
+    .meter.share > i { background-color: var(--neutral); }
+
+    pre .k-dim { color: var(--text-dim); } pre .k-out { color: var(--pred); } pre .k-bad { color: var(--loss); }
+    .sym { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+    .sym .card { margin: 0; }
+    .sym .big-emoji { font-size: 1.6rem; line-height: 1; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="10-01-python-data-stack.html">10-01 Python data stack</a>
+  <a href="10-02-what-is-statistical-learning.html">10-02 Statistical learning</a>
+  <a href="10-03-k-nearest-neighbors.html">10-03 k-NN</a>
+  <a href="10-04-sampling-and-standard-errors.html">10-04 Standard errors</a>
+  <a href="10-05-hypothesis-tests-for-regression.html">10-05 Hypothesis tests</a>
+  <a href="10-06-regression-in-practice.html">10-06 Regression in practice</a>
+  <a href="10-07-generative-classifiers.html">10-07 Generative classifiers</a>
+  <a href="10-08-likelihood-and-glms.html">10-08 Likelihood &amp; GLMs</a>
+  <a href="10-09-cross-validation-and-bootstrap.html">10-09 CV &amp; bootstrap</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 10 · Lesson 03 · ~45 min</span>
+  <h1>k-nearest neighbors</h1>
+  <p class="lede">The simplest model there is: <b>to predict a new point, look at the K training points closest to it.</b>
+    Classes vote, numbers are averaged. No formula for f, no training. It is the first <b>non-parametric</b> method, and one knob, K, shows the whole bias–variance story.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data x · class A (true label)</span>
+    <span class="chip c-cB">this page: class B (true label)</span>
+    <span class="chip c-pred">prediction: vote, average, k-NN boundary</span>
+    <span class="chip c-loss">error</span>
+    <span class="chip c-neutral">settings you pick: K · hidden truth, Bayes boundary</span>
+    <span class="chip c-train">measured on training data</span>
+    <span class="chip c-val">on validation folds</span>
+    <span class="chip c-test">on test data</span>
+  </div>
+  <p class="muted small">ISLP track. Covers ISLP §2.2.3 (k-NN part), §3.5, the k-NN parts of §4.5 and lab 4.7.6.
+    Symbols as in <a href="10-02-what-is-statistical-learning.html#notation">10-02's notation card</a>: ISLP's <b>p</b> = number of predictors (our d), <b>n</b> = number of rows.
+    ISLP writes <b>K</b> for the number of neighbors, and also for the number of classes and of CV folds. Here K is always neighbors.</p>
+
+  <div class="callout why">
+    <strong>You already run this algorithm</strong>
+    "Which past incidents looked most like this one? What fixed them?" That is k-NN: find the most similar past cases, copy their answer.
+    You met the search half in <a href="../01-math-toolkit/01-02-dot-product.html">01-02</a> (nearest vectors) and in RAG (<a href="../06-using-llms/06-05-semantic-search-and-rag.html">06-05</a>). Here the neighbors <b>predict</b>.
+  </div>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="vote">1. The idea: your neighbors vote</h2>
+  <p>Twelve training points: six <span class="s-cA">class A</span>, six <span class="s-cB">class B</span>. The <b>✕</b> is a new point <span class="s-data">x<sub>0</sub></span>. Its class is unknown.</p>
+  <ol>
+    <li>Measure the distance from ✕ to every training point (straight-line distance, <a href="../01-math-toolkit/01-01-vectors.html">01-01</a>).</li>
+    <li>Keep the <span class="s-neutral">K</span> closest. ISLP calls this set <b>N<sub>0</sub></b>, the neighborhood.</li>
+    <li>Count the classes in N<sub>0</sub>. The shares are the estimated probabilities. The biggest share wins.</li>
+  </ol>
+  <div class="formula" id="vote-formula">
+    <span class="eq"><span class="s-pred" data-sym="pr">Pr</span>(<span data-sym="yj">Y = j</span> | X = <span class="s-data" data-sym="x0">x<sub>0</sub></span>)</span>
+    <span class="eq cont">= <span class="frac" data-sym="k"><span>1</span><span class="s-neutral">K</span></span>
+      <span data-sym="sum"><span class="big">Σ</span><sub>i ∈ <span data-sym="n0">N<sub>0</sub></span></sub></span>
+      <span data-sym="ind">I(<span class="s-data">y<sub>i</sub></span> = j)</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">Pr(Y = j | X = x<sub>0</sub>)</dt><dd>estimated probability that a point at <span class="s-data">x<sub>0</sub></span> has class j. The bar "|" reads "given".</dd>
+    <dt class="s-neutral">K</dt><dd>how many neighbors vote. You pick it. Nothing is learned.</dd>
+    <dt>N<sub>0</sub></dt><dd>the K training points closest to <span class="s-data">x<sub>0</sub></span>.</dd>
+    <dt>I(y<sub>i</sub> = j)</dt><dd>indicator: 1 if neighbor i has class j, else 0 (<a href="10-02-what-is-statistical-learning.html#classification">10-02 §7</a>). Summing it = counting.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="v-svg" viewBox="0 0 560 400" role="img" aria-label="Twelve training points, a movable new point and its K nearest neighbors"></svg>
+          <p class="legendline"><span class="s-cA">●</span> class A · <span class="s-cB">●</span> class B · <b>✕</b> new point (drag it) · dashed circle = reaches the K-th neighbor · shading = what k-NN predicts there</p></div>
+        <div id="v-k"></div>
+        <div class="btn-row"><button id="v-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight">
+          <span>neighbors: <b class="s-cA" id="v-na"></b> A · <b class="s-cB" id="v-nb"></b> B</span>
+        </div>
+        <div class="readout tight"><span><span class="s-pred">Pr</span>(A | x<sub>0</sub>) <b class="s-pred" id="v-pa"></b></span></div>
+        <div class="meter share"><i id="v-bar-a" style="background-color: var(--cA)"></i></div>
+        <div class="readout tight"><span><span class="s-pred">Pr</span>(B | x<sub>0</sub>) <b class="s-pred" id="v-pb"></b></span></div>
+        <div class="meter share"><i id="v-bar-b" style="background-color: var(--cB)"></i></div>
+        <p class="status" id="v-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Vote</strong>
+    <ol>
+      <li><span class="s-neutral">K</span> = 3 at the start: two A, one B. Pr(A) = 2/3. Prediction: A. This is the book's Figure 2.14.</li>
+      <li>Drag ✕ around. The shading shows the answer everywhere: the edge between the two shades is the <span class="s-pred">decision boundary</span>.</li>
+      <li><span class="s-neutral">K</span> = 1: every training point owns the area around it. The boundary has corners everywhere.</li>
+      <li><span class="s-neutral">K</span> = 12: every point votes, always 6 against 6. A tie. The whole map becomes one class.</li>
+    </ol>
+  </div>
+  <div class="sym">
+    <div class="card"><span class="big-emoji">🗃️</span><h4>The model is the data</h4>
+      "Fitting" only stores the training rows. No weights, no loss, no gradient descent. Like a service with no build step.</div>
+    <div class="card"><span class="big-emoji">🐢</span><h4>Slow at query time</h4>
+      Every prediction measures n distances over p numbers. Work moves from training to serving. Vector indexes (<a href="../06-using-llms/06-05-semantic-search-and-rag.html">06-05</a>) exist to speed this up.</div>
+    <div class="card"><span class="big-emoji">⚖️</span><h4>Ties</h4>
+      With two classes, an even K can tie. scikit-learn then takes the first class in sorted order. Use an odd K to avoid it.</div>
+  </div>
+  <div class="callout">
+    <strong>Non-parametric</strong>
+    A <b>parametric</b> model assumes a shape for f (a line: p + 1 numbers) and fits those numbers. k-NN assumes <b>no shape</b>.
+    It can follow any boundary, but it needs many points near every x<sub>0</sub> to do it. Both words: <a href="10-02-what-is-statistical-learning.html#parametric">10-02 §4</a>.
+  </div>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="flex">2. K is the flexibility knob</h2>
+  <p>A bigger problem: <b id="k-ntrain"></b> training points, 100 per class. We wrote the recipe that made them, so the <b>best possible boundary</b> is known:
+    the <span class="s-neutral">Bayes decision boundary</span> (<a href="10-02-what-is-statistical-learning.html#bayes">10-02 §7</a>). Its error rate is <b id="k-bayes"></b>. No classifier can beat that on this data.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="k-svg" viewBox="0 0 560 500" role="img" aria-label="Training points, the k-NN decision boundary and the Bayes boundary"></svg>
+          <p class="legendline"><span class="s-pred">━</span> k-NN boundary · <b>┅</b> Bayes boundary (the best possible) · shading = k-NN's prediction</p></div>
+        <div id="k-k"></div>
+        <div class="btn-row">
+          <button class="primary" id="k-sweep">▶ Sweep K 100 → 1</button>
+          <button id="k-bayes-btn" aria-pressed="true">Bayes boundary</button>
+          <button id="k-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="readout tight">
+          <span><span class="s-train">train</span> error <b class="s-train" id="k-train"></b></span>
+          <span><span class="s-test">test</span> error <b class="s-test" id="k-test"></b></span>
+        </div>
+        <p class="status" id="k-status"></p>
+        <div class="stage"><svg id="e-svg" viewBox="0 0 560 340" role="img" aria-label="Training and test error rate for every K"></svg>
+          <p class="legendline"><span class="s-train">━</span> training error · <span class="s-test">━</span> test error (<span id="k-ntest"></span> fresh points) · <span class="s-neutral">┅</span> Bayes error</p></div>
+        <p class="muted small">x-axis: 1/K on a log scale, as in the book's Figure 2.17. Right = fewer neighbors = more flexible.</p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Find the sweet spot</strong>
+    <ol>
+      <li><span class="s-neutral">K</span> = 1. Islands around single points. <span class="s-train">Training</span> error is exactly 0: every point is its own nearest neighbor. <span class="s-test">Test</span> error is high. <b>Low bias, high variance</b>: overfit.</li>
+      <li><span class="s-neutral">K</span> = 100. Half of all points vote every time. The boundary is nearly a straight line. <b>High bias, low variance</b>: underfit.</li>
+      <li>In between, the green boundary hugs the dashed Bayes boundary, and the <span class="s-test">test</span> curve reaches its lowest point. Same U as the polynomial degree in <a href="../02-classic-ml/02-05-overfitting-and-regularization.html#flexibility">02-05 §1</a>.</li>
+    </ol>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>K = 1</th><th>best K</th><th>K = 100</th><th>Bayes (limit)</th></tr>
+    <tr><td><b>Here</b> (our simulation)</td><td id="t-1"></td><td id="t-best"></td><td id="t-100"></td><td id="t-bayes"></td></tr>
+    <tr><td><b>The book</b> (Figs 2.15–2.17, its own simulation)</td><td>0.1695</td><td>0.1363 (K = 10)</td><td>0.1925</td><td>0.1304</td></tr>
+  </table></div>
+  <p class="muted small">The book's data set is not published, so the points here are our own (labeled) simulation: two classes, each a mix of four round blobs.
+    Same shapes, different numbers. The book prints its Bayes error once as 0.133 and once as 0.1304.</p>
+  <div class="callout why">
+    <strong>Why is 1/K the flexibility?</strong>
+    Each prediction is an average over K points. Many points → the average moves little when the data changes (low variance), but it blurs local detail (bias).
+    One point → every detail, noise included. <b>Small K = flexible.</b> That is why the axis is 1/K.
+  </div>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="choose">3. Choosing K without cheating</h2>
+  <p>The <span class="s-test">test</span> curve above needs <span id="cv-ntest"></span> labeled points you would not have. In practice you only have the training data.
+    <b>k-fold cross-validation</b> (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#kf-svg">02-06 §3</a>; in depth in <a href="10-09-cross-validation-and-bootstrap.html">10-09</a>) gets a curve from it:
+    hide one fifth, predict it from the other four fifths, rotate.</p>
+  <div class="card">
+    <div class="fold-strip" id="cv-strip" aria-label="The 200 training points; the held-out fold is highlighted"></div>
+    <p class="legendline"><span class="s-val">■</span> held out (validation) in this round · <span class="s-train">■</span> used as neighbors</p>
+    <div class="stage"><svg id="cv-svg" viewBox="0 0 640 300" role="img" aria-label="Cross-validation error for every K, with the test error for comparison"></svg>
+      <p class="legendline">thin <span class="s-val">━</span> one fold · <span class="s-val">━</span> mean of 5 folds (CV error) · ★ lowest CV error = the K you pick · <span class="s-test">━</span> test error (for comparison only)</p></div>
+    <div class="btn-row">
+      <button class="primary" id="cv-run">▶ Run 5-fold CV</button>
+      <button id="cv-reset">↺ Reset</button>
+    </div>
+    <p class="status" id="cv-status"></p>
+  </div>
+  <div class="callout warn">
+    <strong>Three different "k"s</strong>
+    <b>K</b> neighbors (this lesson), <b>k</b> folds (cross-validation), <b>K</b> classes (ISLP, chapter 4). Unrelated. ISLP itself warns: the K of k-NN is not the number of classes.
+    Read the context. On this page: K = neighbors, "5-fold" is spelled out.
+  </div>
+  <p class="muted small">One fold is only 40 points, so its curve is jumpy. The mean of five is steadier. It still has noise: K values a few steps apart are equally good.</p>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="regression">4. k-NN regression: average instead of vote</h2>
+  <p>Same neighbors, different last step. When y is a <b>number</b>, the prediction is the <b>mean</b> of the K neighbors' y values (ISLP §3.5).</p>
+  <div class="formula" id="reg-formula">
+    <span class="eq"><span class="s-pred" data-sym="fhat">f̂(<span class="s-data">x<sub>0</sub></span>)</span></span>
+    <span class="eq cont">= <span class="frac" data-sym="k"><span>1</span><span class="s-neutral">K</span></span>
+      <span data-sym="sum"><span class="big">Σ</span><sub>x<sub>i</sub> ∈ N<sub>0</sub></sub></span>
+      <span class="s-data" data-sym="y">y<sub>i</sub></span></span>
+  </div>
+  <p>The contest of ISLP §3.5: this against a <b>least squares line</b> (<a href="../02-classic-ml/02-01-linear-regression.html">02-01</a>), on <b>50</b> points, for three kinds of truth.</p>
+  <div class="card">
+    <div class="btn-row pick" id="r-truths">
+      <span class="muted small">Hidden truth:</span>
+      <button data-t="linear">linear</button><button data-t="slight">slightly curved</button><button data-t="strong">strongly curved</button>
+    </div>
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="r-svg" viewBox="0 0 560 400" role="img" aria-label="Training points, the k-NN fit and the least squares line"></svg>
+          <p class="legendline"><span class="s-data">●</span> training points · <span class="s-pred">━</span> k-NN fit · <span class="s-pred">┅</span> least squares line · <span class="s-neutral">┅</span> hidden truth · ○ = the K neighbors of x<sub>0</sub></p></div>
+        <div id="r-k"></div>
+        <div id="r-x0"></div>
+        <div class="btn-row"><button id="r-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight">
+          <span><span class="s-test">test</span> MSE · k-NN <b class="s-test" id="r-knn"></b></span>
+          <span>least squares <b class="s-test" id="r-ls"></b></span>
+        </div>
+        <p class="status" id="r-status"></p>
+        <div class="stage"><svg id="rm-svg" viewBox="0 0 560 320" role="img" aria-label="Test MSE of k-NN for every K against the least squares line"></svg>
+          <p class="legendline"><span class="s-test">━</span> k-NN test MSE · <span class="s-test">┅</span> least squares test MSE · <span class="s-neutral">┅</span> noise floor Var(ε)</p></div>
+        <p class="muted small">Each MSE is averaged over <span id="r-sets"></span> training sets of 50 points (the left picture shows the first one), on fresh test points.</p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Who wins?</strong>
+    <ol>
+      <li><b>Linear</b> truth, <span class="s-neutral">K</span> = 1: the fit is a staircase through every point. <span class="s-neutral">K</span> = 9: smoother, still steps. The dashed line beats every K: its assumed shape is right, so it has no bias and little variance.</li>
+      <li><b>Slightly curved</b>: the line is now a bit wrong. k-NN wins for a middle range of K.</li>
+      <li><b>Strongly curved</b>: the line is far off. k-NN wins by a lot. Note its own MSE barely changed between truths: it never assumed a shape.</li>
+      <li>Move <span class="s-data">x<sub>0</sub></span> to the right edge. The neighbors all sit on one side, so the average is pulled inward. k-NN is weakest at the edges.</li>
+    </ol>
+  </div>
+  <div class="callout">
+    <strong>The rule from §3.5</strong>
+    A parametric method wins when its assumed form is close to the true f. The price of not assuming a form is <b>variance</b>, and it is only worth paying when it buys a real drop in <b>bias</b>.
+    And when k-NN is only slightly better, the line may still be the better choice: a few coefficients you can read and test (<a href="10-05-hypothesis-tests-for-regression.html">10-05</a>).
+  </div>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="scale">5. Two traps: units and dimensions</h2>
+  <h3>Trap 1: the distance listens to the biggest numbers</h3>
+  <p>k-NN adds up squared differences over all features. A feature measured in big numbers drowns the others. ISLP's example: <b>salary</b> and <b>age</b>.
+    To k-NN, $1,000 of salary is a huge gap and 50 years of age is nothing.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="s-svg" viewBox="0 0 560 360" role="img" aria-label="Nine customers as k-NN sees them: both axes drawn in the same units per pixel"></svg>
+          <p class="legendline"><b>What the distance sees:</b> both axes use the same number of units per pixel. <b>✕</b> new customer · lines = its 3 nearest</p></div>
+        <div class="btn-row pick" id="s-salary"><span class="muted small">salary in</span><button data-u="usd">dollars</button><button data-u="kusd">$1,000s</button><button data-u="yen">yen</button></div>
+        <div class="btn-row pick" id="s-age"><span class="muted small">age in</span><button data-u="years">years</button><button data-u="minutes">minutes</button></div>
+        <div class="btn-row"><button id="s-std" aria-pressed="false">standardize both (z-scores)</button><button id="s-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="table-scroll"><table class="nums" id="s-table"></table></div>
+        <p class="status" id="s-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="callout warn">
+    <strong>Standardize before k-NN</strong>
+    Give every feature mean 0 and standard deviation 1: <span class="mexpr">z = (x − μ) / σ</span> (<a href="../02-classic-ml/02-01-linear-regression.html#z-formula">02-01 §5</a> has the explainer).
+    Then no unit can win by size. Plain least squares does not care about units; anything built on <b>distances</b> or <b>penalties</b> does
+    (<a href="../02-classic-ml/02-01-linear-regression.html#scaling-exceptions">02-01 §5, the exceptions</a>). As always: fit the scaler on the training rows only (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#leakage">02-06, Leak 1</a>).
+  </div>
+
+  <h3 id="curse">Trap 2: the curse of dimensionality</h3>
+  <p>Take the strongly curved truth, where k-NN won. Now add <b>noise features</b>: extra columns that have nothing to do with y. y still depends on x<sub>1</sub> only. Still 50 training rows.</p>
+  <div class="card">
+    <div id="c-p"></div>
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="c-svg" viewBox="0 0 560 320" role="img" aria-label="Test MSE of k-NN for every K at this number of features"></svg>
+          <p class="legendline"><span class="s-test">━</span> k-NN test MSE at this p · <span class="s-test">┅</span> least squares</p></div>
+      </div>
+      <div>
+        <div class="stage"><svg id="cp-svg" viewBox="0 0 560 320" role="img" aria-label="Best k-NN and least squares test MSE as features are added"></svg>
+          <p class="legendline"><span class="s-test">━</span> k-NN at its best K · <span class="s-test">┅</span> least squares · x-axis: p, the number of features</p></div>
+      </div>
+    </div>
+    <div class="readout tight">
+      <span>nearest neighbor is at <b id="c-ratio"></b> of the distance to an average training point</span>
+    </div>
+    <div class="meter share"><i id="c-bar"></i></div>
+    <div class="readout tight">
+      <span>a box that holds 10% of the data must span <b id="c-edge"></b> of each feature's range</span>
+    </div>
+    <div class="meter share"><i id="c-bar2"></i></div>
+    <p class="status" id="c-status"></p>
+    <div class="btn-row"><button id="c-reset">↺ Reset</button></div>
+  </div>
+  <div class="tryit">
+    <strong>Add dimensions</strong>
+    <ol>
+      <li>p = 1: k-NN far below the line, as in Section 4.</li>
+      <li>p = 2, 3, 4: k-NN gets worse fast. The line hardly moves.</li>
+      <li>p = 10, 20: the line wins. Look at the first bar: the "nearest" neighbor is almost as far away as any point. <b>Nobody is near.</b></li>
+    </ol>
+  </div>
+  <div class="callout why">
+    <strong>Why does this happen?</strong>
+    Space grows much faster than data. 50 points fill a line well. In 20 dimensions the same 50 points are specks in an enormous room, so the K "nearest" are far from x<sub>0</sub> and tell little about it.
+    ISLP: in high dimensions there is "effectively a reduction in sample size". <b>Rule: few rows per feature → prefer a parametric model.</b><br>
+    <span class="small">The second bar is ISLP's exercise 4.4: a box with 10% of uniform data needs edge 0.1<sup>1/p</sup>. In the book's own run (Fig 3.20) the line already wins from p = 4 and k-NN's MSE grows more than ten-fold; in our simulation the numbers differ, the shape is the same.
+    You saw the other face of this in <a href="../06-using-llms/06-02-clustering-and-topic-modeling.html#reduce">06-02 §2</a>: distances between 384-dimensional embeddings bunch together, so we reduce dimensions before clustering.</span>
+  </div>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="lab-code">6. The book's code: k-NN in scikit-learn (lab 4.7.6)</h2>
+  <p>Every scikit-learn model follows one pattern: <b>make it → <code>fit</code> → <code>predict</code></b> (<a href="10-01-python-data-stack.html#estimators">10-01 §7</a>). k-NN too, even though its <code>fit</code> only stores the rows.</p>
+  <h3>First try: the stock market (Smarket)</h3>
+  <p>1,250 trading days. Predict <code>Direction</code> (Up / Down) from the returns of the two days before, <code>Lag1</code> and <code>Lag2</code>. Train on 2001–2004 (998 days), test on 2005 (252 days).</p>
+<pre><code>from sklearn.neighbors import KNeighborsClassifier
+from ISLP import load_data, confusion_table
+
+knn1 = KNeighborsClassifier(n_neighbors=1)      <span class="k-dim"># K = 1. sklearn's default is 5</span>
+knn1.fit(X_train, L_train)                      <span class="k-dim"># stores the 998 training rows</span>
+knn1_pred = knn1.predict(X_test)                <span class="k-dim"># 252 votes</span>
+confusion_table(knn1_pred, L_test)
+<span class="k-out">Truth      Down  Up
+Predicted
+Down         43  58
+Up           68  83</span>
+(83 + 43) / 252, np.mean(knn1_pred == L_test)
+<span class="k-out">(0.5, 0.5)</span>                                      <span class="k-dim"># a coin flip</span>
+
+knn3 = KNeighborsClassifier(n_neighbors=3)
+knn3_pred = knn3.fit(X_train, L_train).predict(X_test)     <span class="k-dim"># fit() returns the model, so calls chain</span>
+np.mean(knn3_pred == L_test)
+<span class="k-out">0.532</span></code></pre>
+  <p>50%, then 53%. k-NN finds nothing here: yesterday's return says almost nothing about today's. No method fixes a missing signal.</p>
+  <div class="callout warn">
+    <strong>ISLP's <code>confusion_table</code> is turned 90° from scikit-learn's</strong>
+    <code>confusion_table(predicted, truth)</code>: <b>rows = predicted, columns = truth</b>. This course (<a href="../02-classic-ml/02-04-logistic-regression.html#threshold">02-04 §4</a>, <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#confusion">02-06 §4</a>) and
+    <code>sklearn.metrics.confusion_matrix(truth, predicted)</code> use <b>rows = truth</b>. Same four numbers, transposed. Always read the row and column titles first. The widget below can flip between both.
+  </div>
+
+  <h3>Second try: who buys caravan insurance? (Caravan)</h3>
+  <p>5,822 customers, 85 features, and the label <code>Purchase</code>. Only 6% said Yes.</p>
+<pre><code>Caravan = load_data('Caravan')
+Purchase = Caravan.Purchase
+Purchase.value_counts()                         <span class="k-dim"># pandas: how often each value occurs</span>
+<span class="k-out">No     5474
+Yes     348</span>                                      <span class="k-dim"># 348 / 5822 = 0.0598</span>
+feature_df = Caravan.drop(columns=['Purchase'])
+
+from sklearn.preprocessing import StandardScaler
+scaler = StandardScaler(with_mean=True,         <span class="k-dim"># subtract each column's mean</span>
+                        with_std=True,          <span class="k-dim"># divide by each column's standard deviation</span>
+                        copy=True)              <span class="k-dim"># work on a copy, leave the input alone. All three are the defaults</span>
+scaler.fit(feature_df)                          <span class="k-dim"># computes and stores the 85 means and 85 standard deviations</span>
+X_std = scaler.transform(feature_df)            <span class="k-dim"># applies them. Returns a NumPy array</span>
+feature_std = pd.DataFrame(X_std, columns=feature_df.columns)
+feature_std.std()
+<span class="k-out">MOSTYPE     1.000086
+MAANTHUI    1.000086
+...</span></code></pre>
+  <p><b>Why 1.000086 and not 1?</b> <code>StandardScaler</code> divides by n when it computes the variance; pandas' <code>.std()</code> divides by n − 1.
+    √(5822 / 5821) = 1.000086. The two conventions are in <a href="10-01-python-data-stack.html#ddof">10-01 §4</a>. For k-NN it does not matter: all columns get the same factor.</p>
+<pre><code>from sklearn.model_selection import train_test_split
+(X_train, X_test,
+ y_train, y_test) = train_test_split(feature_std, Purchase,
+                                     test_size=1000,       <span class="k-dim"># a whole number = that many rows; a fraction = that share</span>
+                                     random_state=0)       <span class="k-dim"># seed: the same split on every run</span>
+knn1 = KNeighborsClassifier(n_neighbors=1)
+knn1_pred = knn1.fit(X_train, y_train).predict(X_test)
+np.mean(y_test != knn1_pred), np.mean(y_test != "No")
+<span class="k-out">(0.111, 0.067)</span></code></pre>
+  <p>11.1% error looks fine until you see the second number. <b>Always answering "No" is wrong only 6.7% of the time.</b> ISLP calls that the <b>null rate</b>.
+    It is the accuracy trap of <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#imbalance">02-06 §6</a>. The error rate is the wrong question here.</p>
+  <p>The real question: a salesperson visits everyone the model flags. <b>What share of the flagged people buy?</b> That is <b>precision</b> (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#confusion">02-06 §4</a>). Random visits succeed 6.7% of the time on this test set.</p>
+
+  <div class="card">
+    <div class="btn-row pick" id="cm-k"><span class="muted small">K =</span><button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button><button data-k="4">4</button><button data-k="5">5</button></div>
+    <div class="btn-row">
+      <button id="cm-scaled" aria-pressed="true">features standardized</button>
+      <button id="cm-layout" aria-pressed="false">sklearn layout (rows = truth)</button>
+      <button id="cm-reset">↺ Reset</button>
+    </div>
+    <div class="two-col">
+      <div class="table-scroll"><table class="cm" id="cm-table" aria-label="Confusion table for the chosen K"></table></div>
+      <div>
+        <div class="readout tight"><span>flagged as buyers <b id="cm-flag"></b></span><span>of them really buy <b class="s-pred" id="cm-hit"></b></span></div>
+        <div class="readout tight"><span>precision <b class="s-pred" id="cm-prec"></b></span><span>error rate <b class="s-loss" id="cm-err"></b></span></div>
+        <p class="status" id="cm-status"></p>
+      </div>
+    </div>
+    <p class="muted small">Test set: 1,000 customers, 67 real buyers. Numbers from the book's code on scikit-learn 1.9. The outlined cells are the flagged row (ISLP layout) or column (sklearn layout).</p>
+  </div>
+  <div class="tryit">
+    <strong>Read the table</strong>
+    <ol>
+      <li><span class="s-neutral">K</span> = 1: 62 flagged, 9 buy: <b>14.5%</b>. Twice as good as random visits, with an error rate worse than "always No".</li>
+      <li>Click through K = 2 … 5. The flagged group shrinks to a handful, and the numbers jump around. A precision from 4 or 6 people is noise.</li>
+      <li>Turn <b>features standardized</b> off, K = 1: 4 of 61 buy, <b>6.6%</b>. Without scaling k-NN is no better than random. That is Trap 1 on real data.</li>
+      <li>Press <b>sklearn layout</b>: the table flips over its diagonal. The numbers do not change.</li>
+    </ol>
+  </div>
+<pre><code><span class="k-dim"># The book's loop over K. K is a "tuning parameter" or "hyperparameter": you choose it, the data does not</span>
+for K in range(1, 6):
+    knn = KNeighborsClassifier(n_neighbors=K)
+    knn_pred = knn.fit(X_train, y_train).predict(X_test)
+    C = confusion_table(knn_pred, y_test)
+    templ = ('K={0:d}: # predicted to rent: {1:>2},' +
+             ' # who did rent {2:d}, accuracy {3:.1%}')
+    pred = C.loc['Yes'].sum()                   <span class="k-dim"># row "Yes" = everyone flagged (rows are predictions!)</span>
+    did_rent = C.loc['Yes', 'Yes']              <span class="k-dim"># flagged and really bought</span>
+    print(templ.format(K, pred, did_rent, did_rent / pred))
+<span class="k-out">K=1: # predicted to rent: 62,# who did rent 9, accuracy 14.5%
+K=2: # predicted to rent:  6,# who did rent 1, accuracy 16.7%
+K=3: # predicted to rent: 20,# who did rent 3, accuracy 15.0%
+K=4: # predicted to rent:  4,# who did rent 0, accuracy 0.0%
+K=5: # predicted to rent:  7,# who did rent 1, accuracy 14.3%</span></code></pre>
+  <ul>
+    <li><b>The book …; today …</b> The book prints <code>K=4: # predicted to rent: 3</code>. scikit-learn 1.9 gives 4. Ties between equally distant neighbors are broken differently across versions. The other four lines match.</li>
+    <li>The book's template says "rent" and "accuracy". It means <b>buy</b> and <b>precision</b> (the share of flagged customers who buy).</li>
+    <li><code>{1:&gt;2}</code> = right-aligned in 2 characters; <code>{3:.1%}</code> = a percent with 1 decimal (<a href="10-01-python-data-stack.html#python">10-01 §3</a>).</li>
+    <li>The book looks at the <b>test</b> set to compare K. That is fine for a demo, not for a real choice: pick K by cross-validation on the training rows (Section 3).
+      Careful with the score you cross-validate: by plain error rate, CV prefers a large K that says "No" to everyone. Score what you care about.</li>
+    <li><b>➕ Not in the book:</b> it fits the scaler on all 5,822 rows and splits afterwards. The means and standard deviations then include the test rows: a mild case of Leak 1.
+      Fitting the scaler on the 4,822 training rows only gives 10 of 63 (15.9%) instead of 9 of 62.</li>
+  </ul>
+
+  <h3>The comparison: logistic regression</h3>
+<pre><code>from sklearn.linear_model import LogisticRegression
+logit = LogisticRegression(C=1e10, solver='liblinear')
+logit.fit(X_train, y_train)
+logit_pred = logit.predict_proba(X_test)        <span class="k-dim"># 1000 × 2: column 0 = Pr(No), column 1 = Pr(Yes)</span>
+logit_labels = np.where(logit_pred[:, 1] &gt; 0.25, 'Yes', 'No')
+confusion_table(logit_labels, y_test)
+<span class="k-out">Truth       No  Yes
+Predicted
+No         913   58
+Yes         20    9</span>                                 <span class="k-dim"># 9 / (20 + 9) = 0.310</span></code></pre>
+  <ul>
+    <li>Threshold 0.25 instead of 0.5 (<a href="../02-classic-ml/02-04-logistic-regression.html#threshold">02-04 §4</a>): 29 flagged, 9 buy: <b>31%</b>, almost five times random. Here the simple parametric model beats k-NN: 85 features is many dimensions for 4,822 rows.</li>
+    <li><b>The book …; today …</b> The book's first cell reads <code>logit_pred[:,1] &gt; 5</code>. A probability is never above 5, so its printed table has no "Yes" at all (933 / 67 / 0 / 0). It is a typo for 0.5. With 0.5, two customers are flagged and neither buys.</li>
+    <li><code>solver='liblinear'</code>: the book picks it to avoid a warning. The default solver stops with a <code>ConvergenceWarning</code> here, today as well.</li>
+  </ul>
+  <div class="callout warn">
+    <strong>scikit-learn's <code>C</code> is not a neutral default</strong>
+    <code>LogisticRegression()</code> is <b>penalized</b> out of the box: an L2 penalty (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#regularization">02-05 §4</a>) with strength 1/<code>C</code>, and <code>C=1.0</code>.
+    <b>Big C = weak penalty</b>: the opposite direction of ISLP's λ. <code>C=1e10</code> switches the penalty off in practice, which gives the plain model of <a href="../02-classic-ml/02-04-logistic-regression.html">02-04</a>.
+    ISLP's remark: scikit-learn is built for <b>prediction</b>, statsmodels for <b>inference</b> (coefficient tables, p-values: <a href="10-08-likelihood-and-glms.html">10-08</a>).
+  </div>
+
+  <h3>When to reach for k-NN (ISLP §4.5)</h3>
+  <div class="table-scroll"><table>
+    <tr><th>If the true boundary is …</th><th>Use</th><th>Why</th></tr>
+    <tr><td>about linear</td><td>logistic regression, LDA (<a href="10-07-generative-classifiers.html">10-07</a>)</td><td>the assumed shape is right: low bias and low variance</td></tr>
+    <tr><td>moderately curved</td><td>QDA, naive Bayes (<a href="10-07-generative-classifiers.html">10-07</a>), or a linear model with x², x³ terms added</td><td>a little more flexibility, still few numbers to estimate</td></tr>
+    <tr><td>complicated, and n is much larger than p</td><td>k-NN, with K chosen by cross-validation</td><td>no shape assumed. In ISLP's six test scenarios k-NN with a tuned K wins the most non-linear one; K = 1 is poor in most of them</td></tr>
+  </table></div>
+  <p class="muted small">k-NN also gives no coefficient table: you cannot ask it which feature matters (the inference questions of <a href="10-02-what-is-statistical-learning.html#inference">10-02 §3</a>).</p>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>k-NN</b>: find the <span class="s-neutral">K</span> training points nearest to <span class="s-data">x<sub>0</sub></span>. Classification: the class shares in that group are the <span class="s-pred">probabilities</span>, the biggest wins. Regression: the <span class="s-pred">mean</span> of their y.</li>
+      <li><b>Non-parametric</b>: no assumed shape, no training step. The cost comes at prediction time, and it needs many rows.</li>
+      <li><span class="s-neutral">K</span> is the flexibility knob, backwards: <b>K = 1</b> is the most flexible (<span class="s-train">training</span> error 0, high variance); a huge K is stiff (high bias). <span class="s-test">Test</span> error is a U over 1/K.</li>
+      <li>The <span class="s-neutral">Bayes boundary</span> is the best possible one. A well-chosen K gets close to it.</li>
+      <li>Choose K by <span class="s-val">cross-validation</span> on the training data, with the score you care about.</li>
+      <li><b>Standardize</b> first: distances listen to the biggest numbers.</li>
+      <li><b>Curse of dimensionality</b>: with many features nobody is near. Few rows per feature → a parametric model usually wins.</li>
+      <li>On imbalanced data compare the error with the <b>null rate</b>, and look at precision. ISLP's <code>confusion_table</code> has <b>rows = predicted</b>.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/10-03_k_nearest_neighbors.py</code></strong><br>
+    You code the distance, the vote, the average, the error curve over K and 5-fold CV in NumPy, and check them against scikit-learn. Then you run the book's Caravan lab on the real data: scaling, the null rate, precision for K = 1 … 5, and logistic regression at threshold 0.25.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Book</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i> (2023):
+    <b>§2.2.3</b> (the K-nearest neighbors part), <b>§3.5</b> "Comparison of Linear Regression with K-Nearest Neighbors", the k-NN parts of <b>§4.5</b>, and <b>lab 4.7.6</b>.
+    <b>What differs here:</b> the simulated data sets behind Figures 2.13–2.17 and 3.16–3.20 are not published, so every simulation on this page is our own (numbers differ, shapes agree; the book's numbers are quoted next to ours);
+    Figure 3.16's two-feature surface is shown in one dimension; the cross-validation demo in Section 3 anticipates chapter 5; the salary / age table is our made-up illustration of the book's example.
+    The code blocks in Section 6 are the book's, with today's output.
+    <br><b>Sources the book cites:</b> these sections cite no papers. For more depth the book points to its companion, Hastie, Tibshirani &amp; Friedman, <i>The Elements of Statistical Learning</i> (2nd ed., 2009).
+    <b>➕ Not cited in the book:</b> the nearest-neighbor rule goes back to Fix &amp; Hodges (1951) and Cover &amp; Hart, <i>"Nearest neighbor pattern classification"</i> (1967).
+  </div>
+
+  <div class="next-prev">
+    <a href="10-02-what-is-statistical-learning.html"><small>◀ Previous</small>10-02 · What is statistical learning?</a>
+    <a class="next" href="10-04-sampling-and-standard-errors.html"><small>Next ▶</small>10-04 · Sampling and standard errors</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+/* Pure math for this lesson. No DOM, so it can be tested from node against NumPy / scikit-learn
+   (there: globalThis.AiLab = require("assets/lab.js") first). */
+const Knn = (() => {
+  const { rng, shuffled } = AiLab;
+
+  /* ── Two classes, each a mix of 4 round Gaussian blobs. We wrote the recipe, so Pr(class | x) is known exactly. ── */
+  const CENTERS = [[[-1.7, 0.6], [-0.7, 1.3], [0.7, 1.2], [-0.3, -0.2]],      // class 0 = "A"
+                   [[0.9, -0.2], [1.8, 0.6], [-1.1, -1.5], [0.6, -1.5]]];     // class 1 = "B"
+  const SPREAD = 0.65;
+  const WIN = { xMin: -3.4, xMax: 3.4, yMin: -3, yMax: 3 };
+  function density(cls, x, y) {
+    let total = 0;
+    for (const [cx, cy] of CENTERS[cls]) total += Math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * SPREAD * SPREAD));
+    return total / (CENTERS[cls].length * 2 * Math.PI * SPREAD * SPREAD);
+  }
+  /* Pr(Y = B | X = (x, y)). Both classes are equally common, so the priors cancel. */
+  function posterior(x, y) {
+    const a = density(0, x, y), b = density(1, x, y);
+    return a + b === 0 ? 0.5 : b / (a + b);
+  }
+  /* n points, half per class (the book: 100 + 100). */
+  function sample(n, seed) {
+    const r = rng(seed), points = [];
+    for (let i = 0; i < n; i += 1) {
+      const c = i < n / 2 ? 0 : 1;
+      const [cx, cy] = CENTERS[c][Math.floor(r() * 4)];
+      points.push({ x: cx + SPREAD * r.normal(), y: cy + SPREAD * r.normal(), c });
+    }
+    return points;
+  }
+  /* Bayes error rate = 1 − E[max_j Pr(Y = j | X)] = ∫ min(½·density A, ½·density B): a fine grid over a window with room to spare. */
+  function bayesError(cells = 400) {
+    const x0 = WIN.xMin - 2, x1 = WIN.xMax + 2, y0 = WIN.yMin - 2, y1 = WIN.yMax + 2;
+    const dx = (x1 - x0) / cells, dy = (y1 - y0) / cells;
+    let total = 0;
+    for (let i = 0; i < cells; i += 1) for (let j = 0; j < cells; j += 1) {
+      const x = x0 + (i + 0.5) * dx, y = y0 + (j + 0.5) * dy;
+      total += 0.5 * Math.min(density(0, x, y), density(1, x, y));
+    }
+    return total * dx * dy;
+  }
+
+  /* ── k-NN classification ── */
+  /* The labels of the training points, nearest first. One sort answers every K. */
+  function nearestLabels(train, x, y, skip = -1) {
+    const d = [];
+    for (let i = 0; i < train.length; i += 1) if (i !== skip) d.push([(train[i].x - x) ** 2 + (train[i].y - y) ** 2, train[i].c]);
+    d.sort((p, q) => p[0] - q[0]);
+    return d.map((p) => p[1]);
+  }
+  /* Vote among the K nearest: the share of class B. Prediction: B if the share > ½. A tie goes to A (scikit-learn: the first class). */
+  const share = (labels, K) => { let b = 0; for (let i = 0; i < K; i += 1) b += labels[i]; return b / K; };
+  const vote = (labels, K) => (share(labels, K) > 0.5 ? 1 : 0);
+  /* Error rate on `queries` for every K = 1 … maxK. */
+  function errorCurve(train, queries, maxK) {
+    const wrong = new Array(maxK + 1).fill(0);
+    for (const q of queries) {
+      const labels = nearestLabels(train, q.x, q.y);
+      let b = 0;
+      for (let K = 1; K <= maxK; K += 1) { b += labels[K - 1]; if ((2 * b > K ? 1 : 0) !== q.c) wrong[K] += 1; }
+    }
+    return wrong.map((w) => w / queries.length);      // index K; index 0 is unused
+  }
+  /* k-fold cross-validation on the training data only: every point is predicted by a model that did not see it. */
+  function cvCurve(train, maxK, folds = 5, seed = 7) {
+    const order = shuffled(train.length, seed), wrong = new Array(maxK + 1).fill(0);
+    const perFold = [];
+    for (let f = 0; f < folds; f += 1) {
+      const held = order.filter((_, i) => i % folds === f), isHeld = new Set(held);
+      const rest = train.filter((_, i) => !isHeld.has(i));
+      const curve = errorCurve(rest, held.map((i) => train[i]), maxK);
+      perFold.push(curve);
+      for (let K = 1; K <= maxK; K += 1) wrong[K] += curve[K] * held.length;
+    }
+    return { mean: wrong.map((w) => w / train.length), perFold, order };
+  }
+  const argmin = (values, from = 1) => { let best = from; for (let i = from; i < values.length; i += 1) if (values[i] < values[best]) best = i; return best; };
+
+  /* ── k-NN regression in one dimension, against a least squares line ── */
+  const TRUTHS = {
+    linear: { label: "linear", f: (x) => 2 * x },
+    slight: { label: "slightly curved", f: (x) => 2 * x + 1.2 * Math.sin(2 * x) * Math.exp(-x * x) },
+    strong: { label: "strongly curved", f: (x) => 2 * Math.sin(3 * x) },
+  };
+  const NOISE = 0.5;
+  function sample1d(n, truth, seed, dims = 1) {
+    const r = rng(seed), rows = [];
+    for (let i = 0; i < n; i += 1) {
+      const x = Array.from({ length: dims }, () => -1 + 2 * r());
+      rows.push({ x, y: TRUTHS[truth].f(x[0]) + NOISE * r.normal() });
+    }
+    return rows;
+  }
+  /* The y values of the training rows, nearest first (Euclidean distance over all dims). */
+  function nearestY(train, x) {
+    const d = train.map((row) => { let s = 0; for (let j = 0; j < x.length; j += 1) s += (row.x[j] - x[j]) ** 2; return [s, row.y]; });
+    d.sort((p, q) => p[0] - q[0]);
+    return d;
+  }
+  function knnPredict(train, x, K) { const d = nearestY(train, x); let s = 0; for (let i = 0; i < K; i += 1) s += d[i][1]; return s / K; }
+  /* Least squares with an intercept, any number of features: normal equations, solved by Gauss elimination. */
+  function lstsq(train) {
+    const p = train[0].x.length + 1, A = Array.from({ length: p }, () => new Array(p + 1).fill(0));
+    for (const row of train) {
+      const z = [1, ...row.x];
+      for (let i = 0; i < p; i += 1) { for (let j = 0; j < p; j += 1) A[i][j] += z[i] * z[j]; A[i][p] += z[i] * row.y; }
+    }
+    for (let i = 0; i < p; i += 1) {
+      let piv = i; for (let k = i + 1; k < p; k += 1) if (Math.abs(A[k][i]) > Math.abs(A[piv][i])) piv = k;
+      [A[i], A[piv]] = [A[piv], A[i]];
+      for (let k = i + 1; k < p; k += 1) { const m = A[k][i] / A[i][i]; for (let j = i; j <= p; j += 1) A[k][j] -= m * A[i][j]; }
+    }
+    const beta = new Array(p).fill(0);
+    for (let i = p - 1; i >= 0; i -= 1) { let s = A[i][p]; for (let j = i + 1; j < p; j += 1) s -= A[i][j] * beta[j]; beta[i] = s / A[i][i]; }
+    return beta;                                         // [intercept, slope 1, …]
+  }
+  const linePredict = (beta, x) => { let s = beta[0]; for (let j = 0; j < x.length; j += 1) s += beta[j + 1] * x[j]; return s; };
+  /* Test MSE of k-NN (for each K in Ks) and of least squares, averaged over `sets` training sets of n rows.
+     Also: how far the nearest neighbor is, as a share of the average distance between two random rows. */
+  function compare(truth, dims, Ks, { n = 50, sets = 20, tests = 300, seed = 100 } = {}) {
+    const knn = Ks.map(() => 0); let ls = 0, near = 0, typical = 0;
+    for (let s = 0; s < sets; s += 1) {
+      const train = sample1d(n, truth, seed + s * 13 + dims * 1000, dims), test = sample1d(tests, truth, seed + 7 + s * 13 + dims * 1000, dims);
+      const beta = lstsq(train);
+      for (const row of test) {
+        const d = nearestY(train, row.x);
+        ls += (linePredict(beta, row.x) - row.y) ** 2;
+        near += Math.sqrt(d[0][0]);
+        let all = 0; for (const item of d) all += Math.sqrt(item[0]); typical += all / d.length;
+        let sum = 0, at = 0;
+        for (let K = 1; K <= Ks[Ks.length - 1]; K += 1) { sum += d[K - 1][1]; if (K === Ks[at]) { knn[at] += (sum / K - row.y) ** 2; at += 1; } }
+      }
+    }
+    const count = sets * tests;
+    return { knn: knn.map((v) => v / count), ls: ls / count, near: near / count, typical: typical / count, noise: NOISE * NOISE };
+  }
+
+  return { CENTERS, SPREAD, WIN, density, posterior, sample, bayesError, nearestLabels, share, vote, errorCurve, cvCurve, argmin,
+    TRUTHS, NOISE, sample1d, nearestY, knnPredict, lstsq, linePredict, compare };
+})();
+if (typeof module !== "undefined") module.exports = Knn;
+</script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, clamp, fmt, svg } = AiLab;
+  const EX = {};   // the formula explainers (end of this script). The render functions refresh them: the numbers stay live.
+  const pct = (value, digits = 1) => `${(100 * value).toFixed(digits)}%`;
+  const big = (value) => (Math.abs(value) >= 100 ? Math.round(value).toLocaleString("en-US") : fmt(value, 2));
+
+  /* ── Shared drawing helpers ── */
+  const CLASS_RGB = [[88, 166, 255], [192, 202, 51]];
+  /* A cols × rows picture of predicted classes, as an image URL. classAt(col, row) → 0 | 1. Row 0 is the top. */
+  function regionUrl(cols, rows, classAt) {
+    const canvas = document.createElement("canvas");
+    canvas.width = cols; canvas.height = rows;
+    const ctx = canvas.getContext("2d"), image = ctx.createImageData(cols, rows);
+    for (let row = 0; row < rows; row += 1) for (let col = 0; col < cols; col += 1) {
+      const rgb = CLASS_RGB[classAt(col, row)], k = (row * cols + col) * 4;
+      image.data[k] = rgb[0]; image.data[k + 1] = rgb[1]; image.data[k + 2] = rgb[2]; image.data[k + 3] = 58;
+    }
+    ctx.putImageData(image, 0, 0);
+    return canvas.toDataURL();
+  }
+  /* The line where a grid of values crosses 0 (marching squares). values[row * cols + col]; px(col), py(row) → picture coordinates. */
+  function contourPath(values, cols, rows, px, py) {
+    let d = "";
+    const cross = (c0, r0, v0, c1, r1, v1) => { const t = v0 / (v0 - v1); return `${px(c0 + (c1 - c0) * t).toFixed(1)},${py(r0 + (r1 - r0) * t).toFixed(1)}`; };
+    for (let r = 0; r < rows - 1; r += 1) for (let c = 0; c < cols - 1; c += 1) {
+      const a = values[r * cols + c], b = values[r * cols + c + 1], e = values[(r + 1) * cols + c + 1], f = values[(r + 1) * cols + c];
+      const ends = [];
+      if ((a > 0) !== (b > 0)) ends.push(cross(c, r, a, c + 1, r, b));
+      if ((b > 0) !== (e > 0)) ends.push(cross(c + 1, r, b, c + 1, r + 1, e));
+      if ((e > 0) !== (f > 0)) ends.push(cross(c + 1, r + 1, e, c, r + 1, f));
+      if ((f > 0) !== (a > 0)) ends.push(cross(c, r + 1, f, c, r, a));
+      for (let i = 0; i + 1 < ends.length; i += 2) d += `M${ends[i]}L${ends[i + 1]}`;
+    }
+    return d;
+  }
+  function gridOver(p, cols, rows) {
+    const xAt = (col) => p.xMin + (col + 0.5) / cols * (p.xMax - p.xMin), yAt = (row) => p.yMax - (row + 0.5) / rows * (p.yMax - p.yMin);
+    return { cols, rows, xAt, yAt, px: (col) => p.x(xAt(col)), py: (row) => p.y(yAt(row)) };
+  }
+  const regionImage = (p) => svg("image", { x: p.x(p.xMin), y: p.y(p.yMax), width: p.x(p.xMax) - p.x(p.xMin), height: p.y(p.yMin) - p.y(p.yMax), preserveAspectRatio: "none" }, p.layer);
+  function drawClassPoints(group, p, points, radius, marked = new Set()) {
+    group.replaceChildren();
+    points.forEach((point, i) => svg("circle", { class: `${point.c ? "pb" : "pa"}${marked.has(i) ? " nb" : ""}`, cx: p.x(point.x).toFixed(1), cy: p.y(point.y).toFixed(1), r: marked.has(i) ? radius + 1.5 : radius }, group));
+  }
+  const linePath = (xs, ys) => xs.map((x, i) => `${i ? "L" : "M"}${x.toFixed(1)},${ys[i].toFixed(1)}`).join("");
+  /* A draggable point inside an AiLab.plot (mouse, touch, arrow keys). */
+  function dragPoint(svgNode, p, start, label, onMove) {
+    const g = svg("g", { class: "handle probe", tabindex: 0, role: "slider", "aria-label": `${label}. Drag it, or use the arrow keys.` }, svgNode);
+    svg("circle", { class: "hit", r: 26 }, g);
+    const ring = svg("circle", { class: "knob ghost", r: 13 }, g);
+    const l1 = svg("line", {}, g), l2 = svg("line", {}, g);
+    const api = { x: start.x, y: start.y, set(x, y) {
+      api.x = clamp(x, p.xMin, p.xMax); api.y = clamp(y, p.yMin, p.yMax);
+      const cx = p.x(api.x), cy = p.y(api.y);
+      for (const c of g.querySelectorAll("circle")) { c.setAttribute("cx", cx); c.setAttribute("cy", cy); }
+      l1.setAttribute("x1", cx - 7); l1.setAttribute("y1", cy - 7); l1.setAttribute("x2", cx + 7); l1.setAttribute("y2", cy + 7);
+      l2.setAttribute("x1", cx - 7); l2.setAttribute("y1", cy + 7); l2.setAttribute("x2", cx + 7); l2.setAttribute("y2", cy - 7);
+      g.setAttribute("aria-valuetext", `${fmt(api.x, 1)}, ${fmt(api.y, 1)}`);
+    } };
+    let dragging = false;
+    g.addEventListener("pointerdown", (event) => { dragging = true; g.classList.add("drag"); try { g.setPointerCapture(event.pointerId); } catch (error) { /* synthetic events have no capture */ } });
+    g.addEventListener("pointermove", (event) => { if (!dragging) return; const [x, y] = AiLab.pointerToData(svgNode, p, event); api.set(x, y); onMove(api); });
+    const stop = () => { dragging = false; g.classList.remove("drag"); };
+    g.addEventListener("pointerup", stop); g.addEventListener("pointercancel", stop);
+    g.addEventListener("keydown", (event) => {
+      const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[event.key];
+      if (!delta) return;
+      event.preventDefault(); api.set(api.x + delta[0] * 0.2, api.y + delta[1] * 0.2); onMove(api);
+    });
+    api.set(start.x, start.y);
+    return api;
+  }
+  /* The K axis of the error charts: x = log₁₀(1/K), so the right side is the flexible side (the book's Figure 2.17). */
+  const kx = (K) => Math.log10(1 / K);
+  const kTicks = (list) => list.map((K) => ({ at: kx(K), label: String(K) }));
+
+  /* ── 1. The vote ── */
+  const V_PTS = [{ x: 2, y: 5.5, c: 0 }, { x: 3.2, y: 3.8, c: 0 }, { x: 4.2, y: 5.2, c: 0 }, { x: 5.2, y: 3.6, c: 0 }, { x: 1.8, y: 2.6, c: 0 }, { x: 6, y: 5.9, c: 0 },
+    { x: 6.8, y: 3.4, c: 1 }, { x: 7.8, y: 4.8, c: 1 }, { x: 5.6, y: 2, c: 1 }, { x: 8.4, y: 2.4, c: 1 }, { x: 4, y: 1.4, c: 1 }, { x: 7.2, y: 1.2, c: 1 }];
+  const V_START = { x: 4.6, y: 3.4, K: 3 };
+  /* Everything the vote needs, for any point and any K: also used by the explainer's what-ifs. */
+  function voteAt(point, K) {
+    const order = V_PTS.map((q, i) => [(q.x - point.x) ** 2 + (q.y - point.y) ** 2, i]).sort((u, v) => u[0] - v[0]);
+    const near = order.slice(0, K).map((item) => item[1]);
+    const b = near.filter((i) => V_PTS[i].c === 1).length;
+    return { K, a: K - b, b, near, reach: Math.sqrt(order[K - 1][0]) };
+  }
+  const vote = (() => {
+    const node = $("v-svg");
+    const p = AiLab.plot(node, { xMin: 0, xMax: 10, yMin: 0, yMax: 7, xTicks: [0, 2, 4, 6, 8, 10], yTicks: [0, 2, 4, 6], xLabel: "feature X₁", yLabel: "feature X₂" });
+    const grid = gridOver(p, 50, 35), image = regionImage(p);
+    const ring = svg("ellipse", { class: "ring" }, p.layer), links = svg("g", {}, p.layer), dots = svg("g", {}, p.layer);
+    let K = V_START.K;
+    const slider = AiLab.slider($("v-k"), { label: "neighbors that vote", symbol: "K", min: 1, max: 12, step: 1, value: K, format: (v) => String(v), onInput: (v) => { K = v; paint(); render(); } });
+    function paint() {
+      image.setAttribute("href", regionUrl(grid.cols, grid.rows, (col, row) => (2 * voteAt({ x: grid.xAt(col), y: grid.yAt(row) }, K).b > K ? 1 : 0)));
+    }
+    function render() {
+      const v = voteAt(probe, K);
+      ring.setAttribute("cx", p.x(probe.x)); ring.setAttribute("cy", p.y(probe.y));
+      ring.setAttribute("rx", Math.abs(p.x(v.reach) - p.x(0))); ring.setAttribute("ry", Math.abs(p.y(v.reach) - p.y(0)));
+      links.replaceChildren();
+      for (const i of v.near) svg("line", { class: "link", x1: p.x(probe.x), y1: p.y(probe.y), x2: p.x(V_PTS[i].x), y2: p.y(V_PTS[i].y) }, links);
+      drawClassPoints(dots, p, V_PTS, 7.5, new Set(v.near));
+      setText("v-na", v.a); setText("v-nb", v.b);
+      setText("v-pa", `${v.a}/${K} = ${fmt(v.a / K, 2)}`); setText("v-pb", `${v.b}/${K} = ${fmt(v.b / K, 2)}`);
+      $("v-bar-a").style.width = pct(v.a / K, 0); $("v-bar-b").style.width = pct(v.b / K, 0);
+      const status = $("v-status");
+      if (v.a === v.b) status.innerHTML = `A tie: ${v.a} against ${v.b}. scikit-learn takes the first class: <span class="s-cA">A</span>.`;
+      else status.innerHTML = `Prediction: <span class="${v.b > v.a ? "s-cB" : "s-cA"}">class ${v.b > v.a ? "B" : "A"}</span>, with estimated probability ${fmt(Math.max(v.a, v.b) / K, 2)}.`;
+      if (EX.vote) EX.vote.refresh();
+    }
+    const probe = dragPoint(node, p, V_START, "The new point x0", render);
+    function reset() { K = V_START.K; slider.set(K); probe.set(V_START.x, V_START.y); paint(); render(); }
+    $("v-reset").addEventListener("click", reset);
+    paint(); render();
+    return { live: () => voteAt(probe, K), at: (x, y, k) => voteAt({ x, y }, k), where: () => ({ x: probe.x, y: probe.y }) };
+  })();
+
+  /* ── 2. K as flexibility: 200 training points against the Bayes boundary ── */
+  const MAX_K = 100, N_TRAIN = 200, N_TEST = 5000;
+  const train = Knn.sample(N_TRAIN, 11), test = Knn.sample(N_TEST, 12);
+  const trainErr = Knn.errorCurve(train, train, MAX_K), testErr = Knn.errorCurve(train, test, MAX_K);
+  const BAYES = Knn.bayesError(), BEST_K = Knn.argmin(testErr);
+  const ALL_K = Array.from({ length: MAX_K }, (_, i) => i + 1);
+  const K_TICKS = [100, 50, 20, 10, 5, 2, 1];
+  function errChart(node, yMax, yTicks) {
+    return AiLab.plot(node, { xMin: -2, xMax: 0, yMin: 0, yMax, xTicks: kTicks(K_TICKS), yTicks,
+      xLabel: "K neighbors (axis = 1/K, log scale) · more flexible →", yLabel: "error rate", pad: { left: 68, right: 18 } });
+  }
+  const curvePath = (p, curve) => linePath(ALL_K.map((K) => p.x(kx(K))), ALL_K.map((K) => p.y(curve[K])));
+
+  const flex = (() => {
+    const node = $("k-svg");
+    const p = AiLab.plot(node, { ...Knn.WIN, xTicks: [-3, -2, -1, 0, 1, 2, 3], yTicks: [-2, -1, 0, 1, 2], xLabel: "feature X₁", yLabel: "feature X₂" });
+    const grid = gridOver(p, 68, 60), cells = grid.cols * grid.rows;
+    /* For every cell: how many of its 1 … 100 nearest training points are class B. One sort per cell answers every K. */
+    const countB = new Uint8Array(cells * MAX_K), post = new Float64Array(cells);
+    for (let row = 0; row < grid.rows; row += 1) for (let col = 0; col < grid.cols; col += 1) {
+      const cell = row * grid.cols + col, labels = Knn.nearestLabels(train, grid.xAt(col), grid.yAt(row));
+      let b = 0;
+      for (let K = 1; K <= MAX_K; K += 1) { b += labels[K - 1]; countB[cell * MAX_K + K - 1] = b; }
+      post[cell] = Knn.posterior(grid.xAt(col), grid.yAt(row)) - 0.5;
+    }
+    const image = regionImage(p);
+    const bayesLine = svg("path", { class: "b-bayes", d: contourPath(post, grid.cols, grid.rows, grid.px, grid.py) }, p.layer);
+    const knnLine = svg("path", { class: "b-knn" }, p.layer);
+    drawClassPoints(svg("g", {}, p.layer), p, train, 4.2);
+
+    const ep = errChart($("e-svg"), 0.25, [0, 0.05, 0.1, 0.15, 0.2, 0.25]);
+    svg("line", { class: "floor", x1: ep.x(-2), x2: ep.x(0), y1: ep.y(BAYES), y2: ep.y(BAYES) }, ep.layer);
+    svg("text", { class: "note", x: ep.x(-2) + 6, y: ep.y(BAYES) - 6 }, ep.layer).textContent = "Bayes error";
+    svg("path", { class: "ln train", d: curvePath(ep, trainErr) }, ep.layer);
+    svg("path", { class: "ln test", d: curvePath(ep, testErr) }, ep.layer);
+    const cursor = svg("line", { class: "cursor", y1: ep.y(0), y2: ep.y(0.25) }, ep.layer);
+    const dotTrain = svg("circle", { class: "mark train", r: 5 }, ep.layer), dotTest = svg("circle", { class: "mark test", r: 5 }, ep.layer);
+
+    const START = 10;
+    let K = START;
+    const slider = AiLab.slider($("k-k"), { label: "neighbors that vote", symbol: "K", min: 1, max: MAX_K, step: 1, value: K, format: (v) => String(v), onInput: (v) => { K = v; render(); } });
+    function render() {
+      const diff = new Float64Array(cells);
+      for (let cell = 0; cell < cells; cell += 1) diff[cell] = countB[cell * MAX_K + K - 1] / K - 0.5;      // a tie = 0 = class A
+      image.setAttribute("href", regionUrl(grid.cols, grid.rows, (col, row) => (diff[row * grid.cols + col] > 0 ? 1 : 0)));
+      knnLine.setAttribute("d", contourPath(diff, grid.cols, grid.rows, grid.px, grid.py));
+      const x = ep.x(kx(K));
+      cursor.setAttribute("x1", x); cursor.setAttribute("x2", x);
+      dotTrain.setAttribute("cx", x); dotTrain.setAttribute("cy", ep.y(trainErr[K]));
+      dotTest.setAttribute("cx", x); dotTest.setAttribute("cy", ep.y(testErr[K]));
+      setText("k-train", pct(trainErr[K])); setText("k-test", pct(testErr[K]));
+      const status = $("k-status"), gap = testErr[K] - BAYES;
+      status.className = `status ${gap < 0.035 ? "good" : "bad"}`;
+      if (K <= 3) status.textContent = `Overfit: training error ${pct(trainErr[K])}, test error ${pct(testErr[K])}. The boundary follows single points.`;
+      else if (gap < 0.035) status.textContent = `Close to the best possible: test error ${pct(testErr[K])}, Bayes error ${pct(BAYES)}.`;
+      else if (K > BEST_K) status.textContent = `Too stiff: ${K} of ${N_TRAIN} points vote each time. Test error ${pct(testErr[K])}.`;
+      else status.textContent = `Still too jumpy: test error ${pct(testErr[K])}, Bayes error ${pct(BAYES)}.`;
+    }
+    const SWEEP = [100, 80, 60, 50, 40, 30, 25, 20, 15, 12, 10, 8, 6, 5, 4, 3, 2, 1];
+    let at = 0;
+    const player = AiLab.player($("k-sweep"), "▶ Sweep K 100 → 1", () => { K = SWEEP[at]; slider.set(K); render(); at += 1; if (at >= SWEEP.length) { at = 0; return false; } return true; }, 420);
+    $("k-bayes-btn").addEventListener("click", (event) => {
+      const on = event.currentTarget.getAttribute("aria-pressed") !== "true";
+      event.currentTarget.setAttribute("aria-pressed", on); bayesLine.style.display = on ? "" : "none";
+    });
+    $("k-reset").addEventListener("click", () => { player.stop(); at = 0; K = START; slider.set(K); $("k-bayes-btn").setAttribute("aria-pressed", "true"); bayesLine.style.display = ""; render(); });
+    setText("k-ntrain", N_TRAIN); setText("k-ntest", N_TEST.toLocaleString("en-US")); setText("cv-ntest", N_TEST.toLocaleString("en-US")); setText("k-bayes", pct(BAYES));
+    setText("t-1", fmt(testErr[1], 4)); setText("t-best", `${fmt(testErr[BEST_K], 4)} (K = ${BEST_K})`); setText("t-100", fmt(testErr[100], 4)); setText("t-bayes", fmt(BAYES, 4));
+    render();
+  })();
+
+  /* ── 3. Choosing K by 5-fold cross-validation ── */
+  (() => {
+    const FOLDS = 5, cv = Knn.cvCurve(train, MAX_K, FOLDS), pick = Knn.argmin(cv.mean);
+    const foldOf = new Array(N_TRAIN);
+    cv.order.forEach((index, position) => { foldOf[index] = position % FOLDS; });
+    const strip = $("cv-strip");
+    const squares = train.map(() => strip.appendChild(document.createElement("i")));
+    const p = errChart($("cv-svg"), 0.35, [0, 0.1, 0.2, 0.3]);
+    svg("path", { class: "ln test faint", d: curvePath(p, testErr) }, p.layer);
+    const foldLines = cv.perFold.map((curve) => svg("path", { class: "ln val faint", d: curvePath(p, curve) }, p.layer));
+    const meanLine = svg("path", { class: "ln val", d: curvePath(p, cv.mean) }, p.layer);
+    const star = svg("text", { class: "star", x: p.x(kx(pick)), y: p.y(cv.mean[pick]) - 8, "text-anchor": "middle" }, p.layer);
+    star.textContent = "★";
+    let shown = 0;        // how many folds have been run
+    function render() {
+      squares.forEach((square, i) => { square.className = shown === 0 ? "idle" : (shown <= FOLDS && foldOf[i] === shown - 1 ? "held" : ""); });
+      foldLines.forEach((line, f) => { line.style.display = f < shown ? "" : "none"; });
+      const done = shown >= FOLDS;
+      meanLine.style.display = done ? "" : "none"; star.style.display = done ? "" : "none";
+      const status = $("cv-status");
+      status.className = `status ${done ? "good" : ""}`;
+      if (shown === 0) status.textContent = `Not run yet. Each round hides ${N_TRAIN / FOLDS} points and predicts them from the other ${N_TRAIN - N_TRAIN / FOLDS}, for every K.`;
+      else if (!done) status.textContent = `Round ${shown} of ${FOLDS}: the highlighted ${N_TRAIN / FOLDS} points are predicted by the other ${N_TRAIN - N_TRAIN / FOLDS}.`;
+      else status.textContent = `CV picks K = ${pick} (CV error ${pct(cv.mean[pick])}). Test error at that K: ${pct(testErr[pick])}. Best K on the test set: ${BEST_K} (${pct(testErr[BEST_K])}). No test point was used to choose.`;
+    }
+    const player = AiLab.player($("cv-run"), "▶ Run 5-fold CV", () => { if (shown >= FOLDS) shown = 0; shown += 1; render(); return shown < FOLDS; }, 700);
+    $("cv-reset").addEventListener("click", () => { player.stop(); shown = 0; render(); });
+    render();
+  })();
+
+  /* ── 4. k-NN regression against the least squares line ── */
+  const RKS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50];
+  const SETS = 20;
+  const cmpCache = {};
+  const compare = (truth, dims) => (cmpCache[`${truth}/${dims}`] ||= Knn.compare(truth, dims, RKS, { sets: SETS }));
+  const R_TICKS = [50, 20, 10, 5, 2, 1];
+  function mseChart(node, yMax, yTicks) {
+    return AiLab.plot(node, { xMin: kx(50), xMax: 0, yMin: 0, yMax, xTicks: kTicks(R_TICKS), yTicks,
+      xLabel: "K neighbors (axis = 1/K, log scale) · more flexible →", yLabel: "test MSE", pad: { left: 68, right: 18 } });
+  }
+  const msePath = (p, values) => linePath(RKS.map((K) => p.x(kx(K))), values.map((v) => p.y(Math.min(v, p.yMax * 1.5))));
+
+  const reg = (() => {
+    const START = { truth: "linear", k: 0, x0: 0.3 };
+    const p = AiLab.plot($("r-svg"), { xMin: -1.05, xMax: 1.05, yMin: -3.6, yMax: 3.6, xTicks: [-1, -0.5, 0, 0.5, 1], yTicks: [-3, -2, -1, 0, 1, 2, 3], xLabel: "x", yLabel: "y" });
+    const truthLine = svg("path", { class: "truth-line" }, p.layer), lsLine = svg("path", { class: "ls-line" }, p.layer), knnLine = svg("path", { class: "knn-line" }, p.layer);
+    const x0Line = svg("line", { class: "x0-line", y1: p.y(-3.6), y2: p.y(3.6) }, p.layer), dots = svg("g", {}, p.layer), hat = svg("circle", { class: "hat", r: 6.5 }, p.layer);
+    const mp = mseChart($("rm-svg"), 1.2, [0, 0.25, 0.5, 0.75, 1]);
+    const floor = svg("line", { class: "floor", x1: mp.x(kx(50)), x2: mp.x(0), y1: mp.y(Knn.NOISE ** 2), y2: mp.y(Knn.NOISE ** 2) }, mp.layer);
+    const lsMse = svg("line", { class: "ln test dash", x1: mp.x(kx(50)), x2: mp.x(0) }, mp.layer), knnMse = svg("path", { class: "ln test" }, mp.layer);
+    const cursor = svg("line", { class: "cursor", y1: mp.y(0), y2: mp.y(1.2) }, mp.layer), mark = svg("circle", { class: "mark test", r: 5 }, mp.layer);
+    void floor;
+    let truth = START.truth, kIndex = START.k, x0 = START.x0, rows = [];
+    const kSlider = AiLab.slider($("r-k"), { label: "neighbors to average", symbol: "K", min: 0, max: RKS.length - 1, step: 1, value: kIndex, format: (v) => String(RKS[v]), onInput: (v) => { kIndex = v; render(); } });
+    const xSlider = AiLab.slider($("r-x0"), { label: "the point to predict", symbol: "x₀", kind: "data", min: -1, max: 1, step: 0.02, value: x0, format: (v) => fmt(v, 2), onInput: (v) => { x0 = v; render(); } });
+    const xs = Array.from({ length: 421 }, (_, i) => -1.05 + (2.1 * i) / 420);
+    const curve = (fn) => linePath(xs.map((x) => p.x(x)), xs.map((x) => p.y(fn(x))));
+    function setTruth(name) {
+      truth = name;
+      rows = Knn.sample1d(50, truth, 100 + 1000, 1);       // the first of the training sets that compare() averages over
+      AiLab.pressOne($("r-truths"), "data-t", truth);
+      truthLine.setAttribute("d", curve(Knn.TRUTHS[truth].f));
+      const beta = Knn.lstsq(rows);
+      lsLine.setAttribute("d", curve((x) => Knn.linePredict(beta, [x])));
+      render();
+    }
+    /* The K neighbors of x0 in the training set on screen, nearest first. */
+    function neighbors(K = RKS[kIndex], at = x0) {
+      return rows.map((row, i) => [Math.abs(row.x[0] - at), i]).sort((u, v) => u[0] - v[0]).slice(0, K).map((item) => item[1]);
+    }
+    function render() {
+      const K = RKS[kIndex], result = compare(truth, 1);
+      knnLine.setAttribute("d", curve((x) => Knn.knnPredict(rows, [x], K)));
+      const near = new Set(neighbors());
+      dots.replaceChildren();
+      rows.forEach((row, i) => svg("circle", { class: `pt${near.has(i) ? " nb" : ""}`, cx: p.x(row.x[0]).toFixed(1), cy: p.y(row.y).toFixed(1), r: near.has(i) ? 6.5 : 4.5 }, dots));
+      x0Line.setAttribute("x1", p.x(x0)); x0Line.setAttribute("x2", p.x(x0));
+      hat.setAttribute("cx", p.x(x0)); hat.setAttribute("cy", p.y(Knn.knnPredict(rows, [x0], K)));
+      knnMse.setAttribute("d", msePath(mp, result.knn));
+      lsMse.setAttribute("y1", mp.y(result.ls)); lsMse.setAttribute("y2", mp.y(result.ls));
+      const x = mp.x(kx(K));
+      cursor.setAttribute("x1", x); cursor.setAttribute("x2", x); mark.setAttribute("cx", x); mark.setAttribute("cy", mp.y(Math.min(result.knn[kIndex], 1.8)));
+      setText("r-knn", fmt(result.knn[kIndex], 3)); setText("r-ls", fmt(result.ls, 3));
+      const wins = RKS.filter((_, i) => result.knn[i] < result.ls), status = $("r-status");
+      const best = Math.min(...result.knn);
+      if (wins.length === 0) { status.className = "status"; status.textContent = `The line wins at every K: ${fmt(result.ls, 3)} against k-NN's best ${fmt(best, 3)}. The noise floor is ${fmt(result.noise, 2)}.`; }
+      else { status.className = "status good"; status.textContent = `k-NN beats the line (${fmt(result.ls, 3)}) for K = ${wins[0]} … ${wins[wins.length - 1]}. Its best: ${fmt(best, 3)} at K = ${RKS[result.knn.indexOf(best)]}.`; }
+      if (EX.reg) EX.reg.refresh();
+    }
+    $("r-truths").addEventListener("click", (event) => { const name = event.target.getAttribute("data-t"); if (name) setTruth(name); });
+    $("r-reset").addEventListener("click", () => { kIndex = START.k; x0 = START.x0; kSlider.set(kIndex); xSlider.set(x0); setTruth(START.truth); });
+    setText("r-sets", SETS);
+    setTruth(START.truth);
+    /* For the explainer: the 9 nearest y values, nearest first. The first K get the weight 1/K, the others 0
+       (its picture has a fixed number of pairs, so K is capped at 9 there). */
+    return { pairs(K = Math.min(RKS[kIndex], 9), bump = 0) {
+      const ys = neighbors(9).map((i) => Number(rows[i].y.toFixed(2)));
+      if (bump) ys[0] += bump;
+      return { a: ys, b: ys.map((_, i) => (i < K ? 1 / K : 0)) };
+    } };
+  })();
+
+  /* ── 5a. Units: what the distance sees ── */
+  (() => {
+    const PEOPLE = [[51500, 24, 0], [52800, 27, 0], [50900, 31, 0], [55000, 60, 1], [49000, 64, 1], [58000, 66, 1], [71000, 35, 0], [38000, 58, 1], [90000, 45, 0]];
+    const NEW = [52000, 62];
+    const SALARY = { usd: { k: 1, name: "dollars" }, kusd: { k: 0.001, name: "$1,000s" }, yen: { k: 150, name: "yen" } };
+    const AGE = { years: { k: 1, name: "years" }, minutes: { k: 525600, name: "minutes" } };
+    const START = { salary: "usd", age: "years", std: false };
+    let state = { ...START };
+    const node = $("s-svg"), layer = svg("g", {}, node);
+    const mean = (values) => values.reduce((s, v) => s + v, 0) / values.length;
+    const sd = (values) => { const m = mean(values); return Math.sqrt(mean(values.map((v) => (v - m) ** 2))); };
+    function render() {
+      AiLab.pressOne($("s-salary"), "data-u", state.salary); AiLab.pressOne($("s-age"), "data-u", state.age);
+      $("s-std").setAttribute("aria-pressed", state.std);
+      const ks = SALARY[state.salary].k, ka = AGE[state.age].k;
+      let conv = (row) => [row[0] * ks, row[1] * ka];
+      if (state.std) {
+        const s = PEOPLE.map((row) => row[0] * ks), a = PEOPLE.map((row) => row[1] * ka);
+        const ms = mean(s), ss = sd(s), ma = mean(a), sa = sd(a);
+        conv = (row) => [(row[0] * ks - ms) / ss, (row[1] * ka - ma) / sa];
+      }
+      const pts = PEOPLE.map(conv), q = conv(NEW);
+      const dist = pts.map((pt) => Math.hypot(pt[0] - q[0], pt[1] - q[1]));
+      const order = dist.map((d, i) => [d, i]).sort((u, v) => u[0] - v[0]).map((item) => item[1]), near = order.slice(0, 3);
+      /* the picture: one scale for both axes, so a pixel is the same number of units sideways and upward */
+      const all = [...pts, q], us = all.map((pt) => pt[0]), vs = all.map((pt) => pt[1]);
+      const spanU = Math.max(...us) - Math.min(...us), spanV = Math.max(...vs) - Math.min(...vs);
+      const scale = Math.min(440 / spanU, 250 / spanV), cu = (Math.max(...us) + Math.min(...us)) / 2, cv = (Math.max(...vs) + Math.min(...vs)) / 2;
+      const X = (u) => 290 + (u - cu) * scale, Y = (v) => 160 - (v - cv) * scale;
+      layer.replaceChildren();
+      svg("path", { class: "axis", d: "M50,20 V310 H530" }, layer);
+      const unitS = state.std ? "standard deviations" : SALARY[state.salary].name, unitA = state.std ? "standard deviations" : AGE[state.age].name;
+      svg("text", { class: "note", x: 290, y: 334, "text-anchor": "middle" }, layer).textContent = `salary → the points span ${big(spanU)} ${unitS}`;
+      svg("text", { class: "note", x: 22, y: 165, "text-anchor": "middle", transform: "rotate(-90 22 165)" }, layer).textContent = `age: spans ${big(spanV)} ${unitA}`;
+      for (const i of near) svg("line", { class: "link", x1: X(q[0]), y1: Y(q[1]), x2: X(pts[i][0]), y2: Y(pts[i][1]) }, layer);
+      pts.forEach((pt, i) => {
+        svg("circle", { class: `${PEOPLE[i][2] ? "pb" : "pa"}${near.includes(i) ? " nb" : ""}`, cx: X(pt[0]).toFixed(1), cy: Y(pt[1]).toFixed(1), r: 7 }, layer);
+        svg("text", { class: "plabel", x: (X(pt[0]) + 9).toFixed(1), y: (Y(pt[1]) - 8 - (i % 3) * 9).toFixed(1) }, layer).textContent = i + 1;
+      });
+      const cross = svg("g", { class: "probe" }, layer), qx = X(q[0]), qy = Y(q[1]);
+      svg("line", { x1: qx - 7, y1: qy - 7, x2: qx + 7, y2: qy + 7 }, cross); svg("line", { x1: qx - 7, y1: qy + 7, x2: qx + 7, y2: qy - 7 }, cross);
+      $("s-table").innerHTML = `<tr><th>#</th><th class="r">salary</th><th class="r">age</th><th>buys</th><th class="r">distance</th></tr>` +
+        PEOPLE.map((row, i) => `<tr${near.includes(i) ? ' style="font-weight:700"' : ""}><td>${i + 1}${near.includes(i) ? " ◀" : ""}</td><td class="r">$${row[0].toLocaleString("en-US")}</td><td class="r">${row[1]}</td>` +
+          `<td class="${row[2] ? "s-cB" : "s-cA"}">${row[2] ? "Yes" : "No"}</td><td class="r">${big(dist[i])}</td></tr>`).join("") +
+        `<tr><td>✕</td><td class="r">$${NEW[0].toLocaleString("en-US")}</td><td class="r">${NEW[1]}</td><td>?</td><td class="r"></td></tr>`;
+      const yes = near.filter((i) => PEOPLE[i][2]).length, status = $("s-status");
+      const who = near.map((i) => `#${i + 1}`).join(", ");
+      status.innerHTML = `3 nearest: ${who} → ${yes} Yes, ${3 - yes} No → k-NN says <span class="${yes >= 2 ? "s-cB" : "s-cA"}">${yes >= 2 ? "Yes" : "No"}</span>. ` +
+        (state.std ? "Both features count equally now." : spanU > 20 * spanV ? "Only salary counts: the age gaps are too small to matter." : spanV > 20 * spanU ? "Only age counts: the salary gaps are too small to matter." : "Both features matter in these units.");
+    }
+    $("s-salary").addEventListener("click", (event) => { const u = event.target.getAttribute("data-u"); if (u) { state.salary = u; render(); } });
+    $("s-age").addEventListener("click", (event) => { const u = event.target.getAttribute("data-u"); if (u) { state.age = u; render(); } });
+    $("s-std").addEventListener("click", () => { state.std = !state.std; render(); });
+    $("s-reset").addEventListener("click", () => { state = { ...START }; render(); });
+    render();
+  })();
+
+  /* ── 5b. The curse of dimensionality: noise features ── */
+  (() => {
+    const PS = [1, 2, 3, 4, 10, 20], START = 0;
+    const results = PS.map((p) => compare("strong", p));
+    const bests = results.map((r) => Math.min(...r.knn));
+    const cp = mseChart($("c-svg"), 3, [0, 1, 2, 3]);
+    const lsLine = svg("line", { class: "ln test dash", x1: cp.x(kx(50)), x2: cp.x(0) }, cp.layer), knnLine = svg("path", { class: "ln test" }, cp.layer);
+    const pp = AiLab.plot($("cp-svg"), { xMin: -0.3, xMax: PS.length - 0.7, yMin: 0, yMax: 2.2, xTicks: PS.map((p, i) => ({ at: i, label: String(p) })), yTicks: [0, 0.5, 1, 1.5, 2],
+      xLabel: "p: number of features (1 real + noise)", yLabel: "test MSE" });
+    const xi = PS.map((_, i) => pp.x(i));
+    svg("path", { class: "ln test dash", d: linePath(xi, results.map((r) => pp.y(r.ls))) }, pp.layer);
+    svg("path", { class: "ln test", d: linePath(xi, bests.map((v) => pp.y(v))) }, pp.layer);
+    const cursor = svg("line", { class: "cursor", y1: pp.y(0), y2: pp.y(2.2) }, pp.layer);
+    const mKnn = svg("circle", { class: "mark test", r: 5.5 }, pp.layer), mLs = svg("circle", { class: "mark test", r: 4 }, pp.layer);
+    let index = START;
+    const slider = AiLab.slider($("c-p"), { label: "number of features (the first one is real, the rest are noise)", symbol: "p", min: 0, max: PS.length - 1, step: 1, value: index, format: (v) => String(PS[v]), onInput: (v) => { index = v; render(); } });
+    function render() {
+      const r = results[index], p = PS[index];
+      knnLine.setAttribute("d", msePath(cp, r.knn));
+      lsLine.setAttribute("y1", cp.y(r.ls)); lsLine.setAttribute("y2", cp.y(r.ls));
+      cursor.setAttribute("x1", xi[index]); cursor.setAttribute("x2", xi[index]);
+      mKnn.setAttribute("cx", xi[index]); mKnn.setAttribute("cy", pp.y(bests[index])); mLs.setAttribute("cx", xi[index]); mLs.setAttribute("cy", pp.y(r.ls));
+      const ratio = r.near / r.typical, edge = 0.1 ** (1 / p);
+      setText("c-ratio", pct(ratio, 0)); $("c-bar").style.width = pct(ratio, 0);
+      setText("c-edge", pct(edge, 0)); $("c-bar2").style.width = pct(edge, 0);
+      const status = $("c-status"), knnWins = bests[index] < r.ls;
+      status.className = `status ${knnWins ? "good" : "bad"}`;
+      status.textContent = `p = ${p}: best k-NN ${fmt(bests[index], 2)} (${fmt(bests[index] / bests[0], 1)}× its p = 1 value), least squares ${fmt(r.ls, 2)} (${fmt(r.ls / results[0].ls, 1)}×). ${knnWins ? "k-NN still wins." : "The line wins."}`;
+    }
+    $("c-reset").addEventListener("click", () => { index = START; slider.set(index); render(); });
+    render();
+  })();
+
+  /* ── 6. The Caravan confusion tables (the book's code, scikit-learn 1.9.1; lab 10-03 prints the same) ── */
+  (() => {
+    /* [predicted No: [truth No, truth Yes], predicted Yes: [truth No, truth Yes]]: ISLP's layout */
+    const TABLES = {
+      true: { 1: [[880, 58], [53, 9]], 2: [[928, 66], [5, 1]], 3: [[916, 64], [17, 3]], 4: [[929, 67], [4, 0]], 5: [[927, 66], [6, 1]] },
+      false: { 1: [[876, 63], [57, 4]], 2: [[927, 67], [6, 0]], 3: [[923, 67], [10, 0]], 4: [[931, 67], [2, 0]], 5: [[928, 67], [5, 0]] },
+    };
+    const START = { K: 1, scaled: true, sk: false };
+    let state = { ...START };
+    function render() {
+      AiLab.pressOne($("cm-k"), "data-k", String(state.K));
+      $("cm-scaled").setAttribute("aria-pressed", state.scaled); $("cm-layout").setAttribute("aria-pressed", state.sk);
+      const m = TABLES[state.scaled][state.K], names = ["No", "Yes"];
+      const cell = (pred, truth) => `<td class="${pred === truth ? "ok" : "bad"}${pred === 1 ? " focus" : ""}">${m[pred][truth]}</td>`;
+      let html;
+      if (!state.sk) {
+        html = `<tr><th></th><th>Truth: No</th><th>Truth: Yes</th></tr>` + [0, 1].map((pred) => `<tr><th class="side">Predicted ${names[pred]}</th>${cell(pred, 0)}${cell(pred, 1)}</tr>`).join("");
+      } else {
+        html = `<tr><th></th><th>Predicted: No</th><th>Predicted: Yes</th></tr>` + [0, 1].map((truth) => `<tr><th class="side">Truth ${names[truth]}</th>${cell(0, truth)}${cell(1, truth)}</tr>`).join("");
+      }
+      $("cm-table").innerHTML = html;
+      const flagged = m[1][0] + m[1][1], hit = m[1][1], total = m[0][0] + m[0][1] + flagged, nullRate = (m[0][1] + m[1][1]) / total;
+      setText("cm-flag", flagged); setText("cm-hit", hit); setText("cm-prec", pct(hit / flagged)); setText("cm-err", pct((m[0][1] + m[1][0]) / total));
+      const status = $("cm-status"), lift = hit / flagged / nullRate;
+      status.className = `status ${lift > 1.5 ? "good" : "bad"}`;
+      status.textContent = hit === 0 ? `None of the ${flagged} flagged customers buys. Random visits: ${pct(nullRate)}.`
+        : `${fmt(lift, 1)}× the ${pct(nullRate)} of random visits${flagged < 10 ? `, but from only ${flagged} people` : ""}. "Always No" has error ${pct(nullRate)}.`;
+    }
+    $("cm-k").addEventListener("click", (event) => { const k = event.target.getAttribute("data-k"); if (k) { state.K = Number(k); render(); } });
+    $("cm-scaled").addEventListener("click", () => { state.scaled = !state.scaled; render(); });
+    $("cm-layout").addEventListener("click", () => { state.sk = !state.sk; render(); });
+    $("cm-reset").addEventListener("click", () => { state = { ...START }; render(); });
+    render();
+  })();
+
+  /* ── Formula explainers ── */
+  {
+    const word = (cls, text) => `<span class="${cls}">${text}</span>`;
+    const voteData = (v) => ({ K: v.K, nB: v.b, nA: v.a });
+    EX.vote = AiLab.explain($("vote-formula"), {
+      says: `The chance of class j at a new point = <b>the share of its K nearest training points that have class j.</b>`,
+      readAloud: [{ say: "the probability", key: "pr" }, { say: "that Y is class j", key: "yj" }, { say: "given X equals x zero", key: "x0" }, "equals",
+        { say: "one over K", key: "k" }, "times", { say: "the sum, over the neighbors i in N zero,", key: "sum" }, { say: "of the indicator that y i is j", key: "ind" }],
+      symbols: [
+        { symbol: word("s-pred", "Pr( · | · )"), name: "conditional probability", say: "the probability of … given …", key: "pr", means: "A probability inside a subgroup: only points at x<sub>0</sub> count.", example: "The error rate <i>given</i> the request came from region eu-west." },
+        { symbol: "Y = j", name: "the event", say: "Y is class j", key: "yj", means: "Y is the class of the new point (unknown). j is one candidate: A or B.", example: "You get one number per class. They add up to 1." },
+        { symbol: word("s-data", "x<sub>0</sub>"), name: "the new point", say: "x zero", key: "x0", means: "The point to classify: one row of feature values. Not a training point.", example: "The ✕ in the picture." },
+        { symbol: word("s-neutral", "K"), name: "number of neighbors", say: "K", key: "k", means: "How many training points vote. A setting you pick.", example: "<code>KNeighborsClassifier(n_neighbors=3)</code>" },
+        { symbol: "N<sub>0</sub>", name: "the neighborhood", say: "N zero", key: "n0", means: "The set of the K training points closest to x<sub>0</sub>.", example: "The points inside the dashed circle." },
+        { symbol: "Σ", name: "sigma", say: "the sum of", key: "sum", means: "Add up, here over the K neighbors only.", example: "<code>sum(... for i in neighbors)</code>" },
+        { symbol: "I( · )", name: "indicator", say: "the indicator of", key: "ind", means: "1 if the statement inside is true, 0 if it is false.", example: "<code>int(y[i] == j)</code>" },
+      ],
+      symbolsRule: `<b>The rule:</b> a sum of indicators is a <b>count</b>. A count divided by the group size is a <b>share</b>.`,
+      parts: [
+        { key: "k", fig: "K", means: "The size of the vote.", depends: "you" },
+        { key: "ind", fig: "nB nA", means: "Each neighbor adds 1 to the class it has, 0 to the other.", depends: "which points are near x<sub>0</sub>" },
+        { key: "pr", fig: "pB pA", means: "The share of the vote = the estimated probability.", depends: "the counts and K" },
+      ],
+      buildSteps: [
+        { math: `N<sub>0</sub> = the ${word("s-neutral", "K")} training points nearest to ${word("s-data", "x<sub>0</sub>")}`, caption: "Sort all training points by distance to the new point. Keep the first K.", step: 0 },
+        { math: `count<sub>B</sub> = Σ<sub>i ∈ N<sub>0</sub></sub> I(y<sub>i</sub> = B)`, caption: "Walk through the neighbors. Add 1 for each one of class B.", step: 1 },
+        { math: `${word("s-pred", "Pr")}(Y = B | X = x<sub>0</sub>) = count<sub>B</sub> / ${word("s-neutral", "K")}`, caption: "Turn the count into a share.", step: 2 },
+        { math: `the same for class A`, caption: "The two shares add up to 1. Predict the class with the bigger one.", step: 4 },
+      ],
+      figure: { kind: "ladder", label: "Counting the neighbors' classes", digits: 2, data: () => voteData(vote.live()),
+        rows: [
+          { key: "K", label: "K neighbors", kind: "neutral", unit: "count", digits: 0, calc: (d) => d.K, full: () => 12, how: () => "the setting you picked" },
+          { key: "nB", label: "of class B", kind: "cB", unit: "count", digits: 0, calc: (d) => d.nB, full: () => 12, how: (d) => `add 1 for each of the ${Math.round(d.K)} neighbors with class B` },
+          { key: "pB", label: "Pr(B | x0)", kind: "pred", unit: "share", calc: (d, v) => v.nB / v.K, full: () => 1, how: (d, v) => `${Math.round(v.nB)} / ${Math.round(v.K)}` },
+          { key: "nA", label: "of class A", kind: "data", unit: "count", digits: 0, calc: (d) => d.nA, full: () => 12, how: (d) => `add 1 for each of the ${Math.round(d.K)} neighbors with class A` },
+          { key: "pA", label: "Pr(A | x0)", kind: "pred", unit: "share", calc: (d, v) => v.nA / v.K, full: () => 1, how: (d, v) => `${Math.round(v.nA)} / ${Math.round(v.K)}` },
+        ],
+        results: [{ token: "pA", label: "Pr(A | x₀)", kind: "pred" }, { token: "pB", label: "Pr(B | x₀)", kind: "pred" }] },
+      steps: [
+        { stage: "K", title: "Take the K nearest", html: `The widget above: K = {K|0}. The {K|0} training points closest to the ✕ are the neighborhood N<sub>0</sub>.` },
+        { stage: "nB", title: "Count class B", html: `{nB|0} of the {K|0} neighbors have class B. Each of them added 1 to the sum; the others added 0.` },
+        { stage: "pB", title: "Divide by K", html: `{nB|0} / {K|0} = <b class="s-pred">{pB}</b>. That is the estimated probability of class B at the ✕.` },
+        { stage: "nA", title: "Count class A", html: `{nA|0} of the {K|0} neighbors have class A.` },
+        { stage: "pA", title: "The other share, and the winner", html: `{nA|0} / {K|0} = <b class="s-pred">{pA}</b>. The two shares add up to 1. The bigger share is the prediction.` },
+      ],
+      whatIf: [
+        { label: "K = 1", set: { fn: () => { const at = vote.where(); return voteData(vote.at(at.x, at.y, 1)); } }, step: 4,
+          html: `One voter: the single nearest point. The shares can only be 0 or 1: here Pr(A) = {pA}, Pr(B) = {pB}. Full confidence from one point, which may be noise.` },
+        { label: "K = 12 (everyone)", set: { fn: () => ({ K: 12, nB: 6, nA: 6 }) }, step: 4,
+          html: `All 12 points vote, wherever the ✕ is: {nA|0} A and {nB|0} B. Both shares are {pA}. The position of the ✕ no longer matters: the model has stopped looking at x.` },
+        { label: "✕ next to the B points", set: { fn: () => voteData(vote.at(7.4, 3.6, 3)) }, step: 4,
+          html: `Same K = 3, the ✕ moved to (7.4, 3.6). Now {nB|0} of 3 neighbors are B: Pr(B) = {pB} (it was {pB.before} at the widget's ✕).` },
+      ],
+      whatIfReset: "Back to the widget's ✕ and K",
+      why: [
+        `<b>Why a share?</b> If the true probability of B near x<sub>0</sub> is 0.7, about 70% of the training points that landed there are B. The share among the neighbors estimates that number.`,
+        `<b>Why only the nearest?</b> Far points say something about <i>their</i> x, not about x<sub>0</sub>. But fewer points = a noisier share. K trades the two.`,
+        `<b>Why is this "estimating the Bayes classifier"?</b> The Bayes classifier picks the class with the largest true Pr(Y = j | X = x<sub>0</sub>). k-NN plugs in the estimated one.`,
+      ],
+      again: [
+        { href: "10-02-what-is-statistical-learning.html#bayes", label: "10-02 §7 · The Bayes classifier", note: "the true probabilities that this formula estimates." },
+        { href: "10-07-generative-classifiers.html", label: "10-07 · Generative classifiers", note: "LDA, QDA and naive Bayes estimate the same probability by assuming a shape for each class." },
+        { href: "../06-using-llms/06-05-semantic-search-and-rag.html", label: "06-05 · Semantic search and RAG", note: "the same nearest-neighbor search, over embeddings; the neighbors are shown to an LLM instead of voting." },
+      ],
+    });
+
+    EX.reg = AiLab.explain($("reg-formula"), {
+      says: `The prediction at a new point = <b>the plain average of the y values of its K nearest training points.</b>`,
+      readAloud: [{ say: "f hat of x zero", key: "fhat" }, "equals", { say: "one over K", key: "k" }, "times", { say: "the sum, over the neighbors,", key: "sum" }, { say: "of y i", key: "y" }],
+      symbols: [
+        { symbol: word("s-pred", "f̂(x<sub>0</sub>)"), name: "the estimate of f at x₀", say: "f hat of x zero", key: "fhat", means: "The model's prediction for a point at x<sub>0</sub>. The hat means: estimated from data.", example: "The green dot in the picture." },
+        { symbol: word("s-neutral", "K"), name: "number of neighbors", say: "K", key: "k", means: "How many training points are averaged.", example: "<code>KNeighborsRegressor(n_neighbors=9)</code>" },
+        { symbol: "Σ", name: "sigma", say: "the sum of", key: "sum", means: "Add up over the K neighbors in N<sub>0</sub>.", example: "<code>sum(y[i] for i in neighbors)</code>" },
+        { symbol: word("s-data", "y<sub>i</sub>"), name: "a neighbor's response", say: "y i", key: "y", means: "The known answer of training point i.", example: "The height of a circled point." },
+      ],
+      symbolsRule: `<b>The rule:</b> (1/K)·Σ is a <b>mean</b>. Every neighbor gets the same weight 1/K, the nearest and the K-th alike.`,
+      parts: [
+        { key: "y", fig: "a", means: "The answers of the K nearest training points.", depends: "which points are near x<sub>0</sub>" },
+        { key: "k", fig: "b", means: "The weight of each neighbor.", depends: "K only" },
+        { key: "fhat", fig: "sum result", means: "The average: the prediction.", depends: "both" },
+      ],
+      buildSteps: [
+        { math: `N<sub>0</sub> = the ${word("s-neutral", "K")} training points with x nearest to ${word("s-data", "x<sub>0</sub>")}`, caption: "The same first step as for classes.", step: 0 },
+        { math: `${word("s-data", "y<sub>i</sub>")} · (1/${word("s-neutral", "K")})`, caption: "Each neighbor's y, times its weight.", step: 1 },
+        { math: `${word("s-pred", "f̂(x<sub>0</sub>)")} = Σ ${word("s-data", "y<sub>i</sub>")} / ${word("s-neutral", "K")}`, caption: "Add the pieces: the mean.", step: 2, key: "fhat" },
+      ],
+      figure: { kind: "dotSum", data: () => reg.pairs(), aLabel: "y of neighbor", bLabel: "weight 1/K", aKind: "data", bKind: "neutral", resultLabel: "f̂(x₀)", resultKind: "pred", digits: 2 },
+      steps: [
+        { stage: "pairs", title: "The neighbors and their weights", html: `The widget above, at its x<sub>0</sub>: the 9 nearest training points, nearest first. Top row: their y values. Bottom row: the weights. The K nearest weigh 1/K = {b1} each, the others 0. (This picture shows K up to 9.)` },
+        { stage: "multiply", title: "y × weight", html: `Each bar is one neighbor's share of the answer. The nearest: {a1|s} × {b1} = {p1}. A neighbor with weight 0 adds nothing.` },
+        { stage: "sum", title: "Add them up", html: `The sum of the pieces is the mean of the K nearest y values: <b class="s-pred">{sum}</b>. That is the green dot.` },
+      ],
+      whatIf: [
+        { label: "K = 1", set: { fn: () => reg.pairs(1) }, step: 2,
+          html: `One neighbor with weight 1, all others 0: the prediction <b>is</b> that point's y, {sum}. Between two training points the fit jumps from one y to the next: a staircase through every point. Before: {sum.before}.` },
+        { label: "K = 9", set: { fn: () => reg.pairs(9) }, step: 2,
+          html: `All nine count, each weighs 1/9 = {b1}. One noisy y moves the average only a little: {sum} (before: {sum.before}). Smoother, but points further away now pull on the answer.` },
+        { label: "The nearest y is an outlier (+3)", set: { fn: () => reg.pairs(undefined, 3) }, step: 2,
+          html: `The nearest neighbor's y goes up by 3: {a1}. The prediction moves by 3 × its weight {b1}: from {sum.before} to {sum}. The bigger K, the less one bad label matters.` },
+      ],
+      whatIfReset: "Back to the widget's K and x₀",
+      why: [
+        `<b>Why the mean?</b> Among all single numbers, the mean has the lowest squared error to a set of values (<a href="../02-classic-ml/02-02-loss-functions.html">02-02</a>). It is the least squares fit of a constant, done locally.`,
+        `<b>Why equal weights?</b> It is the simplest choice. Variants weigh near neighbors more (<code>weights="distance"</code> in scikit-learn).`,
+        `<b>Why a staircase?</b> The set N<sub>0</sub> only changes when x<sub>0</sub> crosses a midpoint between two training points. Between crossings the average is constant.`,
+      ],
+      again: [
+        { href: "../02-classic-ml/02-05-overfitting-and-regularization.html", label: "02-05 · Overfitting", note: "K plays the role of the polynomial degree, backwards: small K = flexible." },
+        { href: "10-09-cross-validation-and-bootstrap.html", label: "10-09 · Cross-validation", note: "how to pick K honestly." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

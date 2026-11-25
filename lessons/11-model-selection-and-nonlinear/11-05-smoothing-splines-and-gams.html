@@ -1,0 +1,1475 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>11-05 · Smoothing splines and GAMs: a curve per feature</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page-local color: uncertainty (standard errors). Same as 10-04 / 10-05 / 11-04. Listed in the colorkey. */
+    .s-unc { color: var(--vec2); font-weight: 700; }
+    .c-unc { --c: var(--vec2); }
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .readout.tight { gap: 4px 18px; }
+    .readout.col { flex-direction: column; gap: 4px; }
+
+    .pt-sm { fill: var(--data); opacity: .38; }
+    .pt-big { fill: var(--data); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .pt-dim { fill: var(--data); opacity: .16; }
+    .pt-pick { fill: var(--data); stroke: var(--text); stroke-width: 2.2; }
+    .fit-curve { fill: none; stroke: var(--pred); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+    .fit-thin { fill: none; stroke: var(--pred); stroke-width: 2; stroke-linejoin: round; }
+    .fit-alt { fill: none; stroke: var(--neg); stroke-width: 2.4; stroke-linejoin: round; }
+    .truth-line { fill: none; stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 7 6; }
+    .resid { stroke: var(--loss); stroke-width: 2; stroke-linecap: round; }
+    .w-bar { fill: color-mix(in srgb, var(--neutral) 70%, transparent); }
+    .w-bar.self { fill: var(--text); }
+    .w-area { fill: color-mix(in srgb, var(--neutral) 26%, transparent); stroke: var(--neutral); stroke-width: 1.4; }
+    .local-line { stroke: var(--param); stroke-width: 3; stroke-linecap: round; }
+    .x0-line { stroke: var(--text); stroke-width: 1.4; stroke-dasharray: 3 4; }
+    .x0-dot { fill: var(--pred); stroke: var(--text); stroke-width: 2; }
+    .zero-line { stroke: var(--text-dim); stroke-width: 1.2; stroke-dasharray: 4 4; }
+    .curve-val { fill: none; stroke: var(--val); stroke-width: 2.6; stroke-linejoin: round; }
+    .dot-val { fill: var(--val); stroke: var(--bg-sunken); stroke-width: 1.4; }
+    .f-curve { fill: none; stroke: var(--param); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+    .f-bar { fill: color-mix(in srgb, var(--param) 70%, transparent); }
+    .f-bar.on { fill: var(--param); stroke: var(--text); stroke-width: 2; }
+    .f-dot { fill: var(--param); stroke: var(--text); stroke-width: 2; }
+    .pic-label { font: 700 12.5px var(--sans); fill: var(--text-dim); }
+    .pic-svg { touch-action: pan-y; user-select: none; }
+    @media (max-width: 640px) { .pic-label { font-size: 17px; } }
+
+    .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .three .stage { margin: 0; }
+    @media (max-width: 760px) { .three { grid-template-columns: 1fr; } }
+    .sumline { font: 15px var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; margin: 10px 0; line-height: 1.7; overflow-x: auto; }
+    .proscons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+    .proscons > div { border: 1px solid var(--line); border-left: 4px solid var(--c, var(--neutral)); border-radius: var(--radius); background: var(--bg-raised); padding: 10px 14px; font-size: 14.5px; }
+    .proscons ul { margin: 4px 0 0; padding-left: 18px; }
+    @media (max-width: 640px) { .proscons { grid-template-columns: 1fr; } }
+
+    pre { white-space: pre; overflow-x: auto; }
+    pre .k-data { color: var(--data); } pre .k-param { color: var(--param); } pre .k-pred { color: var(--pred); }
+    pre .k-dim { color: var(--text-dim); } pre .k-set { color: var(--neutral); font-weight: 700; }
+    /* Explainer dictionary on a phone: a slightly smaller symbol (the symbol column itself is sized by style.css). */
+    @media (max-width: 640px) { .ex-word .ex-sym { font-size: 1.15rem; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="11-01-subset-selection.html">11-01 Subset selection</a>
+  <a href="11-02-shrinkage-in-depth.html">11-02 Shrinkage</a>
+  <a href="11-03-principal-components.html">11-03 PCA, PCR &amp; PLS</a>
+  <a href="11-04-polynomials-and-splines.html">11-04 Polynomials &amp; splines</a>
+  <a href="11-05-smoothing-splines-and-gams.html">11-05 Smoothing &amp; GAMs</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 11 · Lesson 05 · ~60 min</span>
+  <h1>Smoothing splines and GAMs: a curve per feature</h1>
+  <p class="lede">Last lesson you placed knots by hand. Now three ways to get a smooth curve <b>without choosing knots</b>: a <b>smoothing spline</b> (fit + a price on wiggles) and <b>local regression</b> (a small fit around every point).
+    Then the payoff: a <b>generalized additive model</b> gives every feature its own curve and adds them up.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: x, y · residuals to fit</span>
+    <span class="chip c-param">learned: β̂, a local line, the functions f<sub>j</sub></span>
+    <span class="chip c-pred">the fitted curve ĝ, the prediction ŷ, a probability</span>
+    <span class="chip c-loss">RSS, a miss</span>
+    <span class="chip c-neutral">settings you pick: λ, df, span s · the weights they produce</span>
+    <span class="chip c-val">cross-validation error</span>
+    <span class="chip c-unc">this page: uncertainty (SE)</span>
+  </div>
+
+  <div class="callout why">
+    <strong>You already smooth things</strong>
+    A moving average over a noisy metric. An exponentially weighted load average. A dashboard panel with "smoothing: 0.6".
+    Each has one dial: more smoothing = calmer line, slower to react. This lesson is the careful version of that dial.
+    Then it answers the question a single smooth line cannot: "how does latency depend on load, <b>and</b> on payload size, <b>and</b> on the region, each on its own?"
+  </div>
+
+  <div class="callout book">
+    <strong>ISLP's symbols on this page</strong>
+    The page follows ISLP 7.5–7.7 and keeps its letters. <span class="s-pred">g</span> = a smooth function you are looking for, <span class="s-pred">ĝ<sub>λ</sub></span> = the fitted one.
+    <span class="s-neutral">λ</span> = the price of roughness (gray, like every penalty in this course). <span class="mexpr">g″</span> = the second derivative. <span class="s-neutral">S<sub>λ</sub></span> = the "smoother matrix".
+    <span class="s-neutral">s</span> = the span of a local regression. <span class="s-param">f<sub>j</sub></span> = the function of feature j in a GAM. "p predictors" = d features; n = rows.
+    <br><b>The data:</b> ISLP's <code>Wage</code> set again (3,000 workers: <span class="s-data">wage</span> in $1,000, <span class="s-data">age</span>, <span class="s-data">year</span> 2003–2009, <span class="s-data">education</span> in 5 levels), plus two small simulated sets.
+    Every fit runs in your browser on all 3,000 rows (stored added up per cell, which gives the same fit).
+  </div>
+
+  <!-- ─────────────────────────────── 1. Smoothing spline -->
+  <h2 id="smooth">1. Fit well, but stay smooth</h2>
+  <p>You want a function g that follows the data: a small <span class="s-loss">RSS = Σ (y<sub>i</sub> − g(x<sub>i</sub>))²</span>. With no other rule that is too easy. Draw g <b>through</b> every point: RSS = 0, and a useless zigzag.
+    So add a second wish: g should be <b>smooth</b>. ISLP (7.11):</p>
+  <div class="formula wrap" id="obj-formula">
+    <span class="eq">minimize over <span class="s-pred" data-sym="g">g</span>:</span> <span class="eq"><span data-sym="rss"><span data-sym="sum">Σ</span><sub>i</sub> (<span class="s-data" data-sym="y">y<sub>i</sub></span> − <span class="s-pred" data-sym="g">g(x<sub>i</sub>)</span>)²</span> +</span> <span class="eq cont"><span data-sym="pen"><span class="s-neutral" data-sym="lam">λ</span> <span data-sym="rough"><span data-sym="int">∫</span> <span data-sym="g2">g″(t)</span>² dt</span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-loss">Σ (y<sub>i</sub> − g(x<sub>i</sub>))²</dt><dd>the <b>loss</b>: the RSS. Small when g is close to the points.</dd>
+    <dt>g″(t)</dt><dd>the <b>second derivative</b> of g at t. The first derivative g′ is the slope (<a href="../01-math-toolkit/01-04-derivatives.html">01-04</a>); g″ is how fast the slope <b>changes</b>. Zero on a straight line, large where g bends sharply.</dd>
+    <dt>∫ g″(t)² dt</dt><dd>the <b>roughness</b>: g″² added up over the whole range of x (an integral is a sum over tiny steps). One number for "how wiggly is this curve in total". A line scores 0.</dd>
+    <dt class="s-neutral">λ</dt><dd>the price of one unit of roughness. A setting, λ ≥ 0.</dd>
+  </dl>
+  <p>The same "loss + penalty" shape as ridge and lasso (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#regularization">02-05 §4</a>, <a href="11-02-shrinkage-in-depth.html">11-02</a>). Only the thing being punished is new: bends, not big weights.
+    The g that wins is called a <b>smoothing spline</b>.</p>
+
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="sm-svg" class="pic-svg" viewBox="0 0 560 380" role="img" aria-label="Twenty-five points, the true curve and the smoothing spline for the chosen lambda"></svg>
+          <p class="legendline"><span class="s-data">●</span> 25 simulated points · <span class="s-neutral">┅</span> the truth, sin(x) · <span class="s-pred">━</span> the smoothing spline ĝ<sub>λ</sub> · <span class="s-loss">┃</span> misses</p></div>
+        <div id="sm-lam"></div>
+        <div class="btn-row">
+          <button id="sm-zero">λ → 0</button>
+          <button class="primary" id="sm-best">Best λ by LOOCV</button>
+          <button id="sm-inf">λ → ∞</button>
+          <button id="sm-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="readout col">
+          <span><span class="s-loss">RSS</span> (fit) <b class="s-loss" id="sm-rss"></b></span>
+          <span>roughness ∫ ĝ″² <b id="sm-rough"></b></span>
+          <span><span class="s-neutral">λ</span> × roughness <b class="s-neutral" id="sm-pen"></b></span>
+          <span>total (what is minimized) <b id="sm-total"></b></span>
+          <span>effective degrees of freedom <b class="s-neutral" id="sm-df"></b></span>
+          <span>test MSE against the truth <b class="s-test" id="sm-test"></b></span>
+        </div>
+        <p class="status" id="sm-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>One dial, from zigzag to ruler</strong>
+    <ol>
+      <li>Press <b>λ → 0</b>. Roughness is free. The curve passes through all 25 points: RSS ≈ 0, 25 degrees of freedom.</li>
+      <li>Press <b>λ → ∞</b>. Any bend is too expensive. What is left is a <b>straight line</b>, and of all lines the one with the smallest RSS: the least squares line. 2 degrees of freedom.</li>
+      <li>Slide in between. Watch the two parts trade: RSS goes up as roughness goes down.</li>
+      <li>Press <b>Best λ</b>. Cross-validation picks the trade for you (Section 3).</li>
+    </ol>
+  </div>
+  <div class="callout">
+    <strong>The surprise: the winner is a spline</strong>
+    The search is over <b>all</b> functions with two derivatives. Nobody mentioned knots. Still, the function that minimizes (7.11) is always a <b>natural cubic spline with a knot at every distinct x<sub>i</sub></b>:
+    cubic between neighbors, continuous slope and curvature at each point, straight beyond the first and last point (<a href="11-04-polynomials-and-splines.html#knots">11-04 §6</a>).
+    But not the one least squares would fit on those knots. That one interpolates. This one is a <b>shrunken</b> version of it, and λ sets how much.
+    So λ controls the bias–variance trade-off: small λ = low bias, high variance.
+  </div>
+  <div class="callout warn">
+    <strong>⚠ λ has no universal scale (the course's λ problem again)</strong>
+    <ul>
+      <li>ISLP puts λ on the <b>RSS</b>, a sum over n rows. The course's ridge in <a href="../02-classic-ml/02-05-overfitting-and-regularization.html#regularization">02-05 §4</a> put it on the <b>MSE</b>. Same minimizer; the same curve needs a λ that is n times larger in ISLP's form.</li>
+      <li>λ also depends on the <b>units of x</b>. Measure age in months instead of years and the same curve needs a λ that is 12³ = 1,728 times larger.</li>
+      <li>In code the names differ again: scipy's <code>make_smoothing_spline(x, y, lam=…)</code> is exactly (7.11). pygam's <code>lam</code> (default 0.6) is a penalty on <b>its own</b> spline coefficients: another scale. Never copy a λ from one library to another.</li>
+    </ul>
+    The way out is the next section: talk about <b>degrees of freedom</b>, and let the software find the λ.
+  </div>
+
+  <!-- ─────────────────────────────── 2. Effective df -->
+  <h2 id="edf">2. How flexible is it? Effective degrees of freedom</h2>
+  <p>A smoothing spline has a knot at every point: n parameters. That sounds hopelessly flexible. But the penalty holds them back, so "n" says nothing.
+    A better count comes from one fact: the fitted values are a <b>linear</b> function of the y's. ISLP (7.12)–(7.13):</p>
+  <div class="formula wrap" id="df-formula">
+    <span class="eq"><span class="s-pred" data-sym="g">ĝ<sub>λ</sub></span> = <span class="s-neutral" data-sym="S">S<sub>λ</sub></span> <span class="s-data" data-sym="y">y</span></span>
+    <span class="eq"><span class="s-neutral" data-sym="df">df<sub>λ</sub></span> = <span data-sym="trace"><span data-sym="sum">Σ</span><sub>i</sub> <span class="s-neutral" data-sym="sii">{S<sub>λ</sub>}<sub>ii</sub></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">ĝ<sub>λ</sub></dt><dd>the n fitted values, one per training point, as a vector.</dd>
+    <dt class="s-neutral">S<sub>λ</sub></dt><dd>the n × n <b>smoother matrix</b>. Row i holds the weights that turn the n observed y's into the fitted value at x<sub>i</sub>. It depends on the x's and on λ, not on y.</dd>
+    <dt class="s-neutral">{S<sub>λ</sub>}<sub>ii</sub></dt><dd>the diagonal entry: how much point i's fitted value listens to <b>its own</b> y. Between 0 and 1.</dd>
+    <dt class="s-neutral">df<sub>λ</sub></dt><dd>the <b>effective degrees of freedom</b>: the diagonal added up (the "trace"). It falls from n (λ = 0) to 2 (λ → ∞).</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="sw-svg" class="pic-svg" viewBox="0 0 560 320" role="img" aria-label="The weights that make the fitted value at one point"></svg>
+          <p class="legendline"><span class="s-neutral">▮</span> row i of S<sub>λ</sub>: the weight of every y<sub>j</sub> in ĝ(x<sub>i</sub>) · white = the weight of its own y: S<sub>ii</sub></p></div>
+        <div id="sw-i"></div>
+        <div id="sw-lam" style="margin-top:8px"></div>
+      </div>
+      <div>
+        <div class="stage"><svg id="cv-svg" class="pic-svg" viewBox="0 0 560 320" role="img" aria-label="Leave-one-out cross-validation error against the effective degrees of freedom"></svg>
+          <p class="legendline"><span class="s-val">━</span> RSS<sub>cv</sub>(λ), leave-one-out · <span class="s-val">●</span> the λ of the slider · ┊ its minimum</p></div>
+        <div class="readout tight">
+          <span>S<sub>ii</sub> <b class="s-neutral" id="sw-sii"></b></span>
+          <span>df<sub>λ</sub> <b class="s-neutral" id="sw-df"></b></span>
+          <span>RSS<sub>cv</sub> <b class="s-val" id="sw-cv"></b></span>
+        </div>
+        <p class="status" id="sw-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>A fitted value is a weighted average</strong>
+    <ol>
+      <li>The left picture shows where ĝ at point i gets its value from. The weights add up to 1, and the near neighbors count most. A moving average, with a shape that the math chose.</li>
+      <li>Lower λ. The weights pull together into a spike on point i itself: S<sub>ii</sub> → 1. Every point trusts only its own y. Add up 25 ones: 25 degrees of freedom.</li>
+      <li>Raise λ. The weights spread over all points and S<sub>ii</sub> shrinks. The sum of the diagonal heads for 2: a line has two coefficients.</li>
+    </ol>
+  </div>
+  <p>This is the same count as before, made general. For least squares with p columns, ŷ = Hy with the hat matrix of <a href="../10-statistical-learning/10-06-regression-in-practice.html#leverage">10-06 §5</a>, and its diagonal (the leverages) adds up to exactly p.
+    A cubic spline with K knots: K + 4. The smoothing spline lands anywhere in between, also on fractions like 6.8.</p>
+
+  <!-- ─────────────────────────────── 3. LOOCV -->
+  <h2 id="loocv">3. Choosing λ: leave-one-out, for the price of one fit</h2>
+  <p>No knots to choose. One number instead: λ. Pick the λ with the smallest cross-validated RSS. Leave-one-out CV would mean n fits per λ
+    (<a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#loocv">10-09 §3</a>). For a smoothing spline one fit is enough. ISLP 7.5.2:</p>
+  <div class="formula" id="cv-formula">
+    <span class="eq"><span class="s-val" data-sym="cv">RSS<sub>cv</sub>(λ)</span> = <span data-sym="sum">Σ</span><sub>i</sub> <span data-sym="term">( <span class="frac"><span data-sym="res"><span class="s-data" data-sym="y">y<sub>i</sub></span> − <span class="s-pred" data-sym="g">ĝ<sub>λ</sub>(x<sub>i</sub>)</span></span><span data-sym="one">1 − <span class="s-neutral" data-sym="sii">{S<sub>λ</sub>}<sub>ii</sub></span></span></span> )²</span></span>
+  </div>
+  <dl class="legend">
+    <dt>y<sub>i</sub> − ĝ<sub>λ</sub>(x<sub>i</sub>)</dt><dd>the ordinary residual of point i, from the fit on <b>all</b> points.</dd>
+    <dt>1 − {S<sub>λ</sub>}<sub>ii</sub></dt><dd>the correction. A point that pulled the curve strongly toward itself (large S<sub>ii</sub>) has a flattering residual. Dividing by a small number blows it back up.</dd>
+    <dt class="s-val">RSS<sub>cv</sub></dt><dd>exactly the sum of squared misses you would get by leaving each point out in turn and refitting. The lab checks it: 25 refits give the same number.</dd>
+  </dl>
+  <p>It is the leverage shortcut of <a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#shortcut">10-09 §4</a> (ISLP 5.2) with S<sub>ii</sub> in the place of the leverage h<sub>i</sub>.
+    The book adds: the same formula gives fast LOOCV for the regression splines of 11-04 and for "least squares regression using arbitrary basis functions".
+    The right-hand picture in Section 2 is this curve. Its minimum is the <b>Best λ</b> button.</p>
+
+  <h3 id="wage-smooth">On the Wage data</h3>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="ws-svg" class="pic-svg" viewBox="0 0 560 380" role="img" aria-label="Two smoothing splines on the wage data"></svg>
+        <p class="legendline"><span style="color:var(--neg);font-weight:700">━</span> this page: 16 effective df · <span class="s-pred">━</span> λ chosen by LOOCV (ISLP Figure 7.8). Zoomed in: wages 40 to 140.</p></div>
+      <div>
+        <div class="readout col">
+          <span>distinct ages = knots <b id="ws-knots"></b></span>
+          <span>LOOCV picks df<sub>λ</sub> = <b class="s-neutral" id="ws-df"></b></span>
+          <span>RSS<sub>cv</sub> there <b class="s-val" id="ws-cv"></b></span>
+          <span>RSS<sub>cv</sub> with 16 df <b class="s-val" id="ws-cv16"></b></span>
+        </div>
+        <p class="status" id="ws-status"></p>
+        <p class="small muted">3,000 workers but only 61 distinct ages: the spline has 61 knots, and each knot carries the weight of its workers.
+          The book reports <b>6.8</b> effective df from LOOCV. Its verdict on the two curves: little difference, the 16-df one is "slightly wigglier", so take the simpler one:
+          "in general simpler models are better unless the data provides evidence in support of a more complex model".</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ─────────────────────────────── 4. Local regression -->
+  <h2 id="local">4. Local regression: a small fit around every point</h2>
+  <p>A different road to a smooth curve. To get the fit at one target point <span class="s-data">x<sub>0</sub></span>, use only the training points <b>near</b> x<sub>0</sub>, weight them by closeness, and fit a straight line to them.
+    Read the line at x<sub>0</sub>. Then move x<sub>0</sub> and start over. ISLP's Algorithm 7.1, step by step:</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="lr-svg" class="pic-svg" viewBox="0 0 560 380" role="img" aria-label="Local regression at one target point on simulated data"></svg>
+          <p class="legendline"><span class="s-data">●</span> in the neighborhood · <span class="s-neutral">▒</span> the weights K<sub>i0</sub> · <span class="s-param">━</span> the local line · <span class="s-pred">●</span> f̂(x<sub>0</sub>) · <span class="s-pred">━</span> all f̂(x<sub>0</sub>) joined · <span class="s-neutral">┅</span> the truth</p></div>
+        <div id="lr-x0"></div>
+        <div id="lr-span" style="margin-top:8px"></div>
+      </div>
+      <div>
+        <div id="lr-stepper"></div>
+        <div class="readout tight">
+          <span>neighbors k <b class="s-neutral" id="lr-k"></b></span>
+          <span>local line <b class="s-param" id="lr-line"></b></span>
+          <span>f̂(x<sub>0</sub>) <b class="s-pred" id="lr-f"></b></span>
+        </div>
+        <p class="status" id="lr-status"></p>
+      </div>
+    </div>
+  </div>
+  <p>Step 3 is a <b>weighted</b> least squares fit. ISLP (7.14): find <span class="s-param">β̂<sub>0</sub></span>, <span class="s-param">β̂<sub>1</sub></span> that minimize</p>
+  <div class="formula sm wrap">
+    <span class="eq">Σ<sub>i</sub> <span class="s-neutral">K<sub>i0</sub></span> (<span class="s-data">y<sub>i</sub></span> − <span class="s-param">β<sub>0</sub></span> − <span class="s-param">β<sub>1</sub></span><span class="s-data">x<sub>i</sub></span>)²</span> <span class="eq">then &nbsp; <span class="s-pred">f̂(x<sub>0</sub>)</span> = <span class="s-param">β̂<sub>0</sub></span> + <span class="s-param">β̂<sub>1</sub></span><span class="s-data">x<sub>0</sub></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">K<sub>i0</sub></dt><dd>the weight of training point i when the target is x<sub>0</sub>. Highest for the closest point, exactly 0 for the furthest point of the neighborhood and for everything outside it. The usual shape is the <b>tricube</b>: <span class="mexpr">(1 − (distance / widest distance)³)³</span>.</dd>
+    <dt class="s-neutral">s</dt><dd>the <b>span</b>: the fraction of the training points in a neighborhood, s = k / n.</dd>
+  </dl>
+  <div class="tryit">
+    <strong>The span is the dial</strong>
+    <ol>
+      <li>Step through the four steps with <b>Next</b>. Then drag x<sub>0</sub>: the neighborhood, the weights and the line all move with it.</li>
+      <li>Span 0.1: few neighbors, a jumpy curve. It chases the noise.</li>
+      <li>Span 1.0: every point is a neighbor everywhere. The curve is nearly one global line, and misses the waves.</li>
+      <li>Put x<sub>0</sub> at the left edge. All neighbors are on one side. A local <b>line</b> can still tilt and follow the trend there; a plain moving average could not.</li>
+    </ol>
+  </div>
+  <ul>
+    <li><b>Memory-based.</b> There is no finished formula to ship. Every prediction needs all the training data and a fresh weighted fit, like k-nearest neighbors (<a href="../10-statistical-learning/10-03-k-nearest-neighbors.html#regression">10-03 §4</a>).</li>
+    <li><b>Choices:</b> the weight function K, and a local constant, line or parabola in step 3. They matter less than the <b>span s</b>, which plays the role of λ: small s = local and wiggly, large s = global. Choose it by cross-validation or set it directly.</li>
+    <li><b>On Wage</b> (ISLP Figure 7.10): span 0.2 behaves like 16.4 degrees of freedom, span 0.7 like 5.3.</li>
+    <li><b>Varying coefficient models:</b> a multiple regression that is global in some features and local in one, usually time. A way to let a model follow the most recent data.</li>
+    <li><b>More features:</b> local in two features works (2-D neighborhoods). Beyond p ≈ 3 or 4 it breaks down: almost no training points are near x<sub>0</sub> anymore. The curse of dimensionality of <a href="../10-statistical-learning/10-03-k-nearest-neighbors.html#curse">10-03 §5</a>.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 5. GAMs -->
+  <h2 id="gam">5. Several features: the generalized additive model</h2>
+  <p>So far: one predictor. Real questions have several. A multiple linear regression gives each feature a straight-line effect <span class="mexpr">β<sub>j</sub>x<sub>ij</sub></span>.
+    A <b>generalized additive model (GAM)</b> swaps each of those for its own smooth function. ISLP (7.15):</p>
+  <div class="formula wrap" id="gam-formula">
+    <span class="eq"><span class="s-pred" data-sym="y">ŷ<sub>i</sub></span> = <span class="s-param" data-sym="b0">β<sub>0</sub></span> + <span class="s-param" data-sym="f1">f<sub>1</sub>(<span class="s-data">x<sub>i1</sub></span>)</span> + <span class="s-param" data-sym="f2">f<sub>2</sub>(<span class="s-data">x<sub>i2</sub></span>)</span> + … + <span class="s-param" data-sym="fp">f<sub>p</sub>(<span class="s-data">x<sub>ip</sub></span>)</span></span>
+  </div>
+  <p><b>Additive</b>: one function per feature, and their values are simply added. Each f<sub>j</sub> can be anything from this chapter: a spline, a step function, a local regression, a plain line.
+    The book's example (7.16), on the Wage data:</p>
+  <div class="formula sm wrap">
+    <span class="eq"><span class="s-data">wage</span> = <span class="s-param">β<sub>0</sub></span> + <span class="s-param">f<sub>1</sub></span>(<span class="s-data">year</span>) +</span> <span class="eq cont"><span class="s-param">f<sub>2</sub></span>(<span class="s-data">age</span>) + <span class="s-param">f<sub>3</sub></span>(<span class="s-data">education</span>) + ε</span>
+  </div>
+  <p>f<sub>1</sub> and f<sub>2</sub> are smooth curves. Education is a category with five levels, so f<sub>3</sub> is five constants: a step function, fit with dummy variables (<a href="../10-statistical-learning/10-06-regression-in-practice.html#dummies">10-06 §1</a>).</p>
+
+  <div class="card">
+    <div class="three">
+      <div class="stage"><svg id="g1-svg" viewBox="0 0 360 300" role="img" aria-label="The fitted function of year"></svg><p class="legendline"><span class="s-param">━</span> f<sub>1</sub>(year)</p></div>
+      <div class="stage"><svg id="g2-svg" viewBox="0 0 360 300" role="img" aria-label="The fitted function of age"></svg><p class="legendline"><span class="s-param">━</span> f<sub>2</sub>(age)</p></div>
+      <div class="stage"><svg id="g3-svg" viewBox="0 0 360 300" role="img" aria-label="The fitted constants of the five education levels"></svg><p class="legendline"><span class="s-param">▮</span> f<sub>3</sub>(education)</p></div>
+    </div>
+    <div class="two-col" style="margin-top:12px">
+      <div>
+        <div id="gm-year"></div>
+        <div id="gm-age" style="margin-top:8px"></div>
+        <div class="btn-row pick" id="gm-edu" style="--pick: var(--data)">
+          <button data-edu="0">&lt; HS</button><button data-edu="1" aria-pressed="true">HS</button><button data-edu="2">Some college</button><button data-edu="3">College</button><button data-edu="4">Advanced</button>
+          <button id="gm-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="sumline" id="gm-sum"></div>
+        <div class="readout tight">
+          <span>training <span class="s-loss">RSS</span> <b class="s-loss" id="gm-rss"></b></span>
+          <span>R² <b id="gm-r2"></b></span>
+          <span>backfitting passes <b id="gm-passes"></b></span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Read one panel at a time</strong>
+    <ol>
+      <li>All three panels share one vertical scale (thousand dollars, around the mean wage of 111.7). So you can see at once which feature moves the wage most.</li>
+      <li><b>Year</b>: a slight, nearly straight rise, about 8 thousand dollars over six years. "This may be due to inflation", says the book.</li>
+      <li><b>Age</b>: lowest for the very young, highest for the middle-aged, lower again for the old.</li>
+      <li><b>Education</b>: every level adds. Change only the education buttons: the prediction moves by exactly the difference of two bars, whatever the age and year.</li>
+    </ol>
+  </div>
+  <p>That last point is what "<b>holding the other variables fixed</b>" means, and it is why a GAM stays readable: the effect of a feature is one picture.
+    Each f<sub>j</sub> is centered: it averages to 0 over the training rows, and the intercept <span class="s-param">β<sub>0</sub></span> holds the overall level.</p>
+
+  <div class="callout">
+    <strong>Two ways to fit it</strong>
+    <ul>
+      <li><b>Natural splines + dummies: one big regression.</b> Build the natural-spline columns for year and for age (11-04), add the education dummies, stack them into one design matrix, call least squares. Done.
+        This is ISLP Figure 7.11, and "a GAM by hand" in its lab. Standard errors come for free.</li>
+      <li><b>Smoothing splines: backfitting.</b> A smoothing spline is not a least squares fit on a few fixed columns, so the stacking trick does not apply. You need the loop of the next section. This is Figure 7.12, and what the picture above shows.</li>
+    </ul>
+    The book: "In most situations, the differences in the GAMs obtained using smoothing splines versus natural splines are small." The lab fits both: training RSS 3.693 million (backfitting) and 3.696 million (one regression).
+  </div>
+
+  <!-- ─────────────────────────────── 6. Backfitting -->
+  <h2 id="backfit-loop">6. Backfitting: update one function, hold the others</h2>
+  <p>You know how to smooth y against <b>one</b> feature. Backfitting turns that into a fit for several. The idea: if f<sub>2</sub> and f<sub>3</sub> were known, then what f<sub>1</sub> has to explain is the <b>partial residual</b></p>
+  <div class="formula sm wrap">
+    <span class="eq"><span class="s-data">r<sub>i</sub></span> = <span class="s-data">y<sub>i</sub></span> − <span class="s-param">β<sub>0</sub></span> − <span class="s-param">f<sub>2</sub>(x<sub>i2</sub>)</span> − <span class="s-param">f<sub>3</sub>(x<sub>i3</sub>)</span></span>
+  </div>
+  <p>and f<sub>1</sub> is just the smooth of r against x<sub>1</sub>. Nothing is known at the start, so begin with all functions at 0 and take turns. Each update makes the next one better.
+    The book: "each time we update a function, we simply apply the fitting method for that variable to a partial residual". The same word and the same idea as in BART (<a href="../12-trees-and-svms/12-03-boosting-and-bart.html#bart">12-03 §6</a>).</p>
+  <div class="card">
+    <div id="backfit-scene"></div>
+  </div>
+  <p class="small muted">Numbers in the scene: computed in your browser on all 3,000 workers. Year and age use smoothing splines with 5 effective degrees of freedom (the lab's "4 + 1"); education uses level means.</p>
+  <div class="callout">
+    <strong>Our addition: when backfitting struggles</strong>
+    The loop settles fast here because year, age and education are nearly unrelated. If two features carry the same information, the split between their functions is arbitrary and the loop crawls.
+    The lab enters age twice: instead of 8 passes it is still moving after 200, and the two copies share the age effect in an arbitrary way (a rise of 29 and 14 thousand dollars from age 18 to 45, where a single copy has 42).
+    The additive version of collinearity (<a href="../10-statistical-learning/10-06-regression-in-practice.html#collinearity">10-06 §6</a>); for curves it is called <i>concurvity</i>. The fitted values are still fine. The single panels are not to be trusted.
+  </div>
+
+  <!-- ─────────────────────────────── 7. Logistic GAM -->
+  <h2 id="gam-class">7. GAMs for a yes/no answer</h2>
+  <p>Logistic regression says: the <b>log-odds</b> are linear in the features (<a href="../02-classic-ml/02-04-logistic-regression.html#log-odds">02-04 §6</a>, ISLP 4.6). Make them additive instead. ISLP (7.18):</p>
+  <div class="formula wrap" id="lg-formula">
+    <span class="eq"><span data-sym="logit">log <span data-sym="odds">( <span class="frac"><span class="s-pred" data-sym="p">p(X)</span><span>1 − <span class="s-pred">p(X)</span></span></span> )</span></span> =</span> <span class="eq cont"><span class="s-param" data-sym="b0">β<sub>0</sub></span> + <span class="s-param" data-sym="f1">f<sub>1</sub>(<span class="s-data">X<sub>1</sub></span>)</span> +</span> <span class="eq cont"><span class="s-param" data-sym="f2">f<sub>2</sub>(<span class="s-data">X<sub>2</sub></span>)</span> + … + <span class="s-param" data-sym="fp">f<sub>p</sub>(<span class="s-data">X<sub>p</sub></span>)</span></span>
+  </div>
+  <p>The book's example (7.19): the probability that a worker earns more than $250,000,
+    with a <b>line</b> in year, a smoothing spline (5 df) in age and a step function in education:
+    log-odds = β<sub>0</sub> + β<sub>1</sub> × year + f<sub>2</sub>(age) + f<sub>3</sub>(education). Mixing a linear term with smooth ones is fine: a line is one more kind of f<sub>j</sub>.</p>
+
+  <div class="card">
+    <div class="btn-row pick" id="lg-rows">
+      <button data-rows="all" aria-pressed="true">All 3,000 workers</button>
+      <button data-rows="hs" aria-pressed="false">Without the 268 workers below high school</button>
+    </div>
+    <div class="three">
+      <div class="stage"><svg id="l1-svg" viewBox="0 0 360 300" role="img" aria-label="The fitted linear function of year, in log-odds"></svg><p class="legendline"><span class="s-param">━</span> β<sub>1</sub> × year</p></div>
+      <div class="stage"><svg id="l2-svg" viewBox="0 0 360 300" role="img" aria-label="The fitted function of age, in log-odds"></svg><p class="legendline"><span class="s-param">━</span> f<sub>2</sub>(age)</p></div>
+      <div class="stage"><svg id="l3-svg" viewBox="0 0 360 300" role="img" aria-label="The fitted constants of the education levels, in log-odds"></svg><p class="legendline"><span class="s-param">▮</span> f<sub>3</sub>(education)</p></div>
+    </div>
+    <div class="two-col" style="margin-top:12px">
+      <div>
+        <div id="lg-year"></div>
+        <div id="lg-age" style="margin-top:8px"></div>
+        <div class="btn-row pick" id="lg-edu" style="--pick: var(--data)">
+          <button data-edu="0">&lt; HS</button><button data-edu="1">HS</button><button data-edu="2">Some college</button><button data-edu="3" aria-pressed="true">College</button><button data-edu="4">Advanced</button>
+          <button id="lg-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="sumline" id="lg-sum"></div>
+        <p class="status" id="lg-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>wage &gt; 250?</th><th>&lt; HS</th><th>HS</th><th>Some college</th><th>College</th><th>Advanced</th></tr>
+    <tr><td>no</td><td>268</td><td>966</td><td>643</td><td>663</td><td>381</td></tr>
+    <tr><td><b>yes</b></td><td><b class="s-loss">0</b></td><td>5</td><td>7</td><td>22</td><td>45</td></tr>
+  </table></div>
+  <p>That table is <code>pd.crosstab(Wage['high_earn'], Wage['education'])</code> from the lab, and it explains the first picture:</p>
+  <ul>
+    <li><b>All workers:</b> the bar for "&lt; HS" falls off the chart. Not one of the 268 workers below high school is a high earner. The best log-odds for a group with zero positives is −∞, so the fit keeps lowering it for as long as you let it run. In the book's Figure 7.13 this shows as an enormous error bar; the panel "looks suspicious".</li>
+    <li><b>Without them:</b> the book refits on the other 2,732 workers (Figure 7.14). Now every level has positives, the estimates are finite, and the picture can be read: education and age matter far more than year.</li>
+  </ul>
+
+  <h3 id="pros-cons">What GAMs are good and bad at</h3>
+  <div class="proscons">
+    <div class="c-pred"><b>▲ For</b><ul>
+      <li>They find a non-linear f<sub>j</sub> for each feature <b>automatically</b>. No trying log x, x², √x by hand.</li>
+      <li>Non-linear fits can predict better than a line.</li>
+      <li>Additive, so you can look at each feature's effect alone, the others held fixed. Good for inference.</li>
+      <li>The smoothness of each f<sub>j</sub> is summed up by one number, its degrees of freedom.</li>
+    </ul></div>
+    <div class="c-loss"><b>▼ Against</b><ul>
+      <li>Additive, so <b>interactions are missed</b>: "age matters more for the highly educated" cannot be said with f<sub>2</sub>(age) + f<sub>3</sub>(education).</li>
+      <li>You can add them by hand: a column X<sub>j</sub> × X<sub>k</sub> (<a href="../10-statistical-learning/10-06-regression-in-practice.html#interactions">10-06 §2</a>), or a two-feature term f<sub>jk</sub>(X<sub>j</sub>, X<sub>k</sub>) fit by a 2-D smoother.</li>
+    </ul></div>
+  </div>
+  <p>For fully general shapes you need the methods of Module 12: random forests (<a href="../12-trees-and-svms/12-02-bagging-and-random-forests.html">12-02</a>) and boosting (<a href="../12-trees-and-svms/12-03-boosting-and-bart.html">12-03</a>).
+    The book's summary: "GAMs provide a useful compromise between linear and fully nonparametric models."</p>
+
+  <!-- ─────────────────────────────── 8. Code -->
+  <h2 id="code">8. The book's code (ISLP lab 7.8.3–7.8.4)</h2>
+  <div class="callout warn">
+    <strong>The book …; here …</strong>
+    The book fits its smoothing splines and GAMs with the <code>pygam</code> package and some helpers in <code>ISLP.pygam</code>.
+    The lab's Python environment has no pygam: pygam 0.12 requires scipy below 1.17, and installing it would downgrade the scipy that the rest of the course uses. Without pygam, <code>import ISLP.pygam</code> fails too.
+    So this section <b>shows</b> the book's calls and says what each one does, and the lab does the same jobs in NumPy: the smoother matrix, df, LOOCV, backfitting, the logistic GAM. The book's outputs below are copied from the book, not re-run.
+    The parts of the lab that need no pygam (the GAM "by hand", <code>lowess</code>) were run on today's versions.
+  </div>
+<pre><span class="k-dim"># the book's imports for this part</span>
+from pygam import (s as s_gam, l as l_gam, f as f_gam, LinearGAM, LogisticGAM)
+from ISLP.pygam import (approx_lam, degrees_of_freedom, plot as plot_gam, anova as anova_gam)
+
+<span class="k-dim"># 1 · a smoothing spline = a GAM with one feature and squared-error loss</span>
+X_age = np.asarray(age).reshape((-1, 1))          <span class="k-dim"># pygam wants a 2-D matrix: one column. -1 = "numpy, work out the rows"</span>
+gam = <span class="k-set">LinearGAM(s_gam(0, lam=0.6))</span>                <span class="k-dim"># s = smooth term on column 0, penalty lam</span>
+gam.fit(X_age, y)
+
+for lam in np.logspace(-2, 6, 5):                 <span class="k-dim"># lam = 0.01, 1, 100, 10⁴, 10⁶</span>
+    gam = LinearGAM(s_gam(0, lam=lam)).fit(X_age, y)
+    ax.plot(age_grid, gam.predict(age_grid), label='{:.1e}'.format(lam))
+
+gam_opt = <span class="k-set">gam.gridsearch(X_age, y)</span>              <span class="k-dim"># let pygam search for a good lam</span>
+
+<span class="k-dim"># 2 · ask for degrees of freedom instead of lam</span>
+age_term = gam.terms[0]
+lam_4 = <span class="k-set">approx_lam(X_age, age_term, 4)</span>            <span class="k-dim"># the lam that gives about 4 df</span>
+age_term.lam = lam_4
+degrees_of_freedom(X_age, age_term)               <span class="k-dim"># 4.000000100004728</span></pre>
+  <div class="table-scroll"><table class="calls">
+    <tr><th>The book's call</th><th>What it does</th><th>Here, in the lab (NumPy)</th></tr>
+    <tr><td><code>s_gam(0, lam=…)</code>, <code>l_gam(1)</code>, <code>f_gam(2)</code></td><td>One term per <b>column index</b> of X: <b>s</b>mooth, <b>l</b>inear, <b>f</b>actor (a category). Terms are added with <code>+</code>.</td><td><code>spline_smoother</code>, <code>linear_smoother</code>, <code>level_means</code></td></tr>
+    <tr><td><code>LinearGAM(terms).fit(X, y)</code></td><td>A GAM with squared-error loss.</td><td><code>backfit(y, smoothers)</code></td></tr>
+    <tr><td><code>np.logspace(-2, 6, 5)</code></td><td>5 values evenly spaced on a log scale from 10⁻² to 10⁶. Like <code>np.linspace</code>, for exponents.</td><td>the λ grid of the LOOCV scan</td></tr>
+    <tr><td><code>gam.gridsearch(X, y)</code></td><td>Tries a grid of <code>lam</code> values and keeps the best one by generalized cross-validation, a close relative of the LOOCV formula in Section 3.</td><td><code>loocv_rss(y, S)</code> over a grid</td></tr>
+    <tr><td><code>approx_lam(X, term, df)</code></td><td>Finds the <code>lam</code> whose term has the wanted degrees of freedom.</td><td><code>lam_for_df(x, df)</code> (bisection)</td></tr>
+    <tr><td><code>degrees_of_freedom(X, term)</code></td><td>The trace of that term's smoother matrix: (7.13).</td><td><code>effective_df(S)</code></td></tr>
+  </table></div>
+  <div class="callout warn">
+    <strong>⚠ "df + 1": the third way to count</strong>
+    These degrees of freedom <b>include the intercept</b> (and the straight-line part of the spline): "hence there are at least two". So the book's lab asks for <code>approx_lam(X, term, df + 1)</code> when it wants what the text calls df,
+    and writes <code>df=4+1</code> for "four degrees of freedom". With df = 1 + 1 the fit is a straight line.
+    The effective df of Section 2 count the same way (they fall to 2, not to 1). <a href="11-04-polynomials-and-splines.html#df-count">11-04 §6</a> has the other two conventions: <code>bs</code> and <code>ns</code> leave the intercept out.
+    One more detail the book skips: pygam's <code>s()</code> is a <b>penalized B-spline</b> with 20 basis functions by default, not a spline with a knot at every x. A close cousin of the smoothing spline, with its own <code>lam</code> scale.
+  </div>
+<pre><span class="k-dim"># 3 · a GAM "by hand": natural splines + dummies, one big regression (runs today)</span>
+ns_age = <span class="k-set">NaturalSpline(df=4)</span>.fit(age)
+ns_year = NaturalSpline(df=5).fit(Wage['year'])
+Xs = [ns_age.transform(age),                      <span class="k-dim"># 4 columns</span>
+      ns_year.transform(Wage['year']),            <span class="k-dim"># 5 columns</span>
+      pd.get_dummies(Wage['education']).values]   <span class="k-dim"># 5 columns: all levels, so no intercept is needed</span>
+X_bh = np.hstack(Xs)                              <span class="k-dim"># (3000, 14)</span>
+gam_bh = sm.OLS(y, X_bh).fit()
+
+<span class="k-dim"># partial dependence of age: every column at its mean, except the age columns</span>
+X_age_bh = X_bh.copy()[:100]
+X_age_bh[:] = X_bh[:].mean(0)[None,:]
+X_age_bh[:,:4] = ns_age.transform(age_grid)
+preds = gam_bh.get_prediction(X_age_bh)
+bounds_age = preds.conf_int(alpha=0.05)
+partial_age = preds.predicted_mean
+center = partial_age.mean()
+partial_age -= center;  bounds_age -= center      <span class="k-dim"># center the curve, as in the panels above</span></pre>
+  <ul>
+    <li>A <b>partial dependence plot</b> is a panel of Section 5: the model's prediction as one feature moves over a grid while all other columns stay fixed (here at their training means).</li>
+    <li>Today: X_bh is (3000, 14) and the RSS is 3,695,815. The age curve rises from −33.5 at 18 to +11.5 at 45 (95% band +9.2 … +13.7).
+      On pandas 2.x <code>get_dummies</code> returns True/False columns, so the lab adds <code>.astype(float)</code> after <code>np.hstack</code>.</li>
+    <li>A slip in the book: its text (Figure 7.11) gives <b>year 4 and age 5</b> degrees of freedom; this lab code gives <b>age 4 and year 5</b>. The pictures barely differ.</li>
+  </ul>
+<pre><span class="k-dim"># 4 · the same model with smoothing splines: pygam does the backfitting</span>
+gam_full = <span class="k-set">LinearGAM(s_gam(0) + s_gam(1, n_splines=7) + f_gam(2, lam=0))</span>
+Xgam = np.column_stack([age, Wage['year'], <span class="k-set">Wage['education'].cat.codes</span>])
+gam_full = gam_full.fit(Xgam, y)
+
+age_term = gam_full.terms[0];  age_term.lam = approx_lam(Xgam, age_term, df=4+1)
+year_term = gam_full.terms[1]; year_term.lam = approx_lam(Xgam, year_term, df=4+1)
+gam_full = gam_full.fit(Xgam, y)                  <span class="k-dim"># setting term.lam changes gam_full.terms[i] too</span>
+
+plot_gam(gam_full, 0, ax=ax)                      <span class="k-dim"># partial dependence of term 0 (age), with error bands</span>
+gam_full.summary();  Yhat = gam_full.predict(Xgam)
+
+<span class="k-dim"># 5 · does year need a curve? Three nested GAMs and an F-test</span>
+gam_0 = LinearGAM(age_term + f_gam(2, lam=0)).fit(Xgam, y)                      <span class="k-dim"># M1: no year</span>
+gam_linear = LinearGAM(age_term + <span class="k-set">l_gam(1, lam=0)</span> + f_gam(2, lam=0)).fit(Xgam, y) <span class="k-dim"># M2: a line in year</span>
+<span class="k-set">anova_gam(gam_0, gam_linear, gam_full)</span>                                          <span class="k-dim"># M3: a spline in year</span></pre>
+  <div class="table-scroll"><table class="calls">
+    <tr><th>Detail</th><th>Why</th></tr>
+    <tr><td><code>.cat.codes</code></td><td>pygam only takes numbers. The category becomes its integer code 0 … 4.</td></tr>
+    <tr><td><code>n_splines=7</code></td><td>year has only 7 distinct values; the default 20 basis functions would be too many.</td></tr>
+    <tr><td><code>f_gam(2, lam=0)</code></td><td>no shrinkage for the category: plain level means.</td></tr>
+    <tr><td><code>anova_gam</code> (the book's output)</td><td>M1 → M2: F = 14.265, p = 0.002. M2 → M3: F = 0.972, p = 0.436. A line in year helps; a curve adds nothing: "M2 is preferred". The same test for age: both steps have p ≈ 0, age needs its curve.</td></tr>
+  </table></div>
+  <p>Without pygam, the lab asks the same question twice: an approximate F-test on its backfitted GAMs gives <b>F = 14.3</b> and <b>1.08</b>; <code>anova_lm</code> on the by-hand natural-spline GAM gives 13.96 (p = 0.0002) and 0.86 (p = 0.49). Same conclusion all three times.
+    And the backfitted GAM's RSS, 3,692,828, sits within 0.01% of the deviance the book prints for <code>gam_full</code>: 3,693,143.</p>
+<pre><span class="k-dim"># 6 · the logistic GAM (7.19)</span>
+gam_logit = <span class="k-set">LogisticGAM(age_term + l_gam(1, lam=0) + f_gam(2, lam=0))</span>
+gam_logit.fit(Xgam, high_earn)
+pd.crosstab(Wage['high_earn'], Wage['education'])  <span class="k-dim"># no high earner below high school</span>
+
+only_hs = Wage['education'] == '1. &lt; HS Grad'
+Wage_ = Wage.loc[~only_hs]
+Xgam_ = np.column_stack([Wage_['age'], Wage_['year'], <span class="k-set">Wage_['education'].cat.codes-1</span>])
+gam_logit_ = LogisticGAM(age_term + year_term + f_gam(2, lam=0)).fit(Xgam_, Wage_['high_earn'])
+
+<span class="k-dim"># 7 · local regression (7.8.4): statsmodels, runs today</span>
+lowess = sm.nonparametric.lowess
+for span in [0.2, 0.5]:
+    fitted = <span class="k-set">lowess(y, age, frac=span, xvals=age_grid)</span></pre>
+  <ul>
+    <li><code>cat.codes-1</code>: after dropping level 0 the codes run 1 … 4. The book subtracts 1 "due to a bug in pygam": it relabels them 0 … 3 and changes nothing in the fit.</li>
+    <li>The refit uses <code>year_term</code>, a smooth of year, where the text's model (7.19) has a line. A small inconsistency in the book; the lab here keeps the line.</li>
+    <li><code>lowess(y, x, frac=span, xvals=grid)</code>: note the order, <b>y first</b>. <code>frac</code> is the span s; <code>xvals</code> are the target points x<sub>0</sub>. The lab uses spans 0.2 and 0.5 (the text's figure: 0.2 and 0.7). At age 80 today: 83.8 and 93.7.</li>
+    <li>Our addition: by default <code>lowess</code> runs 3 extra "robustness" passes that down-weight outliers (<code>it=3</code>). With <code>it=0</code> it is exactly Algorithm 7.1; the lab checks your version against it.</li>
+    <li>pygam has no local-regression term ("this is not the case in pygam"); other GAM software does.</li>
+  </ul>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Smoothing spline</b>: minimize <span class="s-loss">RSS</span> + <span class="s-neutral">λ</span> ∫ g″². The winner is a natural cubic spline with a knot at every x, shrunken. λ = 0 interpolates; λ → ∞ gives the least squares line.</li>
+      <li><b>Effective degrees of freedom</b>: ĝ = S<sub>λ</sub>y, df<sub>λ</sub> = the sum of the diagonal of S<sub>λ</sub>. From n down to 2. Talk in df, not in λ: λ has no common scale.</li>
+      <li><b>LOOCV in one fit</b>: divide each residual by 1 − S<sub>ii</sub>, square, add up. On Wage it picks about 6.8 df.</li>
+      <li><b>Local regression</b>: for every x<sub>0</sub>, the nearest fraction s of the points, tricube weights, a weighted line. The span s is the dial. Memory-based; fails beyond 3–4 features.</li>
+      <li><b>GAM</b>: ŷ = β<sub>0</sub> + f<sub>1</sub>(x<sub>1</sub>) + … + f<sub>p</sub>(x<sub>p</sub>). One readable curve per feature. Misses interactions unless you add them.</li>
+      <li><b>Fitting</b>: natural splines + dummies = one big least squares. Smoothing splines = <b>backfitting</b>: smooth the partial residual of one feature, then the next, until nothing changes.</li>
+      <li><b>Logistic GAM</b>: the same sum, for the log-odds. A level with no positives has no finite estimate: check the crosstab.</li>
+      <li>pygam counts df <b>with</b> the intercept ("df + 1"); <code>ns</code> and <code>bs</code> count without.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/11-05_smoothing_splines_and_gams.py</code></strong><br>
+    You build the smoothing spline as a matrix in NumPy: the roughness matrix, S<sub>λ</sub>, the effective df, and LOOCV from one fit (checked against 25 refits and against scipy). You write local regression (checked against statsmodels' <code>lowess</code>), the partial residual and the backfitting loop for the Wage GAM, and the working response of the logistic GAM. Then the book's GAM "by hand" runs as printed. The book's pygam calls are in the last part, which runs only where pygam is installed.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Book</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i> (ISLP), <b>chapter 7, "Moving Beyond Linearity"</b>:
+    7.5 Smoothing Splines (7.5.1–7.5.2), 7.6 Local Regression, 7.7 Generalized Additive Models (7.7.1–7.7.2) and lab 7.8.3–7.8.4. Same order as this page.
+    <br><b>Labeled differences:</b> pygam is not installed, so the smoothing splines and GAMs are computed with the classical smoothing-spline formulas and backfitting, in the browser and in NumPy; the book's pygam outputs are quoted, not re-run ·
+    the panels of Sections 5 and 7 show the fitted functions without the book's standard-error bands (the lab prints one band from the by-hand GAM) ·
+    the 25-point example of Sections 1–3 and the local-regression example are simulated here (the book's Figure 7.9 is simulated too) ·
+    the smoother-weights picture, the three λ scales, concurvity, the tricube formula and <code>it=0</code> are additions.
+    <br><b>Sources the book cites:</b> none by name in these sections. On local regression it only says "there are books written on the topic".
+    <b>Next in the book:</b> chapter 8, Tree-Based Methods (<a href="../12-trees-and-svms/12-01-decision-trees.html">12-01</a>).
+  </div>
+
+  <div class="next-prev">
+    <a href="11-04-polynomials-and-splines.html"><small>◀ Previous</small>11-04 · Polynomials and splines</a>
+    <a class="next" href="../12-trees-and-svms/12-01-decision-trees.html"><small>Next ▶</small>12-01 · Decision trees</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+  /* ISLP's Wage data (3,000 workers), added up per age: [age, rows, Σ wage, Σ wage², rows with wage > 250]. A least squares fit that only uses age
+   * needs nothing else: fitting these 61 weighted rows gives exactly the coefficients, RSS and standard errors of the fit to all 3,000 rows. */
+  const WAGE_BY_AGE = [[18,11,709.42,47069.0,0],[19,14,755.87,44493.1,0],[20,20,1380.67,97548.1,0],[21,15,1138.6,97358.0,0],[22,38,2745.56,210889.6,0],[23,45,3362.87,268400.6,0],[24,32,2742.28,260219.7,0],[25,56,4785.81,428618.8,0],[26,47,4636.71,507581.8,1],[27,53,4967.31,501521.0,0],[28,59,5823.52,619348.2,0],[29,58,5805.59,610346.5,0],[30,74,7884.13,896795.9,0],[31,63,6576.24,740427.1,0],[32,78,7895.19,872109.0,1],[33,87,9409.01,1167219.7,3],[34,76,8435.24,1038828.4,1],[35,75,8356.91,1051293.6,2],[36,66,7737.1,1022956.7,2],[37,77,8488.26,1052598.1,1],[38,83,10973.5,1677454.5,5],[39,89,10335.34,1394220.9,4],[40,113,13252.59,1763320.5,3],[41,92,10597.56,1367512.8,3],[42,88,10369.07,1330600.5,1],[43,98,12267.75,1838120.5,7],[44,93,10785.43,1384746.3,2],[45,95,11639.38,1579457.9,2],[46,80,9849.39,1426392.4,5],[47,98,11681.68,1544510.6,2],[48,93,10639.28,1355854.3,2],[49,83,9969.96,1348749.2,3],[50,95,10707.1,1334188.9,1],[51,82,9837.17,1353051.5,4],[52,69,7478.39,886626.3,0],[53,62,7613.62,1061004.5,3],[54,68,8102.44,1071314.1,2],[55,65,7633.3,997226.7,2],[56,62,7186.03,923104.0,2],[57,42,5175.19,720819.2,2],[58,57,6563.99,913000.9,3],[59,39,4890.28,706685.5,2],[60,37,4417.94,607569.8,2],[61,33,4094.46,564389.9,1],[62,30,3508.27,489641.7,2],[63,27,3446.16,524131.3,2],[64,11,1129.73,120716.5,0],[65,8,766.08,76065.7,0],[66,13,1550.33,217673.6,1],[67,7,788.75,97841.1,0],[68,4,403.82,41473.5,0],[69,5,462.26,49404.7,0],[70,6,545.08,52871.7,0],[71,8,795.99,79887.3,0],[72,3,370.12,52183.7,0],[73,5,417.81,38244.2,0],[74,3,318.58,36931.3,0],[75,2,138.78,10141.5,0],[76,3,327.66,42680.8,0],[77,1,99.69,9938.0,0],[80,4,344.59,29803.1,0]];
+  /* 400 of the 3,000 workers, drawn at random, for the scatter only: age, wage (thousand $) */
+  const WAGE_DOTS = [[52,128.7],[39,134.7],[54,134.7],[38,200.5],[51,101.4],[27,66.2],[28,34.6],[43,152.8],[41,88.0],[58,94.1],[42,85.4],[47,131.2],[22,81.3],[46,95.2],[39,112.1],[55,114.5],[61,106.9],[58,88.0],[37,106.9],[51,65.1],[40,177.0],[33,81.3],[43,123.9],[45,73.8],[55,85.4],[39,103.9],[25,89.5],[37,94.1],[40,68.6],[38,62.4],[40,109.8],[32,104.9],[73,90.5],[29,91.7],[36,95.2],[48,104.9],[52,52.2],[61,177.0],[25,73.8],[41,131.0],[45,118.9],[60,85.4],[53,97.5],[30,95.2],[30,118.9],[45,163.5],[43,191.6],[57,118.9],[48,127.1],[27,127.1],[38,97.5],[40,115.4],[50,95.2],[58,104.9],[38,103.9],[30,95.2],[51,151.0],[34,90.5],[47,105.9],[30,104.9],[59,108.9],[45,131.0],[52,23.0],[54,115.2],[50,88.0],[47,54.6],[18,41.7],[56,109.8],[38,104.9],[52,88.0],[61,196.1],[51,97.5],[75,53.4],[51,123.1],[46,94.1],[47,272.3],[40,148.4],[64,118.9],[32,109.4],[28,76.9],[32,103.9],[41,144.5],[39,134.7],[58,135.6],[54,277.8],[38,94.1],[44,94.1],[53,89.2],[32,84.0],[45,99.7],[43,97.5],[34,91.7],[44,141.8],[27,116.2],[40,193.9],[51,267.9],[35,85.9],[62,109.8],[58,79.9],[28,117.1],[42,81.3],[45,129.1],[24,63.2],[56,132.5],[43,99.7],[29,95.2],[56,82.0],[39,118.9],[55,118.9],[35,68.5],[48,118.9],[33,55.1],[42,148.4],[36,115.4],[39,73.8],[44,267.9],[56,118.9],[36,81.3],[44,144.5],[72,88.0],[48,81.7],[55,142.6],[44,160.6],[35,109.8],[50,92.9],[34,92.9],[46,94.1],[28,56.9],[50,101.8],[27,76.9],[20,82.7],[53,88.0],[31,133.2],[38,102.9],[50,54.6],[63,118.9],[47,81.3],[42,123.1],[35,131.7],[45,94.1],[41,132.5],[28,144.5],[41,81.3],[48,97.5],[31,84.0],[34,98.6],[35,139.0],[26,99.7],[51,148.4],[55,130.2],[39,106.9],[50,115.4],[32,91.7],[35,154.7],[62,80.6],[42,134.7],[40,97.5],[60,118.9],[42,85.4],[29,73.8],[20,75.0],[48,177.0],[48,109.8],[34,99.7],[62,148.4],[23,90.5],[32,123.1],[32,73.8],[50,134.7],[20,76.9],[26,99.7],[39,99.7],[45,107.9],[47,136.2],[41,94.1],[28,97.5],[48,117.1],[47,127.1],[57,272.3],[47,121.4],[29,73.8],[33,104.9],[35,73.8],[50,78.4],[26,38.2],[50,50.4],[35,123.1],[39,95.2],[22,73.8],[40,73.8],[45,148.4],[33,134.7],[49,191.6],[47,145.1],[40,114.5],[71,89.2],[59,89.2],[72,189.2],[38,104.9],[46,105.9],[45,138.3],[42,95.2],[39,148.4],[44,134.7],[47,118.9],[56,127.1],[30,138.3],[35,86.0],[20,61.2],[24,109.8],[57,148.4],[39,73.8],[50,91.7],[35,160.6],[54,133.2],[34,118.9],[54,73.8],[43,73.8],[35,109.8],[47,84.0],[51,118.9],[53,134.7],[46,101.8],[58,104.9],[50,104.9],[37,118.9],[32,88.0],[58,61.6],[40,75.6],[40,177.0],[24,43.7],[36,118.9],[62,89.5],[57,110.8],[44,71.7],[39,131.0],[23,73.8],[40,80.9],[51,107.9],[57,88.0],[25,99.7],[61,109.8],[38,118.7],[47,160.6],[51,79.9],[48,88.0],[31,65.1],[19,70.5],[30,127.1],[24,90.5],[32,109.8],[28,96.9],[44,104.9],[35,148.4],[40,91.7],[44,102.9],[28,104.9],[48,127.1],[49,51.8],[30,102.9],[46,104.9],[52,137.6],[30,81.3],[36,140.4],[34,148.4],[43,118.9],[23,65.1],[50,118.9],[41,109.8],[48,85.4],[60,147.1],[39,111.7],[55,81.3],[47,141.8],[26,268.3],[46,133.2],[26,95.2],[80,82.7],[54,200.5],[30,182.0],[57,88.0],[59,118.9],[45,109.8],[34,68.7],[33,81.3],[49,175.9],[40,94.1],[32,73.8],[39,116.3],[35,91.1],[35,124.7],[49,118.9],[41,148.4],[43,154.7],[26,67.0],[48,66.2],[25,88.0],[73,92.9],[40,131.7],[69,114.5],[42,160.6],[44,125.1],[55,101.8],[25,69.6],[46,276.8],[46,148.4],[40,131.0],[40,90.5],[49,166.3],[21,84.0],[30,53.0],[47,27.1],[45,127.1],[46,117.1],[32,76.9],[45,84.0],[53,73.8],[54,134.7],[26,86.7],[26,114.0],[44,114.5],[40,117.1],[54,101.8],[31,92.7],[25,85.4],[33,88.0],[46,144.5],[36,140.1],[31,97.5],[42,49.6],[29,101.8],[38,129.5],[56,40.4],[56,134.7],[39,107.9],[43,72.2],[49,160.6],[54,148.4],[46,141.8],[18,59.1],[49,152.5],[37,99.7],[55,88.0],[24,73.9],[50,177.0],[42,82.7],[38,131.7],[60,127.1],[47,160.6],[35,137.6],[22,75.0],[23,73.8],[42,148.4],[53,128.3],[56,268.3],[26,82.7],[26,131.0],[47,108.9],[57,82.7],[67,160.6],[49,134.7],[39,88.0],[39,128.7],[47,94.1],[60,118.9],[36,76.9],[48,108.9],[44,109.8],[51,105.9],[43,200.5],[40,163.5],[50,182.0],[50,88.0],[54,99.7],[74,70.5],[37,177.0],[66,148.4],[36,127.1],[52,61.2],[40,160.6],[53,134.7],[22,75.0],[38,104.9],[36,91.7],[52,136.9],[53,118.9],[54,79.9],[51,148.4],[38,84.0],[42,103.9],[44,99.7],[63,118.0],[51,98.6],[25,88.0],[26,78.4],[53,88.0],[39,99.7],[30,93.9],[50,132.5],[31,133.4]];
+  /* ISLP's Wage data, added up per (year, education level, age): "year,level:age,rows,Σ wage,rows with wage > 250;…|…". 1,252 cells = all 3,000 workers.
+   * The GAMs on this page only use year, age and education, so fitting the cells with weights = rows gives the fit to all 3,000 rows. */
+  const WAGE_CELLS = "2003,0:19,3,146.85,0;21,1,75.04,0;23,3,211.33,0;24,1,51.52,0;25,3,240.99,0;26,1,73.78,0;27,1,66.23,0;28,1,118.88,0;30,2,182.72,0;32,1,66.96,0;33,4,302,0;34,2,140.9,0;35,1,62.2,0;36,1,99.69,0;38,1,94.07,0;39,2,173.67,0;41,1,89.24,0;42,3,268.44,0;43,3,200.99,0;44,1,81.28,0;46,1,68.75,0;47,1,78.39,0;50,1,104.92,0;51,3,268.63,0;52,1,47.75,0;53,1,73.78,0;56,2,213.29,0;57,1,130.98,0;58,2,185.47,0;60,2,132.87,0;62,1,62.03,0;65,1,73.78,0;69,1,114.48,0;73,1,40.19,0|2003,1:18,1,70.48,0;19,3,175.25,0;20,4,272.53,0;21,2,116.83,0;22,2,122.99,0;23,1,87.98,0;24,2,133.69,0;25,3,227.71,0;26,2,180,0;27,2,108.66,0;28,3,308.9,0;29,2,154.86,0;30,2,162.88,0;31,2,215.87,0;32,3,215.66,0;33,5,478.45,0;34,5,476.61,0;35,4,424.52,0;36,2,188.67,0;37,7,647.59,0;38,8,851.15,0;39,8,783.52,0;40,10,1075.97,0;41,3,287.46,0;42,7,623.71,0;43,4,327,0;44,4,388.91,0;45,2,167.85,0;46,8,827,0;47,6,508.96,0;48,9,739.59,0;49,2,217.48,0;50,5,479.33,0;51,5,501.97,0;52,2,165.94,0;53,1,87.98,0;55,1,81.28,0;56,2,261.82,0;57,2,195.4,0;58,4,341.46,0;60,3,247.86,0;61,3,306.91,0;62,1,95.69,0;63,2,241.47,0;65,1,71.32,0;66,1,92.9,0;70,1,78.39,0;80,2,162.53,0|2003,2:22,5,278.38,0;23,2,125.52,0;24,2,129.51,0;25,3,281.74,0;26,4,389.03,0;27,3,332,0;28,1,118.88,0;29,2,218.24,0;30,4,433.78,0;31,5,516.28,0;33,2,138.64,0;34,2,151.85,0;35,2,193.6,0;36,3,288.23,0;37,4,455.98,0;38,3,432.35,1;39,3,370.2,0;40,5,474.3,0;41,5,523.93,0;42,5,517.51,0;43,1,79.85,0;44,2,201.51,0;45,2,258.1,0;46,4,463.72,0;47,4,411.48,0;48,1,118.88,0;49,5,658.84,0;50,2,243.94,0;52,3,195.26,0;53,3,486.84,1;54,5,574.77,0;58,3,358.99,0;59,2,175.27,0;60,1,123.09,0;61,1,99.69,0;62,3,231.08,0;63,2,174.11,0;64,1,99.69,0;80,1,94.07,0|2003,3:22,1,78.39,0;23,1,76.89,0;24,1,99.69,0;25,3,240.98,0;26,4,500.25,1;28,3,362.53,0;29,3,303.99,0;30,2,295.77,0;31,4,373.17,0;32,2,262.02,0;33,4,453.37,0;34,2,238.9,0;36,1,148.41,0;37,4,456.71,0;38,6,971.21,1;39,4,480.82,0;40,3,485.71,1;41,4,415.12,0;42,3,283.34,0;43,6,659.74,0;44,2,248.62,0;45,6,838.01,0;46,3,342.33,0;47,4,607.46,0;48,3,361.95,0;49,4,526.67,0;50,3,344.06,0;51,1,178.7,0;52,4,494.8,0;53,4,485.27,0;55,4,489.38,0;56,2,240.82,0;57,1,268.27,1;58,2,170.67,0;60,3,491.95,1;62,2,296.92,0;63,1,123.09,0;64,1,107.9,0;65,1,87.98,0;74,1,70.48,0|2003,4:28,2,229.76,0;30,4,497.32,0;31,1,171.77,0;32,1,114.11,0;33,3,348.58,0;34,3,361.72,0;35,1,268.27,1;37,1,196.13,0;38,3,373.05,0;39,1,123.09,0;40,6,919.63,1;41,2,272.93,0;42,3,414.1,0;43,1,191.57,0;44,5,656.59,0;45,3,342.14,0;48,2,289.04,0;49,2,277.84,0;50,6,736.1,0;51,1,148.41,0;52,1,138.3,0;54,2,273.13,0;55,2,379.05,1;56,3,488.74,1;58,2,269,0;59,1,118.88,0;60,3,377.26,0;61,2,210.11,0;62,2,399.25,1;72,1,189.24,0|2004,0:18,2,111.32,0;23,1,72.15,0;24,1,127.12,0;25,1,82.68,0;27,3,225.65,0;30,1,86.7,0;31,1,109.83,0;32,1,54.6,0;33,2,102.22,0;35,3,232.12,0;39,3,219.61,0;40,2,188.61,0;41,1,90.48,0;42,2,232.31,0;43,3,215.62,0;44,2,147.37,0;46,1,54.6,0;48,2,159.16,0;49,1,87.98,0;51,1,81.28,0;53,1,81.28,0;54,1,65.11,0;58,2,219.65,0;59,1,89.17,0;60,1,77.05,0;67,1,87.98,0;73,1,92.9,0|2004,1:18,2,128.15,0;20,1,65.11,0;21,2,139.81,0;22,1,81.28,0;24,1,75.36,0;25,3,189.56,0;26,1,81.28,0;27,1,72.15,0;28,2,194.43,0;29,1,102.87,0;30,3,247.45,0;31,2,211.16,0;32,6,569.54,0;33,6,534.98,0;34,5,417.82,0;35,7,646.72,0;36,5,497.44,0;37,4,243.32,0;38,3,285.29,0;39,6,516.79,0;40,9,861.22,0;41,6,701.97,0;42,6,582.77,0;43,3,280.85,0;44,4,386.63,0;45,5,515.45,0;46,6,497.85,0;47,3,349.11,0;48,2,175.3,0;49,5,445.5,0;50,4,372.02,0;51,2,156.46,0;52,2,277.09,0;53,3,306.4,0;54,4,457.4,0;55,2,189.18,0;56,4,384.76,0;57,3,267.53,0;58,5,454.04,0;59,1,102.87,0;60,1,129.45,0;61,3,294.54,0;62,2,179.68,0;63,2,209.75,0;65,1,125.53,0;72,1,92.9,0;73,1,75.36,0|2004,2:20,1,82.68,0;22,3,270.89,0;23,1,73.78,0;24,2,133.67,0;26,1,99.69,0;27,2,200.17,0;29,3,255.79,0;30,2,214.12,0;31,2,203.91,0;32,3,316.2,0;33,5,460.6,0;34,3,357.41,0;35,2,254.74,0;36,3,353.67,0;37,3,371.27,0;38,3,379.55,0;39,2,198.62,0;40,11,1315.31,0;41,4,396.07,0;42,5,779.89,1;43,3,309.08,0;44,1,117.15,0;45,2,206.61,0;46,3,336.11,0;47,3,388.73,0;48,5,524.76,0;49,1,139.16,0;50,2,237.01,0;51,2,192.31,0;52,3,336.56,0;53,1,115.38,0;54,1,104.92,0;55,5,570.01,0;56,2,223.81,0;58,2,300.63,0;60,1,138.3,0;61,2,235.4,0;62,2,242.49,0;76,1,73.78,0|2004,3:22,1,66.04,0;23,1,61.19,0;24,3,208.28,0;25,3,286.08,0;26,1,82.68,0;27,3,268.76,0;28,3,201.35,0;29,1,61.19,0;30,1,114.48,0;31,1,101.82,0;32,5,501.25,0;33,4,401.88,0;34,4,569.98,0;35,4,523.81,0;36,2,229.36,0;37,7,867.81,0;38,2,207.79,0;39,2,222.78,0;40,3,367.36,0;41,5,526.61,0;42,5,696.28,0;43,7,1387.05,3;44,6,646.28,0;45,4,693.81,1;46,4,491.72,0;47,3,331.39,0;48,1,114.48,0;49,1,131.19,0;50,4,385.62,0;51,6,759.08,0;52,3,260.93,0;53,5,648.87,0;54,5,719.75,0;55,2,181.47,0;56,6,673.77,0;57,1,272.29,1;58,1,272.29,1;59,2,400.61,1;62,1,130.98,0;63,2,202.07,0|2004,4:28,2,216.84,0;29,1,94.07,0;31,2,305.67,0;32,2,183.12,0;33,2,287.32,0;34,1,148.41,0;35,3,375.36,0;37,1,97.49,0;38,3,569.12,1;39,2,229.7,0;40,4,566.75,0;41,2,313.16,0;42,2,275.12,0;43,5,927.98,1;44,4,577.89,0;45,4,696.26,1;46,1,190.55,0;47,2,432.94,1;48,4,672.32,1;49,1,111.72,0;50,1,82.68,0;52,2,268.68,0;53,1,127.12,0;54,1,272.29,1;55,1,195.68,0;56,3,424.18,0;57,2,249.18,0;59,3,513.04,0;67,1,160.64,0|2005,0:23,2,154.6,0;27,2,146.08,0;28,2,143.87,0;31,1,40.41,0;33,1,87.98,0;35,1,70.82,0;37,2,155.06,0;39,1,67.86,0;40,1,65.11,0;41,3,384.38,0;43,2,210.25,0;44,2,148.87,0;47,2,149.17,0;48,1,152.22,0;50,2,185.5,0;52,1,122.26,0;53,1,114.48,0;59,1,54.12,0;63,1,73.78,0|2005,1:19,2,101.89,0;21,1,141.78,0;22,3,228.48,0;23,6,449.71,0;24,3,222.82,0;25,4,314.96,0;26,3,296.86,0;28,1,94.07,0;29,2,173.93,0;30,4,395.92,0;31,2,184.15,0;32,4,396.86,0;33,2,183.61,0;34,6,622.79,0;35,3,244.04,0;36,2,181.08,0;37,1,99.69,0;38,2,248.5,0;39,5,658.48,1;40,8,693.47,0;41,5,509.29,0;42,5,518.86,0;43,5,474.08,0;44,3,312.65,0;45,6,597.4,0;46,2,182.18,0;47,3,300.95,0;48,4,297.84,0;49,4,461.98,0;50,8,779.64,0;51,4,335.23,0;52,6,543.74,0;53,3,243.01,0;54,4,466.08,0;55,4,403.55,0;56,3,342.98,0;57,1,148.41,0;58,1,81.28,0;59,5,534.79,0;62,1,80.57,0;63,1,136.3,0;64,1,109.83,0;65,1,95.69,0;66,1,92.9,0;68,1,87.98,0;69,1,77.74,0;77,1,99.69,0;80,1,87.98,0|2005,2:21,1,105.93,0;22,3,210.74,0;23,1,65.11,0;24,1,73.94,0;25,5,411.15,0;26,1,104.92,0;27,2,189.38,0;28,5,501.82,0;29,4,391.17,0;30,4,372.79,0;31,1,123.09,0;32,6,604.34,0;33,3,347.72,0;34,2,178.58,0;35,2,222.7,0;36,2,250.99,0;37,1,87.98,0;38,4,460.22,0;39,2,212.73,0;40,9,954.99,0;41,5,488.44,0;42,3,351.35,0;43,2,160.48,0;44,4,433.11,0;45,5,533.62,0;46,4,478.18,0;47,1,148.41,0;48,3,372.34,0;49,5,482.97,0;50,1,114.48,0;51,2,267.73,0;54,3,343.89,0;55,2,232.45,0;56,2,157.34,0;59,1,104.92,0;60,1,277.6,1;64,1,118.88,0;67,1,123.09,0;71,1,118.88,0|2005,3:22,2,148.1,0;23,1,94.07,0;24,3,400.94,0;25,2,203.4,0;26,3,303.22,0;27,3,384.64,0;28,3,363.24,0;29,1,128.68,0;30,5,501.14,0;31,2,167.85,0;32,1,94.07,0;33,2,249.87,0;34,3,358.48,0;35,4,405.92,0;36,4,454.91,0;37,1,109.83,0;38,2,315.99,0;39,1,87.98,0;40,3,390.23,0;42,4,536.61,0;43,7,930.33,0;44,3,374.81,0;45,2,225.14,0;46,4,563.96,1;47,1,143.33,0;48,8,994.7,0;49,2,254.34,0;50,2,300.9,0;51,4,538.84,0;52,2,252.07,0;54,3,439.32,0;55,3,342.72,0;56,1,118.88,0;57,3,400.76,0;61,2,279.97,0;62,1,99.69,0;64,1,49.56,0;66,1,94.07,0;67,1,76.89,0;70,1,50.35,0|2005,4:26,1,114.48,0;28,1,141.78,0;29,2,246.36,0;30,2,258.92,0;31,2,228.99,0;32,2,267.3,0;33,1,145.14,0;34,2,266.96,0;35,2,358.24,0;36,1,140.05,0;37,1,134.71,0;38,2,347.52,0;39,2,291.62,0;40,3,399.91,0;41,1,149.06,0;42,1,116.94,0;43,4,664.62,1;44,1,68.75,0;45,3,497.37,0;46,4,513.65,0;47,4,495.27,0;48,1,277.6,1;49,1,277.6,1;50,3,439.17,0;51,1,109.83,0;52,1,176.99,0;54,2,271.5,0;55,1,277.6,1;56,1,56.45,0;57,2,271.36,0;58,3,564.16,1;59,1,104.92,0;60,1,92.9,0;61,1,148.41,0|2006,0:18,2,140.15,0;19,1,65.11,0;22,1,75.04,0;23,3,186.8,0;25,2,135.85,0;27,1,73.78,0;28,1,90.48,0;31,1,81.28,0;32,1,94.07,0;33,1,73.78,0;35,1,65.11,0;37,3,285.57,0;41,2,207.51,0;43,2,214.12,0;44,2,170.66,0;45,1,95.23,0;46,1,118.88,0;47,1,89.24,0;48,1,81.7,0;50,1,87.98,0;51,1,101.4,0;52,1,127.9,0;58,2,145.83,0;62,1,81.28,0;71,1,89.24,0|2006,1:18,1,73.78,0;19,1,76.89,0;20,3,215.45,0;21,1,72.15,0;22,2,180.97,0;24,2,168.05,0;25,3,257.87,0;26,4,372.68,0;27,2,183.82,0;28,3,199.8,0;29,1,109.83,0;30,3,271.85,0;31,6,487.88,0;32,4,332.72,0;33,4,427.46,0;34,4,383.17,0;35,6,562.57,0;37,5,502.79,0;38,2,193.76,0;39,6,626.71,0;40,1,109.83,0;41,8,823.26,0;42,3,284,0;43,3,316.24,0;44,3,346.15,0;45,3,264.01,0;46,1,108.07,0;47,7,659.58,0;48,5,550.97,0;49,3,309.17,0;50,7,666.44,0;51,1,94.07,0;52,4,361.15,0;54,5,498.96,0;55,3,337.76,0;56,3,298.78,0;58,1,79.85,0;60,1,120.93,0;61,1,111.44,0;62,1,101.82,0;63,1,118.88,0;64,1,95.23,0;68,1,87.98,0;73,1,118.88,0|2006,2:18,1,59.1,0;20,2,134.14,0;22,1,90.48,0;23,1,68.11,0;24,1,118.88,0;25,3,293.45,0;26,2,212.38,0;27,1,103.9,0;28,3,269.35,0;29,2,203.62,0;30,3,357.77,0;32,5,489.4,0;33,1,82.68,0;34,1,145.14,0;35,3,254.86,0;36,4,407.6,0;37,1,87.98,0;38,2,241.76,0;39,2,271.5,0;40,3,325.32,0;41,3,307.14,0;42,2,219.58,0;43,2,228.94,0;44,1,94.07,0;45,5,632.09,0;46,4,469.87,0;47,3,403.66,0;48,1,99.69,0;49,4,511.9,0;50,1,176.99,0;51,4,455.06,0;52,2,195.22,0;53,4,428.41,0;54,3,299.33,0;55,2,201.51,0;56,2,226.81,0;57,1,107.9,0;58,2,459.27,1;59,3,299.8,0;60,1,96.03,0;61,2,261.96,0;62,1,128.68,0;63,2,260.23,0;64,1,114.48,0;66,1,118.88,0|2006,3:22,1,114.48,0;23,1,75.36,0;24,1,109.83,0;26,1,113.57,0;27,1,104.92,0;29,2,270.48,0;30,1,127.12,0;31,1,92.04,0;32,4,342.15,0;33,2,220.2,0;34,2,226.81,0;35,2,264.52,0;36,4,626.96,1;37,4,480.77,0;38,3,462.3,0;39,1,148.41,0;40,2,285.21,0;41,1,118.88,0;42,2,319.11,0;43,1,127.12,0;44,3,519.16,1;45,3,416.5,0;47,3,421.74,0;48,2,264.86,0;49,5,699.3,0;50,3,354.94,0;51,4,676.08,1;53,1,109.83,0;54,2,280.9,0;56,4,461.36,0;57,1,123.09,0;58,1,134.71,0;70,1,87.98,0;71,1,87.98,0|2006,4:29,2,187.67,0;30,2,219.85,0;31,1,97.49,0;33,2,268.74,0;34,2,444.28,1;35,2,205.57,0;36,4,583.35,0;38,2,308.45,0;39,2,555.6,2;40,2,476.15,1;41,1,277.8,1;43,3,453.6,0;44,1,129.45,0;45,1,196.13,0;47,3,439.81,0;49,1,138.3,0;50,3,610.81,1;51,2,330.45,0;53,4,706.05,1;54,2,351.58,1;55,3,418.58,0;56,1,117.15,0;59,2,319.43,0;60,1,128.68,0;61,4,534.65,0;62,2,353.28,1;65,1,104.92,0|2007,0:20,1,72.48,0;23,1,87.98,0;25,1,73.78,0;28,1,54.6,0;32,3,213.36,0;33,1,87.98,0;34,3,265.81,0;35,1,109.83,0;36,1,104.92,0;38,2,159.89,0;40,1,70.48,0;41,3,260.83,0;43,2,182.78,0;44,2,223.81,0;46,1,73.78,0;47,1,82.68,0;48,1,109.83,0;50,1,127.12,0;51,1,114.48,0;52,1,68.11,0;53,1,92.9,0;54,1,65.11,0;61,1,114.48,0;66,1,99.69,0;67,1,129.45,0;70,1,100.76,0;75,1,53.4,0|2007,1:20,2,125.02,0;21,1,96.14,0;22,3,211.04,0;23,3,235.96,0;24,1,85.38,0;25,4,339.11,0;26,3,240.43,0;27,1,82.68,0;28,4,391.71,0;29,4,329.94,0;30,3,283.06,0;31,2,175.36,0;32,1,89.49,0;33,1,139.7,0;34,1,81.28,0;36,2,215.1,0;37,2,163.54,0;38,2,177.47,0;39,3,269.1,0;41,2,265.91,0;42,4,324.12,0;43,3,308.42,0;44,4,346.06,0;45,6,657.74,0;46,6,786.47,1;47,4,423.43,0;48,6,541.69,0;49,7,557.76,0;50,5,375.44,0;51,5,586.88,0;52,2,158.18,0;53,5,562.67,0;54,2,188.73,0;56,3,298.74,0;57,1,97.49,0;58,2,235.9,0;59,2,241.69,0;60,3,272.52,0;61,1,109.83,0;64,1,90.48,0;66,1,70.48,0|2007,2:19,1,41.44,0;20,2,142.97,0;22,1,59.1,0;23,3,249.13,0;24,1,90.48,0;26,1,93.49,0;27,1,99.69,0;28,4,374.54,0;29,2,210.82,0;30,2,253.17,0;31,4,388.69,0;32,3,310.2,0;33,4,374.44,0;34,1,96.93,0;36,2,270.67,0;37,2,213.57,0;38,2,238.51,0;39,2,250.97,0;40,2,231.09,0;41,2,210.47,0;42,3,304.12,0;44,1,134.71,0;45,2,231.62,0;46,1,105.93,0;47,6,737.89,0;48,3,294.81,0;49,4,397.32,0;50,3,307.82,0;51,3,337.43,0;52,6,662.03,0;53,3,361.37,0;54,2,250.24,0;55,2,256.54,0;56,1,99.69,0;57,1,109.83,0;58,2,230.61,0;59,2,235.37,0;61,1,281.75,1|2007,3:22,1,63.19,0;23,1,79.85,0;25,2,159.52,0;26,1,76.89,0;27,1,109.83,0;29,4,367.79,0;30,3,410.96,0;31,2,283.76,0;33,4,461.39,0;35,3,368.75,0;37,1,114.48,0;38,3,407.34,0;39,4,524.75,0;40,3,492.32,0;41,2,312.4,0;42,2,294.61,0;43,2,294.82,0;44,2,326.97,0;45,4,497.97,0;46,1,141.78,0;47,5,532.36,0;48,5,581.3,0;49,2,189.69,0;50,6,677.43,0;51,4,592.2,1;52,1,139.7,0;53,1,193.45,0;55,2,274.23,0;56,4,496.43,0;57,1,125.53,0;59,1,145.81,0;60,3,431.94,0;61,1,145.14,0;62,2,240.82,0;63,1,55.54,0;71,1,105.69,0;76,1,76.89,0|2007,4:30,1,118.88,0;31,2,276.68,0;32,3,334.14,0;33,1,167.98,0;34,2,261.01,0;35,1,94.07,0;36,1,163.52,0;37,1,116.27,0;38,5,716.43,0;39,3,495.66,0;40,2,250.23,0;41,2,399,1;42,2,279.4,0;43,3,584.16,1;44,1,160.64,0;45,1,163.52,0;46,2,563.49,2;47,1,81.28,0;48,2,288.71,0;50,1,126.32,0;51,3,599.4,1;53,2,433.55,1;54,2,237.42,0;55,1,118.88,0;56,1,154.07,0;57,3,425.38,0;60,3,373.33,0;63,4,728.73,1;66,1,99.69,0|2008,0:28,1,106.37,0;29,2,173.47,0;30,1,70.82,0;34,1,74.41,0;35,2,151.01,0;36,1,87.98,0;37,1,70.48,0;38,1,87.98,0;39,1,68.75,0;40,1,118.02,0;41,1,115.38,0;42,1,100.76,0;44,2,184.35,0;45,3,288.21,0;48,1,64.87,0;49,1,81.28,0;50,1,46.76,0;54,1,80.49,0;55,2,191.12,0;56,1,81.28,0;57,2,204.86,0;58,3,244.77,0;60,1,93.05,0;66,1,81.28,0;71,1,94.07,0|2008,1:18,1,76.89,0;21,4,238.5,0;23,5,429.51,0;24,4,298.47,0;25,2,211.16,0;27,4,313.91,0;28,4,333.55,0;29,2,210.58,0;30,2,138.95,0;31,1,99.69,0;32,2,199.3,0;33,6,545.11,0;34,5,537.2,0;36,5,419.77,0;37,1,96.37,0;38,3,313.02,0;39,6,582.53,0;40,4,412.1,0;41,1,110.78,0;42,1,78.98,0;43,3,202.65,0;44,6,553.76,0;45,2,229.19,0;46,4,553.08,0;47,3,316.76,0;48,4,449.48,0;49,6,601.78,0;50,4,477.13,0;51,7,730.84,0;52,3,331.21,0;53,3,352.44,0;54,4,387.55,0;55,1,127.12,0;56,1,94.07,0;57,4,374.3,0;58,2,245.14,0;59,1,139.21,0;60,2,172.58,0;61,2,248.38,0;62,3,305.85,0;64,1,95.23,0;67,1,59.1,0;68,1,109.83,0;71,1,99.69,0|2008,2:19,1,30.92,0;20,1,82.68,0;22,2,159.68,0;23,3,187.34,0;25,2,187.44,0;26,2,186.73,0;27,3,266.82,0;28,1,99.69,0;29,5,569.79,0;30,3,276.74,0;31,4,362.94,0;32,1,76.89,0;33,2,216.66,0;34,2,185.77,0;35,3,333.94,0;36,2,205.06,0;37,3,318.2,0;39,1,103.9,0;40,2,242.67,0;41,3,329.99,0;42,1,145.14,0;43,1,134.71,0;44,3,444.87,0;45,3,330.82,0;47,1,107.9,0;50,1,101.82,0;51,3,259.72,0;53,3,413.71,0;54,1,107.9,0;58,3,315.99,0;59,1,151.59,0;60,1,127.12,0;70,1,99.69,0;71,1,101.82,0|2008,3:22,1,76.28,0;23,2,155.56,0;25,2,149.24,0;26,2,205.62,0;27,3,316.97,0;28,3,449.34,0;29,1,81.28,0;30,1,138.3,0;31,1,116.27,0;32,3,519.26,1;34,3,350.85,0;35,1,139,0;36,2,282.4,0;37,2,283.35,0;38,1,115.38,0;39,5,592.01,0;40,1,130.98,0;41,3,467.18,0;42,2,230.45,0;43,5,608.78,0;44,3,325.44,0;45,4,433.94,0;46,3,370.47,0;47,7,1105.45,1;48,5,705.36,0;49,2,296.46,0;50,4,493.98,0;52,4,399.56,0;54,1,127.12,0;55,4,535.28,0;56,3,553.26,1;57,4,458.39,0;58,3,223.45,0;60,3,375.13,0;61,1,79.85,0;63,1,136.88,0;66,1,148.41,0|2008,4:25,1,118.88,0;30,2,281.19,0;32,1,118.88,0;33,5,732.77,1;34,1,118.88,0;35,1,154.99,0;36,1,148.41,0;37,1,182.02,0;38,2,413.65,1;39,4,640.5,1;40,1,160.64,0;41,4,601.94,1;42,1,176.99,0;43,2,453.77,1;44,2,280.64,0;45,3,485.91,0;46,1,276.78,1;47,3,453.7,0;48,2,258.51,0;49,2,439.84,1;51,1,129.98,0;52,4,613.86,0;53,1,176.99,0;54,1,163.52,0;55,2,295.78,0;58,1,135.6,0;59,1,73.78,0;66,1,276.78,1;69,1,148.41,0;72,1,87.98,0;74,1,148.41,0|2009,0:18,1,49.56,0;24,1,148.41,0;25,1,69.1,0;31,1,65.11,0;34,1,70.48,0;35,2,147.55,0;36,1,77.5,0;37,1,68.75,0;40,4,322.55,0;41,2,183.22,0;42,2,214.47,0;43,2,213.02,0;44,2,159.67,0;47,1,71.69,0;48,2,228,0;49,1,102.87,0;50,1,92.9,0;51,1,82.68,0;53,2,122.67,0;54,1,73.78,0;55,4,295.19,0;56,1,79.85,0;57,1,106.92,0;73,1,90.48,0|2009,1:19,1,73.78,0;20,2,141.24,0;21,1,102.87,0;22,3,197.63,0;23,2,134.94,0;24,1,66.23,0;25,1,76.89,0;26,3,251.15,0;27,4,358.6,0;28,4,389.01,0;29,3,280.01,0;30,1,109.83,0;31,2,215.39,0;32,3,294.96,0;34,1,81.28,0;36,3,436.09,1;37,2,241.57,0;38,4,678.73,1;39,3,266.48,0;40,2,187.17,0;41,1,117.15,0;42,2,266.2,0;43,4,349.74,0;44,2,228.72,0;45,8,851.3,0;46,2,248.62,0;47,5,477.75,0;48,3,315.83,0;49,4,609.27,1;50,5,547.46,0;51,3,326.56,0;52,4,403.62,0;53,3,278.56,0;54,5,514.24,0;55,7,714.87,0;56,2,189.61,0;58,3,227.58,0;59,2,181.82,0;61,2,187.37,0;62,2,188.82,0;63,2,229.67,0;64,1,114.48,0;65,2,206.87,0;66,1,138.3,0;69,2,121.63,0;71,1,98.6,0;74,1,99.69,0|2009,2:19,1,43.74,0;20,1,46.37,0;21,1,49.56,0;22,1,32.37,0;26,3,272.15,0;27,3,271.45,0;28,1,68.75,0;30,4,376.84,0;31,2,215.91,0;32,3,339.68,0;33,2,168.15,0;34,2,250.99,0;35,4,495.2,0;36,2,216.66,0;37,2,152.09,0;38,3,305.6,0;40,2,264.37,0;41,2,207.88,0;43,1,95.23,0;44,2,274.45,0;45,1,166.32,0;46,2,274,0;47,3,363.37,0;48,1,147.12,0;49,3,297.5,0;50,1,175.96,0;51,2,198.39,0;52,3,424.67,0;53,2,232.92,0;54,3,321.09,0;56,1,140.4,0;57,3,299.92,0;58,1,145.14,0;59,2,355.88,1;61,1,160.64,0;63,1,109.83,0;67,1,151.59,0|2009,3:25,1,115.38,0;26,3,385.46,0;27,3,261.55,0;29,4,488.23,0;30,3,325.93,0;31,4,536.66,0;32,2,256.32,0;33,3,563.72,1;34,3,417.7,0;35,3,533.46,1;36,3,393.18,0;37,7,918.98,0;38,2,259.62,0;39,1,144.48,0;40,3,414.87,0;41,1,94.07,0;42,3,430.03,0;43,2,279.59,0;44,5,657.22,0;45,1,127.12,0;46,2,198.79,0;47,2,254.31,0;48,1,109.55,0;49,2,321.08,0;51,4,415.19,0;52,1,114.48,0;53,3,377.68,0;54,1,166.32,0;55,2,240.37,0;56,1,40.41,0;57,2,285.78,0;58,4,522.5,0;59,1,81.28,0;61,1,106.92,0;62,1,118.88,0;64,1,133.97,0;66,2,236.95,0;68,1,118.02,0;75,1,85.38,0|2009,4:25,1,118.88,0;27,3,425.68,0;29,2,190.92,0;30,3,358.89,0;31,1,127.12,0;32,2,238.31,0;33,2,355.88,1;34,1,152.84,0;35,1,193.41,0;36,2,265.41,0;37,1,267.9,1;38,2,357.77,0;39,1,156.5,0;41,1,38.61,0;42,3,503.87,0;43,1,200.54,0;44,2,434.23,1;46,4,548.79,0;47,2,313.48,0;48,2,296.83,0;49,2,343.17,0;50,3,454.41,0;51,1,267.9,1;52,2,198.34,0;55,3,283.7,0;56,2,267.3,0;57,2,251.61,0;59,3,466.03,0;60,1,138.3,0;61,1,176.99,0;62,1,170.46,0;63,4,645.84,1;70,1,127.9,0;76,1,176.99,0";
+  const WAGE_SUM_SQ = 42655174.0;
+  /* The 25 simulated points of Sections 1–3: x uniform on [0, 10], y = sin(x) + noise (σ = 0.3). numpy seed 1, the same points as in the lab. */
+  const TOY_X = [0.275591,1.340417,1.441596,2.034552,2.623133,2.804088,3.031948,3.118315,3.297317,4.031130,4.091991,4.233264,4.534979,4.851910,5.118216,5.381433,5.495937,7.503647,7.535131,7.884287,8.277026,9.486494,9.504637,9.616572,9.807372];
+  const TOY_Y = [-0.294588,0.921148,0.865008,0.958472,0.560739,0.966486,-0.224181,-0.090005,0.457736,-0.582769,-0.614728,-1.041601,-1.478727,-0.940043,-0.886072,-1.152620,-0.913382,0.917645,0.666171,0.970060,0.940488,-0.051001,-0.231662,-0.012496,-0.105978];
+
+  /* ── Smoothing splines, local regression and backfitting, small enough to read (no library). Used by every widget on this page. ── */
+  const Gam = (() => {
+    const zeros = (r, c) => Array.from({ length: r }, () => new Array(c).fill(0));
+    /* solve A X = B (A: n × n, B: n × m) by Gaussian elimination with pivoting */
+    function solve(A, B) {
+      const n = A.length, m = B[0].length, M = A.map((row, i) => [...row, ...B[i]]);
+      for (let c = 0; c < n; c++) {
+        let piv = c;
+        for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+        [M[c], M[piv]] = [M[piv], M[c]];
+        const d = M[c][c];
+        for (let r = c + 1; r < n; r++) {
+          const f = M[r][c] / d;
+          if (f !== 0) for (let k = c; k < n + m; k++) M[r][k] -= f * M[c][k];
+        }
+      }
+      const X = zeros(n, m);
+      for (let j = 0; j < m; j++) for (let r = n - 1; r >= 0; r--) {
+        let s = M[r][n + j];
+        for (let k = r + 1; k < n; k++) s -= M[r][k] * X[k][j];
+        X[r][j] = s / M[r][r];
+      }
+      return X;
+    }
+    /* The two banded matrices of a natural cubic spline with knots x (sorted, distinct): Q is n × (n − 2), R is (n − 2) × (n − 2).
+     * For the spline through the values g:  curvatures at the inner knots γ = R⁻¹Qᵀg,  and  ∫ g''(t)² dt = gᵀ Q R⁻¹ Qᵀ g. */
+    function bands(x) {
+      const n = x.length, h = x.slice(1).map((v, i) => v - x[i]), Q = zeros(n, n - 2), R = zeros(n - 2, n - 2);
+      for (let j = 0; j < n - 2; j++) {
+        Q[j][j] = 1 / h[j]; Q[j + 1][j] = -1 / h[j] - 1 / h[j + 1]; Q[j + 2][j] = 1 / h[j + 1];
+        R[j][j] = (h[j] + h[j + 1]) / 3;
+        if (j < n - 3) R[j][j + 1] = R[j + 1][j] = h[j + 1] / 6;
+      }
+      return { Q, R, h };
+    }
+    /* K with ∫ g''² = gᵀ K g */
+    function roughness(x) {
+      const { Q, R } = bands(x), n = x.length, Qt = zeros(n - 2, n);
+      for (let i = 0; i < n; i++) for (let j = 0; j < n - 2; j++) Qt[j][i] = Q[i][j];
+      const RiQt = solve(R, Qt), K = zeros(n, n);
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { let s = 0; for (let k = Math.max(0, i - 2); k <= Math.min(n - 3, i); k++) s += Q[i][k] * RiQt[k][j]; K[i][j] = s; }
+      return K;
+    }
+    /* A = W + λK is symmetric and positive definite: factor it as L Lᵀ (Cholesky) and invert L. Flat arrays, because this runs often. */
+    function factor(K, lam, w) {
+      const n = K.length, L = new Float64Array(n * n), Li = new Float64Array(n * n);
+      for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) {
+        let s = lam * K[i][j] + (i === j ? (w ? w[i] : 1) : 0);
+        for (let k = 0; k < j; k++) s -= L[i * n + k] * L[j * n + k];
+        L[i * n + j] = i === j ? Math.sqrt(Math.max(s, 1e-300)) : s / L[j * n + j];
+      }
+      for (let c = 0; c < n; c++) {                                        // column c of L⁻¹
+        Li[c * n + c] = 1 / L[c * n + c];
+        for (let r = c + 1; r < n; r++) { let s = 0; for (let k = c; k < r; k++) s -= L[r * n + k] * Li[k * n + c]; Li[r * n + c] = s / L[r * n + r]; }
+      }
+      return { n, Li };
+    }
+    /* S_λ = (W + λK)⁻¹ W :  ĝ = S_λ y   (ISLP 7.12).  w = one weight per knot (default 1).  A⁻¹ = L⁻ᵀ L⁻¹ */
+    function smoother(K, lam, w) {
+      const { n, Li } = factor(K, lam, w), S = zeros(n, n);
+      for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) {
+        let s = 0;
+        for (let k = i; k < n; k++) s += Li[k * n + i] * Li[k * n + j];
+        S[i][j] = s * (w ? w[j] : 1); S[j][i] = s * (w ? w[i] : 1);
+      }
+      return S;
+    }
+    /* df_λ = trace(S_λ)   (ISLP 7.13), without building S */
+    function dfOf(K, lam, w) {
+      const { n, Li } = factor(K, lam, w);
+      let t = 0;
+      for (let i = 0; i < n; i++) { let s = 0; for (let k = i; k < n; k++) s += Li[k * n + i] * Li[k * n + i]; t += s * (w ? w[i] : 1); }
+      return t;
+    }
+    const trace = (S) => S.reduce((s, row, i) => s + row[i], 0);
+    const apply = (S, y) => S.map((row) => row.reduce((s, v, j) => s + v * y[j], 0));
+    /* the λ that gives this many effective degrees of freedom. df falls as λ grows: bracket the answer on the log10 λ axis,
+     * then close in with the "false position" rule (a secant that keeps the bracket). near = a λ to start the search around */
+    function lamForDf(K, df, w, near) {
+      const miss = (e) => dfOf(K, 10 ** e, w) - df;
+      let lo = -8, hi = 12;
+      if (near) { const c = Math.log10(near); if (miss(c - 0.7) > 0) lo = c - 0.7; if (miss(c + 0.7) < 0) hi = c + 0.7; }
+      let fLo = miss(lo), fHi = miss(hi), mid = (lo + hi) / 2;
+      if (fLo <= 0) return 10 ** lo;
+      if (fHi >= 0) return 10 ** hi;
+      for (let i = 0; i < 80; i++) {
+        mid = i % 3 === 2 ? (lo + hi) / 2 : lo + (hi - lo) * fLo / (fLo - fHi);
+        const f = miss(mid);
+        if (Math.abs(f) < 1e-7 || hi - lo < 1e-10) break;
+        if (f > 0) { lo = mid; fLo = f; } else { hi = mid; fHi = f; }
+      }
+      return 10 ** mid;
+    }
+    /* the natural cubic spline with values g at the knots x, as a function (a straight line beyond both ends) */
+    function splineThrough(x, g) {
+      const { Q, R, h } = bands(x), n = x.length;
+      const Qtg = Array.from({ length: n - 2 }, (_, j) => [Q[j][j] * g[j] + Q[j + 1][j] * g[j + 1] + Q[j + 2][j] * g[j + 2]]);
+      const gamma = [0, ...solve(R, Qtg).map((r) => r[0]), 0];
+      const s0 = (g[1] - g[0]) / h[0] - h[0] * gamma[1] / 6, s1 = (g[n - 1] - g[n - 2]) / h[n - 2] + h[n - 2] * gamma[n - 2] / 6;
+      let rough = 0;                                                      // ∫ g''²: g'' is piecewise linear between the knots
+      for (let i = 0; i < n - 1; i++) rough += h[i] / 3 * (gamma[i] * gamma[i] + gamma[i] * gamma[i + 1] + gamma[i + 1] * gamma[i + 1]);
+      const at = (t) => {
+        if (t <= x[0]) return g[0] + s0 * (t - x[0]);
+        if (t >= x[n - 1]) return g[n - 1] + s1 * (t - x[n - 1]);
+        let i = 0;
+        while (i < n - 2 && t > x[i + 1]) i++;
+        const a = t - x[i], b = x[i + 1] - t;
+        return (a * g[i + 1] + b * g[i]) / h[i] - a * b / 6 * ((1 + a / h[i]) * gamma[i + 1] + (1 + b / h[i]) * gamma[i]);
+      };
+      return { at, gamma, rough };
+    }
+
+    /* ── local regression at x0 (ISLP Algorithm 7.1): the k = ⌊s·n⌋ nearest points, tricube weights, a weighted line ── */
+    function localFit(xs, ys, x0, span) {
+      const n = xs.length, k = Math.max(2, Math.floor(span * n + 1e-10)), dist = xs.map((x) => Math.abs(x - x0));
+      const dmax = dist.slice().sort((a, b) => a - b)[k - 1] || 1e-12;
+      const w = dist.map((d) => (d <= dmax ? (1 - (d / dmax) ** 3) ** 3 : 0));
+      let s0 = 0, s1 = 0, s2 = 0, t0 = 0, t1 = 0;
+      for (let i = 0; i < n; i++) { s0 += w[i]; s1 += w[i] * xs[i]; s2 += w[i] * xs[i] * xs[i]; t0 += w[i] * ys[i]; t1 += w[i] * xs[i] * ys[i]; }
+      const det = s0 * s2 - s1 * s1, b1 = Math.abs(det) > 1e-12 ? (s0 * t1 - s1 * t0) / det : 0, b0 = (t0 - b1 * s1) / s0;
+      return { k, dmax, w, b0, b1, at: b0 + b1 * x0 };
+    }
+
+    /* ── terms of an additive model. Each is { prepare(w), smooth(r) → one value per row } for rows with weights w ── */
+    /* a smoothing spline in a feature with few distinct values: code[i] = index of row i's value in ux */
+    function splineTerm(code, ux, df) {
+      const K = roughness(ux);
+      let S = null, W = null, wRow = null, lam = 0;
+      return {
+        kind: "spline", df,
+        prepare(w) { wRow = w; W = new Array(ux.length).fill(0); code.forEach((c, i) => { W[c] += w[i]; }); if (!lam || Math.abs(dfOf(K, lam, W) - df) > 0.002) lam = lamForDf(K, df, W, lam); S = smoother(K, lam, W); },
+        smooth(r) {
+          const ybar = new Array(ux.length).fill(0);
+          code.forEach((c, i) => { ybar[c] += wRow[i] * r[i]; });
+          const g = apply(S, ybar.map((v, c) => (W[c] > 0 ? v / W[c] : 0)));
+          return code.map((c) => g[c]);
+        },
+      };
+    }
+    /* one constant per level */
+    function levelTerm(code, levels) {
+      let wRow = null;
+      return { kind: "levels", prepare(w) { wRow = w; },
+        smooth(r) { const s = new Array(levels).fill(0), W = new Array(levels).fill(0); code.forEach((c, i) => { s[c] += wRow[i] * r[i]; W[c] += wRow[i]; }); return code.map((c) => (W[c] > 0 ? s[c] / W[c] : 0)); } };
+    }
+    /* a straight line */
+    function lineTerm(x) {
+      let wRow = null;
+      return { kind: "line", prepare(w) { wRow = w; },
+        smooth(r) {
+          let sw = 0, sx = 0, sr = 0;
+          x.forEach((v, i) => { sw += wRow[i]; sx += wRow[i] * v; sr += wRow[i] * r[i]; });
+          const xm = sx / sw, rm = sr / sw;
+          let num = 0, den = 0;
+          x.forEach((v, i) => { num += wRow[i] * (v - xm) * r[i]; den += wRow[i] * (v - xm) ** 2; });
+          return x.map((v) => rm + num / den * (v - xm));
+        } };
+    }
+    /* backfitting: y = β0 + f_1 + … + f_p. onUpdate(pass, j, f) is called after every single update. start = functions to begin from (default: all 0). */
+    function backfit(y, w, terms, options = {}) {
+      const { passes = 20, tol = 1e-8, onUpdate = null, start = null } = options, n = y.length;
+      const sw = w.reduce((a, b) => a + b, 0), wmean = (v) => v.reduce((s, q, i) => s + w[i] * q, 0) / sw;
+      const beta0 = wmean(y), f = terms.map((_, j) => (start ? start[j].slice() : new Array(n).fill(0)));
+      terms.forEach((t) => t.prepare(w));
+      let used = 0;
+      for (let pass = 1; pass <= passes; pass++) {
+        let biggest = 0;
+        terms.forEach((term, j) => {
+          const r = y.map((v, i) => { let s = v - beta0; for (let k = 0; k < f.length; k++) if (k !== j) s -= f[k][i]; return s; });      // the partial residual
+          const fresh = term.smooth(r), mean = wmean(fresh);
+          for (let i = 0; i < n; i++) { const v = fresh[i] - mean; biggest = Math.max(biggest, Math.abs(v - f[j][i])); f[j][i] = v; }
+          if (onUpdate) onUpdate(pass, j, f, biggest);
+        });
+        used = pass;
+        if (biggest < tol) break;
+      }
+      return { beta0, f, passes: used };
+    }
+    /* logistic GAM by local scoring: IRLS outside, weighted backfitting inside. n[i] rows, yes[i] of them with y = 1. */
+    function logisticGam(n, yes, makeTerms, rounds = 25, onRound = null) {
+      const total = n.reduce((a, b) => a + b, 0), share = yes.reduce((a, b) => a + b, 0) / total;
+      const terms = makeTerms();
+      let eta = n.map(() => Math.log(share / (1 - share))), fit = null;
+      for (let round = 1; round <= rounds; round++) {
+        const p = eta.map((e) => 1 / (1 + Math.exp(-e)));
+        const w = p.map((q, i) => n[i] * q * (1 - q)), z = eta.map((e, i) => e + (yes[i] / n[i] - p[i]) / (p[i] * (1 - p[i])));
+        fit = backfit(z, w, terms, { passes: 10, tol: 1e-6, start: fit && fit.f });      // start from the last round's functions
+        eta = eta.map((_, i) => Math.max(-30, Math.min(30, fit.beta0 + fit.f.reduce((s, fj) => s + fj[i], 0))));
+        if (onRound) onRound(round, fit);
+      }
+      return { ...fit, eta };
+    }
+    return { solve, bands, roughness, smoother, dfOf, trace, apply, lamForDf, splineThrough, localFit, splineTerm, levelTerm, lineTerm, backfit, logisticGam };
+  })();
+</script>
+<script>
+  const { $, setText, setHtml, clamp, fmt, num, svg } = AiLab;
+  AiLab.markCurrentNav();
+
+  /* Live numbers for the formula explainers (end of this script). */
+  const LIVE = {}, EX = {};
+  const follow = (name, numbers, ...explainers) => { LIVE[name] = numbers; for (const key of explainers) if (EX[key]) EX[key].refresh(); };
+  const setLine = (node, x1, y1, x2, y2) => { node.setAttribute("x1", x1); node.setAttribute("y1", y1); node.setAttribute("x2", x2); node.setAttribute("y2", y2); };
+  const million = (v) => `${fmt(v / 1e6, 3)} million`;
+  const signedText = (v, digits = 1) => `${v < 0 ? "−" : "+"}${fmt(Math.abs(v), digits)}`;
+  function pathOf(p, f, a, b, steps = 240) {
+    const span = p.yMax - p.yMin;
+    let d = "";
+    for (let i = 0; i <= steps; i++) { const x = a + (b - a) * i / steps; d += `${i ? "L" : "M"}${p.x(x).toFixed(1)},${p.y(clamp(f(x), p.yMin - span, p.yMax + span)).toFixed(1)}`; }
+    return d;
+  }
+
+  /* ── The 25 simulated points of Sections 1–3: one object that knows everything about the smoothing spline for a given λ ── */
+  const Toy = (() => {
+    const x = TOY_X, y = TOY_Y, n = x.length, K = Gam.roughness(x), cache = {};
+    const GRID = Array.from({ length: 201 }, (_, i) => x[0] + (x[n - 1] - x[0]) * i / 200);
+    function at(loglam) {
+      const key = loglam.toFixed(3);
+      if (cache[key]) return cache[key];
+      const lam = 10 ** loglam, S = Gam.smoother(K, lam), g = Gam.apply(S, y), curve = Gam.splineThrough(x, g);
+      let rss = 0, cv = 0, test = 0;
+      g.forEach((v, i) => { rss += (y[i] - v) ** 2; cv += ((y[i] - v) / Math.max(1e-9, 1 - S[i][i])) ** 2; });
+      GRID.forEach((t) => { test += (Math.sin(t) - curve.at(t)) ** 2; });
+      return (cache[key] = { lam, S, g, curve, rss, rough: curve.rough, df: Gam.trace(S), cv, test: test / GRID.length + 0.09 });
+    }
+    let best = 0;
+    for (let e = -4; e <= 4.0001; e += 0.05) if (at(e).cv < at(best).cv) best = Math.round(e * 100) / 100;
+    return { x, y, n, at, best };
+  })();
+  const lamText = (e) => { const v = 10 ** e; return v >= 100 ? fmt(v, 0) : v >= 1 ? fmt(v, 1) : v >= 0.01 ? fmt(v, 3) : fmt(v, 5); };
+
+  /* ── 1–3. The smoothing spline: fit, weights, LOOCV. One λ for the three pictures. ── */
+  {
+    const START = { loglam: 0, i: 12 };
+    const state = { ...START };
+    const p = AiLab.plot($("sm-svg"), { xMin: -0.3, xMax: 10.3, yMin: -1.9, yMax: 1.9, xTicks: [0, 2, 4, 6, 8, 10], yTicks: [-1, 0, 1], xLabel: "x", yLabel: "y", pad: { left: 40, right: 12, top: 12, bottom: 40 } });
+    svg("path", { class: "truth-line", d: pathOf(p, Math.sin, 0, 10) }, p.layer);
+    const sticks = Toy.x.map(() => svg("line", { class: "resid" }, p.layer)), curve = svg("path", { class: "fit-curve" }, p.layer);
+    const dots = Toy.x.map((x, i) => svg("circle", { class: "pt-big", cx: p.x(x), cy: p.y(Toy.y[i]), r: 5 }, p.layer));
+
+    const wp = AiLab.plot($("sw-svg"), { xMin: -0.3, xMax: 10.3, yMin: -0.15, yMax: 1.05, xTicks: [0, 2, 4, 6, 8, 10], yTicks: [0, 0.25, 0.5, 0.75, 1], xLabel: "x of point j", yLabel: "weight of y_j", pad: { right: 12, top: 12, bottom: 40 } });
+    setLine(svg("line", { class: "zero-line" }, wp.layer), wp.x(-0.3), wp.y(0), wp.x(10.3), wp.y(0));
+    const bars = Toy.x.map((x) => svg("rect", { class: "w-bar", x: wp.x(x) - 4, width: 8 }, wp.layer));
+
+    const cp = AiLab.plot($("cv-svg"), { xMin: -4, xMax: 4, yMin: 3, yMax: 18, xTicks: [{ at: -4, label: "0.0001" }, { at: -2, label: "0.01" }, { at: 0, label: "1" }, { at: 2, label: "100" }, { at: 4, label: "10,000" }], yTicks: [4, 8, 12, 16],
+      xLabel: "λ (log scale)", yLabel: "RSS_cv", pad: { left: 52, right: 34, top: 12, bottom: 40 } });
+    setLine(svg("line", { class: "zero-line" }, cp.layer), cp.x(Toy.best), cp.y(3), cp.x(Toy.best), cp.y(18));
+    let d = "";
+    for (let e = -4; e <= 4.0001; e += 0.05) d += `${d ? "L" : "M"}${cp.x(e).toFixed(1)},${cp.y(clamp(Toy.at(e).cv, 3, 18)).toFixed(1)}`;
+    svg("path", { class: "curve-val", d }, cp.layer);
+    const cvDot = svg("circle", { class: "dot-val", r: 6 }, cp.layer);
+
+    function render() {
+      const t = Toy.at(state.loglam), i = state.i;
+      curve.setAttribute("d", pathOf(p, t.curve.at, -0.3, 10.3));
+      Toy.x.forEach((x, k) => { setLine(sticks[k], p.x(x), p.y(Toy.y[k]), p.x(x), p.y(t.g[k])); dots[k].setAttribute("class", k === i ? "pt-pick" : "pt-big"); });
+      setText("sm-rss", fmt(t.rss, 2)); setText("sm-rough", fmt(t.rough, t.rough < 10 ? 3 : 1)); setText("sm-pen", fmt(t.lam * t.rough, 2)); setText("sm-total", fmt(t.rss + t.lam * t.rough, 2));
+      setText("sm-df", fmt(t.df, 1)); setText("sm-test", fmt(t.test, 3));
+      const st = $("sm-status"), bestT = Toy.at(Toy.best);
+      st.className = `status ${Math.abs(state.loglam - Toy.best) < 0.6 ? "good" : state.loglam < Toy.best ? "bad" : "slow"}`;
+      st.textContent = t.df > 20 ? "Roughness costs almost nothing: the curve runs through the points and follows their noise."
+        : t.df < 2.6 ? "Bending is too expensive: almost a straight line. It misses the two waves of the truth."
+        : Math.abs(state.loglam - Toy.best) < 0.6 ? `Near the LOOCV choice (λ = ${lamText(Toy.best)}, ${fmt(bestT.df, 1)} df): the curve follows the waves, not the single points.`
+        : state.loglam < Toy.best ? "Still wigglier than the truth: the price of a bend is low." : "Smoother than the truth: the peaks are cut off.";
+      Toy.x.forEach((x, j) => { const w = t.S[i][j], top = wp.y(Math.max(w, 0)), h = Math.abs(wp.y(w) - wp.y(0)); bars[j].setAttribute("y", top); bars[j].setAttribute("height", Math.max(h, 0.5)); bars[j].setAttribute("class", j === i ? "w-bar self" : "w-bar"); });
+      cvDot.setAttribute("cx", cp.x(state.loglam)); cvDot.setAttribute("cy", cp.y(clamp(t.cv, 3, 18)));
+      setText("sw-sii", fmt(t.S[i][i], 3)); setText("sw-df", fmt(t.df, 2)); setText("sw-cv", fmt(t.cv, 2));
+      const ws = $("sw-status");
+      ws.className = "status slow";
+      ws.textContent = `ĝ at point ${i + 1} takes ${fmt(100 * t.S[i][i], 0)}% of its value from its own y. LOOCV is lowest at λ = ${lamText(Toy.best)}: RSS_cv ${fmt(bestT.cv, 2)}, ${fmt(bestT.df, 1)} df.`;
+      follow("toy", { loglam: state.loglam, i: state.i }, "obj", "df", "cv");
+    }
+    const lamOptions = (onInput) => ({ label: "price of roughness", symbol: "λ", kind: "neutral", min: -4, max: 4, step: 0.05, value: START.loglam, format: lamText, onInput });
+    const s1 = AiLab.slider($("sm-lam"), lamOptions((v) => { state.loglam = v; s2.set(v); render(); }));
+    const s2 = AiLab.slider($("sw-lam"), lamOptions((v) => { state.loglam = v; s1.set(v); render(); }));
+    const sI = AiLab.slider($("sw-i"), { label: "which point", symbol: "i", kind: "data", min: 1, max: Toy.n, step: 1, value: START.i + 1, format: (v) => `${v} of ${Toy.n}`, onInput: (v) => { state.i = v - 1; render(); } });
+    const jump = (e) => { state.loglam = e; s1.set(e); s2.set(e); render(); };
+    $("sm-zero").addEventListener("click", () => jump(-4)); $("sm-inf").addEventListener("click", () => jump(4)); $("sm-best").addEventListener("click", () => jump(Toy.best));
+    $("sm-reset").addEventListener("click", () => { state.i = START.i; sI.reset(); jump(START.loglam); });
+    render();
+  }
+
+  /* ── 3b. Wage: 16 effective df vs the LOOCV choice ── */
+  const AGES = WAGE_BY_AGE.map((g) => g[0]);
+  {
+    const W = WAGE_BY_AGE.map((g) => g[1]), ybar = WAGE_BY_AGE.map((g) => g[2] / g[1]), K = Gam.roughness(AGES);
+    function fit(lam) {
+      const S = Gam.smoother(K, lam, W), g = Gam.apply(S, ybar);
+      let cv = 0;
+      WAGE_BY_AGE.forEach((r, i) => { const lev = S[i][i] / r[1]; cv += (r[3] - 2 * g[i] * r[2] + r[1] * g[i] * g[i]) / ((1 - lev) * (1 - lev)); });   // every worker of this age has the same leverage
+      return { g, cv, df: Gam.trace(S), curve: Gam.splineThrough(AGES, g) };
+    }
+    let best = null, bestE = 0;
+    for (let e = 2; e <= 5.5001; e += 0.05) { const f = fit(10 ** e); if (!best || f.cv < best.cv) { best = f; bestE = e; } }
+    const f16 = fit(Gam.lamForDf(K, 16, W));
+    const p = AiLab.plot($("ws-svg"), { xMin: 16, xMax: 82, yMin: 40, yMax: 140, xTicks: [20, 30, 40, 50, 60, 70, 80], yTicks: [40, 60, 80, 100, 120, 140], xLabel: "age", yLabel: "wage ($1,000)", pad: { right: 12, top: 12, bottom: 40 } });
+    for (const [a, w] of WAGE_DOTS) if (w >= 40 && w <= 140) svg("circle", { class: "pt-sm", cx: p.x(a).toFixed(1), cy: p.y(w).toFixed(1), r: 2.2 }, p.layer);
+    svg("path", { class: "fit-alt", d: pathOf(p, f16.curve.at, 18, 80) }, p.layer);
+    svg("path", { class: "fit-curve", d: pathOf(p, best.curve.at, 18, 80) }, p.layer);
+    setText("ws-knots", String(AGES.length)); setText("ws-df", fmt(best.df, 1)); setText("ws-cv", million(best.cv)); setText("ws-cv16", million(f16.cv));
+    const st = $("ws-status");
+    st.className = "status good";
+    st.textContent = `LOOCV chooses λ ≈ ${fmt(10 ** bestE, 0)}: ${fmt(best.df, 1)} effective degrees of freedom. The 16-df curve fits the training data a little closer and scores worse when each worker is left out.`;
+  }
+
+  /* ── 4. Local regression, step by step ── */
+  {
+    const NPTS = 100, START = { x0: 0.4, span: 0.3 };
+    const truth = (x) => Math.sin(5 * x) + 0.6 * x, r = AiLab.rng(4);
+    const xs = Array.from({ length: NPTS }, () => r()).sort((a, b) => a - b), ys = xs.map((x) => truth(x) + 0.3 * r.normal());
+    const p = AiLab.plot($("lr-svg"), { xMin: -0.03, xMax: 1.03, yMin: -1.9, yMax: 2.4, xTicks: [0, 0.2, 0.4, 0.6, 0.8, 1], yTicks: [-1, 0, 1, 2], xLabel: "x", yLabel: "y", pad: { left: 40, right: 12, top: 12, bottom: 40 } });
+    const area = svg("path", { class: "w-area" }, p.layer);
+    svg("path", { class: "truth-line", d: pathOf(p, truth, 0, 1) }, p.layer);
+    const full = svg("path", { class: "fit-thin" }, p.layer);
+    const dots = xs.map((x, i) => svg("circle", { cx: p.x(x), cy: p.y(ys[i]), r: 4 }, p.layer));
+    const x0Line = svg("line", { class: "x0-line" }, p.layer), local = svg("line", { class: "local-line" }, p.layer), hit = svg("circle", { class: "x0-dot", r: 7 }, p.layer);
+    const state = { ...START, stage: 0 };
+    function render() {
+      const f = Gam.localFit(xs, ys, state.x0, state.span), lo = state.x0 - f.dmax, hi = state.x0 + f.dmax, stage = state.stage;
+      dots.forEach((dot, i) => { dot.setAttribute("class", f.w[i] > 0 || Math.abs(xs[i] - state.x0) <= f.dmax ? "pt-big" : "pt-dim"); dot.setAttribute("r", stage >= 1 && f.w[i] > 0 ? 2.5 + 3.5 * f.w[i] : 4); });
+      setLine(x0Line, p.x(state.x0), p.y(-1.9), p.x(state.x0), p.y(2.4));
+      /* the tricube weights, drawn as a bell that stands on the bottom of the plot (height 1 = a fifth of the plot) */
+      let d = `M${p.x(clamp(lo, -0.03, 1.03)).toFixed(1)},${p.y(-1.9).toFixed(1)}`;
+      for (let k = 0; k <= 60; k++) { const x = lo + (hi - lo) * k / 60, w = (1 - Math.abs((x - state.x0) / f.dmax) ** 3) ** 3; d += `L${p.x(clamp(x, -0.03, 1.03)).toFixed(1)},${p.y(-1.9 + 0.9 * Math.max(0, w)).toFixed(1)}`; }
+      area.setAttribute("d", `${d}L${p.x(clamp(hi, -0.03, 1.03)).toFixed(1)},${p.y(-1.9).toFixed(1)}Z`);
+      area.style.display = stage >= 1 ? "" : "none";
+      const a = Math.max(0, lo), b = Math.min(1, hi);
+      setLine(local, p.x(a), p.y(f.b0 + f.b1 * a), p.x(b), p.y(f.b0 + f.b1 * b));
+      local.style.display = stage >= 2 ? "" : "none";
+      hit.setAttribute("cx", p.x(state.x0)); hit.setAttribute("cy", p.y(clamp(f.at, -1.9, 2.4)));
+      hit.style.display = stage >= 3 ? "" : "none";
+      full.setAttribute("d", pathOf(p, (x) => Gam.localFit(xs, ys, x, state.span).at, 0, 1, 100));
+      full.style.display = stage >= 3 ? "" : "none";
+      setText("lr-k", `${f.k} of ${NPTS}`); setText("lr-line", stage >= 2 ? `${fmt(f.b0, 2)} ${f.b1 < 0 ? "−" : "+"} ${fmt(Math.abs(f.b1), 2)}·x` : "step 3");
+      setText("lr-f", stage >= 3 ? fmt(f.at, 2) : "step 4");
+      const st = $("lr-status");
+      st.className = `status ${state.span < 0.15 ? "bad" : state.span > 0.7 ? "slow" : "good"}`;
+      st.textContent = state.span < 0.15 ? "A small span: each fit sees a handful of points. The curve will chase the noise." : state.span > 0.7 ? "A large span: nearly every point helps everywhere. The curve flattens toward one global line." : `Truth at x₀: ${fmt(truth(state.x0), 2)}. The local fit says ${fmt(f.at, 2)}.`;
+    }
+    const sX = AiLab.slider($("lr-x0"), { label: "the target point", symbol: "x₀", kind: "data", min: 0, max: 1, step: 0.01, value: START.x0, format: (v) => fmt(v, 2), onInput: (v) => { state.x0 = v; render(); } });
+    const sS = AiLab.slider($("lr-span"), { label: "span: the share of points in a neighborhood", symbol: "s", kind: "neutral", min: 0.05, max: 1, step: 0.05, value: START.span, format: (v) => fmt(v, 2), onInput: (v) => { state.span = v; render(); } });
+    AiLab.stepper($("lr-stepper"), [
+      { title: "Step 1 · Gather the neighbors", html: "Take the fraction <b>s = k / n</b> of training points whose x is closest to x<sub>0</sub>. The others are dimmed: they play no part in this fit." },
+      { title: "Step 2 · Give them weights", html: "Each neighbor gets a weight <b>K<sub>i0</sub></b>: highest for the closest one, falling to exactly 0 for the furthest one. The gray bell shows the weight; bigger dots weigh more." },
+      { title: "Step 3 · Fit a weighted line", html: "Least squares on the neighbors, each squared miss multiplied by its weight (7.14). The <b class=\"s-param\">orange</b> segment is that line. It is only trusted near x<sub>0</sub>." },
+      { title: "Step 4 · Read it at x₀, then move on", html: "The fitted value is the line's height at x<sub>0</sub>: the <b class=\"s-pred\">green dot</b>. Do all four steps again for every other x<sub>0</sub> and join the dots: the green curve." },
+    ], (step, index) => { state.stage = index; render(); });
+    render();
+  }
+
+  /* ── The Wage cells, and the three GAM fits used by Sections 5–7 ── */
+  const C = { year: [], edu: [], age: [], n: [], sum: [], yes: [] };
+  for (const group of WAGE_CELLS.split("|")) {
+    const [head, rest] = group.split(":"), [year, edu] = head.split(",").map(Number);
+    for (const item of rest.split(";")) { const [age, n, sum, yes] = item.split(",").map(Number); C.year.push(year); C.edu.push(edu); C.age.push(age); C.n.push(n); C.sum.push(sum); C.yes.push(yes); }
+  }
+  const YEARS = [2003, 2004, 2005, 2006, 2007, 2008, 2009], LEVELS = ["< HS", "HS", "Some college", "College", "Advanced"], SHORT = ["<HS", "HS", "<Coll", "Coll", ">Coll"];
+  const NALL = C.n.reduce((a, b) => a + b, 0);
+  /* a fitted additive model as three small tables: one value per year, per age, per education level */
+  function tables(fit, cells, levelOffset = 0) {
+    const nearest = (v) => { let best = 0; cells.age.forEach((a, i) => { if (Math.abs(a - v) < Math.abs(cells.age[best] - v)) best = i; }); return best; };   // a subset may lack an age
+    const year = YEARS.map((v) => fit.f[0][cells.year.indexOf(v)]), age = AGES.map((v) => fit.f[1][nearest(v)]);
+    const edu = [0, 1, 2, 3, 4].map((k) => { const i = cells.edu.indexOf(k); return i < 0 || k < levelOffset ? null : fit.f[2][i]; });
+    return { beta0: fit.beta0, year, age, edu };
+  }
+  const rssOf = (beta0, f) => { let s = WAGE_SUM_SQ; C.n.forEach((n, i) => { const yh = beta0 + f[0][i] + f[1][i] + f[2][i]; s += -2 * yh * C.sum[i] + n * yh * yh; }); return s; };
+  const ageCode = (cells) => cells.age.map((a) => AGES.indexOf(a));
+  /* wage = β0 + f1(year) + f2(age) + f3(education): backfitting, and a log of every single update for the scene */
+  const HISTORY = [], MEAN_WAGE = C.sum.reduce((a, b) => a + b, 0) / NALL;
+  const ybarCells = C.sum.map((s, i) => s / C.n[i]);
+  const REG_FIT = Gam.backfit(ybarCells, C.n, [Gam.splineTerm(C.year.map((v) => v - 2003), YEARS, 5), Gam.splineTerm(ageCode(C), AGES, 5), Gam.levelTerm(C.edu, 5)],
+    { onUpdate: (pass, j, f, biggest) => HISTORY.push({ pass, j, rss: rssOf(MEAN_WAGE, f), biggest, f: pass <= 2 ? f.map((v) => v.slice()) : null }) });
+  const REG = { ...tables(REG_FIT, C), passes: REG_FIT.passes, rss: rssOf(REG_FIT.beta0, REG_FIT.f) };
+  const TSS = WAGE_SUM_SQ - NALL * REG.beta0 * REG.beta0;
+  /* log-odds of wage > 250 = β0 + β1·year + f2(age) + f3(education): all rows, then without the level that has no high earner */
+  const HS_DRIFT = [];
+  const LOGIT_ALL = tables(Gam.logisticGam(C.n, C.yes, () => [Gam.lineTerm(C.year), Gam.splineTerm(ageCode(C), AGES, 5), Gam.levelTerm(C.edu, 5)], 25,
+    (round, fit) => HS_DRIFT.push(fit.f[2][C.edu.indexOf(0)])), C);
+  const HS_SETTLE = [];
+  const KEEP = C.edu.map((e, i) => (e > 0 ? i : -1)).filter((i) => i >= 0), C2 = {};
+  for (const key of Object.keys(C)) C2[key] = KEEP.map((i) => C[key][i]);
+  const LOGIT_HS_FIT = Gam.logisticGam(C2.n, C2.yes, () => [Gam.lineTerm(C2.year), Gam.splineTerm(ageCode(C2), AGES, 5), Gam.levelTerm(C2.edu.map((e) => e - 1), 4)], 25,
+    (round, fit) => HS_SETTLE.push([1, 2, 3, 4].map((k) => fit.f[2][C2.edu.indexOf(k)])));
+  const LOGIT_HS = tables({ ...LOGIT_HS_FIT, f: LOGIT_HS_FIT.f }, C2, 1);
+
+  /* three panels on one vertical scale: f(year), f(age), f(education) */
+  function panels(ids, win, yLabel) {
+    const pad = { left: 44, right: 8, top: 10, bottom: 48 };   // room for the phone-size tick numbers above the axis title
+    const py = AiLab.plot($(ids[0]), { xMin: 2002.5, xMax: 2009.5, ...win, xTicks: [{ at: 2003, label: "2003" }, { at: 2006, label: "2006" }, { at: 2009, label: "2009" }], xLabel: "year", yLabel, pad: { ...pad, left: 62 } });
+    const pa = AiLab.plot($(ids[1]), { xMin: 16, xMax: 82, ...win, xTicks: [20, 40, 60, 80], xLabel: "age", yLabel: "", pad });
+    const pe = AiLab.plot($(ids[2]), { xMin: -0.6, xMax: 4.6, ...win, xTicks: SHORT.map((label, at) => ({ at, label })), xLabel: "education", yLabel: "", pad });
+    const layers = [py, pa, pe].map((q) => { setLine(svg("line", { class: "zero-line" }, q.layer), q.x(q.xMin), q.y(0), q.x(q.xMax), q.y(0)); return svg("g", {}, q.layer); });
+    const cut = (v) => clamp(v, win.yMin, win.yMax);
+    return (model, who) => {
+      layers.forEach((g) => g.replaceChildren());
+      const line = (q, xs, vs) => xs.map((x, i) => `${i ? "L" : "M"}${q.x(x).toFixed(1)},${q.y(cut(vs[i])).toFixed(1)}`).join("");
+      svg("path", { class: "f-curve", d: line(py, YEARS, model.year) }, layers[0]);
+      svg("path", { class: "f-curve", d: line(pa, AGES, model.age) }, layers[1]);
+      setLine(svg("line", { class: "x0-line" }, layers[0]), py.x(who.year), py.y(win.yMin), py.x(who.year), py.y(win.yMax));
+      svg("circle", { class: "f-dot", cx: py.x(who.year), cy: py.y(cut(model.year[who.year - 2003])), r: 6 }, layers[0]);
+      setLine(svg("line", { class: "x0-line" }, layers[1]), pa.x(AGES[who.age]), pa.y(win.yMin), pa.x(AGES[who.age]), pa.y(win.yMax));
+      svg("circle", { class: "f-dot", cx: pa.x(AGES[who.age]), cy: pa.y(cut(model.age[who.age])), r: 6 }, layers[1]);
+      model.edu.forEach((v, k) => {
+        if (v === null) { const t = svg("text", { class: "pic-label", x: pe.x(k), y: pe.y(0) - 8, "text-anchor": "middle" }, layers[2]); t.textContent = "left out"; return; }
+        const top = pe.y(cut(Math.max(v, 0))), bottom = pe.y(cut(Math.min(v, 0)));
+        svg("rect", { class: `f-bar${k === who.edu ? " on" : ""}`, x: pe.x(k - 0.32), width: pe.x(k + 0.32) - pe.x(k - 0.32), y: top, height: Math.max(1, bottom - top) }, layers[2]);
+        if (v < win.yMin) { const t = svg("text", { class: "pic-label", x: pe.x(k) + (k === 0 ? 4 : 0), y: pe.y(win.yMin) - 8, "text-anchor": k === 0 ? "start" : "middle" }, layers[2]); t.textContent = `↓ ${fmt(v, 1)}`; }
+      });
+    };
+  }
+  const workerControls = (prefix, start, onChange) => {
+    const state = { ...start };
+    const sY = AiLab.slider($(`${prefix}-year`), { label: "year", symbol: "x₁", kind: "data", min: 2003, max: 2009, step: 1, value: start.year, format: (v) => String(v), onInput: (v) => { state.year = v; onChange(); } });
+    const sA = AiLab.slider($(`${prefix}-age`), { label: "age", symbol: "x₂", kind: "data", min: 0, max: AGES.length - 1, step: 1, value: start.age, format: (v) => String(AGES[v]), onInput: (v) => { state.age = v; onChange(); } });
+    $(`${prefix}-edu`).addEventListener("click", (event) => { const b = event.target.closest("button[data-edu]"); if (!b) return; state.edu = Number(b.dataset.edu); onChange(); });
+    $(`${prefix}-reset`).addEventListener("click", () => { Object.assign(state, start); sY.reset(); sA.reset(); onChange(true); });
+    return state;
+  };
+
+  /* ── 5. The regression GAM ── */
+  {
+    const draw = panels(["g1-svg", "g2-svg", "g3-svg"], { yMin: -40, yMax: 40, yTicks: [-40, -20, 0, 20, 40] }, "effect on wage");
+    const who = workerControls("gm", { year: 2006, age: AGES.indexOf(40), edu: 1 }, () => render());
+    function render() {
+      AiLab.pressOne($("gm-edu"), "data-edu", String(who.edu));
+      draw(REG, who);
+      const a = REG.year[who.year - 2003], b = REG.age[who.age], c = REG.edu[who.edu];
+      setHtml("gm-sum", `<span class="s-pred">ŷ</span> = <span class="s-param">β<sub>0</sub></span> + <span class="s-param">f<sub>1</sub></span>(${who.year}) + <span class="s-param">f<sub>2</sub></span>(${AGES[who.age]}) + <span class="s-param">f<sub>3</sub></span>(${LEVELS[who.edu]})<br>&nbsp;&nbsp; = ${fmt(REG.beta0, 1)} ${signedText(a).replace(/^(.)/, "$1 ")} ${signedText(b).replace(/^(.)/, "$1 ")} ${signedText(c).replace(/^(.)/, "$1 ")} = <b class="s-pred">${fmt(REG.beta0 + a + b + c, 1)}</b> thousand $`);
+      follow("gam", { year: who.year, age: who.age, edu: who.edu }, "gam");
+    }
+    setText("gm-rss", million(REG.rss)); setText("gm-r2", fmt(1 - REG.rss / TSS, 3)); setText("gm-passes", String(REG.passes));
+    render();
+  }
+
+  /* ── 6. Backfitting as a system ── */
+  {
+    const P = { year: 2006, age: AGES.indexOf(40), edu: 3 };                      // one profile for the detail box: 40 years old, 2006, college
+    const cell = C.year.findIndex((y, i) => y === P.year && C.age[i] === 40 && C.edu[i] === P.edu);
+    const m = (v) => `${fmt(v / 1e6, 2)} M`, r2 = (rss) => 1 - rss / TSS;
+    const H = (pass, j) => HISTORY.find((h) => h.pass === pass && h.j === j), last = HISTORY[HISTORY.length - 1];
+    const moveOf = (pass) => H(pass, 2).biggest;
+    const row = (h, note = "") => {
+      const f = h && h.f ? h.f.map((v) => v[cell]) : [REG.year[3], REG.age[P.age], REG.edu[3]];
+      return `40 years old, 2006, college: <span class="par">β₀ ${fmt(REG.beta0, 1)}</span> · <span class="par">f₁ ${signedText(f[0])}</span> · <span class="par">f₂ ${signedText(f[1])}</span> · <span class="par">f₃ ${signedText(f[2])}</span> → <span class="out">ŷ = ${fmt(REG.beta0 + f[0] + f[1] + f[2], 1)}</span>${note}`;
+    };
+    const zero = { f: [C.n.map(() => 0), C.n.map(() => 0), C.n.map(() => 0)] };
+    const nums = (pass, rss, move) => ({ pass, rss, r2: r2(rss), move });
+    const loop = [{ wire: "m-r", packet: "fit", count: 1, period: 2.6 }, { wire: "r-s", packet: "res", count: 2, period: 2.6 }];
+    const drift = HS_DRIFT.map((v) => fmt(v, 1));
+    const settle = Math.max(...HS_SETTLE[24].map((v, k) => Math.abs(v - HS_SETTLE[23][k])));
+    AiLab.scene($("backfit-scene"), {
+      id: "backfit", label: "Backfitting: the partial residual goes to the smoother, one function is replaced, the model changes, and the next function takes its turn",
+      size: { w: 620, h: 400 }, narrow: "column",
+      nodes: [
+        { id: "data", x: 60, y: 210, kind: "data", icon: "table", label: "Wage rows", sub: "3,000 workers" },
+        { id: "res", x: 190, y: 210, kind: "data", icon: "target", label: "Partial residual", sub: "y − the others" },
+        { id: "smooth", x: 320, y: 210, kind: "neutral", icon: "knobs", label: "Smoother", sub: "one feature" },
+        { id: "f1", x: 448, y: 74, kind: "param", icon: "clock", label: "f₁(year)", sub: "spline, 5 df" },
+        { id: "f2", x: 448, y: 210, kind: "param", icon: "user", label: "f₂(age)", sub: "spline, 5 df" },
+        { id: "f3", x: 448, y: 346, kind: "param", icon: "doc", label: "f₃(education)", sub: "5 level means" },
+        { id: "model", x: 572, y: 210, kind: "pred", icon: "model", label: "Model", sub: "β₀ + Σ fⱼ" },
+      ],
+      wires: [
+        { id: "d-r", from: "data", to: "res", labelOffset: [0, -14] },
+        { id: "r-s", from: "res", to: "smooth", labelOffset: [0, -14] },
+        { id: "s-f1", from: "smooth", to: "f1", labelOffset: [-34, -6] },
+        { id: "s-f2", from: "smooth", to: "f2", labelOffset: [0, -14] },
+        { id: "s-f3", from: "smooth", to: "f3", labelOffset: [-34, 10] },
+        { id: "f1-m", from: "f1", to: "model" },
+        { id: "f2-m", from: "f2", to: "model" },
+        { id: "f3-m", from: "f3", to: "model" },
+        { id: "m-r", from: "model", to: "res", via: [[572, 14], [190, 14]], labelAt: 0.5, labelOffset: [0, -14] },
+      ],
+      packets: { res: { kind: "data", label: "rows: wage, later partial residuals" }, fn: { kind: "param", label: "an updated function" }, fit: { kind: "pred", label: "the current model's values" } },
+      metrics: [{ id: "pass", label: "Pass" }, { id: "rss", label: "RSS", format: (v) => m(v) }, { id: "r2", label: "R²", digits: 3, fixed: true }, { id: "move", label: "Max change", digits: 2 }],
+      detailTitle: "In numbers", detailClass: "wire",
+      steps: [
+        { name: "Start", title: "Start: every function is 0",
+          body: [`The model is only the intercept: β₀ = the mean wage, ${fmt(REG.beta0, 1)}.`, `So far it explains nothing: RSS = ${m(TSS)}.`],
+          tip: "β₀ is set once and never changes. Each function is centered to average 0.",
+          metrics: nums(0, TSS, "–"), detail: row(zero),
+          state: { focus: ["data", "model"], nodes: { model: { badge: "β₀ only" }, f1: { badge: "0" }, f2: { badge: "0" }, f3: { badge: "0" } } } },
+        { name: "f₁", title: "Year: smooth the partial residual against year",
+          body: ["Partial residual for year: r = wage − β₀ − f₂ − f₃. The other two are still 0, so r is wage minus its mean.", "Smooth r against year with a smoothing spline. The result is the new f₁."],
+          changes: [["+", "f₁(year): a first guess"], ["~", `RSS ${m(TSS)} → ${m(H(1, 0).rss)}`]],
+          metrics: nums(1, H(1, 0).rss, "–"), detail: row(H(1, 0)),
+          state: { focus: ["res", "smooth", "f1"], nodes: { f1: { badge: "updated" }, f2: { badge: "0" }, f3: { badge: "0" } }, wires: { "r-s": { label: "r, year" }, "s-f1": { label: "new f₁" } },
+            flows: [{ wire: "d-r", packet: "res", count: 2, period: 2.4 }, { wire: "r-s", packet: "res", count: 2, period: 2.4 }, { wire: "s-f1", packet: "fn", count: 1, period: 2.4 }, { wire: "f1-m", packet: "fn", count: 1, period: 2.4 }] } },
+        { name: "f₂", title: "Age: now f₁ is taken off first",
+          body: ["r = wage − β₀ − f₁ − f₃. Whatever year already explains is removed before age gets its turn.", "Smooth r against age. Age explains much more than year did."],
+          tip: { label: "Key idea", html: "Every function is fitted to what the <b>others</b> leave over." },
+          changes: [["+", "f₂(age)"], ["~", `RSS ${m(H(1, 0).rss)} → ${m(H(1, 1).rss)}`]],
+          metrics: nums(1, H(1, 1).rss, "–"), detail: row(H(1, 1)),
+          state: { focus: ["model", "res", "smooth", "f2"], nodes: { f1: { badge: "held" }, f2: { badge: "updated" }, f3: { badge: "0" } }, wires: { "m-r": { label: "− f₁" }, "r-s": { label: "r, age" }, "s-f2": { label: "new f₂" } },
+            flows: [...loop, { wire: "s-f2", packet: "fn", count: 1, period: 2.6 }, { wire: "f2-m", packet: "fn", count: 1, period: 2.6 }] } },
+        { name: "f₃", title: "Education: the mean of the residual in each level",
+          body: ["r = wage − β₀ − f₁ − f₂. For a category the smoother is simple: the average of r in each of the 5 levels.", `After one pass over the three features: R² = ${fmt(r2(H(1, 2).rss), 3)}.`],
+          changes: [["+", "f₃(education)"], ["~", `RSS ${m(H(1, 1).rss)} → ${m(H(1, 2).rss)}`]],
+          metrics: nums(1, H(1, 2).rss, moveOf(1)), detail: row(H(1, 2)),
+          state: { focus: ["model", "res", "smooth", "f3"], nodes: { f1: { badge: "held" }, f2: { badge: "held" }, f3: { badge: "updated" } }, wires: { "m-r": { label: "− f₁ − f₂" }, "r-s": { label: "r, education" }, "s-f3": { label: "new f₃" } },
+            flows: [...loop, { wire: "s-f3", packet: "fn", count: 1, period: 2.6 }, { wire: "f3-m", packet: "fn", count: 1, period: 2.6 }] } },
+        { name: "Pass 2", title: "Go round again: each function meets better partners",
+          body: ["f₁ was fitted when f₂ and f₃ were still 0. Now they are not, so its partial residual has changed. Refit f₁, then f₂, then f₃.", `The functions move by at most ${fmt(moveOf(2), 2)} thousand dollars this time (pass 1: ${fmt(moveOf(1), 1)}).`],
+          changes: [["~", `RSS ${m(H(1, 2).rss)} → ${m(H(2, 2).rss)}`], ["~", `Max change ${fmt(moveOf(1), 1)} → ${fmt(moveOf(2), 2)}`]],
+          metrics: nums(2, H(2, 2).rss, moveOf(2)), detail: row(H(2, 2)),
+          state: { nodes: { f1: { badge: "refit" }, f2: { badge: "refit" }, f3: { badge: "refit" } }, wires: { "m-r": { label: "minus the other two" } },
+            flows: [...loop, { path: ["s-f1", "f1-m"], packet: "fn", count: 1, period: 3 }, { path: ["s-f2", "f2-m"], packet: "fn", count: 1, period: 3, phase: 0.33 }, { path: ["s-f3", "f3-m"], packet: "fn", count: 1, period: 3, phase: 0.66 }] } },
+        { name: "Settled", title: `After ${REG.passes} passes nothing moves`,
+          body: [`Stop when a full pass changes no function by more than a tiny tolerance. Here: ${REG.passes} passes.`, `Final fit: RSS ${m(REG.rss)}, R² = ${fmt(r2(REG.rss), 3)}. These are the three panels of Section 5.`],
+          tip: "It settles fast because year, age and education are almost unrelated.",
+          changes: [["~", `Pass 2 → ${REG.passes}`], ["~", `Max change ${fmt(moveOf(2), 2)} → under 0.00000001`]],
+          metrics: nums(REG.passes, REG.rss, last.biggest), detail: row(null),
+          state: { nodes: { f1: { badge: "done" }, f2: { badge: "done" }, f3: { badge: "done" }, model: { badge: "settled" } }, flows: [] } },
+        { name: "No end", tag: "problem", title: "Break it: a level with no positives never settles",
+          body: [`Same loop inside the logistic GAM of Section 7: yes/no "wage > 250", all 3,000 rows. Not one of the 268 workers below high school is a yes.`,
+            `Round after round the loop lowers f₃(< HS): ${drift[0]}, ${drift[1]}, ${drift[2]} … ${drift[24]} after 25 rounds. It is heading for −∞.`],
+          tip: "A group with 0 positives has no finite best log-odds. Every step toward −∞ fits a little better.",
+          changes: [["!", `f₃(< HS) ${drift[23]} → ${drift[24]} in the last round`], ["!", "about 1 lower every round: no convergence"]],
+          metrics: { pass: 25, rss: "–", r2: "–", move: { value: Math.abs(HS_DRIFT[24] - HS_DRIFT[23]), tone: "loss" } },
+          detail: `f₃ in log-odds after 25 rounds: <span class="bad">&lt; HS ${fmt(LOGIT_ALL.edu[0], 1)}</span> · HS ${fmt(LOGIT_ALL.edu[1], 1)} · some college ${fmt(LOGIT_ALL.edu[2], 1)} · college ${fmt(LOGIT_ALL.edu[3], 1)} · advanced ${signedText(LOGIT_ALL.edu[4])}`,
+          state: { focus: ["res", "smooth", "f3", "model"], nodes: { f3: { tone: "loss", badge: `< HS: ${drift[24]} ↓`, sub: "0 of 268 are yes" }, data: { sub: "yes / no: wage > 250" }, f1: { sub: "a line" } },
+            flows: [...loop, { path: ["s-f3", "f3-m"], packet: "fn", count: 2, period: 1.6 }] } },
+        { name: "Refit", tag: "fix", title: "Fix: look at the crosstab, drop the empty level, refit",
+          body: ["The book's fix: fit the model on the 2,732 workers with at least a high school degree. Now every level has some positives.",
+            `The loop settles. f₃ in log-odds: ${LOGIT_HS.edu.slice(1).map((v) => signedText(v)).join(", ")}. It rises with every level of education.`],
+          tip: "Before a logistic model with categories: <code>pd.crosstab(y, category)</code>. A zero cell means trouble.",
+          changes: [["-", "268 rows below high school"], ["~", `change of f₃ in the last round: ${fmt(Math.abs(HS_DRIFT[24] - HS_DRIFT[23]), 1)} → ${fmt(settle, 6)}`]],
+          metrics: { pass: 25, rss: "–", r2: "–", move: settle },
+          detail: `40 years old, 2006: Pr(wage &gt; 250) = <span class="out">${[1, 2, 3, 4].map((k) => `${LEVELS[k]} ${fmt(1 / (1 + Math.exp(-(LOGIT_HS.beta0 + LOGIT_HS.year[3] + LOGIT_HS.age[P.age] + LOGIT_HS.edu[k]))), 3)}`).join(" · ")}</span>`,
+          state: { nodes: { f3: { badge: "4 levels", sub: "4 level means" }, data: { sub: "2,732 workers", badge: "− 268 rows" }, f1: { sub: "a line" }, model: { badge: "settled" } }, flows: loop } },
+      ],
+    });
+  }
+
+  /* ── 7. The logistic GAM ── */
+  {
+    const draw = panels(["l1-svg", "l2-svg", "l3-svg"], { yMin: -6, yMax: 3, yTicks: [-6, -4, -2, 0, 2] }, "effect on the log-odds");
+    const START = { year: 2006, age: AGES.indexOf(40), edu: 3 };
+    let rows = "all";
+    const who = workerControls("lg", START, (reset) => { if (reset) rows = "all"; render(); });
+    function render() {
+      if (rows === "hs" && who.edu === 0) who.edu = 1;
+      const model = rows === "all" ? LOGIT_ALL : LOGIT_HS;
+      AiLab.pressOne($("lg-rows"), "data-rows", rows); AiLab.pressOne($("lg-edu"), "data-edu", String(who.edu));
+      $("lg-edu").querySelector('[data-edu="0"]').disabled = rows === "hs";
+      draw(model, who);
+      const a = model.year[who.year - 2003], b = model.age[who.age], c = model.edu[who.edu], eta = model.beta0 + a + b + c, pr = 1 / (1 + Math.exp(-eta));
+      const sp = (v, digits = 2) => signedText(v, digits).replace(/^(.)/, "$1 ");
+      setHtml("lg-sum", `log-odds = <span class="s-param">β<sub>0</sub></span> + <span class="s-param">β<sub>1</sub></span>·year + <span class="s-param">f<sub>2</sub></span>(${AGES[who.age]}) + <span class="s-param">f<sub>3</sub></span>(${LEVELS[who.edu]})<br>&nbsp;&nbsp; = ${fmt(model.beta0, 2)} ${sp(a)} ${sp(b)} ${sp(c)} = <b>${fmt(eta, 2)}</b><br><span class="s-pred">Pr(wage &gt; 250)</span> = 1 / (1 + e<sup>${fmt(-eta, 2)}</sup>) = <b class="s-pred">${pr < 0.0005 ? pr.toExponential(1).replace("e-", " · 10⁻").replace("-", "−") : fmt(pr, 3)}</b>`);
+      const st = $("lg-status");
+      if (rows === "all") { st.className = "status bad"; st.textContent = `f₃(< HS) = ${fmt(LOGIT_ALL.edu[0], 1)} after 25 rounds, and still falling by about 1 per round. The other levels are fine, but this is not a finished fit.`; }
+      else { st.className = "status good"; st.textContent = `All four levels have a finite estimate. From HS to an advanced degree the log-odds rise by ${fmt(LOGIT_HS.edu[4] - LOGIT_HS.edu[1], 1)}: the odds are ${fmt(Math.exp(LOGIT_HS.edu[4] - LOGIT_HS.edu[1]), 0)} times higher.`; }
+      follow("logit", { year: who.year, age: who.age, edu: who.edu, hs: rows === "hs" ? 1 : 0 }, "lg");
+    }
+    $("lg-rows").addEventListener("click", (event) => { const b = event.target.closest("button[data-rows]"); if (!b) return; rows = b.dataset.rows; render(); });
+    render();
+  }
+
+  /* ───────────────────────── Formula explainers ───────────────────────── */
+  {
+    const S = { g: `<span class="s-pred">g</span>`, lam: `<span class="s-neutral">λ</span>`, Sl: `<span class="s-neutral">S<sub>λ</sub></span>`, y: `<span class="s-data">y</span>`, gh: `<span class="s-pred">ĝ<sub>λ</sub></span>` };
+    const T = (d) => Toy.at(clamp(d.loglam, -4, 4));
+    const toyData = () => ({ loglam: LIVE.toy.loglam, i: LIVE.toy.i + 1 });
+    const lamWhatIfs = (step, low, high) => [
+      { label: "λ 100× larger", set: { add: { loglam: 2 } }, step, html: high },
+      { label: "λ 100× smaller", set: { add: { loglam: -2 } }, step, html: low },
+    ];
+
+    /* 1. The smoothing-spline objective. Live: λ of the widget in Section 1. */
+    EX.obj = AiLab.explain($("obj-formula"), {
+      says: `Score every candidate curve by two things, <b>how far it misses the points</b> and <b>how much it bends</b>, and take the curve with the lowest total. λ says how many units of miss one unit of bend is worth.`,
+      readAloud: [{ say: "find the g that minimizes", key: "g" }, { say: "the sum over the points of y i minus g of x i, squared", key: "rss" }, "plus", { say: "lambda", key: "lam" }, "times", { say: "the integral of g double-prime squared", key: "rough" }],
+      symbols: [
+        { symbol: S.g, name: "the curve", say: "g", key: "g", means: "Any function with a slope and a curvature. The thing being searched for.", example: "not a number: a whole curve" },
+        { symbol: "Σ<sub>i</sub>", name: "sum over the points", say: "the sum of", key: "sum", means: "Add up over the n training points.", example: "<code>np.sum(...)</code>" },
+        { symbol: `g″(t)`, name: "second derivative", say: "g double-prime of t", key: "g2", means: "How fast the slope of g changes at t. 0 on a straight stretch.", example: "the steering-wheel angle, if g is the road" },
+        { symbol: "∫ … dt", name: "integral", say: "the integral of", key: "int", means: "Add up over every position t along the x-axis, not only at the data points.", example: "a sum over infinitely many tiny steps" },
+        { symbol: S.lam, name: "tuning parameter", say: "lambda", key: "lam", means: "The price of roughness. You choose it (or cross-validation does).", example: "the “smoothing” dial" },
+      ],
+      symbolsRule: `<b>The rule:</b> one prime (′) = slope, two primes (″) = change of slope. Squaring makes bends to the left and to the right count the same.`,
+      parts: [
+        { key: "rss", fig: "rss", means: "The loss: small when the curve is close to the points.", depends: "g and the data" },
+        { key: "rough", fig: "rough", means: "The roughness: total squared bending of the curve.", depends: "g only" },
+        { key: "lam", fig: "lam", means: "How expensive roughness is.", depends: "your choice" },
+        { key: "pen", fig: "pen", means: "The penalty: price × roughness.", depends: "λ and g" },
+      ],
+      buildSteps: [
+        { math: `Σ<sub>i</sub> (${S.y}<sub>i</sub> − ${S.g}(x<sub>i</sub>))²`, caption: "Start with the RSS. Alone it is minimized by any curve through the points.", step: 0, key: "rss" },
+        { math: `∫ ${S.g}″(t)² dt`, caption: "Measure how much a curve bends in total. A line has 0.", step: 1, key: "rough" },
+        { math: `RSS + ${S.lam} · ∫ ${S.g}″(t)² dt`, caption: "Add the two with an exchange rate λ. Now interpolating is expensive.", step: 4, key: "pen" },
+      ],
+      figure: { kind: "ladder", label: "The two parts of the smoothing-spline objective for the fitted curve, and their total", digits: 2, data: toyData,
+        rows: [
+          { key: "rss", label: "RSS (fit)", kind: "loss", unit: "u", calc: (d) => T(d).rss, how: () => "Σ (y − ĝ)² over the 25 points" },
+          { key: "rough", label: "∫ ĝ″² (bends)", kind: "pred", digits: 3, calc: (d) => T(d).rough, how: () => "total squared curvature of the fitted curve" },
+          { key: "lam", label: "λ (price)", kind: "neutral", digits: 4, calc: (d) => T(d).lam },
+          { key: "pen", label: "λ × bends", kind: "neutral", unit: "u", calc: (d, v) => v.lam * v.rough, how: (d, v) => `${lamText(Math.log10(v.lam))} × ${fmt(v.rough, 3)}` },
+          { key: "total", label: "total", kind: "loss", unit: "u", total: true, calc: (d, v) => v.rss + v.pen, how: (d, v, t) => `${t(v.rss)} + ${t(v.pen)}` },
+        ],
+        results: [{ token: "rss", label: "RSS", kind: "loss" }, { token: "rough", label: "roughness", kind: "pred", digits: 3 }, { token: "total", label: "total", kind: "loss" }] },
+      steps: [
+        { stage: "rss", title: "How far does the curve miss?", html: `For the smoothing spline of the widget (λ = {lam|4}): RSS = <b class="s-loss">{rss}</b>.` },
+        { stage: "rough", title: "How much does it bend?", html: `∫ ĝ″² = <b>{rough|3}</b>. The true curve sin(x) has about 4.7 over this range.` },
+        { stage: "lam", title: "The price", html: `λ = <b>{lam|4}</b>: one unit of roughness costs as much as {lam|4} units of RSS.` },
+        { stage: "pen", title: "The penalty", html: `λ × roughness = <b>{pen}</b>.` },
+        { stage: "total", title: "The total: {total}", html: `{rss} + {pen} = <b>{total}</b>. No other curve, of any shape, has a lower total at this λ. The lab tries three: the interpolant, the least squares line and a shifted copy.` },
+      ],
+      whatIf: lamWhatIfs(4,
+        `A cheap bend: the curve bends more ({rough.before|3} → <b>{rough|3}</b>) to get closer to the points (RSS {rss.before} → <b class="s-loss">{rss}</b>). It starts to follow the noise.`,
+        `An expensive bend: the curve gives up roughness ({rough.before|3} → <b>{rough|3}</b>) and pays in fit (RSS {rss.before} → <b class="s-loss">{rss}</b>). Far enough and it is a straight line with roughness 0.`),
+      whatIfReset: "Back to the widget's λ",
+      why: [
+        `<b>Why the second derivative?</b> A steep line is not rough. Only a <b>change</b> of direction is. The first derivative would punish any slope and pull the fit toward a flat constant.`,
+        `<b>Why an integral?</b> A curve could be calm at the 25 data points and go wild between them. The integral watches the whole range.`,
+        `<b>Loss + λ · penalty</b> is the pattern of ridge, lasso, weight decay and the SVM. Only the meaning of “too complex” changes.`,
+      ],
+      again: [
+        { href: "../02-classic-ml/02-05-overfitting-and-regularization.html#regularization", label: "02-05 §4 · Regularization", note: "loss + λ · Σw²: the same trade, for weights." },
+        { href: "../01-math-toolkit/01-04-derivatives.html", label: "01-04 · Derivatives", note: "slope; the second derivative is the slope of the slope." },
+        { href: "11-04-polynomials-and-splines.html#knots", label: "11-04 §6 · Natural splines", note: "the shape the winner always has." },
+      ],
+    });
+
+    /* 2. Effective degrees of freedom. */
+    const others = (d) => { const t = T(d); return t.df - t.S[0][0] - t.S[12][12] - t.S[24][24]; };
+    EX.df = AiLab.explain($("df-formula"), {
+      says: `Each fitted value is a weighted mix of all the y's. <b>Add up how much every point listens to its own y</b>: that total is how many free parameters the fit behaves like.`,
+      readAloud: [
+        [{ say: "g-hat", key: "g" }, "equals", { say: "the matrix S lambda", key: "S" }, "times", { say: "the vector y", key: "y" }],
+        [{ say: "the effective degrees of freedom", key: "df" }, "are", { say: "the sum of the diagonal entries of S lambda", key: "trace" }],
+      ],
+      symbols: [
+        { symbol: S.gh, name: "fitted values", say: "g-hat", key: "g", means: "The n heights of the fitted curve at the training x's.", example: "25 numbers" },
+        { symbol: S.Sl, name: "smoother matrix", say: "S lambda", key: "S", means: "n × n weights. Row i makes fitted value i from all the y's.", example: "<code>np.linalg.solve(W + lam*K, W)</code>" },
+        { symbol: S.y, name: "responses", say: "y", key: "y", means: "The n observed values.", example: "25 numbers" },
+        { symbol: `{${S.Sl}}<sub>ii</sub>`, name: "diagonal entry", say: "S i i", key: "sii", means: "The weight of y<sub>i</sub> in its own fitted value.", example: "the white bar in the picture" },
+        { symbol: `<span class="s-neutral">df<sub>λ</sub></span>`, name: "effective df", say: "d f lambda", key: "df", means: "The trace of S: its diagonal added up.", example: "<code>np.trace(S)</code>" },
+      ],
+      symbolsRule: `<b>The rule:</b> for plain least squares the same sum gives exactly the number of coefficients. That is what makes it a fair way to count.`,
+      parts: [
+        { key: "S", fig: "s1 smid s25 rest", means: "Depends only on where the x's are and on λ. Not on y.", depends: "x and λ" },
+        { key: "sii", fig: "s1 smid s25", means: "Near 1: the point decides its own fitted value. Near 0: its neighbors decide.", depends: "λ and how crowded the point is" },
+        { key: "trace", fig: "df", means: "All n diagonal entries added up.", depends: "λ" },
+      ],
+      buildSteps: [
+        { math: `${S.gh}(x<sub>i</sub>) = Σ<sub>j</sub> {${S.Sl}}<sub>ij</sub> · ${S.y}<sub>j</sub>`, caption: "One row of the matrix equation: a weighted sum of the y's.", step: 0, key: "S" },
+        { math: `{${S.Sl}}<sub>ii</sub>`, caption: "Pick out the weight of the point's own y.", step: 1, key: "sii" },
+        { math: `df<sub>λ</sub> = Σ<sub>i</sub> {${S.Sl}}<sub>ii</sub>`, caption: "Add it up over all points.", step: 4, key: "trace" },
+      ],
+      figure: { kind: "ladder", label: "Three diagonal entries of the smoother matrix, the other 22, and their sum", digits: 3, data: toyData,
+        rows: [
+          { key: "s1", label: "S₁₁ (first)", kind: "neutral", unit: "s", full: () => 1, calc: (d) => T(d).S[0][0], how: () => "an end point: fewer neighbors, so it listens more to itself" },
+          { key: "smid", label: "S₁₃,₁₃ (middle)", kind: "neutral", unit: "s", full: () => 1, calc: (d) => T(d).S[12][12] },
+          { key: "s25", label: "S₂₅,₂₅ (last)", kind: "neutral", unit: "s", full: () => 1, calc: (d) => T(d).S[24][24] },
+          { key: "rest", label: "the other 22", kind: "neutral", unit: "df", digits: 2, full: () => 25, calc: others },
+          { key: "df", label: "df = the sum", kind: "neutral", unit: "df", digits: 2, total: true, full: () => 25, calc: (d, v) => v.s1 + v.smid + v.s25 + v.rest },
+        ],
+        results: [{ token: "df", label: "df", kind: "neutral", digits: 2 }] },
+      steps: [
+        { stage: "s1", title: "The first point", html: `At the widget's λ: S₁₁ = <b>{s1}</b>. The fitted value at the first point takes that share from its own y.` },
+        { stage: "smid", title: "A point in the middle", html: `S₁₃,₁₃ = <b>{smid}</b>. It has neighbors on both sides to share with, so it listens less to itself.` },
+        { stage: "s25", title: "The last point", html: `S₂₅,₂₅ = <b>{s25}</b>. End points always have the largest entries: the leverage of 10-06.` },
+        { stage: "rest", title: "The other 22", html: `Their diagonal entries add up to <b>{rest}</b>.` },
+        { stage: "df", title: "Effective degrees of freedom: {df}", html: `{s1} + {smid} + {s25} + {rest} = <b>{df}</b>. The curve is as flexible as a least squares fit with about that many coefficients.` },
+      ],
+      whatIf: lamWhatIfs(4,
+        `Less smoothing: every point listens more to its own y (the middle point: {smid.before} → <b>{smid}</b>). df rises from {df.before} to <b>{df}</b>. The ceiling is 25: one per point.`,
+        `More smoothing: the weights spread out (the middle point: {smid.before} → <b>{smid}</b>). df falls from {df.before} to <b>{df}</b>. The floor is 2: a straight line.`),
+      whatIfReset: "Back to the widget's λ",
+      why: [
+        `<b>Why not just count parameters?</b> There are always n of them here. The penalty ties them together, and how tightly depends on λ.`,
+        `<b>Why is the floor 2?</b> A straight line has roughness 0, so the penalty never touches it. Intercept and slope stay free whatever λ is.`,
+        `<b>Why it matters:</b> df is a scale everyone shares. "A smoothing spline with 5 df" means the same in every library; "λ = 0.6" does not.`,
+      ],
+      again: [
+        { href: "../10-statistical-learning/10-06-regression-in-practice.html#leverage", label: "10-06 §5 · Leverage", note: "the diagonal of the hat matrix: the same number for least squares." },
+        { href: "11-04-polynomials-and-splines.html#df-count", label: "11-04 §6 · Counting df", note: "K + 4 for a cubic spline, and who counts the intercept." },
+      ],
+    });
+
+    /* 3. LOOCV from one fit. Live: the λ and the point of the widget. */
+    const one = (d) => { const t = T(d), i = clamp(Math.round(d.i), 1, Toy.n) - 1; return { t, i, res: Toy.y[i] - t.g[i], sii: t.S[i][i] }; };
+    EX.cv = AiLab.explain($("cv-formula"), {
+      says: `<b>Take each point's ordinary miss and divide it by “one minus how much the point pulled the curve toward itself”.</b> That gives the miss the point would have had if it had been left out. Square, add up.`,
+      readAloud: [{ say: "the cross-validated RSS", key: "cv" }, "is", { say: "the sum over the points of", key: "sum" }, { say: "y i minus g-hat at x i", key: "res" }, "divided by", { say: "one minus S i i", key: "one" }, ", squared"],
+      symbols: [
+        { symbol: `<span class="s-val">RSS<sub>cv</sub>(λ)</span>`, name: "LOOCV error", say: "the cross-validated RSS", key: "cv", means: "The sum of squared leave-one-out misses, for this λ.", example: "lower = this λ predicts new points better" },
+        { symbol: `${S.y}<sub>i</sub> − ${S.gh}(x<sub>i</sub>)`, name: "residual", say: "y i minus g-hat at x i", key: "res", means: "The miss of point i for the fit on all n points.", example: "a red stick in Section 1" },
+        { symbol: `{${S.Sl}}<sub>ii</sub>`, name: "self-weight", say: "S i i", key: "sii", means: "How much y<sub>i</sub> counts in its own fitted value (Section 2).", example: "between 0 and 1" },
+      ],
+      symbolsRule: `<b>The rule:</b> the same shortcut as (5.2) in 10-09 for least squares, with S<sub>ii</sub> in the role of the leverage h<sub>i</sub>.`,
+      parts: [
+        { key: "res", fig: "res", means: "Too small: the point helped to place the curve it is measured against.", depends: "λ and the data" },
+        { key: "one", fig: "one", means: "The correction factor. Small when the point had a lot of pull.", depends: "x and λ only" },
+        { key: "term", fig: "loo sq", means: "The honest miss of point i, squared.", depends: "both" },
+      ],
+      buildSteps: [
+        { math: `${S.y}<sub>i</sub> − ${S.gh}<sup>(−i)</sup>(x<sub>i</sub>)`, caption: "What LOOCV wants: the miss at x<sub>i</sub> of a curve fitted without point i. That would be n fits.", step: 3 },
+        { math: `= (${S.y}<sub>i</sub> − ${S.gh}(x<sub>i</sub>)) ÷ (1 − {${S.Sl}}<sub>ii</sub>)`, caption: "For a smoothing spline this is exactly the ordinary residual, blown up by 1 / (1 − S<sub>ii</sub>). One fit.", step: 3, key: "term" },
+        { math: `RSS<sub>cv</sub> = Σ<sub>i</sub> ( … )²`, caption: "Square and add over all points. Repeat for each λ and keep the smallest.", step: 6, key: "cv" },
+      ],
+      figure: { kind: "ladder", label: "The leave-one-out miss of one point from a single fit, and the total over all points", digits: 3, data: toyData,
+        rows: [
+          { key: "res", label: "y − ĝ", kind: "loss", unit: "r", calc: (d) => one(d).res, how: (d) => `point ${one(d).i + 1}: ${fmt(Toy.y[one(d).i], 3)} − ${fmt(one(d).t.g[one(d).i], 3)}` },
+          { key: "sii", label: "S_ii", kind: "neutral", unit: "s", full: () => 1, calc: (d) => one(d).sii },
+          { key: "one", label: "1 − S_ii", kind: "neutral", unit: "s", full: () => 1, calc: (d, v) => 1 - v.sii },
+          { key: "loo", label: "left-out miss", kind: "val", unit: "r", calc: (d, v) => v.res / Math.max(1e-9, v.one), how: (d, v, t) => `${t(v.res)} ÷ ${t(v.one)}` },
+          { key: "sq", label: "squared", kind: "val", unit: "q", calc: (d, v) => v.loo ** 2 },
+          { key: "rest", label: "the other 24", kind: "val", unit: "q", digits: 2, calc: (d, v) => one(d).t.cv - v.sq },
+          { key: "cv", label: "RSS_cv", kind: "val", unit: "q", digits: 2, total: true, calc: (d, v) => v.sq + v.rest },
+        ],
+        results: [{ token: "loo", label: "left-out miss", kind: "val" }, { token: "cv", label: "RSS_cv", kind: "val", digits: 2 }] },
+      steps: [
+        { stage: "res", title: "The ordinary residual of point {i|0}", html: `From the fit on all 25 points: y − ĝ = <b class="s-loss">{res}</b>.` },
+        { stage: "sii", title: "How much did it pull?", html: `S<sub>ii</sub> = <b>{sii}</b>: that share of its fitted value came from its own y.` },
+        { stage: "one", title: "One minus that", html: `1 − S<sub>ii</sub> = <b>{one}</b>.` },
+        { stage: "loo", title: "Divide: the miss if it had been left out", html: `{res} ÷ {one} = <b class="s-val">{loo}</b>. Larger than the ordinary residual, always: without the point, the curve would not have leaned toward it.` },
+        { stage: "sq", title: "Square it", html: `({loo})² = <b>{sq}</b>.` },
+        { stage: "rest", title: "The same for the other 24 points", html: `Their squared left-out misses add up to <b>{rest|2}</b>.` },
+        { stage: "cv", title: "RSS_cv = {cv|2}", html: `{sq} + {rest|2} = <b class="s-val">{cv|2}</b>: the dot on the amber curve in Section 2. 25 leave-one-out fits would give the same number.` },
+      ],
+      whatIf: [
+        { label: "λ 100× smaller", set: { add: { loglam: -2 } }, step: 6, html: `The curve hugs the points: the residual shrinks ({res.before} → {res}). But S<sub>ii</sub> jumps to {sii}, so the divisor is only {one}, and the left-out miss is <b class="s-val">{loo}</b>: almost twice the residual you see. The more a curve hugs its points, the less its training residuals can be trusted, and this divisor says by how much. RSS_cv: {cv.before|2} → <b>{cv|2}</b>. Whether that is better depends on where you started; the amber curve has its minimum where the two effects balance.` },
+        { label: "λ 100× larger", set: { add: { loglam: 2 } }, step: 6, html: `A stiff curve: S<sub>ii</sub> = {sii}, the point hardly pulls, and leaving it out changes little ({res} ÷ {one} = {loo}). The training residual is honest now, but large: a stiff curve misses the waves. RSS_cv {cv.before|2} → <b>{cv|2}</b>.` },
+        { label: "The first point instead", set: { i: 1 }, step: 6, html: `An end point. S<sub>ii</sub> = {sii} (it was {sii.before} for the other point): ends have more pull, so their residuals get the largest correction: {res} → <b class="s-val">{loo}</b>.` },
+      ],
+      whatIfReset: "Back to the widget's λ and point",
+      why: [
+        `<b>Why does this work?</b> The fit is linear in y (ĝ = Sy). For such fits, removing a point changes its own fitted value by a known fraction: S<sub>ii</sub> of its residual.`,
+        `<b>What you gain:</b> n fits become 1. Trying 100 values of λ on 3,000 workers is 100 fits, not 300,000.`,
+      ],
+      again: [
+        { href: "../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#shortcut", label: "10-09 §4 · The shortcut", note: "the same formula for least squares, with the leverage h<sub>i</sub>." },
+        { href: "../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#loocv", label: "10-09 §3 · LOOCV", note: "what is being computed, the slow way." },
+      ],
+    });
+
+    /* 4. The additive model. Live: the worker of Section 5. */
+    const gamData = () => ({ year: LIVE.gam.year, age: AGES[LIVE.gam.age], edu: LIVE.gam.edu });
+    const ageIndex = (a) => { let best = 0; AGES.forEach((v, i) => { if (Math.abs(v - a) < Math.abs(AGES[best] - a)) best = i; }); return best; };
+    EX.gam = AiLab.explain($("gam-formula"), {
+      says: `<b>Look up each feature on its own curve, and add the readings to the average.</b> No feature needs to know the value of another.`,
+      readAloud: [{ say: "y-hat", key: "y" }, "equals", { say: "beta zero", key: "b0" }, "plus", { say: "f one of the first feature", key: "f1" }, "plus", { say: "f two of the second feature", key: "f2" }, "and so on, up to", { say: "f p of the last feature", key: "fp" }],
+      symbols: [
+        { symbol: `<span class="s-pred">ŷ<sub>i</sub></span>`, name: "prediction", say: "y-hat", key: "y", means: "The model's value for row i.", example: "a wage in $1,000" },
+        { symbol: `<span class="s-param">β<sub>0</sub></span>`, name: "intercept", say: "beta zero", key: "b0", means: "The overall level: the mean of y, because every f averages to 0.", example: "111.7" },
+        { symbol: `<span class="s-param">f<sub>j</sub></span>`, name: "function of feature j", say: "f j", key: "f1", means: "A fitted curve (or a set of level constants) for one feature.", example: "one panel of the picture" },
+        { symbol: `<span class="s-data">x<sub>ij</sub></span>`, name: "feature j of row i", say: "x i j", means: "The value you look up on curve j.", example: "age = 40" },
+      ],
+      symbolsRule: `<b>The rule:</b> a linear model is the special case f<sub>j</sub>(x) = β<sub>j</sub>·x. A GAM lets each f<sub>j</sub> bend.`,
+      parts: [
+        { key: "b0", fig: "b0", means: "Where everyone starts.", depends: "the mean of y" },
+        { key: "f1", fig: "f1", means: "The reading on the first curve.", depends: "feature 1 only" },
+        { key: "f2", fig: "f2", means: "The reading on the second curve.", depends: "feature 2 only" },
+        { key: "fp", fig: "f3", means: "The reading on the last one. For a category: the constant of its level.", depends: "feature p only" },
+        { key: "y", fig: "yhat", means: "The sum.", depends: "all features, one at a time" },
+      ],
+      buildSteps: [
+        { math: `<span class="s-pred">ŷ</span> = <span class="s-param">β<sub>0</sub></span> + <span class="s-param">β<sub>1</sub></span>x<sub>1</sub> + … + <span class="s-param">β<sub>p</sub></span>x<sub>p</sub>`, caption: "Multiple linear regression (02-01): each feature has a straight-line effect.", step: 0 },
+        { math: `<span class="s-param">β<sub>j</sub></span>x<sub>j</sub> → <span class="s-param">f<sub>j</sub></span>(x<sub>j</sub>)`, caption: "Swap each straight line for a smooth function of that one feature.", step: 2, key: "f1" },
+        { math: `<span class="s-pred">ŷ</span> = <span class="s-param">β<sub>0</sub></span> + Σ<sub>j</sub> <span class="s-param">f<sub>j</sub></span>(x<sub>j</sub>)`, caption: "Still a plain sum. That is the word “additive”.", step: 4, key: "y" },
+      ],
+      figure: { kind: "ladder", label: "The prediction for one worker: the average plus the reading on each of the three curves", digits: 1, data: gamData,
+        rows: [
+          { key: "b0", label: "β₀ (average)", kind: "param", unit: "w", calc: () => REG.beta0, how: () => "the mean wage of all 3,000 workers" },
+          { key: "f1", label: "f₁(year)", kind: "param", unit: "f", calc: (d) => REG.year[clamp(Math.round(d.year), 2003, 2009) - 2003], how: (d) => `year ${clamp(Math.round(d.year), 2003, 2009)}` },
+          { key: "f2", label: "f₂(age)", kind: "param", unit: "f", calc: (d) => REG.age[ageIndex(d.age)], how: (d) => `age ${AGES[ageIndex(d.age)]}` },
+          { key: "f3", label: "f₃(education)", kind: "param", unit: "f", calc: (d) => REG.edu[clamp(Math.round(d.edu), 0, 4)], how: (d) => LEVELS[clamp(Math.round(d.edu), 0, 4)] },
+          { key: "yhat", label: "ŷ = the sum", kind: "pred", unit: "w", total: true, calc: (d, v) => v.b0 + v.f1 + v.f2 + v.f3, how: (d, v, t) => `${t(v.b0)} + ${t(v.f1)} + ${t(v.f2)} + ${t(v.f3)}` },
+        ],
+        results: [{ token: "yhat", label: "ŷ", kind: "pred" }] },
+      steps: [
+        { stage: "b0", title: "Start from the average", html: `β₀ = <b>{b0}</b> thousand dollars.` },
+        { stage: "f1", title: "Read the year curve", html: `f₁ at year {year|0}: <b>{f1|+}</b>.` },
+        { stage: "f2", title: "Read the age curve", html: `f₂ at age {age|0}: <b>{f2|+}</b>.` },
+        { stage: "f3", title: "Read the education bar", html: `f₃ for this level: <b>{f3|+}</b>.` },
+        { stage: "yhat", title: "Add: ŷ = {yhat}", html: `{b0} {f1|+} {f2|+} {f3|+} = <b class="s-pred">{yhat}</b> thousand dollars, for the worker of the widget in Section 5.` },
+      ],
+      whatIf: [
+        { label: "One level more education", set: { fn: (d) => ({ edu: Math.min(4, d.edu + 1) }) }, step: 4, html: `Only f₃ changes: {f3.before|+} → <b>{f3|+}</b>. The other readings stay exactly as they were, and ŷ moves by that same difference: {yhat.before} → <b class="s-pred">{yhat}</b>. That is “holding the others fixed”.` },
+        { label: "The same worker at 25", set: { age: 25 }, step: 4, html: `Only f₂ changes: {f2.before|+} → <b>{f2|+}</b>. ŷ = <b class="s-pred">{yhat}</b>. The model says the age effect is the same for every education level: additive means no interactions.` },
+        { label: "In 2009", set: { year: 2009 }, step: 4, html: `f₁: {f1.before|+} → <b>{f1|+}</b>. A small effect next to age and education: ŷ {yhat.before} → <b class="s-pred">{yhat}</b>.` },
+      ],
+      whatIfReset: "Back to the widget's worker",
+      why: [
+        `<b>Why additive?</b> With p features, one free function of all of them needs data in every corner of a p-dimensional space (the curse of dimensionality). p functions of one feature each need only p one-dimensional fits.`,
+        `<b>What it costs:</b> the model cannot say “this feature matters more when that one is high”. You add such a term by hand if you believe in it.`,
+      ],
+      again: [
+        { href: "../02-classic-ml/02-01-linear-regression.html", label: "02-01 · Linear regression", note: "the straight-line version, and “all else equal”." },
+        { href: "../10-statistical-learning/10-06-regression-in-practice.html#interactions", label: "10-06 §2 · Interactions", note: "what an additive model leaves out." },
+      ],
+    });
+
+    /* 5. The logistic GAM. Live: the worker and the row choice of Section 7. */
+    const lgModel = (d) => (d.hs >= 0.5 ? LOGIT_HS : LOGIT_ALL);
+    const lgEdu = (d) => { const k = clamp(Math.round(d.edu), 0, 4); return lgModel(d).edu[k] === null ? 1 : k; };
+    EX.lg = AiLab.explain($("lg-formula"), {
+      says: `<b>The same sum of curves, but what it produces is the log-odds.</b> Squash the log-odds with the sigmoid and you have a probability.`,
+      readAloud: [{ say: "the log of the odds, p over one minus p,", key: "logit" }, "equals", { say: "beta zero", key: "b0" }, "plus", { say: "f one of X one", key: "f1" }, "plus", { say: "f two of X two", key: "f2" }, "and so on, up to", { say: "f p of X p", key: "fp" }],
+      symbols: [
+        { symbol: `<span class="s-pred">p(X)</span>`, name: "probability", say: "p of X", key: "p", means: "Pr(Y = 1 | X): the chance of a “yes” for these feature values.", example: "Pr(wage &gt; 250)" },
+        { symbol: "p / (1 − p)", name: "odds", say: "the odds", key: "odds", means: "Yes against no. p = 0.2 → odds 0.25, “1 to 4”.", example: "02-04 §6" },
+        { symbol: "log( · )", name: "log-odds (logit)", say: "the log of the odds", key: "logit", means: "Runs from −∞ to +∞, so a sum of curves can never leave the allowed range.", example: "0 = fifty-fifty" },
+        { symbol: `<span class="s-param">f<sub>j</sub></span>`, name: "function of feature j", say: "f j", key: "f1", means: "How feature j shifts the log-odds.", example: "a line, a spline, or level constants" },
+      ],
+      symbolsRule: `<b>The rule:</b> logistic regression is the special case f<sub>j</sub>(X<sub>j</sub>) = β<sub>j</sub>X<sub>j</sub>. Adding 1 to the log-odds multiplies the odds by e ≈ 2.72.`,
+      parts: [
+        { key: "b0", fig: "b0", means: "The log-odds of an average row.", depends: "how rare a yes is" },
+        { key: "f1", fig: "fy", means: "The shift from the first feature (here: a line in year).", depends: "that feature only" },
+        { key: "f2", fig: "fa", means: "The shift from the second (a smooth curve in age).", depends: "that feature only" },
+        { key: "fp", fig: "fe", means: "The shift from the last (a constant per education level).", depends: "that feature only" },
+        { key: "logit", fig: "eta p", means: "The sum is a log-odds; the sigmoid turns it into a probability.", depends: "all of them" },
+      ],
+      buildSteps: [
+        { math: `log(<span class="s-pred">p</span> / (1 − <span class="s-pred">p</span>)) = <span class="s-param">β<sub>0</sub></span> + <span class="s-param">β<sub>1</sub></span>X<sub>1</sub> + … + <span class="s-param">β<sub>p</sub></span>X<sub>p</sub>`, caption: "Logistic regression (ISLP 4.6 / 7.17): linear in the log-odds.", step: 0 },
+        { math: `<span class="s-param">β<sub>j</sub></span>X<sub>j</sub> → <span class="s-param">f<sub>j</sub></span>(X<sub>j</sub>)`, caption: "The same swap as for regression.", step: 2, key: "f2" },
+        { math: `<span class="s-pred">p</span> = 1 / (1 + e<sup>−log-odds</sup>)`, caption: "Undo the log-odds with the sigmoid (02-04).", step: 5, key: "p" },
+      ],
+      figure: { kind: "ladder", label: "From the three effects to the log-odds to the probability of a high wage", digits: 2,
+        data: () => ({ year: LIVE.logit.year, age: AGES[LIVE.logit.age], edu: LIVE.logit.edu, hs: LIVE.logit.hs }),
+        rows: [
+          { key: "b0", label: "β₀", kind: "param", unit: "l", calc: (d) => lgModel(d).beta0 },
+          { key: "fy", label: "β₁·year", kind: "param", unit: "l", calc: (d) => lgModel(d).year[clamp(Math.round(d.year), 2003, 2009) - 2003], how: (d) => `year ${clamp(Math.round(d.year), 2003, 2009)}, measured from the average year` },
+          { key: "fa", label: "f₂(age)", kind: "param", unit: "l", calc: (d) => lgModel(d).age[ageIndex(d.age)], how: (d) => `age ${AGES[ageIndex(d.age)]}` },
+          { key: "fe", label: "f₃(education)", kind: "param", unit: "l", calc: (d) => lgModel(d).edu[lgEdu(d)], how: (d) => LEVELS[lgEdu(d)] },
+          { key: "eta", label: "log-odds", kind: "neutral", unit: "l", total: true, calc: (d, v) => v.b0 + v.fy + v.fa + v.fe },
+          { key: "odds", label: "odds = e^that", kind: "neutral", digits: 4, calc: (d, v) => Math.exp(v.eta) },
+          { key: "p", label: "p = odds/(1+odds)", kind: "pred", digits: 4, full: () => 0.2, calc: (d, v) => v.odds / (1 + v.odds) },
+        ],
+        results: [{ token: "eta", label: "log-odds", kind: "neutral" }, { token: "p", label: "p", kind: "pred", digits: 4 }] },
+      steps: [
+        { stage: "b0", title: "The starting log-odds", html: `β₀ = <b>{b0}</b>. Strongly negative: high earners are rare (79 of 3,000).` },
+        { stage: "fy", title: "Year", html: `The line in year adds <b>{fy|+}</b>.` },
+        { stage: "fa", title: "Age", html: `f₂ at age {age|0} adds <b>{fa|+}</b>.` },
+        { stage: "fe", title: "Education", html: `f₃ for this level adds <b>{fe|+}</b>.` },
+        { stage: "eta", title: "The log-odds: {eta}", html: `{b0} {fy|+} {fa|+} {fe|+} = <b>{eta}</b>.` },
+        { stage: "odds", title: "Undo the log", html: `odds = e<sup>{eta}</sup> = <b>{odds|4}</b>.` },
+        { stage: "p", title: "The probability: {p|4}", html: `p = odds ÷ (1 + odds) = <b class="s-pred">{p|4}</b>, for the worker of the widget in Section 7.` },
+      ],
+      whatIf: [
+        { label: "An advanced degree", set: { edu: 4 }, step: 6, html: `f₃: {fe.before|+} → <b>{fe|+}</b>. The log-odds move by that difference, and the probability from {p.before|4} to <b class="s-pred">{p|4}</b>. Equal steps in log-odds are not equal steps in probability.` },
+        { label: "Below high school, all rows", set: { edu: 0, hs: 0 }, step: 6, html: `f₃(&lt; HS) = <b>{fe|1}</b>, the runaway estimate. The log-odds are {eta|1} and the probability is {p|4}: zero, to every digit you could show. The model has not learned “unlikely”. It has learned “impossible”, from 268 workers.` },
+        { label: "Age 25", set: { age: 25 }, step: 6, html: `f₂: {fa.before|+} → <b>{fa|+}</b>. Young workers are almost never high earners: p = <b class="s-pred">{p|4}</b>.` },
+      ],
+      whatIfReset: "Back to the widget's worker",
+      why: [
+        `<b>Why the log-odds?</b> A probability must stay between 0 and 1. A sum of curves can be any number. The log-odds can be any number too, so they fit together.`,
+        `<b>How is it fitted?</b> By maximum likelihood (10-08). In practice: the IRLS loop of 10-08 on the outside, and in each round a weighted backfitting pass on the inside. The lab's last TODOs.`,
+      ],
+      again: [
+        { href: "../02-classic-ml/02-04-logistic-regression.html", label: "02-04 · Logistic regression", note: "sigmoid, odds and log-odds." },
+        { href: "../10-statistical-learning/10-08-likelihood-and-glms.html#likelihood", label: "10-08 §2 · Maximum likelihood", note: "what “best fit” means for a yes/no response." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

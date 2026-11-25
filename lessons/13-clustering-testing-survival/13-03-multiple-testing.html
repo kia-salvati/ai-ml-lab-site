@@ -1,0 +1,1713 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>13-03 · Multiple testing</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page-local colors, both listed in the colorkey: inference numbers (statistic, p-value) and the second group of a two-sample test. */
+    .s-unc { color: var(--vec2); font-weight: 700; }
+    .c-unc { --c: var(--vec2); }
+    .s-grp2 { color: var(--neg); font-weight: 700; }
+    .c-grp2 { --c: var(--neg); }
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .readout.tight { gap: 4px 18px; }
+    .plot-text { font: 700 13px var(--sans); fill: var(--text-dim); }
+    .plot-text.unc { fill: var(--vec2); } .plot-text.err { fill: var(--loss); } .plot-text.pred { fill: var(--pred); }
+    @media (max-width: 640px) { .plot-text { font-size: 17px; } }
+
+    .null-curve { fill: none; stroke: var(--neutral); stroke-width: 2.4; }
+    .tail { fill: color-mix(in srgb, var(--vec2) 55%, transparent); stroke: var(--vec2); stroke-width: 1; }
+    .obs-line { stroke: var(--vec2); stroke-width: 3; stroke-linecap: round; }
+    .cut-line { stroke: var(--neutral); stroke-width: 2; fill: none; }
+    .cut-line.dash { stroke-dasharray: 6 5; }
+    .cut-line.stair { stroke: var(--text); stroke-dasharray: 2 4; stroke-width: 2.2; }
+    .cut-line.bh { stroke: var(--text); stroke-width: 2; }
+    .fwer-curve { fill: none; stroke: var(--loss); stroke-width: 3; }
+    .ref-curve { fill: none; stroke: var(--neutral); stroke-width: 1.6; opacity: .75; }
+    .fwer-dot { fill: var(--loss); stroke: var(--bg-sunken); stroke-width: 2; }
+    .pw-curve { fill: none; stroke-width: 2.6; stroke: var(--pred); }
+    .pw-curve.m2 { stroke-dasharray: 8 5; } .pw-curve.m3 { stroke-dasharray: 2 5; }
+    /* a p-value dot: fill = the hidden truth, ring = the decision */
+    .pv { stroke: var(--bg-sunken); stroke-width: 1.2; }
+    .pv.eff { fill: var(--data); } .pv.h0 { fill: var(--neutral); } .pv.plain { fill: var(--vec2); }
+    .pv.rej { stroke: var(--pred); stroke-width: 2.6; }
+    .pv.rej.h0 { stroke: var(--loss); }
+    .pv.sm { stroke-width: 0; opacity: .8; } .pv.sm.rej { fill: var(--pred); opacity: 1; }
+    .bar-null { fill: color-mix(in srgb, var(--neutral) 40%, transparent); stroke: var(--neutral); stroke-width: .5; }
+    .bar-null.out { fill: color-mix(in srgb, var(--vec2) 60%, transparent); stroke: var(--vec2); }
+    .bar-fdp { fill: color-mix(in srgb, var(--loss) 45%, transparent); stroke: var(--loss); stroke-width: .6; }
+    .mean-line { stroke: var(--loss); stroke-width: 3; }
+    .g1 { fill: var(--data); } .g2 { fill: var(--neg); }
+    .g1, .g2 { stroke: var(--bg-sunken); stroke-width: 1; }
+    .whisk { stroke: var(--vec2); stroke-width: 3; stroke-linecap: round; }
+    .est-dot { fill: var(--data); stroke: var(--bg-sunken); stroke-width: 1.5; }
+
+    .cell { fill: var(--line); } .cell.live { fill: var(--vec2); } .cell.won { fill: var(--pred); }
+    .dotgrid { display: grid; grid-template-columns: repeat(20, 1fr); gap: 4px; margin: 6px 0; }
+    .dotgrid i { aspect-ratio: 1; border-radius: 50%; background: var(--neutral); opacity: .35; border: 2px solid transparent; }
+    .dotgrid i.eff { background: var(--data); opacity: .45; }
+    .dotgrid i.rej { opacity: 1; border-color: var(--pred); }
+    .dotgrid i.rej.h0 { border-color: var(--loss); background: var(--loss); }
+
+    .three { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin: 14px 0; }
+    .three .card { margin: 0; } .three h4 { margin: 0 0 4px; font-size: 15px; } .three p { margin: 0; font-size: 14.5px; }
+    .steps4 { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin: 12px 0; padding: 0; list-style: none; counter-reset: q; }
+    .steps4 li { counter-increment: q; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 9px 12px 9px 40px; position: relative; font-size: 14.5px; }
+    .steps4 li::before { content: counter(q); position: absolute; left: 12px; top: 8px; font: 700 15px var(--mono); color: var(--vec2); }
+    table.grid2 td, table.grid2 th { text-align: center; padding: 8px 10px; }
+    table.grid2 td b { font-family: var(--math); font-size: 1.15rem; }
+    table.grid2 .bad { color: var(--loss); } table.grid2 .ok { color: var(--pred); }
+    table.coef td, table.coef th { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; padding: 7px 6px; }
+    table.coef td.r, table.coef th.r { text-align: right; }
+    table.coef .u { color: var(--vec2); } table.coef .d { color: var(--data); }
+    pre { white-space: pre; overflow-x: auto; }
+    pre .c { color: var(--text-dim); } pre .o { color: var(--vec2); }
+    ol.algo { margin: 8px 0; padding-left: 22px; } ol.algo li { margin: 4px 0; }
+    /* Explainer dictionary on a phone: a slightly smaller symbol (the symbol column itself is sized by style.css). */
+    @media (max-width: 640px) { .ex-word .ex-sym { font-size: 1.15rem; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="13-01-clustering.html">13-01 Clustering</a>
+  <a href="13-02-matrix-completion.html">13-02 Matrix completion</a>
+  <a href="13-03-multiple-testing.html">13-03 Multiple testing</a>
+  <a href="13-04-survival-curves.html">13-04 Survival curves</a>
+  <a href="13-05-cox-model.html">13-05 Cox model</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 13 · Lesson 03 · ~70 min</span>
+  <h1>Multiple testing</h1>
+  <p class="lede">One test at the 5% level raises a false alarm 1 time in 20. Run 100 tests and a false alarm is almost certain.
+    This lesson is about <b>many tests at once</b>: how the errors pile up, two promises you can make about them
+    (<b>no false alarm at all</b>, or <b>few false alarms among your discoveries</b>), and the procedures that keep each promise.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data · a real effect (H₀ false)</span>
+    <span class="chip c-grp2">this page: the second group of a two-sample test</span>
+    <span class="chip c-unc">this page: inference numbers (statistic T, p-value)</span>
+    <span class="chip c-pred">decision: rejected = a "discovery"</span>
+    <span class="chip c-loss">error: a false discovery, FWER, FDP</span>
+    <span class="chip c-neutral">no effect (H₀ true) · settings you pick (α, q, m, B) · the null distribution</span>
+  </div>
+
+  <div class="callout why">
+    <strong>You run many tests at work</strong>
+    A canary compares 40 metrics with the baseline. A dashboard checks 300 services for "latency changed since yesterday".
+    An A/B test is sliced by country, device and plan. Each check alone is fine. Together they page you for noise.
+    The rollout rule of <a href="../09-mlops/09-03-evaluation-monitoring-and-safety.html#rollouts">09-03 §9</a> and the coin-flip "models" of
+    <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html">02-06 (Leak 5)</a> are this problem.
+  </div>
+
+  <div class="callout math">
+    <strong>Notation (ISLP's letters)</strong>
+    <span class="mexpr">m</span> = how many H₀s you test. <span class="mexpr">m<sub>0</sub></span> = how many of them are really true (unknown).
+    <span class="mexpr">α</span> = the level of a test or of the whole family; <span class="mexpr">q</span> = the level for the false discovery rate.
+    <span class="mexpr">p<sub>(j)</sub></span> = the j-th smallest p-value. <span class="mexpr">B</span> = number of reshuffles.
+    Careful with letters: this α is not the pruning penalty of <a href="../12-trees-and-svms/12-01-decision-trees.html#pruning">12-01</a>, and this B is not a batch size.
+    "p" on this page is always a <b>p-value</b> (<a href="../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#t-stat">10-05 §2</a>), never a predicted probability.
+  </div>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="recap">1. One test, in two minutes</h2>
+  <p>Most of ISLP is about <b>estimation and prediction</b>. This chapter turns to <b>inference</b>: hypothesis tests. It starts with a quick review. The full story is in <a href="../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#pipeline">10-05 §3</a>; here are the four steps again, with ISLP's example:
+    do mice in a <b>treatment</b> group have a different mean blood pressure than mice in a <b>control</b> group? (Your version: is the canary's mean latency different from the baseline's?)</p>
+  <ol class="steps4">
+    <li><b>State H<sub>0</sub> and H<sub>a</sub>.</b> H<sub>0</sub>: μ<sub>t</sub> = μ<sub>c</sub>, "no difference". Boring on purpose. H<sub>a</sub>: μ<sub>t</sub> ≠ μ<sub>c</sub>.</li>
+    <li><b>Compute a test statistic T.</b> One number that is large when the data disagrees with H<sub>0</sub>.</li>
+    <li><b>Turn T into a p-value.</b> The chance of a T at least this extreme <b>if H<sub>0</sub> is true</b>.</li>
+    <li><b>Decide.</b> p-value below your level α → reject H<sub>0</sub>: a "discovery".</li>
+  </ol>
+  <p>For two groups the statistic is the <b>two-sample t-statistic</b> (ISLP 13.1–13.2):</p>
+  <div class="formula sm wrap">
+    <span class="eq"><span class="s-unc">T</span> = <span class="frac"><span><span class="s-data">μ̂<sub>t</sub></span> − <span class="s-grp2">μ̂<sub>c</sub></span></span><span>s · √( 1/n<sub>t</sub> + 1/n<sub>c</sub> )</span></span></span>
+    <span class="eq">s = √( <span class="frac"><span>(n<sub>t</sub> − 1) s<sub>t</sub>² + (n<sub>c</sub> − 1) s<sub>c</sub>²</span><span>n<sub>t</sub> + n<sub>c</sub> − 2</span></span> )</span>
+  </div>
+  <dl class="legend">
+    <dt><span class="s-data">μ̂<sub>t</sub></span>, <span class="s-grp2">μ̂<sub>c</sub></span></dt><dd>the two sample means. Their gap is the signal.</dd>
+    <dt>s</dt><dd>the <b>pooled standard deviation</b>: one spread for both groups (it assumes they have equal variance). s<sub>t</sub>², s<sub>c</sub>² are the two sample variances (÷ n − 1).</dd>
+    <dt>s · √(…)</dt><dd>the standard error of the gap. So T is again "estimate ÷ its standard error", like <a href="../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#t-stat">the t of a slope</a>.</dd>
+    <dt>null distribution</dt><dd>what T looks like when H<sub>0</sub> is true: a t-distribution with n<sub>t</sub> + n<sub>c</sub> − 2 degrees of freedom. Above about 40 that is nearly the standard normal curve N(0, 1).</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="pv-svg" viewBox="0 0 560 320" role="img" aria-label="The standard normal curve with the area beyond your T shaded"></svg>
+          <p class="legendline"><span class="s-neutral">━</span> T when H<sub>0</sub> is true: N(0, 1) · <span class="s-unc">┃</span> your T · <span class="s-unc">▮</span> at least as extreme = the p-value</p></div>
+        <div id="pv-t"></div>
+        <div class="btn-row pick" id="pv-sides">
+          <button data-sides="2" aria-pressed="true">Two-sided</button>
+          <button data-sides="1">One-sided</button>
+          <button id="pv-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="readout tight"><span>T <b class="s-unc" id="pv-tv"></b></span><span>p-value <b class="s-unc" id="pv-p"></b></span></div>
+        <p class="status" id="pv-status"></p>
+        <div class="tryit">
+          <strong>ISLP's Figure 13.1</strong>
+          <ol>
+            <li>T = 2.33 leaves 1% in each tail: p-value <b>0.02</b>. Reject at α = 0.05, not at α = 0.01.</li>
+            <li>Press <b>One-sided</b>: only the right tail counts, the p-value halves. ISLP: report the <b>two-sided</b> value unless only one direction can matter.</li>
+            <li>Slide T to 3.09: p-value 0.002. Remember that number for Section 3.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="three">
+    <div class="card"><h4>Why bother with a p-value?</h4><p>"T = 17.3" means nothing until you know what T looks like under H<sub>0</sub>. The p-value puts every statistic on one scale from 0 to 1.</p></div>
+    <div class="card"><h4>It is not Pr(H<sub>0</sub>)</h4><p>ISLP: the one correct reading is "the fraction of repeated experiments that would give a T this extreme, <b>if H<sub>0</sub> holds</b>". Not the chance that H<sub>0</sub> is true.</p></div>
+    <div class="card"><h4>How small is small?</h4><p>0.05 is a habit, not a law. Parts of physics ask for 10<sup>−9</sup>. Some journals banned p-values outright. ISLP's advice: report the p-value itself, not only "significant".</p></div>
+  </div>
+
+  <h3 id="errors">Two ways to be wrong</h3>
+  <div class="two-col">
+    <div class="table-scroll"><table class="grid2">
+      <thead><tr><th></th><th>truth: H<sub>0</sub> true</th><th>truth: H<sub>0</sub> false</th></tr></thead>
+      <tbody>
+        <tr><th>Reject H<sub>0</sub></th><td class="bad"><b>Type I error</b><br>false positive</td><td class="ok">correct<br>(a real discovery)</td></tr>
+        <tr><th>Do not reject</th><td class="ok">correct</td><td class="bad"><b>Type II error</b><br>false negative</td></tr>
+      </tbody>
+    </table></div>
+    <div>
+      <p><b>Type I error rate</b> = Pr(reject | H<sub>0</sub> true). Rejecting when p-value &lt; α keeps it at most α.<br>
+        <b>Power</b> = Pr(reject | H<sub>a</sub> true) = 1 − the Type II error rate.<br>
+        They trade off: a stricter α means fewer false alarms and more misses. Science treats Type I as the worse one, so α is fixed first and power is what you get.</p>
+    </div>
+  </div>
+  <div class="callout warn">
+    <strong>Same grid as a confusion matrix, turned</strong>
+    This is ISLP's Table 13.1: <b>rows = your decision, columns = the truth</b>, like ISLP's <code>confusion_table</code> and unlike the course's confusion matrix
+    (rows = truth, <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#confusion">02-06 §4</a>). The names map one to one:
+    Type I error = false positive · Type II error = false negative · power = recall = true positive rate · Type I error rate = false positive rate.
+  </div>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="challenge">2. The challenge: test enough things and something "works"</h2>
+  <p>ISLP's story. A stockbroker emails <b>1,024</b> people a prediction: Apple goes up tomorrow, or down. Half get "up", half get "down".
+    Next day she writes only to the half that got the right call, and splits them again. After 10 days <b>one person</b> has seen 10 correct calls in a row and is ready to sign.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="bk-svg" viewBox="0 0 560 290" role="img" aria-label="1,024 clients; each day half of them receive a wrong prediction"></svg>
+          <p class="legendline"><span class="s-unc">■</span> has only seen correct calls so far · <span class="s-neutral">■</span> got a wrong call · <span class="s-pred">■</span> the one who saw 10 of 10</p></div>
+        <div class="btn-row">
+          <button class="primary" id="bk-next">▶ Next day</button>
+          <button id="bk-play">▶▶ Play 10 days</button>
+          <button id="bk-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="readout tight"><span>day <b id="bk-day"></b></span><span>still impressed <b class="s-unc" id="bk-left"></b></span></div>
+        <p class="status" id="bk-status"></p>
+        <p class="small">She has no skill. 2<sup>10</sup> = 1,024 guesses cover every possible 10-day history, so one of them <b>must</b> be perfect.</p>
+        <p class="small"><b>The same with coins.</b> Flip 1,024 fair coins 10 times each. On average one comes up all tails. Test that coin alone and you get
+          p-value = 2/1,024 &lt; 0.002 (ten tails or ten heads): "not a fair coin". Wrong. H<sub>0</sub> is true for every coin; you just looked at 1,024 of them.</p>
+      </div>
+    </div>
+  </div>
+  <p>The size of the problem: with <b>m</b> true H<sub>0</sub>s and a cutoff α, you expect about <b>m · α</b> false rejections. ISLP's numbers: m = 10,000 and α = 0.01 give <b>100</b> Type I errors.
+    The step "100 tests" of the pipeline scene in 10-05 showed the same thing: <a href="../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#test-pipe-8">open that step</a>.</p>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="fwer">3. The family-wise error rate (FWER)</h2>
+  <p>Test m hypotheses. Each one is truly H<sub>0</sub> or not, and you reject it or not. ISLP's Table 13.2 counts the four outcomes:</p>
+  <div class="two-col">
+    <div class="table-scroll"><table class="grid2">
+      <thead><tr><th></th><th>H<sub>0</sub> true</th><th>H<sub>0</sub> false</th><th>total</th></tr></thead>
+      <tbody>
+        <tr><th>Reject H<sub>0</sub></th><td class="bad"><b>V</b></td><td class="ok"><b>S</b></td><td><b>R</b></td></tr>
+        <tr><th>Do not reject</th><td class="ok"><b>U</b></td><td class="bad"><b>W</b></td><td><b>m − R</b></td></tr>
+        <tr><th>total</th><td><b>m<sub>0</sub></b></td><td><b>m − m<sub>0</sub></b></td><td><b>m</b></td></tr>
+      </tbody>
+    </table></div>
+    <dl class="legend">
+      <dt class="s-loss">V</dt><dd>Type I errors: <b>false discoveries</b>.</dd>
+      <dt class="s-pred">S</dt><dd>true discoveries.</dd>
+      <dt>U, <span class="s-loss">W</span></dt><dd>true negatives, and Type II errors (misses).</dd>
+      <dt>R</dt><dd>everything you rejected = V + S. <b>R and m − R are all you ever see.</b> The four inner cells are hidden, because you do not know the truth.</dd>
+    </dl>
+  </div>
+  <p>The classic promise is "no false discovery at all". The <b>family-wise error rate</b> is the chance to break it (ISLP 13.3): <span class="mexpr"><span class="s-loss">FWER</span> = Pr(<span class="s-loss">V</span> ≥ 1)</span>.
+    If every test uses the plain cutoff α, the tests are independent and every H<sub>0</sub> is true (13.5):</p>
+  <div class="formula wrap" id="fwer-formula">
+    <span class="eq"><span class="s-loss" data-sym="fwer">FWER(α)</span> = 1 − <span data-sym="all">(<span data-sym="keep">1 − <span class="s-neutral" data-sym="alpha">α</span></span>)<sup class="s-neutral" data-sym="m">m</sup></span></span>
+    <span class="eq"><span class="live" id="fwer-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">α</dt><dd>the cutoff of each single test = its false-alarm chance.</dd>
+    <dt>1 − α</dt><dd>the chance that one test stays quiet.</dd>
+    <dt>(1 − α)<sup>m</sup></dt><dd>all m stay quiet. Independent events multiply (the uptime of m services in series).</dd>
+    <dt class="s-loss">FWER</dt><dd>1 minus that: at least one false alarm.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="fw-svg" viewBox="0 0 560 360" role="img" aria-label="The family-wise error rate against the number of tests, for several cutoffs"></svg>
+          <p class="legendline"><span class="s-loss">━</span> FWER for your α · <span class="s-neutral">━</span> ISLP's three curves (α = 0.05, 0.01, 0.001) · ┅ FWER = 0.05</p></div>
+        <div id="fw-alpha"></div>
+        <div id="fw-m"></div>
+        <div class="btn-row"><button class="primary" id="fw-sim">▶ Simulate 2,000 families</button><button id="fw-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight"><span><span class="s-loss">FWER</span> <b class="s-loss" id="fw-val"></b></span><span>expected false rejections m·α <b class="s-loss" id="fw-exp"></b></span></div>
+        <div class="readout tight"><span>simulated: families with ≥ 1 false alarm <b class="s-loss" id="fw-share"></b></span></div>
+        <p class="status" id="fw-status"></p>
+        <div class="tryit">
+          <strong>ISLP's Figure 13.2</strong>
+          <ol>
+            <li>α = 0.05, m = 100: FWER = <b>0.994</b>. A false alarm is all but certain.</li>
+            <li>α = 0.01: slide m. Past m = 5 the FWER is above 0.05.</li>
+            <li>α = 0.001 keeps the FWER under 0.05 up to m = 51. The price comes in Section 6: power.</li>
+            <li>Press <b>Simulate</b>: 2,000 families of m tests where every H<sub>0</sub> is true. The share with at least one p-value below α matches the formula.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p><b>What it costs one test.</b> For a single test at level 0.02 you reject when |T| ≥ 2.33 (Section 1). To keep the <b>FWER</b> at 0.02 over 10 tests, each one must clear p-value &lt; 0.002: |T| ≥ <b>3.09</b>. Controlling the family is a much higher bar for each member.</p>
+
+  <h3 id="lab-review">The book's code (lab 13.6.1–13.6.2)</h3>
+<pre><code><span class="c"># the book: imports</span>
+import numpy as np, pandas as pd, matplotlib.pyplot as plt
+from ISLP import load_data
+from scipy.stats import ttest_1samp, ttest_rel, ttest_ind, t as t_dbn
+from statsmodels.stats.multicomp import pairwise_tukeyhsd
+from statsmodels.stats.multitest import multipletests as mult_test
+
+rng = np.random.default_rng(12)
+X = rng.standard_normal((10, 100))                 <span class="c"># 100 variables, 10 observations each</span>
+true_mean = np.array([0.5]*50 + [0]*50)            <span class="c"># first 50: H0 (mean = 0) is FALSE; last 50: H0 is true</span>
+X += true_mean[None, :]
+ttest_1samp(X[:, 0], 0).pvalue                     <span class="c"># one-sample t-test of H0: mean = 0</span>
+<span class="o">0.931</span>                                              <span class="c"># mean is really 0.5: a Type II error</span>
+
+p_values = np.empty(100)
+for i in range(100):
+    p_values[i] = ttest_1samp(X[:, i], 0).pvalue
+decision = pd.cut(p_values, [0, 0.05, 1], labels=['Reject H0', 'Do not reject H0'])   <span class="c"># bin: (0, 0.05] or (0.05, 1]</span>
+truth = pd.Categorical(true_mean == 0, categories=[True, False], ordered=True)
+pd.crosstab(decision, truth, rownames=['Decision'], colnames=['H0'])                 <span class="c"># Table 13.2 with real counts</span>
+<span class="o">H0                True  False
+Decision
+Reject H0            5     15
+Do not reject H0    45     35</span></code></pre>
+  <p><code>ttest_1samp(x, 0)</code> tests "the mean of x is 0" with <span class="mexpr">T = √n · x̄ / s</span> and returns <code>.statistic</code> and <code>.pvalue</code>.
+    <code>pd.cut</code> turns numbers into labeled bins; <code>pd.crosstab</code> counts label pairs.
+    Read the table with Section 3's letters: <span class="s-loss">V = 5</span>, <span class="s-pred">S = 15</span>, U = 45, <span class="s-loss">W = 35</span>.
+    V = 5 of 50 true H<sub>0</sub>s: about the α = 5% you set. But only 15 of 50 real effects were found: the signal (mean 0.5, sd 1, n = 10) is weak.
+    The book then repeats it with mean 1: <b>40</b> found, only 10 missed, V = 2. Stronger signal, more power.</p>
+<pre><code><span class="c"># the book: Figure 13.2</span>
+m = np.linspace(1, 501)
+fig, ax = plt.subplots()
+[ax.plot(m, 1 - (1 - alpha)**m, label=r'$\alpha=%s$' % str(alpha)) for alpha in [0.05, 0.01, 0.001]]
+ax.set_xscale('log'); ax.axhline(0.05, c='k', ls='--'); ax.legend()</code></pre>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="bonferroni">4. Keeping the FWER down: Bonferroni and Holm</h2>
+  <p>ISLP's running example is the <code>Fund</code> data: the monthly <b>excess return</b> (return minus the market's, in %) of <b>2,000 fund managers</b> over n = 50 months.
+    For each manager, H<sub>0</sub>: the true mean excess return is 0 (no skill, no anti-skill). The first five (ISLP Table 13.3, recomputed here from the data):</p>
+  <div class="table-scroll"><table class="coef" id="fund-table">
+    <thead><tr><th>Manager</th><th class="r d">mean <span class="keep-case">x̄</span></th><th class="r d">sd <span class="keep-case">s</span></th><th class="r u"><span class="keep-case">t = √n · x̄ / s</span></th><th class="r u">p-value</th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+  <p>At α = 0.05 each, managers One and Three "beat the market". But five tests were run. Two general fixes work on <b>any</b> set of m p-values, whatever the tests and however dependent they are.</p>
+
+  <h3 id="bonf">Bonferroni: divide α by m</h3>
+  <p>Let A<sub>j</sub> = "a Type I error on test j". The chance of a union is at most the sum of the chances, independent or not (ISLP 13.6):</p>
+  <div class="formula wrap" id="bonf-formula">
+    <span class="eq"><span class="s-loss" data-sym="fwer">FWER</span> = Pr( <span data-sym="union">A<sub>1</sub> ∪ … ∪ A<sub>m</sub></span> )</span>
+    <span class="eq">≤ <span data-sym="sum">Σ<sub>j</sub> Pr(A<sub>j</sub>)</span> ≤ <span class="s-neutral" data-sym="m">m</span> · <span data-sym="each"><span class="frac"><span class="s-neutral" data-sym="alpha">α</span><span class="s-neutral" data-sym="m">m</span></span></span> = <span class="s-neutral" data-sym="alpha">α</span></span>
+  </div>
+  <dl class="legend">
+    <dt>A<sub>1</sub> ∪ … ∪ A<sub>m</sub></dt><dd>"at least one false alarm": ∪ reads "or".</dd>
+    <dt>α / m</dt><dd>the <b>Bonferroni correction</b>: reject test j only if its p-value is below α/m. Then each Pr(A<sub>j</sub>) ≤ α/m and the sum is at most α.</dd>
+  </dl>
+  <p>Fund, m = 5, α = 0.05: the bar is 0.01. Only Manager One (0.006) clears it. Bonferroni is the best-known correction because it is this simple and needs no independence.
+    Its weakness: it is <b>conservative</b>. The real FWER is often well below α, so you reject little and miss real effects.</p>
+
+  <h3 id="holm">Holm: raise the bar step by step</h3>
+  <p>Holm's <b>step-down</b> method controls the FWER too, needs no independence either, and never rejects less than Bonferroni. ISLP's Algorithm 13.1:</p>
+  <ol class="algo">
+    <li>Pick α. Compute the m p-values and <b>sort</b> them: p<sub>(1)</sub> ≤ p<sub>(2)</sub> ≤ … ≤ p<sub>(m)</sub>.</li>
+    <li>Walk up from the smallest. Position j gets its own bar, <span class="mexpr">α / (m + 1 − j)</span>: α/m, then α/(m − 1), … , finally α.</li>
+    <li>Stop at the <b>first</b> p-value above its bar: <span class="mexpr">L = min{ j : p<sub>(j)</sub> &gt; α / (m + 1 − j) }</span> (13.7).</li>
+    <li>Reject everything before it: all H<sub>0j</sub> with p<sub>j</sub> &lt; p<sub>(L)</sub>.</li>
+  </ol>
+  <p>The first bar <b>is</b> Bonferroni's. After each rejection one hypothesis fewer is in play, so the next bar is a bit higher. Fund: 0.006 &lt; 0.05/5 = 0.01 ✓, 0.012 &lt; 0.05/4 = 0.0125 ✓, 0.601 &gt; 0.05/3 ✗. L = 3: <b>One and Three</b> are rejected.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="st-svg" viewBox="0 0 560 380" role="img" aria-label="Ten sorted p-values on a log scale with the Bonferroni line and the Holm staircase"></svg>
+          <p class="legendline"><span class="s-data">●</span> real effect · <span class="s-neutral">●</span> H<sub>0</sub> true · <span class="s-pred">◯</span> rejected by Holm · <span class="s-loss">◯</span> a false rejection ·
+            <span class="s-neutral">━</span> Bonferroni α/m · ┄ Holm α/(m + 1 − j) <span id="st-bh-legend"></span></p></div>
+        <div id="st-alpha"></div>
+        <div class="btn-row">
+          <button class="primary" id="st-new">🎲 New simulation</button>
+          <button id="st-bh" aria-pressed="false">Show the BH line (Section 8)</button>
+          <button id="st-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="table-scroll"><table class="nums">
+          <thead><tr><th>method</th><th class="r">rejects</th><th class="r">real effects found</th><th class="r">false</th></tr></thead>
+          <tbody>
+            <tr><td>Bonferroni</td><td class="r" id="st-b-r"></td><td class="r" id="st-b-s"></td><td class="r" id="st-b-v"></td></tr>
+            <tr><td>Holm</td><td class="r" id="st-h-r"></td><td class="r" id="st-h-s"></td><td class="r" id="st-h-v"></td></tr>
+            <tr id="st-bh-row"><td>Benjamini–Hochberg</td><td class="r" id="st-q-r"></td><td class="r" id="st-q-s"></td><td class="r" id="st-q-v"></td></tr>
+          </tbody>
+        </table></div>
+        <p class="status" id="st-status"></p>
+        <p class="small muted">As ISLP's Figure 13.3: m = 10 tests, 8 with a real effect and m<sub>0</sub> = 2 with none. The y-axis is a log scale. A point is rejected when it lies below its method's line, counting from the left without a gap.</p>
+        <div class="tryit">
+          <strong>Holm never loses</strong>
+          <ol>
+            <li>Press <b>New simulation</b> a few times. The staircase is never under the flat line, so Holm finds at least what Bonferroni finds. Often 1–3 more.</li>
+            <li>Lower α. Both lines sink; points drop out from the right.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="callout warn">
+    <strong>The bar depends on the data</strong>
+    With Bonferroni you know the cutoff α/m before you see any data. With Holm you do not: whether p = 0.012 is rejected depends on the <b>other</b> p-values.
+    The same is true for Benjamini–Hochberg in Section 8.
+  </div>
+<pre><code><span class="c"># the book (lab 13.6.2): the first five managers</span>
+Fund = load_data('Fund')                           <span class="c"># 50 rows (months) × 2,000 columns (managers)</span>
+fund_mini = Fund.iloc[:, :5]
+fund_mini_pvals = np.empty(5)
+for i in range(5):
+    fund_mini_pvals[i] = ttest_1samp(fund_mini.iloc[:, i], 0).pvalue
+fund_mini_pvals
+<span class="o">array([0.006, 0.918, 0.012, 0.601, 0.756])</span>
+
+reject, bonf = mult_test(fund_mini_pvals, method="bonferroni")[:2]
+reject, bonf
+<span class="o">(array([ True, False, False, False, False]), array([0.03, 1.  , 0.06, 1.  , 1.  ]))</span>
+mult_test(fund_mini_pvals, method="holm", alpha=0.05)[:2]
+<span class="o">(array([ True, False,  True, False, False]), array([0.03, 1.  , 0.05, 1.  , 1.  ]))</span></code></pre>
+  <dl class="legend stack">
+    <dt><code>multipletests(pvals, alpha=0.05, method=…)</code></dt><dd>statsmodels' one function for all corrections (the book imports it as <code>mult_test</code>). It returns four things; the book keeps the first two: <code>reject</code> (True/False per test) and the <b>adjusted p-values</b>.</dd>
+    <dt>adjusted p-value</dt><dd>the p-value "after the correction": reject when it is ≤ α. Bonferroni: <span class="mexpr">min(1, m · p)</span>, here 5 × 0.006 = 0.03. Holm: (m + 1 − j) · p<sub>(j)</sub>, made non-decreasing along the sorted order. Manager Three: 4 × 0.0116 = 0.046, which the book's output rounds to 0.05.</dd>
+    <dt><code>method</code></dt><dd><code>"bonferroni"</code>, <code>"holm"</code>, <code>"fdr_bh"</code> (Section 8), and others the book does not use.</dd>
+  </dl>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="tukey">5. Hidden families: Tukey and Scheffé</h2>
+  <p>Look at the table again. Manager One has the best mean, Manager Two the worst. So you test <b>just that pair</b>: is One better than Two? The book's lab uses a paired t-test on the 50 monthly differences and gets p-value = <b id="tk-paired"></b>. Significant?</p>
+  <p>No. You picked the pair <b>after looking</b>. With 5 managers there are 5 × 4 / 2 = <b>10</b> pairs, and you took the most extreme one. That is 10 tests with the other 9 hidden.
+    Bonferroni with m = 10 would ask for p-value &lt; 0.005. But these 10 tests are strongly related (if Two ≈ Four and Two ≈ Five, then Four ≈ Five), and Bonferroni wastes that.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="tk-svg" viewBox="0 0 560 340" role="img" aria-label="The biggest pairwise t among G equal groups, with three cutoffs"></svg>
+          <p class="legendline"><span class="s-neutral">▮</span> the <b>biggest</b> pairwise |t| in 4,000 simulated worlds where all managers are equal · cutoffs: <span class="s-loss">┃</span> one plain test · <span class="s-neutral">┃</span> Bonferroni · <span class="s-pred">┃</span> Tukey</p></div>
+        <div id="tk-g"></div>
+        <div class="btn-row"><button id="tk-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="table-scroll"><table class="nums">
+          <thead><tr><th>cutoff for the biggest <span class="keep-case">|t|</span></th><th class="r">value</th><th class="r">false-alarm rate</th></tr></thead>
+          <tbody>
+            <tr><td>one plain test, α = 0.05</td><td class="r" id="tk-c0"></td><td class="r s-loss" id="tk-f0"></td></tr>
+            <tr><td>Bonferroni, α / pairs</td><td class="r" id="tk-c1"></td><td class="r" id="tk-f1"></td></tr>
+            <tr><td>Tukey</td><td class="r" id="tk-c2"></td><td class="r s-pred" id="tk-f2"></td></tr>
+          </tbody>
+        </table></div>
+        <p class="status" id="tk-status"></p>
+        <p class="small muted">Every group has the same true mean, n = 50 each (as in <code>Fund</code>). The three cutoffs are exact (t and studentized-range quantiles, from SciPy); the false-alarm rates are counted from this page's simulation.</p>
+      </div>
+    </div>
+  </div>
+  <div class="three">
+    <div class="card"><h4>Tukey's method</h4><p>For <b>all pairwise comparisons</b> of G means. It uses the null distribution of the <b>biggest gap</b> itself (the gray pile), so its cutoff is exactly as strict as needed: p-value threshold α<sub>T</sub> &gt; α/m.</p></div>
+    <div class="card"><h4>Scheffé's method</h4><p>For <b>any contrast</b> you invent after looking, like "One and Three versus Two, Four and Five" (ISLP 13.8). One threshold α<sub>S</sub> covers every split of the groups into two sets.</p></div>
+    <div class="card"><h4>The pattern</h4><p>Bonferroni and Holm always work. When the family has a known structure, a tailored method gives more power at the same FWER.</p></div>
+  </div>
+  <div class="callout book">
+    <strong>ISLP's numbers (Fund, α = 0.05), and three we add</strong>
+    One vs Two: the lab's paired test gives 0.038; Tukey's adjusted p-value is <b>0.186</b>. No evidence of a difference.
+    The contrast ½(μ<sub>1</sub> + μ<sub>3</sub>) = ⅓(μ<sub>2</sub> + μ<sub>4</sub> + μ<sub>5</sub>) has p-value 0.004, but Scheffé's threshold is α<sub>S</sub> = <b>0.002</b>: not rejected either.
+    <br><b>The book …; here …</b> ISLP gives no formula for α<sub>T</sub> and α<sub>S</sub>. Computed with SciPy for 5 groups of 50: Bonferroni 0.005 &lt; <b>α<sub>T</sub> = 0.0064</b> (studentized range) and α<sub>S</sub> = 0.0021 (from the F-distribution; it matches the book's 0.002).
+    The book's text quotes 0.0349 for a two-sample t-test of One vs Two; <code>ttest_ind</code> gives 0.0324 on the same columns and the lab's paired test 0.038. We could not reproduce 0.0349; the story is the same for all three.
+  </div>
+<pre><code><span class="c"># the book (lab 13.6.2)</span>
+ttest_rel(fund_mini['Manager1'], fund_mini['Manager2']).pvalue     <span class="c"># paired t-test: one-sample test on the 50 differences</span>
+<span class="o">0.038</span>
+returns  = np.hstack([fund_mini.iloc[:, i] for i in range(5)])     <span class="c"># all 250 returns in one long vector</span>
+managers = np.hstack([[i+1]*50 for i in range(5)])                 <span class="c"># 1,1,…,2,2,…: whose return it is</span>
+tukey = pairwise_tukeyhsd(returns, managers)                       <span class="c"># all 10 pairs at once, FWER 0.05</span>
+print(tukey.summary())
+<span class="o">Multiple Comparison of Means - Tukey HSD, FWER=0.05
+===================================================
+group1 group2 meandiff p-adj   lower  upper  reject
+---------------------------------------------------
+     1      2     -3.1 0.1862 -6.9865 0.7865  False
+     1      3     -0.2 0.9999 -4.0865 3.6865  False
+     1      4     -2.5 0.3948 -6.3865 1.3865  False
+     1      5     -2.7 0.3152 -6.5865 1.1865  False
+     2      3      2.9 0.2453 -0.9865 6.7865  False
+     2      4      0.6 0.9932 -3.2865 4.4865  False
+     2      5      0.4 0.9986 -3.4865 4.2865  False
+     3      4     -2.3  0.482 -6.1865 1.5865  False
+     3      5     -2.5 0.3948 -6.3865 1.3865  False
+     4      5     -0.2 0.9999 -4.0865 3.6865  False
+---------------------------------------------------</span>
+fig, ax = plt.subplots(figsize=(8, 8))
+tukey.plot_simultaneous(ax=ax);                                    <span class="c"># Figure 13.10</span></code></pre>
+  <div class="two-col">
+    <div>
+      <p><code>pairwise_tukeyhsd(values, groups)</code> (HSD = "honestly significant difference") gives, per pair: the difference of the means, the <b>adjusted</b> p-value, and a confidence interval for the difference that already accounts for all 10 comparisons.
+        <code>reject</code> is True when that interval excludes 0. The book calls the underlying model an <b>ANOVA</b>: a linear regression whose only predictor is the group label (<a href="../10-statistical-learning/10-06-regression-in-practice.html">10-06</a>).</p>
+      <p><code>plot_simultaneous</code> draws one interval per manager, sized so that <b>two managers differ significantly exactly when their intervals do not overlap</b>. Here all five overlap.</p>
+    </div>
+    <div>
+      <div class="stage"><svg id="hsd-svg" viewBox="0 0 560 250" role="img" aria-label="One Tukey interval per manager; all five overlap"></svg>
+        <p class="legendline"><span class="s-data">●</span> mean excess return · <span class="s-unc">▬</span> Tukey's interval (recomputed here; as ISLP's Figure 13.10)</p></div>
+    </div>
+  </div>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="power">6. The price of FWER control: power</h2>
+  <p><b>Power</b> for many tests = the share of real effects you find = <span class="mexpr"><span class="s-pred">S</span> / (m − m<sub>0</sub>)</span>.
+    To make "no false alarm at all" likely with a large m, each test's bar must be very high, and real effects stop clearing it.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="pw-svg" viewBox="0 0 560 340" role="img" aria-label="Power against the family-wise error rate for 10, 100 and 500 tests"></svg>
+          <p class="legendline"><span class="s-pred">━</span> m = 10 · <span class="s-pred">╍</span> m = 100 · <span class="s-pred">┄</span> m = 500 · ┊ FWER = 0.05</p></div>
+        <div id="pw-delta"></div>
+        <div class="btn-row"><button id="pw-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight"><span>power at FWER 0.05:</span></div>
+        <div class="readout tight"><span>m = 10 <b class="s-pred" id="pw-10"></b></span><span>m = 100 <b class="s-pred" id="pw-100"></b></span><span>m = 500 <b class="s-pred" id="pw-500"></b></span></div>
+        <p class="status" id="pw-status"></p>
+        <p class="small muted">As ISLP's Figure 13.5: 90% of the H<sub>0</sub>s are true. <b>The book …; here …</b> ISLP does not state its simulation's effect size. Here every real effect shifts its z-statistic by the slider's value, and the curves are exact (each test is run at the level that gives the FWER on the x-axis). At 3.0 they match the book's numbers: about 60% for m = 10, below 20% for m = 500.</p>
+      </div>
+    </div>
+  </div>
+  <p>ISLP's conclusion: FWER control is reasonable for m = 5 or 10. For m in the hundreds or thousands it rejects almost nothing. Often the honest answer to "which of these 2,000 are real?" is then "we cannot say", which helps nobody.
+    If you can live with <b>a few</b> false discoveries, there is a better promise.</p>
+
+  <!-- ─────────────────────────────── 7 -->
+  <h2 id="fdr">7. A different promise: the false discovery rate</h2>
+  <p>Instead of "no false discovery", ask that <b>most discoveries are real</b>. The <b>false discovery proportion</b> is the share of your rejections that are wrong:
+    <span class="mexpr"><span class="s-loss">FDP</span> = <span class="s-loss">V</span> / R</span>.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="dotgrid" id="fd-grid" role="img" aria-label="100 tests as dots; ringed dots are rejected"></div>
+        <p class="legendline"><span class="s-data">●</span> real effect (20 of 100) · <span class="s-neutral">●</span> H<sub>0</sub> true (80) · <span class="s-pred">◯</span> rejected: a true discovery · <span class="s-loss">●</span> rejected: a false discovery</p>
+        <div id="fd-cut"></div>
+        <div class="btn-row"><button class="primary" id="fd-new">🎲 New data, same cutoff</button><button id="fd-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight"><span>R <b id="fd-r"></b></span><span><span class="s-loss">V</span> <b class="s-loss" id="fd-v"></b></span><span><span class="s-pred">S</span> <b class="s-pred" id="fd-s"></b></span></div>
+        <div class="readout tight"><span><span class="s-loss">FDP</span> = V / R <b class="s-loss" id="fd-fdp"></b></span><span>precision <b class="s-pred" id="fd-prec"></b></span></div>
+        <p class="status" id="fd-status"></p>
+        <div class="tryit">
+          <strong>You cannot steer the FDP itself</strong>
+          <ol>
+            <li>Keep the cutoff. Press <b>New data</b> several times. The FDP jumps around: 10%, 25%, 17% …</li>
+            <li>In real data you see only the rings, not the colors. So nobody can promise "FDP ≤ 20% on <b>this</b> dataset".</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p>What you can control is its average over repeated experiments, the <b>false discovery rate</b> (ISLP 13.9):</p>
+  <div class="formula sm wrap">
+    <span class="eq"><span class="s-loss">FDR</span> = E( <span class="s-loss">FDP</span> ) = E( <span class="s-loss">V</span> / R )</span>
+  </div>
+  <dl class="legend">
+    <dt>E(·)</dt><dd>the average over many repeats of the whole experiment (new data each time).</dd>
+    <dt>V / R</dt><dd>counted as 0 when nothing is rejected (R = 0), to avoid 0/0.</dd>
+    <dt class="s-neutral">q</dt><dd>the level you ask for: "control the FDR at q = 20%" = reject as much as possible while, <b>on average</b>, at most 20% of the rejections are false.</dd>
+  </dl>
+  <div class="callout warn">
+    <strong>FDP vs precision, FDR vs p-value</strong>
+    <b>FDP = 1 − precision</b> of your discoveries (precision = true positives ÷ everything flagged, <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#confusion">02-06 §4</a>). On labeled test data you can compute precision. Here the labels are hidden, so the FDP is unknown.
+    <b>FDR is a guarantee about the procedure</b>, not a number measured on your dataset: your FDP may be above or below q.
+    And neither is a p-value: a p-value is about <b>one</b> test under H<sub>0</sub>; FDR is about the <b>list</b> of everything you rejected.
+  </div>
+  <div class="three">
+    <div class="card"><h4>Why it fits modern data</h4><p>FDR dates from the 1990s and took off with genomics. A lab tests <b>20,000 genes</b> to find candidates for follow-up. At plain α = 0.05: 0.05 × 20,000 = <b>1,000</b> hits from chance alone. FWER: nothing survives. FDR at 20%: a usable list, 4 in 5 real on average.</p></div>
+    <div class="card"><h4>Exploratory vs confirmatory</h4><p>FDR suits <b>screening</b>: you will check the hits again. If one false claim is costly (a drug approval, "this deploy caused the outage"), control the FWER.</p></div>
+    <div class="card"><h4>No standard q</h4><p>α has its 0.05 habit. q has none. ISLP: 10% if each follow-up is expensive, 30% if follow-ups are cheap. It depends on the context, even on the dataset.</p></div>
+  </div>
+
+  <!-- ─────────────────────────────── 8 -->
+  <h2 id="bh">8. The Benjamini–Hochberg procedure</h2>
+  <p>How do you turn m p-values into a rejection list with FDR ≤ q? ISLP's Algorithm 13.2, the <b>Benjamini–Hochberg (BH) procedure</b>:</p>
+  <ol class="algo">
+    <li>Pick q. Compute the m p-values and sort them: p<sub>(1)</sub> ≤ … ≤ p<sub>(m)</sub>.</li>
+    <li>Draw a <b>sloped line</b>: position j gets the bar q · j / m.</li>
+    <li>Find the <b>last</b> p-value under the line (13.10, below).</li>
+    <li>Reject it <b>and everything before it</b>: all H<sub>0j</sub> with p<sub>j</sub> ≤ p<sub>(L)</sub>.</li>
+  </ol>
+  <div class="formula wrap" id="bh-formula">
+    <span class="eq"><span data-sym="L">L</span> = max{ <span data-sym="j">j</span> : <span class="s-unc" data-sym="p">p<sub>(j)</sub></span> &lt; <span data-sym="line"><span class="s-neutral" data-sym="q">q</span> · <span class="frac"><span data-sym="j">j</span><span class="s-neutral" data-sym="m">m</span></span></span> }</span>
+  </div>
+  <dl class="legend">
+    <dt class="s-unc">p<sub>(j)</sub></dt><dd>the j-th smallest p-value.</dd>
+    <dt>q · j / m</dt><dd>the bar for position j. At j = 1 it is q/m (Bonferroni's bar); at j = m it is q (no correction at all).</dd>
+    <dt>max</dt><dd>the <b>last</b> position that passes. Holm stops at the first failure; BH jumps over failures and keeps the last success. That is why BH rejects more.</dd>
+  </dl>
+  <p>Fund, m = 5, q = 0.05: bars 0.01, 0.02, 0.03, 0.04, 0.05. 0.006 ✓, 0.012 ✓, 0.601 ✗, 0.756 ✗, 0.918 ✗. L = 2: reject <b>One and Three</b>.</p>
+  <div class="callout math">
+    <strong>The guarantee</strong>
+    If the m p-values are independent (or only mildly dependent), BH gives <span class="mexpr"><span class="s-loss">FDR</span> ≤ q</span>, whatever the number of true H<sub>0</sub>s and whatever the real effects look like.
+    ISLP skips the proof. Going one step deeper: the exact bound is <span class="mexpr">FDR ≤ q · m<sub>0</sub> / m</span>, so with many real effects BH is even stricter than asked. The last widget of this section checks it.
+  </div>
+
+  <h3 id="corrections">Three corrections, one family of tests</h3>
+  <p>One system: p-values go in, a line is drawn, a rejection list comes out. Step through the three lines on the five managers, then break it twice.</p>
+  <div id="correct-scene"></div>
+
+  <h3 id="fund-all">All 2,000 managers</h3>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="fa-svg" viewBox="0 0 560 400" role="img" aria-label="The 2,000 sorted Fund p-values with the Bonferroni and Benjamini-Hochberg lines, both axes on a log scale"></svg>
+          <p class="legendline"><span class="s-unc">●</span> 2,000 sorted p-values · <span class="s-pred">●</span> rejected by BH · ━ BH line q·j/m · <span class="s-neutral">━</span> Bonferroni at the same level, q/m</p></div>
+        <div id="fa-q"></div>
+        <div class="btn-row"><button id="fa-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight"><span>BH rejects <b class="s-pred" id="fa-r"></b></span><span>of them false, at most about <b class="s-loss" id="fa-v"></b></span></div>
+        <div class="readout tight"><span>Bonferroni rejects <b id="fa-b"></b></span><span>plain p-value &lt; q <b id="fa-plain"></b></span></div>
+        <p class="status" id="fa-status"></p>
+        <div class="tryit">
+          <strong>ISLP's Figure 13.6</strong>
+          <ol>
+            <li>q = 0.1: BH finds <b>146</b> managers; about 15 of them are expected to be flukes. Bonferroni at 0.1: none.</li>
+            <li>q = 0.3: BH <b>279</b> (about 84 false). Bonferroni at 0.3: one manager.</li>
+            <li>q = 0.05: BH rejects nothing. On log–log axes the BH line is straight; the p-values must dip <b>under</b> it somewhere.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p>Without any correction, 13 managers have p-values below 0.001. FWER control keeps at most one of them. FDR control is "much milder and more powerful" (ISLP), at the cost of a known share of false positives.</p>
+
+  <h3 id="guarantee">Check the guarantee</h3>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="gu-svg" viewBox="0 0 560 320" role="img" aria-label="Histogram of the false discovery proportion over repeated experiments"></svg>
+          <p class="legendline"><span class="s-loss">▮</span> FDP of each simulated experiment · <span class="s-loss">┃</span> their average = the FDR · <span class="s-neutral">┃</span> q</p></div>
+        <div id="gu-q"></div>
+        <div class="btn-row"><button class="primary" id="gu-one">▶ 1 experiment</button><button id="gu-many">▶ 200 experiments</button><button id="gu-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight"><span>experiments <b id="gu-n"></b></span><span>last FDP <b class="s-loss" id="gu-last"></b></span></div>
+        <div class="readout tight"><span>average FDP <b class="s-loss" id="gu-mean"></b></span><span>bound q·m<sub>0</sub>/m <b id="gu-bound"></b></span></div>
+        <p class="status" id="gu-status"></p>
+        <p class="small muted">Each experiment: m = 200 independent tests, 160 with H<sub>0</sub> true and 40 real effects (z shifted by 3), then BH at level q.</p>
+      </div>
+    </div>
+  </div>
+
+  <h3 id="q-values">q-values, and the book's code (lab 13.6.3)</h3>
+<pre><code><span class="c"># the book: all 2,000 managers</span>
+fund_pvalues = np.empty(2000)
+for i, manager in enumerate(Fund.columns):
+    fund_pvalues[i] = ttest_1samp(Fund[manager], 0).pvalue
+fund_qvalues = mult_test(fund_pvalues, method="fdr_bh")[1]         <span class="c"># BH; [1] = the adjusted p-values = q-values</span>
+fund_qvalues[:10]
+<span class="o">array([0.09, 0.99, 0.12, 0.92, 0.96, 0.08, 0.08, 0.08, 0.08, 0.08])</span>
+(fund_qvalues &lt;= 0.1).sum()
+<span class="o">146</span>
+(fund_pvalues &lt;= 0.1 / 2000).sum()                                 <span class="c"># Bonferroni at α = 0.1</span>
+<span class="o">0</span></code></pre>
+  <p>A <b>q-value</b> is BH's adjusted p-value: the <b>smallest FDR level at which this hypothesis would be rejected</b>. Manager One's q-value is 0.09: rejected at q = 0.1, not at q = 0.05.
+    Formula: <span class="mexpr">p<sub>(j)</sub> · m / j</span>, then made non-decreasing from the right. Then the book codes BH by hand:</p>
+<pre><code><span class="c"># the book: Benjamini–Hochberg by hand</span>
+sorted_ = np.sort(fund_pvalues)
+m = fund_pvalues.shape[0]
+q = 0.1
+sorted_set_ = np.where(sorted_ &lt; q * np.linspace(1, m, m) / m)[0]   <span class="c"># positions j (0-based) with p_(j) &lt; q·j/m</span>
+if sorted_set_.shape[0] > 0:
+    selected_ = fund_pvalues &lt; sorted_[sorted_set_].max()            <span class="c"># everything below the largest such p-value</span>
+    sorted_set_ = np.arange(sorted_set_.max())
+else:
+    selected_ = []
+    sorted_set_ = []
+
+<span class="c"># the book: the middle panel of Figure 13.6 (the widget above)</span>
+fig, ax = plt.subplots()
+ax.scatter(np.arange(0, sorted_.shape[0]) + 1, sorted_, s=10)            <span class="c"># all 2,000 sorted p-values</span>
+ax.set_yscale('log'); ax.set_xscale('log')
+ax.set_ylabel('P-Value'); ax.set_xlabel('Index')
+ax.scatter(sorted_set_+1, sorted_[sorted_set_], c='r', s=20)             <span class="c"># the rejected ones, in red</span>
+ax.axline((0, 0), (1, q/m), c='k', ls='--', linewidth=3);                <span class="c"># the BH line q·j/m</span></code></pre>
+  <div class="callout warn">
+    <strong>The book …; the algorithm …</strong>
+    Two details of that cell. (1) <code>np.where</code> finds 95 positions under the line, not 146: the sorted p-values cross the line several times. BH takes the <b>largest</b> one and rejects everything up to it. That is the "max" in (13.10).
+    (2) The cell uses <code>&lt;</code> where Algorithm 13.2 says ≤, so <code>selected_.sum()</code> is <b>145</b>: p<sub>(L)</sub> itself is left out. <code>multipletests</code> and the algorithm give 146. Write <code>&lt;=</code>.
+  </div>
+
+  <!-- ─────────────────────────────── 9 -->
+  <h2 id="resampling">9. No formula for the null distribution? Shuffle.</h2>
+  <p>Every p-value so far came from a <b>theoretical</b> null distribution: a normal, t, χ² or F curve. That curve is only right under assumptions (normal data, or a large sample).
+    With a small or skewed sample, or a statistic nobody has a curve for, build the null distribution <b>from the data</b>.</p>
+  <p>The idea, for two groups X and Y. If H<sub>0</sub> holds, and in fact the two groups have the same distribution, then the group <b>labels mean nothing</b>.
+    Shuffle them and you get a dataset that is just as likely as the real one. So shuffle B times, compute <span class="s-unc">T*</span> each time, and see where the real <span class="s-unc">T</span> falls among them (ISLP 13.12):</p>
+  <div class="formula wrap" id="perm-formula">
+    <span class="eq"><span class="s-unc" data-sym="pv">p-value</span> = <span class="frac"><span data-sym="count">Σ<sub>b = 1…B</sub> 1( |<span class="s-unc" data-sym="tb">T*<sup>b</sup></span>| ≥ |<span class="s-unc" data-sym="t">T</span>| )</span><span class="s-neutral" data-sym="B">B</span></span></span>
+    <span class="eq"><span class="live" id="perm-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-unc">T</dt><dd>the statistic on the real data (here the two-sample t of Section 1).</dd>
+    <dt class="s-unc">T*<sup>b</sup></dt><dd>the same statistic after the b-th shuffle of the labels.</dd>
+    <dt>1(…)</dt><dd>the indicator: 1 when the condition holds, else 0. The sum <b>counts</b> the shuffles that look at least as extreme as the real data.</dd>
+    <dt class="s-neutral">B</dt><dd>how many shuffles. ISLP uses 10,000.</dd>
+  </dl>
+  <p>This is the "null distribution" station of the test pipeline (<a href="../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#test-pipe-4">10-05, step 4</a>), fed by a loop instead of a formula. It is a cousin of the bootstrap (<a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#bootstrap">10-09 §8</a>): the bootstrap resamples rows <b>with</b> replacement to get a standard error; a permutation test reshuffles labels <b>without</b> replacement to get a null distribution.</p>
+  <div id="perm-scene"></div>
+
+  <h3 id="khan">Try it on ISLP's data: two genes</h3>
+  <p>The <code>Khan</code> data: the expression of 2,308 genes in 83 tumor samples of four cancer types. ISLP compares the two biggest groups: rhabdomyosarcoma (<span class="s-data">n<sub>X</sub> = 29</span>) and Burkitt's lymphoma (<span class="s-grp2">n<sub>Y</sub> = 25</span>). The widget runs on the real values of two genes.</p>
+  <div class="card">
+    <div class="btn-row pick" id="pm-gene">
+      <button data-gene="0" aria-pressed="true">Gene 11</button>
+      <button data-gene="1">Gene 877</button>
+    </div>
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="pm-dots" viewBox="0 0 560 180" role="img" aria-label="The values of the two groups under the current labels"></svg>
+          <p class="legendline"><span class="s-data">●</span> labeled X · <span class="s-grp2">●</span> labeled Y · ▲ the two means</p></div>
+        <div class="stage"><svg id="pm-svg" viewBox="0 0 560 320" role="img" aria-label="Histogram of the statistic over shuffled labels, with the theoretical curve and the observed value"></svg>
+          <p class="legendline"><span class="s-neutral">▮</span> T* of the shuffles · <span class="s-unc">▮</span> at least as extreme as T · <span class="s-neutral">━</span> the theoretical t<sub>52</sub> curve · <span class="s-unc">┃</span> observed T</p></div>
+        <div class="btn-row">
+          <button class="primary" id="pm-one">🔀 Shuffle once</button>
+          <button id="pm-many">▶ 2,000 shuffles</button>
+          <button id="pm-real">Show the real labels</button>
+          <button id="pm-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="readout tight"><span>observed T <b class="s-unc" id="pm-t"></b></span><span>this labeling: T* <b class="s-unc" id="pm-tb"></b></span></div>
+        <div class="readout tight"><span>shuffles B <b id="pm-b"></b></span><span>as extreme <b class="s-unc" id="pm-count"></b></span></div>
+        <div class="readout tight"><span>permutation p-value <b class="s-unc" id="pm-p"></b></span><span>theoretical (t<sub>52</sub>) <b class="s-unc" id="pm-pt"></b></span></div>
+        <p class="status" id="pm-status"></p>
+        <div class="tryit">
+          <strong>When the curve is wrong</strong>
+          <ol>
+            <li><b>Gene 11</b>: press <b>2,000 shuffles</b> a few times. The bars fill the t<sub>52</sub> curve. Both p-values are about 0.04 (ISLP: 0.041 and 0.042).</li>
+            <li><b>Gene 877</b>: one X value sits at −5.4, far from all others. Shuffle: the histogram gets <b>two humps</b> (which group got the outlier?). The curve says 0.571; the shuffles say about 0.67 (ISLP: 0.673).</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p>ISLP's rule: if the two disagree, <b>trust the re-sampling p-value</b>. It makes fewer assumptions. The gap is biggest for small samples and skewed data.</p>
+<pre><code><span class="c"># the book (lab 13.6.4)</span>
+Khan = load_data('Khan')                           <span class="c"># a dict: xtrain, xtest (genes), ytrain, ytest (cancer type 1–4)</span>
+D = pd.concat([Khan['xtrain'], Khan['xtest']])     <span class="c"># 83 patients × 2,308 genes</span>
+D['Y'] = pd.concat([Khan['ytrain'], Khan['ytest']])
+D['Y'].value_counts()                              <span class="c"># 2: 29 · 4: 25 · 3: 18 · 1: 11</span>
+D2 = D[lambda df: df['Y'] == 2]
+D4 = D[lambda df: df['Y'] == 4]
+gene_11 = 'G0011'
+observedT, pvalue = ttest_ind(D2[gene_11], D4[gene_11], equal_var=True)    <span class="c"># two-sample t-test, pooled sd (13.1)</span>
+observedT, pvalue
+<span class="o">(-2.094, 0.041)</span>
+
+B = 10000
+Tnull = np.empty(B)
+D_ = np.hstack([D2[gene_11], D4[gene_11]])         <span class="c"># pool the 54 values</span>
+n_ = D2[gene_11].shape[0]                          <span class="c"># 29</span>
+D_null = D_.copy()
+for b in range(B):
+    rng.shuffle(D_null)                            <span class="c"># shuffle in place: the first 29 are now "X", the rest "Y"</span>
+    ttest_ = ttest_ind(D_null[:n_], D_null[n_:], equal_var=True)
+    Tnull[b] = ttest_.statistic
+(np.abs(Tnull) > np.abs(observedT)).mean()
+<span class="o">0.0398</span>
+
+<span class="c"># the book: Figure 13.7 (the histogram of the widget above)</span>
+fig, ax = plt.subplots(figsize=(8, 8))
+ax.hist(Tnull, bins=100, density=True, facecolor='y', label='Null')      <span class="c"># the shuffled statistics</span>
+xval = np.linspace(-4.2, 4.2, 1001)
+ax.plot(xval, t_dbn.pdf(xval, D_.shape[0]-2), c='r')                     <span class="c"># the theoretical t curve, 54 − 2 = 52 degrees of freedom</span>
+ax.axvline(observedT, c='b', label='Observed')
+ax.legend(); ax.set_xlabel("Null Distribution of Test Statistic");</code></pre>
+  <p><code>ttest_ind(a, b, equal_var=True)</code> is the pooled two-sample t-test; <code>equal_var=False</code> would be Welch's version. <code>rng.shuffle</code> permutes in place.
+    Shuffling the pooled values and cutting at 29 is the same as shuffling the labels. (The cell uses <code>&gt;</code> where (13.12) has ≥. With continuous data that changes nothing.)
+    <b>The book …; today …</b> the same seed still gives 0.0398; <code>value_counts()</code> now prints <code>Name: count</code> instead of <code>Name: Y</code>.</p>
+
+  <h3 id="plugin">Re-sampling for the FDR too</h3>
+  <p>For m tests you could compute m permutation p-values and feed them to BH. ISLP shows a more direct route, the <b>plug-in FDR</b> (Algorithm 13.4), based on the approximation (13.13)
+    <span class="mexpr"><span class="s-loss">FDR</span> = E(V/R) ≈ E(V) / R</span>:</p>
+  <ol class="algo">
+    <li>Pick a cutoff c &gt; 0. Compute T<sub>j</sub> for every hypothesis. <b>R</b> = how many have |T<sub>j</sub>| ≥ c. You see that directly.</li>
+    <li>For each hypothesis, shuffle its labels B times and compute T<sub>j</sub><sup>*b</sup>. In shuffled data <b>every</b> H<sub>0</sub> is true.</li>
+    <li>So every shuffled statistic beyond c is a false positive. Their number, averaged over the B rounds, estimates E(V): <span class="mexpr">V̂ = Σ<sub>b</sub> Σ<sub>j</sub> 1(|T<sub>j</sub><sup>*b</sup>| ≥ c) / B</span>.</li>
+    <li>Estimated FDR at this cutoff: <span class="mexpr">V̂ / R</span>. Try many cutoffs and take the one that gives the FDR you want.</li>
+  </ol>
+<pre><code><span class="c"># the book: 100 random genes, B = 10,000 shuffles each (a few minutes; B = 500 if you are in a rush)</span>
+m, B = 100, 10000
+idx = rng.choice(Khan['xtest'].columns, m, replace=False)
+T_vals = np.empty(m)
+Tnull_vals = np.empty((m, B))
+for j in range(m):
+    col = idx[j]
+    T_vals[j] = ttest_ind(D2[col], D4[col], equal_var=True).statistic
+    D_ = np.hstack([D2[col], D4[col]])
+    D_null = D_.copy()
+    for b in range(B):
+        rng.shuffle(D_null)
+        ttest_ = ttest_ind(D_null[:n_], D_null[n_:], equal_var=True)
+        Tnull_vals[j, b] = ttest_.statistic
+
+cutoffs = np.sort(np.abs(T_vals))                  <span class="c"># try each observed |T| as the cutoff c</span>
+FDRs, Rs, Vs = np.empty((3, m))
+for j in range(m):
+    R = np.sum(np.abs(T_vals) >= cutoffs[j])
+    V = np.sum(np.abs(Tnull_vals) >= cutoffs[j]) / B
+    Rs[j] = R; Vs[j] = V; FDRs[j] = V / R
+sorted(idx[np.abs(T_vals) >= cutoffs[FDRs &lt; 0.1].min()])   <span class="c"># the genes rejected at an estimated FDR below 0.1</span></code></pre>
+  <div class="callout book">
+    <strong>The book …; the output …</strong>
+    The book's text says that with the FDR controlled at 0.1 "we reject 15 of the 100" hypotheses, and 28 at 0.2. Running the book's cells in order with its seed (12) gives <b>19</b> genes at 0.1 (V̂ = 1.9) and <b>31</b> at 0.2 (V̂ = 6.0).
+    The text's numbers seem to come from another run; the code is fine. BH on the theoretical p-values of the same 100 genes rejects 18 and 31: the two routes agree, as in ISLP's Figure 13.9
+    (all 2,308 genes: either way, the 500 smallest p-values correspond to an FDR of about 17.7%).
+  </div>
+  <div class="three">
+    <div class="card"><h4>Why the two routes agree</h4><p>Define the p-value of gene j by <b>pooling</b> the shuffled statistics of all genes (13.14): <span class="mexpr">p<sub>j</sub> = Σ<sub>j′</sub> Σ<sub>b</sub> 1(|T<sub>j′</sub><sup>*b</sup>| ≥ |T<sub>j</sub>|) / (B·m)</span>. BH on these p-values is exactly Algorithm 13.4.</p></div>
+    <div class="card"><h4>When to re-sample</h4><p>(1) No theoretical null distribution exists: an unusual H<sub>0</sub> or statistic. (2) One exists but its assumptions fail: non-normal data and small groups.</p></div>
+    <div class="card"><h4>The general recipe</h4><p>Find a way to re-sample or permute your data so that H<sub>0</sub> <b>is true by construction</b>. Then count. The log-rank test of <a href="13-04-survival-curves.html#logrank">13-04</a> gets a permutation p-value the same way.</p></div>
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>m tests at level α each: about m·α false rejections when every H<sub>0</sub> is true, and <span class="mexpr"><span class="s-loss">FWER</span> = 1 − (1 − α)<sup>m</sup></span> if they are independent (0.994 for 100 tests at 0.05).</li>
+      <li>The four counts: <span class="s-loss">V</span> false discoveries, <span class="s-pred">S</span> true ones, U, <span class="s-loss">W</span> misses. You only see R = V + S.</li>
+      <li><b>FWER</b> = Pr(V ≥ 1). <b>Bonferroni</b>: reject below α/m. <b>Holm</b>: sorted p-values against α/(m + 1 − j), stop at the first failure. Both work for any p-values; Holm never rejects less.</li>
+      <li>Picking the most extreme comparison after looking hides a family of tests. <b>Tukey</b> (all pairs) and <b>Scheffé</b> (any contrast) are the tailored fixes.</li>
+      <li>FWER control costs power; for hundreds of tests it finds almost nothing.</li>
+      <li><span class="mexpr"><span class="s-loss">FDP</span> = V/R</span> = 1 − precision, unknown on real data. <span class="mexpr"><span class="s-loss">FDR</span> = E(V/R)</span> is its average, and controllable.</li>
+      <li><b>Benjamini–Hochberg</b>: L = the last j with p<sub>(j)</sub> &lt; q·j/m; reject the L smallest. FDR ≤ q for independent p-values. Fund: 146 managers at q = 0.1, where Bonferroni finds none.</li>
+      <li><b>Permutation p-value</b>: shuffle the labels B times; p = the share of |T*| ≥ |T|. Use it when the theoretical curve is missing or doubtful. The plug-in FDR reuses the shuffles: V̂ / R.</li>
+      <li>Code: <code>ttest_1samp</code> · <code>ttest_ind</code> · <code>ttest_rel</code> · <code>multipletests(p, method="bonferroni" | "holm" | "fdr_bh")</code> · <code>pairwise_tukeyhsd</code> · <code>rng.shuffle</code>.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/13-03_multiple_testing.py</code></strong><br>
+    You code the FWER formula, Bonferroni, Holm and Benjamini–Hochberg (decisions and adjusted p-values) and check them against <code>multipletests</code>.
+    You simulate the cherry-picked comparison and watch its false-alarm rate, then write a vectorized permutation test and the plug-in FDR.
+    The book's parts run on <code>Fund</code> and <code>Khan</code>: Table 13.3, 146 managers at q = 0.1, Tukey's table, gene 11 and gene 877.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Book</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i>, <b>chapter 13</b> "Multiple Testing": 13.1–13.5 and the lab 13.6.
+    The single-test machinery (statistic, null distribution, p-value, the pipeline scene) is taught in <a href="../10-statistical-learning/10-05-hypothesis-tests-for-regression.html">10-05</a> and only recapped here, as ISLP does in 13.1.
+    <b>The book …; here …</b> The intro uses a canary and dashboards next to ISLP's mice. The power curves, the Tukey / Scheffé thresholds, the cherry-picking simulation, the bound q·m<sub>0</sub>/m and the FDP histogram are additions (ISLP states the results without them).
+    The widgets on <code>Fund</code> and <code>Khan</code> run on the book's data; all their numbers are recomputed in the page.
+    <br><b>Sources the book cites:</b> none by name in the text of this chapter. The procedures carry their authors' names: Bonferroni; Holm (1979); Tukey; Scheffé; Benjamini &amp; Hochberg (1995). The <code>Khan</code> data are from Khan et al. (2001), the <code>Fund</code> data are simulated.
+  </div>
+
+  <div class="next-prev">
+    <a href="13-02-matrix-completion.html"><small>◀ Previous</small>13-02 · Matrix completion</a>
+    <a class="next" href="13-04-survival-curves.html"><small>Next ▶</small>13-04 · Survival curves</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+/* Pure math for this lesson. No DOM, so it can be tested from node against SciPy / statsmodels. */
+const Stat = (() => {
+  const LG = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059,
+    12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+  function lgamma(z) {
+    if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - lgamma(1 - z);
+    z -= 1;
+    let x = LG[0];
+    for (let i = 1; i < 9; i += 1) x += LG[i] / (z + i);
+    const t = z + 7.5;
+    return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x);
+  }
+  function betacf(a, b, x) {
+    const TINY = 1e-300;
+    let c = 1, d = 1 - ((a + b) * x) / (a + 1);
+    if (Math.abs(d) < TINY) d = TINY;
+    d = 1 / d;
+    let h = d;
+    for (let m = 1; m <= 400; m += 1) {
+      const m2 = 2 * m;
+      let aa = (m * (b - m) * x) / ((a + m2 - 1) * (a + m2));
+      d = 1 + aa * d; if (Math.abs(d) < TINY) d = TINY;
+      c = 1 + aa / c; if (Math.abs(c) < TINY) c = TINY;
+      d = 1 / d; h *= d * c;
+      aa = (-(a + m) * (a + b + m) * x) / ((a + m2) * (a + m2 + 1));
+      d = 1 + aa * d; if (Math.abs(d) < TINY) d = TINY;
+      c = 1 + aa / c; if (Math.abs(c) < TINY) c = TINY;
+      d = 1 / d;
+      const del = d * c;
+      h *= del;
+      if (Math.abs(del - 1) < 1e-13) break;
+    }
+    return h;
+  }
+  function ibeta(a, b, x) {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    const bt = Math.exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+    return x < (a + 1) / (a + b + 2) ? (bt * betacf(a, b, x)) / a : 1 - (bt * betacf(b, a, 1 - x)) / b;
+  }
+  const normPdf = (z) => Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI);
+  /* Upper tail of N(0, 1), accurate far into the tail (West 2005). */
+  function normSf(x) {
+    const z = Math.abs(x);
+    let c;
+    if (z > 37) c = 0;
+    else {
+      const e = Math.exp(-z * z / 2);
+      if (z < 7.07106781186547) {
+        let n = 3.52624965998911e-2 * z + 0.700383064443688; n = n * z + 6.37396220353165; n = n * z + 33.912866078383; n = n * z + 112.079291497871; n = n * z + 221.213596169931; n = n * z + 220.206867912376;
+        let d = 8.83883476483184e-2 * z + 1.75566716318264; d = d * z + 16.064177579207; d = d * z + 86.7807322029461; d = d * z + 296.564248779674; d = d * z + 637.333633378831; d = d * z + 793.826512519948; d = d * z + 440.413735824752;
+        c = (e * n) / d;
+      } else { let b = z + 0.65; b = z + 4 / b; b = z + 3 / b; b = z + 2 / b; b = z + 1 / b; c = e / b / 2.506628274631; }
+    }
+    return x > 0 ? c : 1 - c;
+  }
+  function normIsf(p) {                                  // z with upper tail p
+    let lo = -40, hi = 40;
+    for (let i = 0; i < 90; i += 1) { const mid = (lo + hi) / 2; if (normSf(mid) > p) lo = mid; else hi = mid; }
+    return (lo + hi) / 2;
+  }
+  const tPdf = (t, df) => Math.exp(lgamma((df + 1) / 2) - lgamma(df / 2)) / Math.sqrt(df * Math.PI) * (1 + (t * t) / df) ** (-(df + 1) / 2);
+  const tTwoSided = (t, df) => ibeta(df / 2, 0.5, df / (df + t * t));                 // P(|T| > |t|)
+  const mean = (v) => v.reduce((s, a) => s + a, 0) / v.length;
+  function variance(v) { const m = mean(v); return v.reduce((s, a) => s + (a - m) ** 2, 0) / (v.length - 1); }
+  function oneSample(v) { const n = v.length, m = mean(v), s = Math.sqrt(variance(v)), t = (Math.sqrt(n) * m) / s; return { n, mean: m, sd: s, t, p: tTwoSided(t, n - 1) }; }
+  /* Two-sample t with the pooled sd (ISLP 13.1). a, b: arrays, or one pooled array + the size of the first group. */
+  function twoSample(a, b) {
+    const na = a.length, nb = b.length, s2 = ((na - 1) * variance(a) + (nb - 1) * variance(b)) / (na + nb - 2);
+    return (mean(a) - mean(b)) / Math.sqrt(s2 * (1 / na + 1 / nb));
+  }
+  /* The three procedures, on SORTED p-values. Each returns how many of the smallest are rejected. */
+  const bonfCount = (sorted, a) => sorted.filter((p) => p < a / sorted.length).length;
+  function holmCount(sorted, a) { const m = sorted.length; let j = 0; while (j < m && sorted[j] <= a / (m - j)) j += 1; return j; }
+  function bhCount(sorted, q) { const m = sorted.length; let L = 0; sorted.forEach((p, j) => { if (p < (q * (j + 1)) / m) L = j + 1; }); return L; }
+  return { lgamma, ibeta, normPdf, normSf, normIsf, tPdf, tTwoSided, mean, variance, oneSample, twoSample, bonfCount, holmCount, bhCount };
+})();
+/* The book's data (bundled with the ISLP package). FUND5: monthly excess returns of the first five managers (50 months each).
+   FUNDP: the 2,000 one-sample t-test p-values of Fund (scipy.stats.ttest_1samp, 5 significant digits), in the book's order.
+   KHAN: two genes, cancer type 2 (x, 29 samples) and type 4 (y, 25 samples). TUK[G] = cutoffs for the biggest pairwise |t| of
+   G groups of 50: [t quantile at α = 0.05, the same with Bonferroni over all pairs, Tukey = studentized range / √2] (SciPy). */
+const FUND5 = [[-3.342, 3.76, 12.97, -4.875, 2.019, 3.415, 7.194, 0.973, 15.574, 1.635, 5.288, 8.991, -0.032, -4.279, 14.246, -12.626, 8.314, 2.781, 9.195, 5.384, 16.272, -5.331, 12.982, 15.378, 2.579, -13.549, 5.679, -1.37, 7.747, 4.448, 7.397, 4.64, 9.611, 0.681, -2.553, -1.364, -8.785, -3.379, -1.124, 0.928, 0.028, -10.315, -2.98, 15.043, 6.633, 15.616, 0.541, 1.95, 1.337, -5.324], [-4.167, 12.525, -2.581, 7.982, -5.37, -10.648, -1.206, 6.029, 7.197, 10.257, -9.627, 12.324, -3.391, 1.559, 3.56, -4.062, -10.837, -2.104, 1.134, -4.496, -4.644, 2.549, -0.164, 3.149, 0.341, -4.563, 8.141, 5.086, 6.699, -7.453, 6.374, -9.095, -2.415, -7.236, -12.039, 11.122, -3.105, -0.986, -1.574, 2.873, 9.848, 10.312, -6.152, -7.157, -8.043, -6.551, 11.911, 0.694, -4.192, -2.805], [9.389, 3.403, -0.825, -4.027, -4.855, 16.55, 8.4, 16.26, -1.612, -1.094, -6.07, -0.356, 4.957, 11.482, 5.636, 4.84, 10.54, 9.924, 2.271, -4.275, 10.616, 2.508, 14.068, -1.681, -6.193, 5.441, -3.438, 6.185, -11.193, -11.329, 6.56, 3.921, 7.893, -13.343, 10.405, 10.316, 9.077, 7.271, 17.006, -9.206, -2.802, 4.5, -4.449, 2.116, 6.975, -3.321, 6.32, 5.531, -4.447, -5.849], [8.417, 0.144, 6.585, -4.732, 10.594, -8.334, 6.896, 4.721, 3.304, 6.19, 4.246, -3.241, -0.566, 3.967, -8.116, -5.018, 16.372, -13.796, -7.579, 8.522, 9.232, 7.435, 1.779, 3.707, -5.167, -3.343, -0.528, -5.384, 7.3, -10.365, -6.075, -7.748, 4.201, -6.805, 5.298, 9.867, 1.55, 5.089, -3.357, 5.006, -7.821, 0.813, -8.35, -0.556, 9.224, 6.428, -1.831, -4.328, -4.821, -4.024], [0.998, -7.222, 17.05, 0.503, -6.892, 1.534, -1.622, -3.048, 2.879, 0.582, 5.541, -4.133, 10.345, -9.809, 0.004, 1.955, 6.718, -9.125, -7.971, 9.593, 1.623, 3.603, -5.81, 11.142, -0.422, 2.067, -1.422, 4.717, -3.193, 13.228, 8.953, -13.054, -4.725, -1.048, -11.603, -7.434, -4.422, 2.15, -0.263, -4.529, -1.371, 17.16, 6.456, 2.568, 4.0, -4.387, -0.219, 0.895, -3.821, -3.719]];
+const FUNDP = [0.0062024, 0.91827, 0.011601, 0.60054, 0.75578, 0.00096457, 0.0046515, 0.0013978, 0.0026041, 0.0027967, 0.0041585, 0.00082895, 0.0014976, 0.0043444, 0.0014122, 0.0020108, 0.0044297, 0.0017794, 0.0031208, 0.004047, 0.0037093, 0.0048591, 0.0029423, 0.001756, 0.0045454, 0.00311, 0.0048705, 0.0042829, 0.0023674, 0.0033862, 0.003268, 0.0039445, 0.0041067, 0.0030706, 0.0022043, 0.0026777, 0.0034414, 0.0022952, 0.0013969, 0.0033581, 0.0011027, 0.0018724, 0.0021509, 0.0041862, 0.0027493, 0.0037782, 0.0037235, 0.0011548, 0.0024262, 0.0019288, 0.0045642, 0.00095112, 0.0043566, 0.0016625, 0.0043357, 0.0030904, 0.0013475, 0.0012919, 0.0028003, 0.00062842, 0.00062895, 0.0032731, 0.0011549, 0.0016739, 0.0018727, 0.0028379, 0.0047754, 0.0039784, 0.00287, 0.00089716, 0.00079409, 0.0032529, 0.0049294, 0.004822, 0.0035258, 0.00019094, 0.0025462, 0.0027854, 0.003103, 0.0010696, 0.0042996, 0.0043744, 0.0027496, 0.0032916, 0.0042019, 0.0041163, 0.0015252, 0.0011036, 0.0030082, 0.00055287, 0.0034563, 0.0046948, 0.003553, 0.0017873, 0.0045848, 0.0021876, 0.0032699, 0.0032619, 0.0048297, 0.0025158, 0.011168, 0.010715, 0.016469, 0.013047, 0.019154, 0.001089, 0.013852, 0.0099267, 0.018285, 0.0099473, 0.011906, 0.0028716, 0.01216, 0.017881, 0.009478, 0.011253, 0.007633, 0.011162, 0.013509, 0.01856, 0.0025823, 0.0086773, 0.012119, 0.013047, 0.019887, 0.013477, 0.019148, 0.0056968, 0.010275, 0.0041, 0.011062, 0.01408, 0.0079037, 0.011274, 0.0025488, 0.019572, 0.016768, 0.013437, 0.012274, 0.009952, 0.0033043, 0.016541, 0.010076, 0.0033154, 0.0033892, 0.0097431, 0.019719, 0.013446, 0.018454, 0.0022956, 0.017545, 0.01225, 0.0071218, 0.010792, 0.0054571, 0.0065819, 0.016248, 0.0031944, 0.018585, 0.0080158, 0.016579, 0.00013307, 0.0177, 0.0086163, 0.0023739, 0.019424, 0.0069938, 0.0076902, 0.004466, 0.0088739, 0.0062841, 0.0052501, 0.0067928, 0.0046005, 0.012589, 0.011469, 0.0072011, 0.0095846, 0.01839, 0.0045778, 0.018477, 0.0011681, 0.0026029, 0.0077211, 0.0074924, 0.009704, 0.011345, 0.01003, 0.0024912, 0.0025801, 0.0078987, 0.013232, 0.01927, 0.0031221, 0.00068955, 0.014523, 0.0030778, 0.010362, 0.0046067, 0.0029272, 0.63983, 0.071862, 0.02734, 0.45216, 0.47096, 0.5729, 0.95052, 0.38357, 0.72902, 0.3827, 0.30054, 0.17472, 0.86415, 0.45906, 0.19933, 0.46958, 0.076855, 0.9099, 0.10493, 0.85349, 0.0032898, 0.88615, 0.19178, 0.76549, 0.45751, 0.71175, 0.56112, 0.52131, 0.53797, 0.33816, 0.18441, 0.51241, 0.77615, 0.8913, 0.33755, 0.37115, 0.99182, 0.10378, 0.99429, 0.16531, 0.32482, 0.94511, 0.2352, 0.19354, 0.99947, 0.38062, 0.82897, 0.29671, 0.96147, 0.97721, 0.078056, 0.42336, 0.68346, 0.2142, 0.70901, 0.72427, 0.34254, 0.3004, 0.41608, 0.74878, 0.3532, 0.24447, 0.0027222, 0.00056213, 0.99065, 0.010368, 0.24837, 0.33012, 0.35328, 0.6827, 0.082451, 0.22047, 0.58541, 0.95709, 0.88756, 0.47965, 0.13971, 0.81468, 0.39626, 0.13685, 0.57324, 0.37971, 0.22871, 0.27698, 0.56666, 0.46604, 0.13385, 0.83578, 0.42879, 0.62365, 0.061395, 0.75103, 0.40717, 0.22666, 0.44634, 0.92648, 0.18861, 0.69606, 0.0075231, 0.52366, 0.70486, 0.71137, 0.85739, 0.67626, 0.42726, 0.90081, 0.66327, 0.73714, 0.53723, 0.46391, 0.29234, 0.43876, 0.53826, 0.34386, 0.93435, 0.62587, 0.94424, 0.49649, 0.78439, 0.28118, 0.63744, 0.75399, 0.69527, 0.30815, 0.73487, 0.45475, 0.4458, 0.8945, 0.83651, 0.94805, 0.84004, 0.51755, 0.28102, 0.55061, 0.29161, 0.97619, 0.90635, 0.35576, 0.94111, 0.68142, 0.38702, 0.79473, 0.76212, 0.99078, 0.11103, 0.37214, 0.31934, 0.78741, 0.65237, 0.72596, 0.66651, 0.31398, 0.34831, 0.63338, 0.5612, 0.90898, 0.82054, 0.2284, 0.55795, 0.023514, 0.63532, 0.99108, 0.66813, 0.17738, 0.44977, 0.18616, 0.37536, 0.27668, 0.3073, 0.34622, 0.15404, 0.86645, 0.90971, 0.96964, 0.2367, 0.54371, 0.14969, 0.11952, 0.59377, 0.7198, 0.4552, 0.97401, 0.18567, 0.78407, 0.44542, 0.67232, 0.56935, 0.24849, 0.21799, 0.8479, 0.27137, 0.82043, 0.32088, 0.45796, 0.081787, 0.73038, 0.89204, 0.95231, 0.35434, 0.26459, 0.22576, 0.7053, 0.83742, 0.83802, 0.23692, 0.020113, 0.70483, 0.046893, 0.73407, 0.30419, 0.51566, 0.076152, 0.20329, 0.33192, 0.79542, 0.87333, 0.078111, 0.093611, 0.80381, 0.65855, 0.13795, 0.84196, 0.044113, 0.29092, 0.75657, 0.1461, 0.73926, 0.59933, 0.2998, 0.6665, 0.87397, 0.13918, 0.097646, 0.85629, 0.37299, 0.79214, 0.32786, 0.96682, 0.22971, 0.01644, 0.30446, 0.84214, 0.28113, 0.97084, 0.29475, 0.8617, 0.25853, 0.079084, 0.056696, 0.08052, 0.19849, 0.73165, 0.59449, 0.97443, 0.44136, 0.87447, 0.42816, 0.16667, 0.37275, 0.95705, 0.17325, 0.42107, 0.70508, 0.017668, 0.56367, 0.80547, 0.94909, 0.79702, 0.040097, 0.2033, 0.32211, 0.41406, 0.59048, 0.5597, 0.16127, 0.33815, 0.12572, 0.30165, 0.30661, 0.63933, 0.70323, 0.55413, 0.1889, 0.14, 0.0093462, 0.17989, 0.17821, 0.83702, 0.5804, 0.8862, 0.12451, 0.068369, 0.45632, 0.43465, 0.11851, 0.075348, 0.36234, 0.63471, 0.037656, 0.38952, 0.46652, 0.66156, 0.94153, 0.33517, 0.081309, 0.83042, 0.2604, 0.00037599, 0.94107, 0.063844, 0.8903, 0.077216, 0.46593, 0.97572, 0.028416, 0.38284, 0.83034, 0.061193, 0.23368, 0.53152, 0.26896, 0.40675, 0.060161, 0.9421, 0.12318, 0.13613, 0.29939, 0.018661, 0.58889, 0.73033, 0.57209, 0.13748, 0.76856, 0.37974, 0.4282, 0.30544, 0.7073, 0.96674, 0.85917, 0.8766, 0.20874, 0.93936, 0.95329, 0.12234, 0.71094, 0.94576, 0.69234, 0.21231, 0.95824, 0.45472, 0.093446, 0.4265, 0.073123, 0.58528, 0.41915, 0.41986, 0.84449, 0.74595, 0.63447, 0.18151, 0.38825, 0.23866, 0.78467, 0.23984, 0.50262, 0.067101, 0.74784, 0.067726, 0.43979, 0.20539, 0.11525, 0.62562, 0.26379, 0.26782, 0.32745, 0.58843, 0.59541, 0.7567, 0.81308, 0.66072, 0.261, 0.74872, 0.88511, 0.14992, 0.67284, 0.033534, 0.020037, 0.29988, 0.20764, 0.33762, 0.26823, 0.23031, 0.81309, 0.64221, 0.909, 0.33265, 0.44708, 0.90954, 0.25374, 0.5786, 0.5653, 0.80036, 0.86317, 0.51472, 0.4633, 0.61863, 0.59346, 0.18402, 0.22978, 0.26596, 0.98526, 0.90829, 0.071685, 0.41689, 0.82427, 0.26385, 0.3962, 0.077096, 0.97565, 0.028562, 0.6081, 0.86908, 0.37149, 0.65892, 0.29721, 0.52644, 0.40406, 0.30549, 0.14138, 0.27304, 0.19716, 0.55051, 0.93764, 0.042138, 0.15828, 0.63817, 0.31444, 0.97308, 0.70556, 0.22438, 0.36147, 0.81873, 0.24581, 0.76683, 0.5382, 0.23701, 0.54789, 0.22453, 0.85054, 0.63705, 0.8386, 0.35139, 0.17472, 0.30186, 0.19634, 0.32568, 0.15485, 0.72026, 0.9245, 0.61547, 0.84116, 0.076537, 0.74129, 0.28347, 0.066644, 0.32673, 0.33467, 0.99228, 0.11568, 0.062598, 0.45422, 0.34683, 0.59801, 0.96801, 0.90373, 0.921, 0.17319, 0.24011, 0.20733, 0.17073, 0.93829, 0.74538, 0.31393, 0.36674, 0.096863, 0.16557, 0.17228, 0.39222, 0.98044, 0.037488, 0.31706, 0.0053652, 0.41064, 0.79197, 0.46272, 0.24746, 0.57283, 0.78357, 0.7244, 0.5104, 0.9001, 0.69482, 0.93489, 0.44233, 0.21695, 0.45037, 0.11349, 0.49557, 0.68798, 0.37755, 0.6035, 0.3413, 0.28379, 0.58308, 0.40517, 0.78565, 0.22231, 0.22282, 0.4881, 0.55949, 0.86054, 0.7037, 0.48971, 0.802, 0.12249, 0.38851, 0.46847, 0.80819, 0.6971, 0.879, 0.80061, 0.089613, 0.84959, 0.078334, 0.040462, 0.08409, 0.45373, 0.6451, 0.54874, 0.30482, 0.38516, 0.05988, 0.84064, 0.9511, 0.93081, 0.89452, 0.21714, 0.1068, 0.44185, 0.43172, 0.52244, 0.47498, 0.053615, 0.38582, 0.25215, 0.67154, 0.42418, 0.72452, 0.034494, 0.50235, 0.28492, 0.51503, 0.69982, 0.1058, 0.88307, 0.35105, 0.88277, 0.032185, 0.55857, 0.35886, 0.76564, 0.83986, 0.97965, 0.33309, 0.035727, 0.83885, 0.94729, 0.83983, 0.98649, 0.16793, 0.93167, 0.49005, 0.60115, 0.29155, 0.24575, 0.047164, 0.87965, 0.42697, 0.45322, 0.18815, 0.87151, 0.53594, 0.74154, 0.72666, 0.63239, 0.27056, 0.22422, 0.24385, 0.0078336, 0.97086, 0.50087, 0.88301, 0.26117, 0.27245, 0.40542, 0.60794, 0.02292, 0.56283, 0.7256, 0.1707, 0.25712, 0.64521, 0.71754, 0.41206, 0.46635, 0.17816, 0.58213, 0.55059, 0.38651, 0.39602, 0.0135, 0.99306, 0.034496, 0.86237, 0.18752, 0.73422, 0.54391, 0.22694, 0.90214, 0.60438, 0.10348, 0.23712, 0.75565, 0.69608, 0.31051, 0.18979, 0.0020422, 0.96641, 0.885, 0.38234, 0.88477, 0.98888, 0.29782, 0.32777, 0.86458, 0.40224, 0.99808, 0.23604, 0.24452, 0.39891, 0.54312, 0.73006, 0.76391, 0.30431, 0.98475, 0.0099986, 0.54049, 0.42787, 0.19429, 0.88223, 0.22886, 0.55687, 0.043659, 0.22541, 0.21766, 0.52495, 0.32656, 0.32567, 0.46719, 0.54775, 0.16215, 0.64953, 0.52586, 0.61769, 0.4119, 0.59545, 0.79535, 0.35397, 0.020332, 0.80187, 0.46032, 0.51953, 0.76835, 0.50005, 0.91659, 0.30714, 0.86282, 0.30668, 0.23372, 0.82615, 0.14263, 0.084035, 0.57975, 0.53701, 0.11855, 0.80295, 0.48315, 0.34481, 0.29486, 0.18028, 0.68937, 0.18581, 0.0098659, 0.52097, 0.88673, 0.04051, 0.019791, 0.45781, 0.3713, 0.51252, 0.80953, 0.59302, 0.54117, 0.42537, 0.37831, 0.70422, 0.35276, 0.72937, 0.34295, 0.13645, 0.31308, 0.30578, 0.4327, 0.12755, 0.54331, 0.92524, 0.64836, 0.60329, 0.57173, 0.679, 0.11257, 0.1571, 0.71312, 0.83188, 0.25177, 0.11215, 0.96176, 0.054756, 0.78943, 0.01262, 0.40195, 0.5833, 0.28273, 0.72445, 0.073646, 0.58711, 0.79781, 0.57063, 0.28641, 0.70706, 0.26678, 0.47101, 0.95988, 0.49568, 0.84537, 0.13719, 0.53305, 0.21483, 0.41123, 0.36404, 0.68633, 0.30228, 0.33493, 0.79786, 0.75084, 0.51332, 0.48189, 0.42255, 0.49691, 0.13788, 0.75583, 0.29773, 0.050977, 0.15086, 0.93306, 0.32621, 0.53188, 0.39344, 0.28833, 0.30026, 0.14617, 0.08723, 0.31751, 0.88058, 0.054057, 0.28361, 0.31843, 0.66493, 0.51333, 0.6845, 0.83178, 0.40694, 0.88444, 0.24771, 0.31706, 0.71183, 0.95342, 0.29364, 0.53341, 0.93026, 0.68712, 0.78371, 0.35498, 0.93428, 0.27157, 0.66006, 0.90904, 0.45278, 0.17794, 0.99729, 0.16999, 0.92108, 0.95784, 0.073276, 0.02403, 0.096371, 0.36186, 0.15811, 0.86276, 0.16506, 0.4199, 0.061447, 0.44023, 0.86677, 0.13243, 0.42676, 0.61961, 0.74578, 0.61012, 0.6008, 0.8535, 0.054253, 0.84607, 0.038061, 0.34078, 0.90397, 0.067825, 0.80374, 0.18533, 0.46844, 0.20948, 0.42222, 0.044706, 0.088995, 0.97813, 0.020485, 0.36788, 0.062302, 0.13084, 0.66551, 0.48376, 0.098688, 0.0093428, 0.60085, 0.16149, 0.5442, 0.2168, 0.60161, 0.83224, 0.75092, 0.12837, 0.063419, 0.69566, 0.89816, 0.77398, 0.20936, 0.74885, 0.64403, 0.29636, 0.095031, 0.38296, 0.65536, 0.25865, 0.91603, 0.10778, 0.34175, 0.14113, 0.7563, 0.13066, 0.3857, 0.85966, 0.79501, 0.01075, 0.82491, 0.055732, 0.57613, 0.031326, 0.27583, 0.65847, 0.967, 0.69305, 0.71143, 0.97484, 0.91152, 0.15116, 0.88393, 0.62562, 0.88174, 0.75895, 0.11935, 0.31218, 0.26039, 0.8255, 0.32091, 0.55944, 0.83246, 0.43826, 0.38586, 0.12766, 0.54602, 0.020661, 0.9972, 0.71968, 0.68558, 0.38481, 0.37134, 0.52599, 0.008229, 0.70027, 0.18568, 0.14851, 0.59279, 0.98827, 0.16144, 0.84745, 0.36113, 0.50232, 0.72752, 0.82451, 0.88599, 0.83454, 0.46758, 0.28508, 0.094338, 0.44311, 0.50191, 0.31866, 0.28207, 0.21018, 0.32687, 0.31691, 0.13163, 0.84092, 0.9301, 0.54471, 0.60694, 0.066361, 0.62686, 0.36925, 0.57047, 0.033307, 0.36495, 0.72871, 0.95604, 0.79919, 0.18573, 0.48947, 0.33151, 0.0067336, 0.49522, 0.085625, 0.092395, 0.99292, 0.93875, 0.27374, 0.71279, 0.72202, 0.0027309, 0.59964, 0.44682, 0.97722, 0.8913, 0.16454, 0.25118, 0.37395, 0.93145, 0.44002, 0.26957, 0.94524, 0.65243, 0.76805, 0.53566, 0.8124, 0.55916, 0.89666, 0.2292, 0.010126, 0.28093, 0.76973, 0.074299, 0.064174, 0.24907, 0.20789, 0.2365, 0.41574, 0.15426, 0.62106, 0.86105, 0.90825, 0.68493, 0.26745, 0.41262, 0.0061542, 0.50892, 0.93433, 0.68245, 0.82411, 0.20347, 0.42616, 0.40309, 0.65697, 0.25632, 0.12972, 0.24976, 0.3463, 0.70844, 0.0027046, 0.91767, 0.95632, 0.59566, 0.90787, 0.89086, 0.60802, 0.66537, 0.81169, 0.34312, 0.73689, 0.076121, 0.8488, 0.16827, 0.37212, 0.99138, 0.36509, 0.7526, 0.0068848, 0.21657, 0.028101, 0.46558, 0.90942, 0.22807, 0.17583, 0.86949, 0.094536, 0.49836, 0.88586, 0.03976, 0.55324, 0.89414, 0.36099, 0.071136, 0.8708, 0.72563, 0.5436, 0.98857, 0.58448, 0.11471, 0.061367, 0.071594, 0.42704, 0.25029, 0.14384, 0.75445, 0.79508, 0.096859, 0.27544, 0.085409, 0.78278, 0.87177, 0.93823, 0.11749, 0.47458, 0.031257, 0.16905, 0.14614, 0.25211, 0.73259, 0.67874, 0.28555, 0.54833, 0.8896, 0.19496, 0.1359, 0.026674, 0.49841, 0.85685, 0.6631, 0.64651, 0.22298, 0.72348, 0.79487, 0.76717, 0.97672, 0.26202, 0.36815, 0.025467, 0.18944, 0.91135, 0.33701, 0.14654, 0.86476, 0.68629, 0.60514, 0.26675, 0.94214, 0.32661, 0.94361, 0.36272, 0.57749, 0.41561, 0.025853, 0.77452, 0.44712, 0.23422, 0.31645, 0.2568, 0.50028, 0.85088, 0.15401, 0.72789, 0.74497, 0.52699, 0.67418, 0.4547, 0.66748, 0.75632, 0.34737, 0.51311, 0.34766, 0.14405, 0.027613, 0.60786, 0.74719, 0.63103, 0.98135, 0.81535, 0.3111, 0.26826, 0.68028, 0.72122, 0.24055, 0.22343, 0.82586, 0.075651, 0.57581, 0.29849, 0.528, 0.32514, 0.05684, 0.26819, 0.37034, 0.89871, 0.39136, 0.48308, 0.23268, 0.74593, 0.66059, 0.47811, 0.10514, 0.75602, 0.17926, 0.39125, 0.34974, 0.062451, 0.82631, 0.92932, 0.64006, 0.17932, 0.88875, 0.67051, 0.16465, 0.29322, 0.4859, 0.16338, 0.56377, 0.84706, 0.84072, 0.50988, 0.91709, 0.40015, 0.72319, 0.095359, 0.50159, 0.087639, 0.93144, 0.98598, 0.95973, 0.4481, 0.67608, 0.91072, 0.19173, 0.95368, 0.26649, 0.034348, 0.31303, 0.40459, 0.73814, 0.73479, 0.42538, 0.59223, 0.41512, 0.43218, 0.28156, 0.17952, 0.6522, 0.74019, 0.92566, 0.71712, 0.15868, 0.34343, 0.69848, 0.82603, 0.392, 0.87526, 0.92855, 0.8558, 0.73691, 0.41452, 0.96588, 0.32467, 0.53515, 0.6553, 0.74189, 0.78404, 0.53261, 0.40034, 0.3506, 0.056351, 0.67683, 0.86352, 0.64182, 0.26857, 0.21085, 0.98733, 0.9519, 0.99875, 0.33062, 0.82941, 0.98413, 0.79123, 0.12016, 0.64569, 0.57386, 0.13417, 0.30556, 0.027486, 0.70014, 0.063368, 0.2281, 0.082658, 0.12047, 0.01452, 0.1345, 0.1652, 0.75203, 0.89208, 0.53089, 0.62531, 0.39152, 0.42711, 0.67527, 0.72907, 0.43507, 0.38551, 0.14955, 0.3392, 0.3763, 0.68034, 0.92415, 0.11028, 0.052552, 0.93407, 0.98169, 0.46131, 0.051057, 0.65917, 0.80305, 0.5645, 0.62343, 0.18754, 0.2027, 0.41992, 0.99532, 0.19465, 0.0058834, 0.21672, 0.51475, 0.14486, 0.50472, 0.21687, 0.19628, 0.0052501, 0.09528, 0.70157, 0.63785, 0.014663, 0.94315, 0.96223, 0.32773, 0.92457, 0.65478, 0.22653, 0.26208, 0.54986, 0.44979, 0.18511, 0.7095, 0.1286, 0.3397, 0.90481, 0.37455, 0.35519, 0.37411, 0.77894, 0.1408, 0.83379, 0.58405, 0.81124, 0.27507, 0.012164, 0.44855, 0.89626, 0.84348, 0.93968, 0.38212, 0.5859, 0.49568, 0.45058, 0.77218, 0.52798, 0.62197, 0.7662, 0.3666, 0.92079, 0.074815, 0.80107, 0.11369, 0.45585, 0.95618, 0.74112, 0.31589, 0.99852, 0.20776, 0.22907, 0.53668, 0.38836, 0.29851, 0.21693, 0.48273, 0.068545, 0.88488, 0.21515, 0.27088, 0.83162, 0.32735, 0.77806, 0.04622, 0.57016, 0.52464, 0.94978, 0.80082, 0.36782, 0.23254, 0.25816, 0.81112, 0.13365, 0.99308, 0.43324, 0.99782, 0.037571, 0.45673, 0.22449, 0.33601, 0.30879, 0.25112, 0.75566, 0.5475, 0.5164, 0.86271, 0.88289, 0.67245, 0.06481, 0.78529, 0.57521, 0.064315, 0.32989, 0.67708, 0.48077, 0.10914, 0.46003, 0.95395, 0.4358, 0.14902, 0.87815, 0.83511, 0.055988, 0.67717, 0.52007, 0.50159, 0.43551, 0.12103, 0.35791, 0.0056372, 0.62319, 0.63577, 0.22563, 0.14617, 0.63785, 0.67974, 0.49259, 0.27675, 0.72675, 0.87364, 0.54435, 0.66533, 0.6934, 0.82443, 0.72364, 0.61905, 0.36918, 0.7063, 0.73581, 0.75548, 0.39459, 0.13949, 0.0058344, 0.6027, 0.66066, 0.62681, 0.78806, 0.43291, 0.96548, 0.66159, 0.56144, 0.064622, 0.7181, 0.14663, 0.97313, 0.34175, 0.01913, 0.916, 0.066882, 0.62317, 0.034064, 0.96057, 0.61312, 0.84531, 0.59384, 0.45103, 0.2615, 0.6866, 0.09111, 0.72091, 0.8515, 0.78176, 0.88859, 0.28162, 0.64395, 0.39158, 0.99149, 0.74378, 0.72649, 0.62993, 0.15884, 0.13863, 0.0013066, 0.94791, 0.085307, 0.091331, 0.81627, 0.4084, 0.16066, 0.65743, 0.067023, 0.38289, 0.55219, 0.13611, 0.49424, 0.051218, 0.064007, 0.051782, 0.95286, 0.95448, 0.11279, 0.72852, 0.7143, 0.69268, 0.73692, 0.61576, 0.77479, 0.67928, 0.93853, 0.82373, 0.66506, 0.16658, 0.35418, 0.94322, 0.36616, 0.53189, 0.063676, 0.25059, 0.85286, 0.46851, 0.53476, 0.26347, 0.38184, 0.8372, 0.95425, 0.79708, 0.98399, 0.27674, 0.75002, 0.66462, 0.40189, 0.22412, 0.73898, 0.52752, 0.62088, 0.42145, 0.76554, 0.15686, 0.91858, 0.64804, 0.95671, 0.23446, 0.98114, 0.51735, 0.21276, 0.53837, 0.035077, 0.82012, 0.32725, 0.12777, 0.26821, 0.82313, 0.81114, 0.16781, 0.53283, 0.87308, 0.15944, 0.76984, 0.37405, 0.89152, 0.87262, 0.19912, 0.91292, 0.15844, 0.43035, 0.0033161, 0.7942, 0.62875, 0.56102, 0.39251, 0.74749, 0.14057, 0.21215, 0.54535, 0.76734, 0.30393, 0.75229, 0.10581, 0.83978, 0.47654, 0.84641, 0.65896, 0.12271, 0.32371, 0.7285, 0.96222, 0.71548, 0.62373, 0.69085, 0.9549, 0.5135, 0.357, 0.44276, 0.34248, 0.87154, 0.14929, 0.20979, 0.21591, 0.36556, 0.96664, 0.13972, 0.058772, 0.94073, 0.54784, 0.58976, 0.46855, 0.67007, 0.0093688, 0.82685, 0.27157, 0.80538, 0.021326, 0.90079, 0.17238, 0.33767, 0.22593, 0.38604, 0.31211, 0.4085, 0.77896, 0.33292, 0.93986, 0.41955, 0.97956, 0.60484, 0.10074, 0.015106, 0.88452, 0.51134, 0.92244, 0.88236, 0.97097, 0.30705, 0.4524, 0.22295, 0.10535, 0.85113, 0.49624, 0.41978, 0.17109, 0.60769, 0.088314, 0.8546, 0.95923, 0.73029, 0.52476, 0.33365, 0.52071, 0.59027, 0.58532, 0.78701, 0.73359, 0.11473, 0.27983, 0.40564, 0.8867, 0.5927, 0.91234, 0.44539, 0.63103, 0.74997, 0.06762, 0.26227, 0.72755, 0.10541, 0.91862, 0.53697, 0.5874, 0.51073, 0.6987, 0.76546, 0.047131, 0.4482, 0.72581, 0.49575, 0.21855, 0.57251, 0.49892, 0.29614, 0.053095, 0.35196, 0.3861, 0.2875, 0.66486, 0.34876, 0.19893, 0.93457, 0.26935, 0.63754, 0.69582, 0.14557, 0.047822, 0.087634, 0.75301, 0.30286, 0.67967, 0.15186, 0.12762, 0.30102, 0.54624, 0.60736, 0.70141, 0.2722, 0.80762, 0.18789, 0.78101, 0.21949, 0.41821, 0.27051, 0.043048, 0.48025, 0.19469, 0.62766, 0.89187, 0.85417, 0.71055, 0.7241, 0.71947, 0.83967, 0.5361, 0.38631, 0.069578, 0.22799, 0.036159, 0.8738, 0.76759, 0.40694, 0.5855, 0.99562, 0.80542, 0.77588, 0.22112, 0.43428, 0.9553, 0.4312, 0.11869, 0.16374, 0.80163, 0.56694, 0.17924, 0.69576, 0.055147, 0.70375, 0.61179, 0.75633, 0.01061, 0.6799, 0.40601, 0.18546, 0.95637, 0.19229, 0.11408, 0.95867, 0.95592, 0.49938, 0.33635, 0.50207, 0.31921, 0.28319, 0.46281, 0.24546, 0.058398, 0.46654, 0.065435, 0.9637, 0.497, 0.49372, 0.52977, 0.084737, 0.76411, 0.87695, 0.25711, 0.54004, 0.8317, 0.78509, 0.71616, 0.42726, 0.66881, 0.8034, 0.2619, 0.0078992, 0.66789, 0.88066, 0.70716, 0.59127, 0.08646, 0.65813, 0.70474, 0.39168, 0.47799, 0.96563, 0.28949, 0.077985, 0.036717, 0.23506, 0.67487, 0.31298, 0.31018, 0.021041, 0.17741, 0.92211, 0.46565, 0.60995, 0.13646, 0.30658, 0.61844, 0.25, 0.92788, 0.33989, 0.64068, 0.51971, 0.80612, 0.89184, 0.90235, 0.42124, 0.022595, 0.45856, 0.7825];
+const KHAN = [{ id: "G0011", x: [1.4998, 1.1459, 1.3887, 1.0148, 1.1122, 1.6945, 1.8309, 1.3, 1.736, 1.5821, 1.393, 0.9605, 1.5715, 1.5914, 1.5064, 1.9081, 2.0491, 1.9382, 1.8936, 1.3151, 2.0291, 1.9022, 1.7918, 2.3475, 1.1025, 2.227, 2.2116, 1.4545, 1.3068], y: [2.2105, 1.712, 1.8618, 1.3058, 1.264, 1.8309, 1.1087, 2.6311, 2.0297, 1.411, 1.5791, 1.4551, 1.8233, 1.4279, 1.3624, 1.5132, 2.5132, 1.8829, 2.2044, 2.3236, 2.1446, 2.6498, 1.8778, 2.3028, 1.7671] },
+  { id: "G0877", x: [-5.3817, 0.0118, -0.1498, -0.0806, 0.8828, 0.7731, 1.1593, 0.9059, 0.5336, 0.7772, 0.578, 0.0133, 0.1686, 0.8716, 0.585, 0.3821, 0.1705, 0.1803, 0.8801, 0.7398, 0.4474, 0.3906, -0.1083, -0.6743, -0.4322, 0.102, 1.2305, 0.4031, 0.7315], y: [1.0513, 0.6583, 0.2222, 0.4425, 0.3179, 0.2954, -0.3151, 1.4099, 0.2888, 0.0192, 0.4711, 0.7904, 0.6235, 0.1923, 0.6662, 0.0842, -1.755, 0.0602, 0.3339, -0.2904, 0.4065, 1.1293, 0.893, 0.5747, 0.3762] }];
+const TUK = { 2: [1.9845, 1.9845, 1.9845], 3: [1.9762, 2.4217, 2.3677], 4: [1.9721, 2.6653, 2.5912], 5: [1.9697, 2.8327, 2.7482], 6: [1.9681, 2.9594, 2.8686], 7: [1.9669, 3.0609, 2.9659], 8: [1.966, 3.1453, 3.0474] };
+</script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, clamp, fmt, svg } = AiLab;
+  const EX = {};
+  const pct = (v, digits = 0) => `${fmt(100 * v, digits)}%`;
+  const int = (v) => Math.round(v).toLocaleString("en-US");
+  function pText(p) {
+    if (p >= 0.1) return fmt(p, 2);
+    if (p >= 0.001) return fmt(p, 3);
+    if (p >= 0.0001) return fmt(p, 5);
+    if (p <= 0) return "0";
+    const e = Math.floor(Math.log10(p));
+    return `${fmt(p / 10 ** e, 1)}×10${String(e).replace("-", "⁻").replace(/\d/g, (d) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[d])}`;
+  }
+  function curvePath(p, f, lo, hi, steps = 160, close = false) {
+    let d = "";
+    for (let i = 0; i <= steps; i += 1) {
+      const x = lo + ((hi - lo) * i) / steps;
+      d += `${i ? "L" : "M"}${p.x(x).toFixed(1)},${p.y(Math.min(f(x), p.yMax)).toFixed(1)}`;
+    }
+    return close ? `${d}L${p.x(hi).toFixed(1)},${p.y(0).toFixed(1)}L${p.x(lo).toFixed(1)},${p.y(0).toFixed(1)}Z` : d;
+  }
+  const setLine = (node, x1, y1, x2, y2) => { node.setAttribute("x1", x1); node.setAttribute("y1", y1); node.setAttribute("x2", x2); node.setAttribute("y2", y2); };
+  const status = (id, cls, text) => { const st = $(id); st.className = `status ${cls}`; st.innerHTML = text; };
+  function shuffle(a, r) { for (let i = a.length - 1; i > 0; i -= 1) { const j = Math.floor(r() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  const NAMES = ["One", "Two", "Three", "Four", "Five"];
+
+  /* Fund: Table 13.3 and everything derived from it, computed once. */
+  const F5 = FUND5.map((v) => Stat.oneSample(v));
+  const P5 = F5.map((f) => f.p), P5S = [...P5].sort((a, b) => a - b);
+  const FS = [...FUNDP].sort((a, b) => a - b);
+  const diff12 = FUND5[0].map((v, i) => v - FUND5[1][i]), PAIRED = Stat.oneSample(diff12).p;
+  (() => {
+    $("fund-table").tBodies[0].innerHTML = F5.map((f, i) => `<tr><td>${NAMES[i]}</td><td class="r d">${fmt(f.mean, 1)}</td><td class="r d">${fmt(f.sd, 1)}</td><td class="r u">${fmt(f.t, 2)}</td><td class="r u">${fmt(f.p, 3)}</td></tr>`).join("");
+    setText("tk-paired", fmt(PAIRED, 3));
+  })();
+
+  /* ── 1. T → p-value under N(0, 1) ── */
+  (() => {
+    const LIM = 4.2;
+    const p = AiLab.plot($("pv-svg"), { xMin: -LIM, xMax: LIM, yMin: 0, yMax: 0.46, xTicks: [-4, -2, 0, 2, 4], xLabel: "value of the test statistic T", pad: { left: 16 } });
+    const tailL = svg("path", { class: "tail" }, p.layer), tailR = svg("path", { class: "tail" }, p.layer);
+    const curve = svg("path", { class: "null-curve", d: curvePath(p, Stat.normPdf, -LIM, LIM) }, p.layer);
+    const obs = svg("line", { class: "obs-line" }, p.layer), label = svg("text", { class: "plot-text unc", "text-anchor": "middle" }, p.layer);
+    let sides = 2;
+    function render() {
+      const t = tS.value, pv = sides * Stat.normSf(t);
+      tailR.setAttribute("d", curvePath(p, Stat.normPdf, t, LIM, 80, true));
+      tailL.setAttribute("d", sides === 2 ? curvePath(p, Stat.normPdf, -LIM, -t, 80, true) : "");
+      setLine(obs, p.x(t), p.y(0), p.x(t), p.y(0.42));
+      label.setAttribute("x", clamp(p.x(t), 60, 500)); label.setAttribute("y", p.y(0.435)); label.textContent = `T = ${fmt(t, 2)}`;
+      setText("pv-tv", fmt(t, 2)); setText("pv-p", pText(Math.min(1, pv)));
+      if (pv < 0.01) status("pv-status", "good", `p-value ${pText(pv)}: reject H₀ at α = 0.05 and at α = 0.01.`);
+      else if (pv < 0.05) status("pv-status", "good", `p-value ${pText(pv)}: reject H₀ at α = 0.05, but not at α = 0.01.`);
+      else status("pv-status", "slow", `p-value ${pText(Math.min(1, pv))}: when H₀ is true, a T this extreme shows up ${pct(Math.min(1, pv))} of the time. Do not reject.`);
+    }
+    const tS = AiLab.slider($("pv-t"), { symbol: "T", label: "your test statistic", kind: "neutral", min: 0, max: 4, step: 0.01, value: 2.33, format: (v) => fmt(v, 2), onInput: render });
+    $("pv-t").classList.add("c-unc");
+    $("pv-sides").querySelectorAll("[data-sides]").forEach((b) => b.addEventListener("click", () => { sides = Number(b.dataset.sides); AiLab.pressOne($("pv-sides"), "data-sides", String(sides)); render(); }));
+    $("pv-reset").addEventListener("click", () => { sides = 2; AiLab.pressOne($("pv-sides"), "data-sides", "2"); tS.reset(); render(); });
+    render();
+  })();
+
+  /* ── 2. The stockbroker ── */
+  (() => {
+    const root = $("bk-svg"), N = 32, SIZE = 8.2, GAP = 0.6, X0 = (560 - N * (SIZE + GAP)) / 2, Y0 = 6;
+    const market = Array.from({ length: 10 }, (_, k) => (AiLab.rng(2024)() * 1024 >> k) & 1);        // what the stock really did on day k
+    const winner = market.reduce((s, bit, k) => s | (bit << k), 0);
+    const cells = Array.from({ length: 1024 }, (_, i) => svg("rect", { class: "cell", x: (X0 + (i % N) * (SIZE + GAP)).toFixed(1), y: (Y0 + Math.floor(i / N) * (SIZE + GAP)).toFixed(1), width: SIZE, height: SIZE, rx: 1.5 }, root));
+    let day = 0;
+    const alive = (i, d) => { for (let k = 0; k < d; k += 1) if (((i >> k) & 1) !== market[k]) return false; return true; };
+    function render() {
+      cells.forEach((c, i) => { const a = alive(i, day); c.setAttribute("class", `cell${a ? (day === 10 ? " won" : " live") : ""}`); });
+      const left = 1024 >> day;
+      setText("bk-day", `${day} of 10`); setText("bk-left", int(left));
+      if (day === 0) status("bk-status", "", "Day 0: 1,024 emails go out. 512 say “up”, 512 say “down”.");
+      else if (day < 10) status("bk-status", "slow", `Day ${day}: the stock went ${market[day - 1] ? "up" : "down"}. ${int(left)} people have seen ${day} correct call${day > 1 ? "s" : ""} out of ${day}.`);
+      else status("bk-status", "good", "Day 10: one person has seen 10 of 10. For that person it looks like skill (chance 1 in 1,024). It was a certainty that someone would.");
+    }
+    const play = AiLab.ticker(() => { if (day >= 10) return false; day += 1; render(); return day < 10; }, 550);
+    $("bk-next").addEventListener("click", () => { play.stop(); if (day < 10) day += 1; render(); });
+    $("bk-play").addEventListener("click", () => { play.stop(); day = 0; render(); play.start(); });
+    $("bk-reset").addEventListener("click", () => { play.stop(); day = 0; render(); });
+    render();
+  })();
+
+  /* ── 3. FWER = 1 − (1 − α)^m ── */
+  const FW = {};
+  (() => {
+    const L = (m) => Math.log10(m), MMAX = 500;
+    const p = AiLab.plot($("fw-svg"), { xMin: 0, xMax: L(MMAX), yMin: 0, yMax: 1.02, yTicks: [0, 0.2, 0.4, 0.6, 0.8, 1],
+      xTicks: [1, 2, 5, 10, 20, 50, 100, 200, 500].map((m) => ({ at: L(m), label: String(m) })), xLabel: "number of tests m (log scale)", yLabel: "FWER" });
+    const fwer = (a, m) => 1 - (1 - a) ** m;
+    const path = (a) => curvePath(p, (x) => fwer(a, 10 ** x), 0, L(MMAX), 120);
+    [0.05, 0.01, 0.001].forEach((a) => {
+      svg("path", { class: "ref-curve", d: path(a) }, p.layer);
+      const mAt = a === 0.05 ? 14 : a === 0.01 ? 60 : 300;
+      svg("text", { class: "plot-text", x: p.x(L(mAt)) + (a === 0.001 ? -8 : 6), y: p.y(fwer(a, mAt)) + (a === 0.001 ? -8 : 16), "text-anchor": a === 0.001 ? "end" : "start" }, p.layer).textContent = `α = ${a}`;
+    });
+    svg("line", { class: "cut-line dash", x1: p.x(0), x2: p.x(L(MMAX)), y1: p.y(0.05), y2: p.y(0.05) }, p.layer);
+    const mine = svg("path", { class: "fwer-curve" }, p.layer), dot = svg("circle", { class: "fwer-dot", r: 7 }, p.layer);
+    let share = null;
+    FW.alpha = () => aS.value; FW.m = () => mS.value;
+    function simulate() {
+      const a = aS.value, m = mS.value, r = AiLab.rng(31 + m), RUNS = 2000;
+      let hit = 0;
+      for (let k = 0; k < RUNS; k += 1) { for (let j = 0; j < m; j += 1) if (r() < a) { hit += 1; break; } }
+      share = hit / RUNS;
+    }
+    function render() {
+      const a = aS.value, m = mS.value, f = fwer(a, m);
+      mine.setAttribute("d", path(a)); dot.setAttribute("cx", p.x(L(m))); dot.setAttribute("cy", p.y(f));
+      setText("fw-val", fmt(f, 3)); setText("fw-exp", fmt(m * a, 2)); setText("fw-share", share === null ? "press Simulate" : pct(share, 1));
+      setHtml("fwer-live", `= 1 − (1 − ${a})<sup>${m}</sup> = 1 − ${fmt((1 - a) ** m, 4)} = ${fmt(f, 3)}`);
+      if (f > 0.5) status("fw-status", "bad", `With ${m} tests at α = ${a}, at least one false alarm is more likely than not (${pct(f, 1)}).`);
+      else if (f > 0.0501) status("fw-status", "slow", `FWER ${pct(f, 1)}: above the usual 5%, although every single test is run at ${pct(a, 1)}.`);
+      else status("fw-status", "good", `FWER ${pct(f, 1)}: at most 5%.`);
+      if (EX.fwer) EX.fwer.refresh();
+    }
+    const aS = AiLab.slider($("fw-alpha"), { symbol: "α", label: "cutoff of each test", kind: "neutral", min: 0.001, max: 0.1, step: 0.001, value: 0.05, format: (v) => fmt(v, 3), onInput: () => { share = null; render(); } });
+    const mS = AiLab.slider($("fw-m"), { symbol: "m", label: "tests, every H₀ true", kind: "neutral", min: 1, max: MMAX, step: 1, value: 100, format: (v) => String(v), onInput: () => { share = null; render(); } });
+    $("fw-sim").addEventListener("click", () => { simulate(); render(); });
+    $("fw-reset").addEventListener("click", () => { share = null; aS.reset(); mS.reset(); render(); });
+    render();
+  })();
+
+  /* ── 4. Bonferroni line and Holm staircase (as Figure 13.3) ── */
+  (() => {
+    const M = 10, M0 = 2, YMIN = 1e-7;
+    const p = AiLab.plot($("st-svg"), { xMin: 0.4, xMax: M + 0.6, yMin: YMIN, yMax: 1, yLog: true, yTicks: [1e-6, 1e-4, 1e-2, 1].map((v) => ({ at: v, label: v === 1 ? "1" : `1e${Math.log10(v)}` })),
+      xTicks: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], xLabel: "rank j of the p-value (smallest first)", yLabel: "p-value" });
+    const bonf = svg("line", { class: "cut-line" }, p.layer), holm = svg("path", { class: "cut-line stair" }, p.layer), bh = svg("path", { class: "cut-line bh" }, p.layer);
+    const dots = svg("g", {}, p.layer);
+    let seed = 3, showBh = false, pts = [];
+    function draw() {
+      const r = AiLab.rng(seed);
+      pts = Array.from({ length: M }, (_, i) => { const eff = i >= M0, z = r.normal() + (eff ? 3.6 : 0); return { eff, p: Math.max(2 * Stat.normSf(Math.abs(z)), YMIN * 1.5) }; }).sort((a, b) => a.p - b.p);
+    }
+    function render() {
+      const a = aS.value, sorted = pts.map((d) => d.p);
+      const nb = Stat.bonfCount(sorted, a), nh = Stat.holmCount(sorted, a), nq = Stat.bhCount(sorted, a);
+      setLine(bonf, p.x(0.5), p.y(a / M), p.x(M + 0.5), p.y(a / M));
+      let d = "", e = "";
+      for (let j = 1; j <= M; j += 1) {
+        d += `${j === 1 ? "M" : "L"}${p.x(j - 0.5).toFixed(1)},${p.y(a / (M + 1 - j)).toFixed(1)}L${p.x(j + 0.5).toFixed(1)},${p.y(a / (M + 1 - j)).toFixed(1)}`;
+        e += `${j === 1 ? "M" : "L"}${p.x(j).toFixed(1)},${p.y((a * j) / M).toFixed(1)}`;
+      }
+      holm.setAttribute("d", d); bh.setAttribute("d", showBh ? e : "");
+      dots.replaceChildren();
+      const nShow = showBh ? Math.max(nh, nq) : nh;
+      pts.forEach((pt, j) => svg("circle", { class: `pv ${pt.eff ? "eff" : "h0"}${j < nShow ? " rej" : ""}`, cx: p.x(j + 1).toFixed(1), cy: p.y(pt.p).toFixed(1), r: 7 }, dots));
+      const count = (k) => [k, pts.slice(0, k).filter((d) => d.eff).length, pts.slice(0, k).filter((d) => !d.eff).length];
+      [["b", nb], ["h", nh], ["q", nq]].forEach(([key, k]) => { const [rj, s, v] = count(k); setText(`st-${key}-r`, String(rj)); setText(`st-${key}-s`, `${s} of ${M - M0}`); setText(`st-${key}-v`, String(v)); });
+      $("st-bh-row").style.display = showBh ? "" : "none";
+      setHtml("st-bh-legend", showBh ? "· ━ BH α·j/m (rings then show BH’s rejections)" : "");
+      $("st-bh").setAttribute("aria-pressed", String(showBh));
+      if (nh > nb) status("st-status", "good", `Holm rejects ${nh - nb} more than Bonferroni: after each rejection its bar moves up.`);
+      else status("st-status", "", `Both reject ${nb} here. Holm can never reject fewer.`);
+    }
+    const aS = AiLab.slider($("st-alpha"), { symbol: "α", label: "FWER level (and BH's q)", kind: "neutral", min: 0.005, max: 0.2, step: 0.005, value: 0.05, format: (v) => fmt(v, 3), onInput: render });
+    $("st-new").addEventListener("click", () => { seed += 1; draw(); render(); });
+    $("st-bh").addEventListener("click", () => { showBh = !showBh; render(); });
+    $("st-reset").addEventListener("click", () => { seed = 3; showBh = false; aS.reset(); draw(); render(); });
+    draw(); render();
+  })();
+
+  /* ── 5. Cherry-picking the biggest gap; Tukey ── */
+  (() => {
+    const XMAX = 5, BW = 0.125, NB = XMAX / BW, RUNS = 4000, N = 50;
+    const p = AiLab.plot($("tk-svg"), { xMin: 0, xMax: XMAX, yMin: 0, yMax: 1.25, xTicks: [0, 1, 2, 3, 4, 5], xLabel: "biggest |t| among all pairs of managers", pad: { left: 16 } });
+    const bars = svg("g", {}, p.layer);
+    const lines = ["mean-line", "cut-line", "cut-line"].map((c, i) => svg("line", { class: c, style: i === 2 ? "stroke: var(--pred); stroke-width: 3" : "" }, p.layer));
+    function render() {
+      const G = gS.value, df = G * (N - 1), r = AiLab.rng(900 + G), cuts = TUK[G], beyond = [0, 0, 0], counts = new Array(NB).fill(0);
+      for (let k = 0; k < RUNS; k += 1) {
+        let lo = Infinity, hi = -Infinity;
+        for (let g = 0; g < G; g += 1) { const mu = r.normal() / Math.sqrt(N); if (mu < lo) lo = mu; if (mu > hi) hi = mu; }
+        const mse = Math.max(0.2, 1 + r.normal() * Math.sqrt(2 / df));                       // pooled variance: chi-square/df, by its normal approximation
+        const t = (hi - lo) / Math.sqrt((mse * 2) / N);
+        cuts.forEach((c, i) => { if (t > c) beyond[i] += 1; });
+        const b = Math.floor(t / BW); if (b < NB) counts[b] += 1;
+      }
+      bars.replaceChildren();
+      counts.forEach((c, i) => {
+        if (!c) return;
+        const h = Math.min(c / (RUNS * BW), 1.25);
+        svg("rect", { class: "bar-null", x: p.x(i * BW).toFixed(1), width: (p.x((i + 1) * BW) - p.x(i * BW) - 0.6).toFixed(1), y: p.y(h).toFixed(1), height: (p.y(0) - p.y(h)).toFixed(1) }, bars);
+      });
+      cuts.forEach((c, i) => { setLine(lines[i], p.x(c), p.y(0), p.x(c), p.y(1.15 - i * 0.12)); setText(`tk-c${i}`, fmt(c, 2)); setText(`tk-f${i}`, pct(beyond[i] / RUNS, 1)); });
+      const pairs = (G * (G - 1)) / 2;
+      if (G === 2) status("tk-status", "good", "Two managers = one pair = one test. Nothing to cherry-pick; all three cutoffs are the same.");
+      else status("tk-status", "bad", `${G} managers = ${pairs} pairs. Testing only the biggest gap with the plain cutoff raises a false alarm in ${pct(beyond[0] / RUNS)} of the worlds where nobody differs. Tukey’s cutoff brings it back to about 5%; Bonferroni overshoots a little (${pct(beyond[1] / RUNS, 1)}).`);
+    }
+    const gS = AiLab.slider($("tk-g"), { symbol: "G", label: "managers compared", kind: "neutral", min: 2, max: 8, step: 1, value: 5, format: (v) => String(v), onInput: render });
+    $("tk-reset").addEventListener("click", () => { gS.reset(); render(); });
+    render();
+
+    /* Figure 13.10: one interval per manager. Half-width = (studentized range quantile) · √(MSE / n) / 2. */
+    const mse = Stat.mean(FUND5.map(Stat.variance)), half = (TUK[5][2] * Math.SQRT2 * Math.sqrt(mse / N)) / 2;
+    const h = AiLab.plot($("hsd-svg"), { xMin: -3, xMax: 6, yMin: 0, yMax: 5, xTicks: [-2, 0, 2, 4, 6], xLabel: "mean monthly excess return (%)", pad: { left: 70, bottom: 44, top: 8 } });
+    F5.forEach((f, i) => {
+      const y = h.y(4.5 - i);
+      svg("text", { class: "plot-text", x: 8, y: y + 5 }, $("hsd-svg")).textContent = NAMES[i];
+      svg("line", { class: "whisk", x1: h.x(f.mean - half), x2: h.x(f.mean + half), y1: y, y2: y }, h.layer);
+      svg("circle", { class: "est-dot", cx: h.x(f.mean), cy: y, r: 6 }, h.layer);
+    });
+  })();
+
+  /* ── 6. Power against FWER ── */
+  (() => {
+    const p = AiLab.plot($("pw-svg"), { xMin: 0, xMax: 1, yMin: 0, yMax: 1.02, xTicks: [0, 0.2, 0.4, 0.6, 0.8, 1], yTicks: [0, 0.2, 0.4, 0.6, 0.8, 1], xLabel: "family-wise error rate", yLabel: "power" });
+    const MS = [10, 100, 500], curves = MS.map((m, i) => svg("path", { class: `pw-curve m${i + 1}` }, p.layer));
+    svg("line", { class: "cut-line dash", x1: p.x(0.05), x2: p.x(0.05), y1: p.y(0), y2: p.y(1) }, p.layer);
+    /* 90% true H0s. Each test at level a with 1 − (1 − a)^(0.9 m) = FWER; power of one shifted z-test, two-sided. */
+    function power(m, fw, delta) {
+      if (fw <= 0) return 0;
+      const a = 1 - (1 - Math.min(fw, 0.999999)) ** (1 / (0.9 * m)), z = Stat.normIsf(a / 2);
+      return Stat.normSf(z - delta) + Stat.normSf(z + delta);
+    }
+    function render() {
+      const d = dS.value;
+      MS.forEach((m, i) => curves[i].setAttribute("d", curvePath(p, (x) => power(m, x, d), 0.001, 0.999, 140)));
+      const at = MS.map((m) => power(m, 0.05, d));
+      setText("pw-10", pct(at[0])); setText("pw-100", pct(at[1])); setText("pw-500", pct(at[2]));
+      status("pw-status", at[2] < 0.5 ? "slow" : "good", `At the same FWER of 5%, going from 10 to 500 tests takes the power from ${pct(at[0])} to ${pct(at[2])}.`);
+    }
+    const dS = AiLab.slider($("pw-delta"), { label: "strength of each real effect (shift of its z-statistic)", kind: "data", min: 1, max: 5, step: 0.1, value: 3, format: (v) => fmt(v, 1), onInput: render });
+    $("pw-reset").addEventListener("click", () => { dS.reset(); render(); });
+    render();
+  })();
+
+  /* ── 7. FDP on one dataset ── */
+  (() => {
+    const M = 100, EFF = 20, grid = $("fd-grid");
+    const cells = Array.from({ length: M }, () => grid.appendChild(document.createElement("i")));
+    let seed = 11, pv = [];
+    function draw() { const r = AiLab.rng(seed); pv = Array.from({ length: M }, (_, i) => 2 * Stat.normSf(Math.abs(r.normal() + (i < EFF ? 2.8 : 0)))); }
+    function render() {
+      const c = cS.value;
+      let V = 0, S = 0;
+      cells.forEach((cell, i) => { const eff = i < EFF, rej = pv[i] < c; if (rej) { if (eff) S += 1; else V += 1; } cell.className = `${eff ? "eff" : "h0"}${rej ? " rej" : ""}`; });
+      const R = V + S, fdp = R ? V / R : 0;
+      setText("fd-r", String(R)); setText("fd-v", String(V)); setText("fd-s", String(S));
+      setText("fd-fdp", R ? pct(fdp) : "0 (R = 0)"); setText("fd-prec", R ? pct(1 - fdp) : "–");
+      if (!R) status("fd-status", "", "Nothing rejected: no false discovery, and no discovery.");
+      else status("fd-status", V ? "slow" : "good", `${R} discoveries, ${V} of them false: FDP = ${V}/${R} = ${pct(fdp)}. ${V ? "The FWER promise (V = 0) is broken; whether that matters depends on the job." : "No false discovery in this draw."}`);
+    }
+    const cS = AiLab.slider($("fd-cut"), { label: "reject when the p-value is below", kind: "neutral", min: 0.001, max: 0.2, step: 0.001, value: 0.05, format: (v) => fmt(v, 3), onInput: render });
+    $("fd-new").addEventListener("click", () => { seed += 1; draw(); render(); });
+    $("fd-reset").addEventListener("click", () => { seed = 11; cS.reset(); draw(); render(); });
+    draw(); render();
+  })();
+
+  /* ── 8a. All 2,000 Fund p-values (Figure 13.6) ── */
+  (() => {
+    const M = FS.length, L = Math.log10, XMAX = L(M) + 0.14;
+    const p = AiLab.plot($("fa-svg"), { xMin: 0, xMax: XMAX, yMin: 1e-5, yMax: 1, yLog: true, yTicks: [1e-5, 1e-4, 1e-3, 1e-2, 0.1, 1].map((v) => ({ at: v, label: v >= 0.1 ? String(v) : `1e${L(v)}` })),
+      xTicks: [1, 5, 50, 500, 2000].map((m) => ({ at: L(m), label: int(m) })), xLabel: "rank j of the p-value (log scale)", yLabel: "p-value" });
+    const dots = FS.map((v, j) => svg("circle", { class: "pv plain sm", cx: p.x(L(j + 1)).toFixed(1), cy: p.y(v).toFixed(1), r: j < 30 ? 3 : 1.8 }, p.layer));
+    const bh = svg("line", { class: "cut-line bh" }, p.layer), bonf = svg("line", { class: "cut-line" }, p.layer);
+    function render() {
+      const q = qS.value, R = Stat.bhCount(FS, q), nb = Stat.bonfCount(FS, q);
+      setLine(bh, p.x(0), p.y(q / M), p.x(L(M)), p.y(q)); setLine(bonf, p.x(0), p.y(q / M), p.x(L(M)), p.y(q / M));
+      dots.forEach((d, j) => d.classList.toggle("rej", j < R));
+      setText("fa-r", int(R)); setText("fa-v", R ? fmt(q * R, 1) : "0"); setText("fa-b", String(nb)); setText("fa-plain", int(FS.filter((v) => v < q).length));
+      if (!R) status("fa-status", "slow", `At q = ${fmt(q, 2)} no p-value lies under the BH line. Smallest p-value: ${pText(FS[0])}; its bar is q/m = ${pText(q / M)}.`);
+      else status("fa-status", "good", `BH at q = ${fmt(q, 2)}: ${int(R)} managers “beat the market”; expect no more than about ${fmt(q * R, 1)} of them to be flukes. Bonferroni at the same level: ${nb}.`);
+    }
+    const qS = AiLab.slider($("fa-q"), { symbol: "q", label: "FDR level (Bonferroni: FWER level)", kind: "neutral", min: 0.01, max: 0.5, step: 0.01, value: 0.1, format: (v) => fmt(v, 2), onInput: render });
+    $("fa-reset").addEventListener("click", () => { qS.reset(); render(); });
+    render();
+  })();
+
+  /* ── 8b. The guarantee: FDP over repeated experiments ── */
+  (() => {
+    const M = 200, M0 = 160, BW = 0.05, NB = 20;
+    const p = AiLab.plot($("gu-svg"), { xMin: 0, xMax: 1, yMin: 0, yMax: 1, xTicks: [0, 0.2, 0.4, 0.6, 0.8, 1], xLabel: "false discovery proportion V / R of one experiment", pad: { left: 16 } });
+    const bars = svg("g", {}, p.layer), qLine = svg("line", { class: "cut-line" }, p.layer), mLine = svg("line", { class: "mean-line" }, p.layer);
+    let fdps = [], r = AiLab.rng(5);
+    function one() {
+      const q = qS.value, pts = Array.from({ length: M }, (_, i) => ({ h0: i < M0, p: 2 * Stat.normSf(Math.abs(r.normal() + (i < M0 ? 0 : 3))) })).sort((a, b) => a.p - b.p);
+      const R = Stat.bhCount(pts.map((d) => d.p), q), V = pts.slice(0, R).filter((d) => d.h0).length;
+      fdps.push(R ? V / R : 0);
+    }
+    function render() {
+      const q = qS.value, n = fdps.length, counts = new Array(NB).fill(0);
+      fdps.forEach((v) => { counts[Math.min(NB - 1, Math.floor(v / BW + 1e-9))] += 1; });
+      bars.replaceChildren();
+      const top = Math.max(1, ...counts);
+      counts.forEach((c, i) => { if (c) { const h = (0.92 * c) / top; svg("rect", { class: "bar-fdp", x: p.x(i * BW).toFixed(1), width: (p.x((i + 1) * BW) - p.x(i * BW) - 1).toFixed(1), y: p.y(h).toFixed(1), height: (p.y(0) - p.y(h)).toFixed(1) }, bars); } });
+      setLine(qLine, p.x(q), p.y(0), p.x(q), p.y(1));
+      const avg = n ? Stat.mean(fdps) : 0;
+      mLine.style.display = n ? "" : "none"; setLine(mLine, p.x(avg), p.y(0), p.x(avg), p.y(0.97));
+      setText("gu-n", String(n)); setText("gu-last", n ? pct(fdps[n - 1]) : "–"); setText("gu-mean", n ? pct(avg, 1) : "–"); setText("gu-bound", pct((q * M0) / M, 1));
+      if (!n) status("gu-status", "", "Press a button. Each experiment draws 200 new p-values and runs BH.");
+      else if (n < 30) status("gu-status", "", `One experiment can land well above q = ${pct(q)}. Run more and watch the average.`);
+      else { const over = fdps.filter((v) => v > q).length; status("gu-status", "good", `${over} of ${n} experiments (${pct(over / n)}) have an FDP above q = ${pct(q)}. Their average, ${pct(avg, 1)}, stays near the bound q·m₀/m = ${pct((q * M0) / M, 1)} and below q.`); }
+    }
+    const qS = AiLab.slider($("gu-q"), { symbol: "q", label: "FDR level asked for", kind: "neutral", min: 0.05, max: 0.5, step: 0.05, value: 0.2, format: (v) => fmt(v, 2), onInput: () => { fdps = []; r = AiLab.rng(5); render(); } });
+    $("gu-one").addEventListener("click", () => { one(); render(); });
+    $("gu-many").addEventListener("click", () => { for (let k = 0; k < 200; k += 1) one(); render(); });
+    $("gu-reset").addEventListener("click", () => { fdps = []; r = AiLab.rng(5); qS.reset(); render(); });
+    render();
+  })();
+
+  /* ── 9. Permutation test on the Khan genes ── */
+  /* One fixed run of B = 10,000 shuffles per gene: the numbers of the scene and of the explainer's start. */
+  const PERM = KHAN.map((g, k) => {
+    const pool = [...g.x, ...g.y], nx = g.x.length, T = Stat.twoSample(g.x, g.y), r = AiLab.rng(1300 + k), B = 10000, work = [...pool];
+    let count = 0, first = 0;
+    for (let b = 0; b < B; b += 1) { shuffle(work, r); const t = Stat.twoSample(work.slice(0, nx), work.slice(nx)); if (b === 0) first = t; if (Math.abs(t) >= Math.abs(T)) count += 1; }
+    return { T, B, count, p: count / B, first, theory: Stat.tTwoSided(T, pool.length - 2), nx, n: pool.length };
+  });
+  const PM = { gene: 0, ts: [] };
+  (() => {
+    const LIM = 4.5, BW = 0.25, NB = (2 * LIM) / BW;
+    const dp = AiLab.plot($("pm-dots"), { xMin: -6, xMax: 3.2, yMin: 0, yMax: 2, xTicks: [-5, -4, -3, -2, -1, 0, 1, 2, 3], xLabel: "expression of the gene", pad: { left: 16, top: 6, bottom: 44 } });
+    const dotLayer = svg("g", {}, dp.layer);
+    const p = AiLab.plot($("pm-svg"), { xMin: -LIM, xMax: LIM, yMin: 0, yMax: 0.62, xTicks: [-4, -2, 0, 2, 4], xLabel: "T* = the t-statistic after shuffling the labels", pad: { left: 16 } });
+    const bars = svg("g", {}, p.layer), curve = svg("path", { class: "null-curve" }, p.layer);
+    const obs = svg("line", { class: "obs-line" }, p.layer), mirror = svg("line", { class: "obs-line", style: "opacity:.45" }, p.layer);
+    let r = AiLab.rng(77), labels = [], pool = [], nx = 0, T = 0, last = null;
+    const tOf = () => Stat.twoSample(pool.filter((_, i) => labels[i] === 0), pool.filter((_, i) => labels[i] === 1));
+    function load(k) {
+      PM.gene = k; const g = KHAN[k];
+      pool = [...g.x, ...g.y]; nx = g.x.length; labels = pool.map((_, i) => (i < nx ? 0 : 1)); T = PERM[k].T; PM.ts = []; last = null; r = AiLab.rng(77 + k);
+      AiLab.pressOne($("pm-gene"), "data-gene", String(k));
+      curve.setAttribute("d", curvePath(p, (x) => Stat.tPdf(x, pool.length - 2), -LIM, LIM));
+    }
+    function render() {
+      dotLayer.replaceChildren();
+      [0, 1].forEach((grp) => {
+        const vals = pool.filter((_, i) => labels[i] === grp), y = dp.y(grp === 0 ? 1.3 : 0.35), m = Stat.mean(vals);
+        vals.forEach((v) => svg("circle", { class: grp ? "g2" : "g1", cx: dp.x(v).toFixed(1), cy: y.toFixed(1), r: 5, opacity: 0.8 }, dotLayer));
+        svg("path", { class: grp ? "g2" : "g1", d: `M${dp.x(m)},${y - 9}l7,-12h-14z` }, dotLayer);
+      });
+      const B = PM.ts.length, at = Math.abs(T), counts = new Array(NB).fill(0);
+      PM.ts.forEach((v) => { const b = Math.floor((v + LIM) / BW); if (b >= 0 && b < NB) counts[b] += 1; });
+      bars.replaceChildren();
+      counts.forEach((c, i) => {
+        if (!c) return;
+        const lo = -LIM + i * BW, h = Math.min(c / (B * BW), 0.62), out = Math.min(Math.abs(lo), Math.abs(lo + BW)) >= at - 1e-9;
+        svg("rect", { class: `bar-null${out ? " out" : ""}`, x: p.x(lo).toFixed(1), width: (p.x(lo + BW) - p.x(lo) - 0.6).toFixed(1), y: p.y(h).toFixed(1), height: (p.y(0) - p.y(h)).toFixed(1) }, bars);
+      });
+      setLine(obs, p.x(T), p.y(0), p.x(T), p.y(0.56)); setLine(mirror, p.x(-T), p.y(0), p.x(-T), p.y(0.56));
+      const count = PM.ts.filter((v) => Math.abs(v) >= at).length, theory = PERM[PM.gene].theory;
+      setText("pm-t", fmt(T, 2)); setText("pm-tb", last === null ? "real labels" : fmt(last, 2)); setText("pm-b", int(B)); setText("pm-count", B ? int(count) : "–");
+      setText("pm-p", B ? fmt(count / B, 3) : "shuffle first"); setText("pm-pt", fmt(theory, 3));
+      setHtml("perm-live", B ? `= ${int(count)} / ${int(B)} = ${fmt(count / B, 3)}` : `this page's fixed run: ${int(PERM[PM.gene].count)} / ${int(PERM[PM.gene].B)} = ${fmt(PERM[PM.gene].p, 3)}`);
+      if (!B) status("pm-status", "", "No shuffles yet. Press Shuffle once and watch the two groups trade values.");
+      else if (B < 500) status("pm-status", "", `${int(B)} shuffle${B > 1 ? "s" : ""}: too few for a stable p-value. Its smallest step is 1/B = ${fmt(1 / B, 3)}.`);
+      else if (Math.abs(count / B - theory) < 0.03) status("pm-status", "good", `Shuffles: ${fmt(count / B, 3)}. Theory: ${fmt(theory, 3)}. They agree: the t-curve is a fine reference for this gene.`);
+      else status("pm-status", "slow", `Shuffles: ${fmt(count / B, 3)}. Theory: ${fmt(theory, 3)}. They disagree: the outlier breaks the t-curve’s assumptions. Trust the shuffles.`);
+      if (EX.perm) EX.perm.refresh();
+    }
+    function once() { shuffle(labels, r); last = tOf(); PM.ts.push(last); }
+    $("pm-gene").querySelectorAll("[data-gene]").forEach((b) => b.addEventListener("click", () => { load(Number(b.dataset.gene)); render(); }));
+    $("pm-one").addEventListener("click", () => { once(); render(); });
+    $("pm-many").addEventListener("click", () => { for (let k = 0; k < 2000; k += 1) once(); render(); });
+    $("pm-real").addEventListener("click", () => { labels = pool.map((_, i) => (i < nx ? 0 : 1)); last = null; render(); });
+    $("pm-reset").addEventListener("click", () => { load(0); render(); });
+    load(0); render();
+  })();
+
+  /* ── Scene 1: three corrections on one family of tests ── */
+  (() => {
+    const A = 0.05, m = 5, ord = P5.map((v, i) => [v, i]).sort((a, b) => a[0] - b[0]);
+    const plain = P5.filter((v) => v < A).length, nb = Stat.bonfCount(P5S, A), nh = Stat.holmCount(P5S, A), nq = Stat.bhCount(P5S, A), fwer5 = 1 - (1 - A) ** m;
+    const M = FS.length, QF = 0.1, bonfAll = Stat.bonfCount(FS, QF), holmAll = Stat.holmCount(FS, QF), bhAll = Stat.bhCount(FS, QF), bonf03 = Stat.bonfCount(FS, 0.3);
+    const who = (k) => ord.slice(0, k).map((o) => NAMES[o[1]]).sort((a, b) => NAMES.indexOf(a) - NAMES.indexOf(b)).join(" and ") || "nobody";
+    const list = (bar, k) => ord.map((o, j) => `<span class="${j < k ? "out" : "srv"}">p<sub>(${j + 1})</sub> ${fmt(o[0], 3)} ${o[0] < bar(j + 1) ? "&lt;" : "&gt;"} ${fmt(bar(j + 1), 4)} ${j < k ? "✓" : "✗"}</span>`).join(" &nbsp; ");
+    const tiles = (mm, lvl, bar, rej, promise) => ({ m: mm, lvl, bar, rej, promise });
+    const flow = (ids, packet, extra = {}) => ids.map((wire, i) => ({ wire, packet, count: 2, period: 2.4, phase: i * 0.25, ...extra }));
+    AiLab.scene($("correct-scene"), {
+      id: "correct", label: "Tests produce p-values; the p-values are sorted, compared with a threshold line, and the ones below it are rejected",
+      size: { w: 620, h: 330 }, narrow: "column",
+      nodes: [
+        { id: "tests", x: 66, y: 190, kind: "data", icon: "table", shape: "cylinder", label: "Tests", sub: "m data sets" },
+        { id: "pv", x: 190, y: 190, kind: "vec2", icon: "text", label: "p-values", sub: "one per test" },
+        { id: "sort", x: 314, y: 190, kind: "neutral", icon: "queue", label: "Sort", sub: "smallest first" },
+        { id: "line", x: 438, y: 190, kind: "neutral", icon: "knobs", label: "Threshold", sub: "a bar per rank" },
+        { id: "out", x: 556, y: 190, kind: "pred", icon: "target", label: "Rejected", sub: "the discoveries" },
+      ],
+      wires: [
+        { id: "t-p", from: "tests", to: "pv" },
+        { id: "p-s", from: "pv", to: "sort" },
+        { id: "s-l", from: "sort", to: "line" },
+        { id: "p-l", from: "pv", to: "line", via: [[190, 96], [438, 96]], labelAt: 0.5, labelOffset: [0, -12] },
+        { id: "l-o", from: "line", to: "out" },
+      ],
+      packets: {
+        row: { kind: "data", label: "raw data" },
+        num: { kind: "vec2", label: "p-values" },
+        rej: { kind: "pred", label: "rejected H₀" },
+      },
+      metrics: [
+        { id: "m", label: "Tests m", digits: 0 },
+        { id: "lvl", label: "Level" },
+        { id: "bar", label: "Lowest bar" },
+        { id: "rej", label: "Rejected", kind: "pred" },
+        { id: "promise", label: "Promise" },
+      ],
+      detailTitle: "p-value against its bar",
+      steps: [
+        { name: "p-values", title: "Five tests, five p-values",
+          body: [`One t-test per manager: is the mean excess return 0? The five p-values: ${P5.map((v) => fmt(v, 3)).join(", ")}.`, "So far nothing is decided."],
+          metrics: tiles(m, "–", "–", "–", "–"),
+          detail: P5.map((v, i) => `<span class="in">${NAMES[i]}</span> ${fmt(v, 3)}`).join(" &nbsp; "),
+          state: { focus: ["tests", "pv"], flows: flow(["t-p"], "row") } },
+        { name: "No fix", tag: "problem", title: "Break it: compare each with α = 0.05",
+          body: [`${who(plain)} pass. But five tests ran. If all five managers had no skill, the chance of at least one “winner” would be 1 − 0.95<sup>5</sup> = <b>${pct(fwer5, 1)}</b>, not 5%.`],
+          changes: [["!", `FWER up to ${pct(fwer5, 1)}`]],
+          metrics: tiles(m, "α = 0.05", "0.05", plain, { value: "none", tone: "loss" }),
+          detail: P5.map((v, i) => `<span class="${v < A ? "bad" : "srv"}">${NAMES[i]} ${fmt(v, 3)} ${v < A ? "&lt;" : "&gt;"} 0.05</span>`).join(" &nbsp; "),
+          state: { focus: ["pv", "line", "out"], nodes: { sort: {}, line: { badge: "flat: α" }, out: { tone: "loss", badge: `${plain} rejected` } }, wires: { "l-o": { tone: "loss" }, "p-l": { label: "unsorted" } },
+            flows: [...flow(["p-l"], "num"), ...flow(["l-o"], "rej")] } },
+        { name: "Bonferroni", tag: "fix", title: "Fix 1: one flat, low bar",
+          body: [`Bonferroni: every p-value must be below α / m = 0.05 / 5 = <b>0.01</b>. Only ${who(nb)} clears it.`, "No sorting needed: the bar is known before the data arrives."],
+          changes: [["~", "bar 0.05 → 0.01"], ["~", `rejected ${plain} → ${nb}`], ["+", "FWER ≤ 5%"]],
+          metrics: tiles(m, "α = 0.05", "0.01", nb, "FWER ≤ 5%"),
+          detail: P5.map((v, i) => `<span class="${v < A / m ? "out" : "srv"}">${NAMES[i]} ${fmt(v, 3)} ${v < A / m ? "&lt;" : "&gt;"} 0.01 ${v < A / m ? "✓" : "✗"}</span>`).join(" &nbsp; "),
+          state: { focus: ["pv", "line", "out"], nodes: { line: { badge: "flat: α/m" }, out: { badge: `${nb} rejected`, badgeTone: "pred" } }, wires: { "p-l": { label: "unsorted" } },
+            flows: [...flow(["p-l"], "num"), ...flow(["l-o"], "rej", { count: 1 })] } },
+        { name: "Sort", title: "Holm and BH sort first",
+          body: [`Order the p-values: ${ord.map((o) => fmt(o[0], 3)).join(" ≤ ")}.`, "Now each <b>rank</b> j can get its own bar."],
+          changes: [["+", "ranks 1 … 5"]],
+          metrics: tiles(m, "α = 0.05", "–", "–", "–"),
+          detail: ord.map((o, j) => `<span class="in">p<sub>(${j + 1})</sub></span> ${fmt(o[0], 3)} (${NAMES[o[1]]})`).join(" &nbsp; "),
+          state: { focus: ["pv", "sort"], nodes: { sort: { badge: "ranked" } }, flows: flow(["p-s"], "num") } },
+        { name: "Holm", title: "Holm: a staircase, stop at the first failure",
+          body: [`Bars α / (m + 1 − j): 0.01, 0.0125, 0.0167, 0.025, 0.05. Walk up from rank 1.`, `Ranks 1 and 2 pass; rank 3 fails, so stop: L = 3. Rejected: <b>${who(nh)}</b>. Same FWER promise as Bonferroni, one more discovery.`],
+          changes: [["~", `rejected ${nb} → ${nh}`]],
+          metrics: tiles(m, "α = 0.05", "0.01", nh, "FWER ≤ 5%"),
+          detail: list((j) => A / (m + 1 - j), nh),
+          state: { focus: ["sort", "line", "out"], nodes: { sort: { badge: "ranked" }, line: { badge: "stairs: α/(m+1−j)" }, out: { badge: `${nh} rejected`, badgeTone: "pred" } },
+            flows: [...flow(["s-l"], "num"), ...flow(["l-o"], "rej", { count: 1 })] } },
+        { name: "BH", title: "Benjamini–Hochberg: a slope, keep the last success",
+          body: [`Bars q · j / m: 0.01, 0.02, 0.03, 0.04, 0.05. The <b>last</b> rank under its bar is L = ${nq}. Rejected: <b>${who(nq)}</b>.`, "Same list as Holm here, but a different promise: on average at most 5% of the rejections are false (FDR), not “no false rejection” (FWER)."],
+          changes: [["~", "promise FWER → FDR"]],
+          metrics: tiles(m, "q = 0.05", "0.01", nq, "FDR ≤ 5%"),
+          detail: list((j) => (A * j) / m, nq),
+          state: { focus: ["sort", "line", "out"], nodes: { sort: { badge: "ranked" }, line: { badge: "slope: q·j/m" }, out: { badge: `${nq} rejected`, badgeTone: "pred" } },
+            flows: [...flow(["s-l"], "num"), ...flow(["l-o"], "rej", { count: 1 })] } },
+        { name: "Cherry-pick", tag: "problem", title: "Break it: test only the biggest gap",
+          body: [`You look at the five means, see One on top and Two at the bottom, and test just that pair: p-value <b>${fmt(PAIRED, 3)}</b> &lt; 0.05.`, "It looks like one test. It is the most extreme of 10 possible pairs: nine tests are hidden, and no bar was raised for them."],
+          changes: [["!", "1 test shown, 10 run"], ["!", `p-value ${fmt(PAIRED, 3)} “significant”`]],
+          metrics: tiles({ value: "1 (of 10)", tone: "loss" }, "α = 0.05", "0.05", 1, { value: "none", tone: "loss" }),
+          detail: `<span class="bad">One vs Two: paired t-test p-value ${fmt(PAIRED, 3)} &lt; 0.05</span> &nbsp; <span class="srv">chosen after looking at all five means</span>`,
+          state: { focus: ["tests", "pv", "line", "out"], nodes: { tests: { tone: "loss", badge: "picked after peeking" }, line: { badge: "flat: α" }, out: { tone: "loss", badge: "1 rejected" } }, wires: { "l-o": { tone: "loss" } },
+            flows: [...flow(["t-p"], "row", { count: 1 }), ...flow(["p-l"], "num", { count: 1 }), ...flow(["l-o"], "rej", { count: 1 })] } },
+        { name: "Tukey", tag: "fix", title: "Fix: put all 10 pairs through Tukey",
+          body: ["Admit the family: all 5 × 4 / 2 = 10 pairwise comparisons. Tukey’s method sets the bar from the distribution of the <b>biggest</b> gap.", "One vs Two: adjusted p-value <b>0.186</b> (statsmodels’ <code>pairwise_tukeyhsd</code>). Nothing is rejected."],
+          changes: [["~", "tests 1 → 10"], ["~", `p-value ${fmt(PAIRED, 3)} → 0.186 (adjusted)`], ["~", "rejected 1 → 0"]],
+          metrics: tiles(10, "α = 0.05", "≈ 0.0064", 0, "FWER ≤ 5%"),
+          detail: `<span class="srv">10 pairs, FWER 0.05:</span> One vs Two p-adj <span class="out">0.186</span> · smallest of all ten, still above 0.05`,
+          state: { focus: ["tests", "pv", "line", "out"], nodes: { tests: { badge: "10 pairs" }, line: { badge: "Tukey" }, out: { badge: "0 rejected" } },
+            flows: [...flow(["t-p"], "row"), ...flow(["p-l"], "num")] } },
+        { name: "2,000", tag: "problem", title: "Break it: 2,000 tests under the FWER promise",
+          body: [`All ${int(M)} managers, FWER at 0.1. Bonferroni’s bar is 0.1 / 2,000 = 0.00005. The smallest p-value is ${pText(FS[0])}: <b>${bonfAll} rejected</b>. Holm: ${holmAll}.`, `Even at FWER 0.3 only ${bonf03} manager passes. The promise “not a single false alarm” leaves no power.`],
+          changes: [["~", `tests 5 → ${int(M)}`], ["!", `rejected: ${bonfAll}`]],
+          metrics: tiles(M, "α = 0.1", "0.00005", { value: bonfAll, tone: "loss" }, "FWER ≤ 10%"),
+          detail: `<span class="bad">smallest p-value ${pText(FS[0])} &gt; 0.00005</span> &nbsp; <span class="srv">13 p-values are below 0.001, and none can be claimed</span>`,
+          state: { nodes: { tests: { badge: "2,000 managers" }, sort: { badge: "ranked" }, line: { badge: "α/m = 0.00005" }, out: { tone: "loss", badge: "0 rejected" } }, wires: { "l-o": { cut: true, tone: "loss" } },
+            flows: [...flow(["t-p"], "row", { count: 4, period: 1.6 }), ...flow(["p-s", "s-l"], "num", { count: 4, period: 1.6 })] } },
+        { name: "FDR", tag: "fix", title: "Fix: change the promise to FDR",
+          body: [`Benjamini–Hochberg at q = 0.1: the last p-value under the line q · j / m is at rank <b>${bhAll}</b>. ${bhAll} managers are rejected.`, `On average at most 10% of such a list is false: about ${fmt(QF * bhAll, 0)} flukes among ${bhAll}. You know roughly how many, not which ones.`],
+          changes: [["~", "promise FWER → FDR"], ["~", `rejected ${bonfAll} → ${bhAll}`], ["+", `≈ ${fmt(QF * bhAll, 0)} false ones expected`]],
+          metrics: tiles(M, "q = 0.1", "0.00005", bhAll, "FDR ≤ 10%"),
+          detail: `<span class="out">p<sub>(${bhAll})</sub> = ${fmt(FS[bhAll - 1], 5)} &lt; 0.1 · ${bhAll} / 2,000 = ${fmt((QF * bhAll) / M, 5)}</span> &nbsp; <span class="srv">p<sub>(${bhAll + 1})</sub> = ${fmt(FS[bhAll], 5)} is above its bar, and so is every later one</span>`,
+          state: { nodes: { tests: { badge: "2,000 managers" }, sort: { badge: "ranked" }, line: { badge: "slope: q·j/m" }, out: { badge: `${bhAll} rejected`, badgeTone: "pred" } },
+            flows: [...flow(["t-p"], "row", { count: 4, period: 1.6 }), ...flow(["p-s", "s-l"], "num", { count: 4, period: 1.6 }), ...flow(["l-o"], "rej", { count: 3, period: 1.6 })] } },
+      ],
+    });
+  })();
+
+  /* ── Scene 2: the permutation test as a machine ── */
+  (() => {
+    const g = PERM[0], h = PERM[1];
+    const tiles = (t, b, count, pv) => ({ t, b, count, pv });
+    const badgeT = { badge: `T = ${fmt(g.T, 2)}`, badgeTone: "vec2" };
+    AiLab.scene($("perm-scene"), {
+      id: "permute", label: "A permutation test: the labels of two groups are shuffled many times, each shuffle gives a statistic, and the statistics form the Null histogram",
+      size: { w: 620, h: 400 }, narrow: "column",
+      nodes: [
+        { id: "data", x: 70, y: 276, kind: "data", icon: "table", shape: "cylinder", label: "Two groups", sub: "29 X + 25 Y values" },
+        { id: "shuffle", x: 196, y: 112, kind: "neutral", icon: "loop", label: "Shuffle labels", sub: "who is X, who is Y" },
+        { id: "stat", x: 322, y: 276, kind: "vec2", icon: "knobs", label: "t-statistic", sub: "one number" },
+        { id: "hist", x: 448, y: 112, kind: "neutral", icon: "cloud", label: "Null histogram", sub: "the T* values", bar: { label: "shuffles done", kind: "neutral", w: 96 } },
+        { id: "theory", x: 448, y: 330, kind: "neutral", icon: "doc", label: "t₅₂ curve", sub: "the formula's Null" },
+        { id: "pv", x: 560, y: 222, kind: "vec2", icon: "target", label: "p-value", sub: "share as extreme" },
+      ],
+      wires: [
+        { id: "d-st", from: "data", to: "stat", labelOffset: [0, 16] },
+        { id: "d-sh", from: "data", to: "shuffle" },
+        { id: "sh-st", from: "shuffle", to: "stat" },
+        { id: "st-h", from: "stat", to: "hist" },
+        { id: "h-p", from: "hist", to: "pv" },
+        { id: "st-p", from: "stat", to: "pv" },
+        { id: "th-p", from: "theory", to: "pv" },
+      ],
+      packets: {
+        row: { kind: "data", label: "the 54 values with their labels" },
+        num: { kind: "vec2", label: "a statistic (T or T*)" },
+        ref: { kind: "neutral", label: "the null distribution" },
+      },
+      metrics: [
+        { id: "t", label: "Observed T", digits: 2, kind: "vec2" },
+        { id: "b", label: "Shuffles B", digits: 0 },
+        { id: "count", label: "As extreme", digits: 0 },
+        { id: "pv", label: "p-value", kind: "vec2" },
+      ],
+      detailTitle: "The numbers",
+      state: { nodes: { theory: { hidden: true } } },
+      steps: [
+        { name: "Observed", title: "The statistic on the real labels",
+          body: [`Gene 11 of the Khan data: 29 tumors of type X, 25 of type Y. The two-sample t-statistic is <b>T = ${fmt(g.T, 2)}</b>.`, "Is −2.09 far from 0? You need to know what T looks like when the tumor type does not matter."],
+          metrics: tiles(g.T, "–", "–", "–"),
+          detail: `<span class="in">29 + 25 values</span> → T = <span class="out">${fmt(g.T, 3)}</span>`,
+          state: { focus: ["data", "stat"], nodes: { stat: badgeT }, wires: { "d-st": { label: "real labels" } }, flows: [{ wire: "d-st", packet: "row", count: 3, period: 2.4 }] } },
+        { name: "Idea", tag: "idea", title: "Under H₀ the labels are just stickers",
+          body: ["If X and Y have the same distribution, every one of the 54 values could as well carry the other label.", "So a dataset with <b>reshuffled</b> labels is exactly as likely as the real one. Shuffling manufactures data for which H₀ is true."],
+          metrics: tiles(g.T, 0, "–", "–"),
+          detail: `<span class="srv">H₀ + same distribution</span> ⇒ T on shuffled labels has the same distribution as T on the real ones`,
+          state: { focus: ["data", "shuffle"], nodes: { stat: badgeT }, flows: [{ wire: "d-sh", packet: "row", count: 3, period: 2.4 }] } },
+        { name: "Shuffle 1", title: "One shuffle, one T*",
+          body: [`Shuffle the 54 labels (still 29 X and 25 Y) and compute the same statistic: T*<sup>1</sup> = <b>${fmt(g.first, 2)}</b> in this page’s run.`, "One bar in the histogram."],
+          changes: [["+", `T* = ${fmt(g.first, 2)}`]],
+          metrics: tiles(g.T, 1, Math.abs(g.first) >= Math.abs(g.T) ? 1 : 0, "–"),
+          detail: `shuffle 1: T* = <span class="out">${fmt(g.first, 3)}</span> &nbsp; |T*| ${Math.abs(g.first) >= Math.abs(g.T) ? "≥" : "&lt;"} |T| = ${fmt(Math.abs(g.T), 3)}`,
+          state: { focus: ["data", "shuffle", "stat", "hist"], nodes: { stat: { badge: `T* = ${fmt(g.first, 2)}`, badgeTone: "vec2" }, hist: { bar: 0.02, barText: "1 of 10,000" } },
+            flows: [{ path: ["d-sh", "sh-st"], packet: "row", once: true, period: 2 }, { wire: "st-h", packet: "num", once: true, delay: 2, period: 1.2 }], cycle: 5 } },
+        { name: "B times", title: "Repeat 10,000 times",
+          body: [`The loop runs B = ${int(g.B)} times. The T* values pile up into a histogram: the <b>null distribution</b>, built from this very data.`, "No normality assumption, no formula. Only compute: B shuffles and B t-statistics."],
+          changes: [["~", `shuffles 1 → ${int(g.B)}`]],
+          metrics: tiles(g.T, g.B, "–", "–"),
+          detail: `<span class="srv">for b in range(B):</span> shuffle → T*<sup>b</sup> → histogram`,
+          state: { focus: ["data", "shuffle", "stat", "hist"], nodes: { stat: { badge: "T*¹ … T*ᴮ", badgeTone: "vec2" }, hist: { bar: 1, barText: "10,000 of 10,000" } },
+            flows: [{ path: ["d-sh", "sh-st"], packet: "row", count: 5, period: 1.3 }, { wire: "st-h", packet: "num", count: 4, period: 1.3 }] } },
+        { name: "p-value", title: "Count the shuffles as extreme as the real data",
+          body: [`${int(g.count)} of the ${int(g.B)} shuffles have |T*| ≥ |T| = ${fmt(Math.abs(g.T), 2)}. p-value = ${int(g.count)} / ${int(g.B)} = <b>${fmt(g.p, 3)}</b>.`, `The book’s run got 0.0398. The textbook t-curve with 52 degrees of freedom says ${fmt(g.theory, 3)}. All agree.`],
+          tip: "Another seed moves the third decimal. More shuffles (a larger B) make it steadier.",
+          changes: [["+", `p-value ${fmt(g.p, 3)}`]],
+          metrics: tiles(g.T, g.B, g.count, { value: fmt(g.p, 3) }),
+          detail: `shuffles: <span class="out">${fmt(g.p, 4)}</span> &nbsp; t<sub>52</sub> curve: <span class="out">${fmt(g.theory, 4)}</span>`,
+          state: { nodes: { theory: { hidden: false, badge: fmt(g.theory, 3) }, stat: badgeT, hist: { bar: 1, barText: "10,000 of 10,000" }, pv: { badge: fmt(g.p, 3), badgeTone: "vec2" } },
+            flows: [{ wire: "st-p", packet: "num", count: 1, period: 2 }, { wire: "h-p", packet: "ref", count: 2, period: 2 }, { wire: "th-p", packet: "ref", count: 1, period: 2, phase: 0.5 }] } },
+        { name: "Gene 877", tag: "problem", title: "Break it: trust the formula on skewed data",
+          body: [`Gene 877: T = ${fmt(h.T, 2)}. The t<sub>52</sub> curve gives p-value <b>${fmt(h.theory, 3)}</b>.`, "But one X sample reads −5.4, far below all others. The t-curve assumes roughly normal data. With such an outlier the true null distribution of T has two humps, and the curve is the wrong ruler."],
+          changes: [["~", `gene 11 → gene 877, T = ${fmt(h.T, 2)}`], ["!", "the t-curve’s assumption fails"]],
+          metrics: tiles(h.T, "–", "–", { value: fmt(h.theory, 3), tone: "loss" }),
+          detail: `<span class="bad">t<sub>52</sub> curve: ${fmt(h.theory, 3)}</span> &nbsp; <span class="srv">valid only for near-normal data or large groups</span>`,
+          state: { focus: ["data", "stat", "theory", "pv"], nodes: { theory: { hidden: false, tone: "loss", badge: "wrong shape" }, stat: { badge: `T = ${fmt(h.T, 2)}`, badgeTone: "vec2" }, pv: { tone: "loss", badge: fmt(h.theory, 3) } }, wires: { "th-p": { tone: "loss" } },
+            flows: [{ wire: "d-st", packet: "row", count: 2, period: 2.4 }, { wire: "st-p", packet: "num", count: 1, period: 2 }, { wire: "th-p", packet: "ref", count: 1, period: 2, phase: 0.5 }] } },
+        { name: "Resample", tag: "fix", title: "Fix: let the data draw its own null distribution",
+          body: [`Run the shuffle loop on gene 877: ${int(h.count)} of ${int(h.B)} shuffles are as extreme. p-value <b>${fmt(h.p, 3)}</b> (the book: 0.673), not ${fmt(h.theory, 3)}.`, "Neither is significant here. With other data that gap decides. ISLP: when the two disagree, the re-sampling result is the more trustworthy."],
+          changes: [["~", `p-value ${fmt(h.theory, 3)} → ${fmt(h.p, 3)}`], ["-", "the normality assumption"]],
+          metrics: tiles(h.T, h.B, h.count, { value: fmt(h.p, 3) }),
+          detail: `shuffles: <span class="out">${fmt(h.p, 4)}</span> &nbsp; <span class="srv">t<sub>52</sub> curve (not used): ${fmt(h.theory, 4)}</span>`,
+          state: { focus: ["data", "shuffle", "stat", "hist", "pv"], nodes: { stat: { badge: `T = ${fmt(h.T, 2)}`, badgeTone: "vec2" }, hist: { bar: 1, barText: "10,000 of 10,000" }, pv: { badge: fmt(h.p, 3), badgeTone: "vec2" } },
+            flows: [{ path: ["d-sh", "sh-st"], packet: "row", count: 4, period: 1.4 }, { wire: "st-h", packet: "num", count: 3, period: 1.4 }, { wire: "h-p", packet: "ref", count: 2, period: 2 }] } },
+      ],
+    });
+  })();
+
+  /* ── Explainers ── */
+  (() => {
+    const S = (cls, t) => `<span class="${cls}">${t}</span>`;
+    const a1005 = { href: "../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#pipeline", label: "10-05 · Hypothesis tests", note: "one test as a pipeline; its step 8 runs it 100 times." };
+    const a0206 = { href: "../02-classic-ml/02-06-train-val-test-and-metrics.html", label: "02-06 · Metrics", note: "Leak 5: pick the best of many coin-flip models and it looks skilled." };
+
+    /* 1. FWER */
+    EX.fwer = AiLab.explain($("fwer-formula"), {
+      says: `The chance of <b>at least one</b> false alarm among m independent tests that each raise one with chance α.`,
+      readAloud: [{ say: "the family-wise error rate at alpha", key: "fwer" }, "equals one minus", { say: "one minus alpha", key: "keep" }, { say: "to the power m", key: "m" }],
+      symbols: [
+        { symbol: S("s-loss", "FWER"), name: "family-wise error rate", say: "F-W-E-R", key: "fwer", means: "Pr(V ≥ 1): the chance of one or more Type I errors in the whole family.", example: "0.994 for 100 tests at α = 0.05" },
+        { symbol: S("s-neutral", "α"), name: "alpha", say: "alpha", key: "alpha", means: "The cutoff of each single test.", example: "0.05" },
+        { symbol: S("s-neutral", "m"), name: "m", say: "m", key: "m", means: "How many tests (all with H<sub>0</sub> true).", example: "100" },
+        { symbol: "(1 − α)<sup>m</sup>", name: "all quiet", say: "one minus alpha, to the m", key: "all", means: "Every one of the m tests stays quiet.", example: "0.95¹⁰⁰ = 0.006" },
+      ],
+      symbolsRule: `<b>The rule:</b> “at least one” = 1 − “none”. And “none of m independent things” = one of them, to the power m.`,
+      parts: [
+        { key: "keep", fig: "keep", means: "One test stays quiet.", depends: "α" },
+        { key: "all", fig: "all", means: "All m stay quiet.", depends: "shrinks fast as m grows" },
+        { key: "fwer", fig: "fwer", means: "At least one speaks up.", depends: "α and m" },
+      ],
+      buildSteps: [
+        { math: `Pr(test j gives no false alarm) = 1 − ${S("s-neutral", "α")}`, caption: "H<sub>0</sub> is true and you reject below α.", step: 1 },
+        { math: `Pr(none of the m does) = (1 − ${S("s-neutral", "α")})<sup>m</sup>`, caption: "Independent events: multiply (ISLP 13.4).", step: 2 },
+        { math: `${S("s-loss", "FWER")} = 1 − (1 − ${S("s-neutral", "α")})<sup>m</sup>`, caption: "The complement (ISLP 13.5).", step: 3, key: "fwer" },
+      ],
+      figure: { kind: "ladder", label: "From one cutoff to the family-wise error rate", digits: 3,
+        data: () => ({ alpha: FW.alpha(), m: FW.m() }),
+        rows: [
+          { key: "a", label: "α", kind: "neutral", unit: "p", calc: (d) => d.alpha, full: () => 1, how: () => "the cutoff slider" },
+          { key: "keep", label: "1 − α", kind: "neutral", unit: "p", calc: (d) => 1 - d.alpha, how: (d, v, t) => `1 − ${t(d.alpha)}` },
+          { key: "all", label: "(1 − α)^m", kind: "neutral", unit: "p", calc: (d, v) => v.keep ** d.m, how: (d, v, t) => `${t(v.keep)} to the power ${Math.round(d.m)}` },
+          { key: "fwer", label: "FWER", kind: "loss", unit: "p", total: true, calc: (d, v) => 1 - v.all, how: (d, v, t) => `1 − ${t(v.all)}` },
+        ],
+        results: [{ token: "fwer", label: "FWER", kind: "loss", digits: 3 }] },
+      steps: [
+        { stage: "a", title: "One test", html: `Each test raises a false alarm with chance α = {alpha}.` },
+        { stage: "keep", title: "It stays quiet", html: `… and stays quiet with chance {keep}.` },
+        { stage: "all", title: "All of them stay quiet", html: `{m|0} independent tests: {keep} multiplied {m|0} times = {all}.` },
+        { stage: "fwer", title: "At least one false alarm", html: `1 − {all} = <b class="s-loss">{fwer}</b>.` },
+      ],
+      whatIf: [
+        { label: "One test", set: { m: 1 }, step: 3, html: `m = 1: FWER = <b class="s-loss">{fwer}</b> = α. For a single test the two are the same thing.` },
+        { label: "ISLP: 100 tests at 0.05", set: { m: 100, alpha: 0.05 }, step: 3, html: `0.95<sup>100</sup> = {all}. FWER = <b class="s-loss">{fwer}</b>: a false alarm is nearly certain.` },
+        { label: "α = 0.001", set: { alpha: 0.001 }, step: 3, html: `A tiny cutoff: each test stays quiet with chance {keep}. FWER for {m|0} tests: {fwer.before} → <b class="s-loss">{fwer}</b>.` },
+        { label: "Divide α by m", set: { fn: (d) => ({ alpha: d.alpha / d.m }) }, step: 3, html: `Each test at α / m = {alpha|5}: FWER = <b class="s-loss">{fwer}</b>, just under the α you started from. That is Bonferroni (Section 4).` },
+      ],
+      whatIfReset: "Back to the widget's numbers",
+      why: [
+        `<b>Why “1 minus”?</b> “At least one” covers 1, 2, 3 … false alarms: many cases. “None” is one case, and easy to compute.`,
+        `<b>Why is this only a special case?</b> It needs independent tests and all H<sub>0</sub>s true. Dependent tests give a smaller FWER; Bonferroni’s bound works without either assumption.`,
+      ],
+      again: [a1005, a0206],
+    });
+
+    /* 2. Bonferroni */
+    EX.bonf = AiLab.explain($("bonf-formula"), {
+      says: `Give each of the m tests a budget of α/m. However the tests depend on each other, the chance of any false alarm is at most the sum of the budgets: α.`,
+      readAloud: [{ say: "the family-wise error rate", key: "fwer" }, "is the probability of", { say: "A-one or … or A-m", key: "union" }, "which is at most", { say: "the sum of the single probabilities", key: "sum" }, "which is at most", { say: "m", key: "m" }, "times", { say: "alpha over m", key: "each" }, "equals", { say: "alpha", key: "alpha" }],
+      symbols: [
+        { symbol: "A<sub>j</sub>", name: "event A-j", say: "A j", key: "union", means: "“Test j makes a Type I error.”", example: "Manager Two has no skill but is rejected" },
+        { symbol: "∪", name: "union", say: "or", key: "union", means: "At least one of the events happens.", example: "like OR in a WHERE clause" },
+        { symbol: "≤", name: "at most", say: "is at most", key: "sum", means: "The union bound: Pr(A or B) ≤ Pr(A) + Pr(B). Overlaps are counted twice, so the sum can only be too big.", example: "0.01 + 0.01 ≥ Pr(either)" },
+        { symbol: S("s-neutral", "α / m"), name: "the Bonferroni cutoff", say: "alpha over m", key: "each", means: "The cutoff for each single p-value.", example: "0.05 / 5 = 0.01" },
+      ],
+      symbolsRule: `<b>The rule:</b> a probability of “A or B or C …” never exceeds the sum of the single probabilities.`,
+      parts: [
+        { key: "each", fig: "each", means: "One test's false-alarm budget.", depends: "α and m" },
+        { key: "sum", fig: "bound", means: "All budgets added: the guaranteed ceiling.", depends: "always α" },
+        { key: "fwer", fig: "actual", means: "The real FWER.", depends: "at or below the ceiling, by how much depends on the dependence" },
+      ],
+      buildSteps: [
+        { math: `Pr(A ∪ B) ≤ Pr(A) + Pr(B)`, caption: "True for any two events, independent or not.", step: 2 },
+        { math: `${S("s-loss", "FWER")} = Pr(A<sub>1</sub> ∪ … ∪ A<sub>m</sub>) ≤ Σ Pr(A<sub>j</sub>)`, caption: "Apply it m − 1 times (ISLP 13.6).", step: 3 },
+        { math: `reject below α/m ⇒ Pr(A<sub>j</sub>) ≤ α/m ⇒ ${S("s-loss", "FWER")} ≤ m · α/m = α`, caption: "Choose each budget so that the sum is α.", step: 3, key: "each" },
+      ],
+      figure: { kind: "ladder", label: "Bonferroni: the budget per test and the bound", digits: 4,
+        data: () => ({ alpha: 0.05, m: 5, same: 0 }),
+        rows: [
+          { key: "a", label: "α (family)", kind: "neutral", unit: "p", calc: (d) => d.alpha, how: () => "the FWER you allow" },
+          { key: "mm", label: "m", kind: "neutral", digits: 0, calc: (d) => d.m, how: () => "number of tests" },
+          { key: "each", label: "α / m", kind: "neutral", unit: "p", calc: (d) => d.alpha / d.m, how: (d, v, t) => `${t(d.alpha)} / ${Math.round(d.m)}` },
+          { key: "bound", label: "m · (α / m)", kind: "loss", unit: "p", total: true, calc: (d, v) => d.m * v.each, how: (d, v, t) => `${Math.round(d.m)} × ${t(v.each)}: the ceiling` },
+          { key: "actual", label: "real FWER", kind: "loss", unit: "p", calc: (d, v) => (d.same ? v.each : 1 - (1 - v.each) ** d.m),
+            how: (d, v, t) => (d.same ? `all ${Math.round(d.m)} tests are copies of one test: ${t(v.each)}` : `independent tests, all H₀ true: 1 − (1 − ${t(v.each)}) to the power ${Math.round(d.m)}`) },
+        ],
+        results: [{ token: "each", label: "cutoff α/m", kind: "neutral", digits: 5 }, { token: "actual", label: "real FWER", kind: "loss", digits: 4 }] },
+      steps: [
+        { stage: "a", title: "The family's budget", html: `You allow a FWER of α = {alpha|2}.` },
+        { stage: "mm", title: "Shared by m tests", html: `m = {m|0} tests (the five managers).` },
+        { stage: "each", title: "Each test's cutoff", html: `{alpha|2} / {m|0} = <b>{each}</b>. Reject only p-values below it.` },
+        { stage: "bound", title: "The ceiling", html: `Sum of the budgets: {m|0} × {each} = {bound}. The FWER cannot be higher, whatever the dependence.` },
+        { stage: "actual", title: "The real FWER", html: `For independent tests with every H<sub>0</sub> true it is <b class="s-loss">{actual}</b>: a little under the ceiling.` },
+      ],
+      whatIf: [
+        { label: "ISLP: m = 100, α = 0.1", set: { m: 100, alpha: 0.1 }, step: 4, html: `Cutoff 0.1 / 100 = <b>{each}</b>. Real FWER for independent tests: {actual}.` },
+        { label: "m = 2,000 (all of Fund)", set: { m: 2000 }, step: 4, html: `Cutoff {each|6}. The smallest Fund p-value is 0.00013: nothing passes. The ceiling still holds ({actual}), with no power left.` },
+        { label: "All tests identical", set: { same: 1 }, step: 4, html: `Extreme dependence: the same test copied {m|0} times. One false alarm means {m|0} at once, so the real FWER is only <b class="s-loss">{actual}</b>, {m|0} times below the {alpha|2} you paid for. Bonferroni is <b>conservative</b>.` },
+      ],
+      whatIfReset: "Back to Fund's five managers",
+      why: [
+        `<b>Why is it so popular?</b> One division, and it is valid for any tests with any dependence.`,
+        `<b>Why is it not the best?</b> The “≤” is rarely “=”. The slack is lost power. Holm removes some of it for free; Tukey and Scheffé use the structure of the family.`,
+      ],
+      again: [a1005],
+    });
+
+    /* 3. Benjamini–Hochberg */
+    const bhRows = [];
+    [1, 2, 3].forEach((j) => {
+      bhRows.push({ key: `b${j}`, label: `bar ${j}: q·${j}/m`, kind: "neutral", unit: `u${j}`, digits: 4, calc: (d) => (d.q * j) / d.m, how: (d, v, t) => `${t(d.q)} × ${j} / ${Math.round(d.m)}` });
+      bhRows.push({ key: `p${j}`, label: `p(${j})`, kind: "vec2", unit: `u${j}`, digits: 4, calc: (d) => d[`p${j}`],
+        how: (d, v) => (v[`p${j}`] < v[`b${j}`] ? "the sorted p-value: under its bar ✓" : "the sorted p-value: above its bar ✗") });
+    });
+    bhRows.push({ key: "L", label: "L", kind: "pred", digits: 0, total: true, full: () => 3,
+      calc: (d, v) => [1, 2, 3].reduce((L, j) => (v[`p${j}`] < v[`b${j}`] ? j : L), 0), how: () => "the last rank whose p-value is under its bar (ranks 4 and 5 are far above theirs)" });
+    EX.bh = AiLab.explain($("bh-formula"), {
+      says: `Sort the p-values. Rank j gets the bar q·j/m. <b>L is the last rank that is under its bar</b>; reject the L smallest p-values.`,
+      readAloud: [{ say: "L", key: "L" }, "is the largest", { say: "j", key: "j" }, "such that", { say: "the j-th smallest p-value", key: "p" }, "is below", { say: "q times j over m", key: "line" }],
+      symbols: [
+        { symbol: "L", name: "L", say: "L", key: "L", means: "How many hypotheses get rejected.", example: "2 for the five managers" },
+        { symbol: S("s-unc", "p<sub>(j)</sub>"), name: "the j-th order statistic", say: "p sub j in brackets", key: "p", means: "The j-th smallest of the m p-values. The brackets mean “after sorting”.", example: "p₍₁₎ = 0.006" },
+        { symbol: S("s-neutral", "q"), name: "q", say: "q", key: "q", means: "The FDR level you ask for.", example: "0.05, 0.1, 0.3" },
+        { symbol: "max{ j : … }", name: "set-builder", say: "the largest j such that", key: "j", means: "Look at every rank j that fulfils the condition after the colon; take the biggest.", example: "like max(j for j in ranks if ok(j))" },
+      ],
+      symbolsRule: `<b>The rule:</b> { j : condition } reads “all j for which the condition holds”.`,
+      parts: [
+        { key: "line", fig: "b1 b2 b3", means: "The bars: a straight line through 0 with slope q/m.", depends: "q and m" },
+        { key: "p", fig: "p1 p2 p3", means: "The sorted p-values.", depends: "the data: all of them matter" },
+        { key: "L", fig: "L", means: "The last rank under the line.", depends: "moves when any p-value moves" },
+      ],
+      buildSteps: [
+        { math: `p<sub>(1)</sub> ≤ p<sub>(2)</sub> ≤ … ≤ p<sub>(m)</sub>`, caption: "Sort.", step: 1 },
+        { math: `bar<sub>j</sub> = ${S("s-neutral", "q")} · j / m`, caption: "Bonferroni's bar q/m at rank 1, rising to q at rank m.", step: 0 },
+        { math: `L = max{ j : ${S("s-unc", "p<sub>(j)</sub>")} &lt; ${S("s-neutral", "q")} · j / m }`, caption: "The last success (ISLP 13.10).", step: 6, key: "L" },
+        { math: `reject every H<sub>0j</sub> with p<sub>j</sub> ≤ p<sub>(L)</sub>`, caption: "Also the ones before L that missed their own bar.", step: 6 },
+      ],
+      figure: { kind: "ladder", label: "Benjamini–Hochberg on the three smallest Fund p-values", digits: 4,
+        data: () => ({ q: 0.05, m: 5, p1: P5S[0], p2: P5S[1], p3: P5S[2] }),
+        rows: bhRows,
+        results: [{ token: "L", label: "L (rejected)", kind: "pred", digits: 0 }] },
+      steps: [
+        { stage: "b1", title: "Bar for rank 1", html: `q · 1 / m = {q|2} × 1 / {m|0} = {b1}.` },
+        { stage: "p1", title: "Smallest p-value", html: `p<sub>(1)</sub> = {p1} (Manager One): under its bar ✓.` },
+        { stage: "b2", title: "Bar for rank 2", html: `{q|2} × 2 / {m|0} = {b2}: twice as high.` },
+        { stage: "p2", title: "Second smallest", html: `p<sub>(2)</sub> = {p2} (Manager Three) against {b2}.` },
+        { stage: "b3", title: "Bar for rank 3", html: `{q|2} × 3 / {m|0} = {b3}.` },
+        { stage: "p3", title: "Third smallest", html: `p<sub>(3)</sub> = {p3} against {b3}.` },
+        { stage: "L", title: "The last success", html: `L = <b class="s-pred">{L|0}</b>: reject the {L|0} smallest p-values.` },
+      ],
+      whatIf: [
+        { label: "q = 0.1", set: { q: 0.1 }, step: 6, html: `Every bar doubles ({b1.before} → {b1}, …). L = {L|0}: 0.601 is still far above {b3}.` },
+        { label: "p(3) were 0.025", set: { p3: 0.025 }, step: 6, html: `Now p<sub>(3)</sub> = {p3} is under its bar {b3}: L goes from {L.before|0} to <b class="s-pred">{L|0}</b>. One p-value changed and the list grew: the threshold depends on the data.` },
+        { label: "A failure in the middle", set: { p2: 0.025, p3: 0.028 }, step: 6, html: `p<sub>(2)</sub> = {p2} misses its bar {b2}, but p<sub>(3)</sub> = {p3} is under {b3}. L = <b class="s-pred">{L|0}</b>, and rank 2 is rejected too. Holm would have stopped at rank 2.` },
+        { label: "The same three among 2,000", set: { m: 2000 }, step: 6, html: `m = 2,000: the bars drop to {b1|6}, {b2|6}, {b3|6}. L = <b>{L|0}</b>. The bar depends on how many tests were run.` },
+      ],
+      whatIfReset: "Back to Fund's five managers",
+      why: [
+        `<b>Why a rising line?</b> If you reject j hypotheses and about m·(q·j/m) = q·j of the m could be false alarms at that cutoff, the false share is about q. The more you reject, the more false alarms you can afford.`,
+        `<b>Why the last success and not the first failure?</b> That is what the FDR proof needs, and it is what makes BH more powerful than Holm.`,
+        `<b>Independence:</b> the guarantee FDR ≤ q needs independent or mildly dependent p-values.`,
+      ],
+      again: [{ href: "../02-classic-ml/02-06-train-val-test-and-metrics.html", label: "02-06 · Metrics", note: "precision: FDP = 1 − precision of the rejected list." }, a1005],
+    });
+
+    /* 4. The permutation p-value */
+    EX.perm = AiLab.explain($("perm-formula"), {
+      says: `The share of label shuffles whose statistic is <b>at least as extreme</b> as the one from the real labels.`,
+      readAloud: [{ say: "the p-value", key: "pv" }, "equals", { say: "the number of shuffles b, from 1 to B, where the absolute T-star-b is at least the absolute T", key: "count" }, "divided by", { say: "B", key: "B" }],
+      symbols: [
+        { symbol: S("s-unc", "T"), name: "the observed statistic", say: "T", key: "t", means: "Computed once, on the real labels.", example: "−2.09 for gene 11" },
+        { symbol: S("s-unc", "T*<sup>b</sup>"), name: "T-star-b", say: "T star b", key: "tb", means: "The statistic after shuffle number b. The star marks “on re-sampled data”.", example: "−0.4, 1.1, 0.2 …" },
+        { symbol: "1(…)", name: "indicator", say: "one if", key: "count", means: "1 when the condition inside holds, 0 when not.", example: "like int(abs(t_star) >= abs(t))" },
+        { symbol: "|·|", name: "absolute value", say: "the absolute value of", key: "count", means: "Drop the sign: a two-sided test counts both tails.", example: "|−2.09| = 2.09" },
+        { symbol: S("s-neutral", "B"), name: "B", say: "B", key: "B", means: "Number of shuffles.", example: "10,000" },
+      ],
+      symbolsRule: `<b>The rule:</b> Σ of an indicator = a count. A count ÷ B = a share.`,
+      parts: [
+        { key: "count", fig: "count", means: "Shuffles at least as extreme as the real data.", depends: "T and the shape of the histogram" },
+        { key: "B", fig: "B res", means: "All shuffles. It sets the resolution: p moves in steps of 1/B.", depends: "your compute budget" },
+        { key: "pv", fig: "p", means: "The estimated tail area.", depends: "count ÷ B" },
+      ],
+      buildSteps: [
+        { math: `p-value = Pr( |T| this extreme or more | H<sub>0</sub> )`, caption: "The definition (10-05).", step: 0 },
+        { math: `under H<sub>0</sub>: ${S("s-unc", "T*<sup>1</sup>")}, …, ${S("s-unc", "T*<sup>B</sup>")} are draws from T's null distribution`, caption: "Shuffled labels make H<sub>0</sub> true by construction.", step: 1 },
+        { math: `Pr(…) ≈ (number of |T*<sup>b</sup>| ≥ |T|) / B`, caption: "A probability, estimated by a frequency (ISLP 13.12).", step: 3, key: "pv" },
+      ],
+      figure: { kind: "ladder", label: "A permutation p-value is a count divided by B", digits: 3,
+        data: () => { const B = PM.ts.length, fix = PERM[PM.gene], at = Math.abs(fix.T); return B ? { T: at, B, count: PM.ts.filter((v) => Math.abs(v) >= at).length } : { T: at, B: fix.B, count: fix.count }; },
+        rows: [
+          { key: "abs", label: "|T| observed", kind: "vec2", digits: 2, calc: (d) => d.T, full: () => 4, how: () => "the statistic on the real labels, sign dropped" },
+          { key: "B", label: "B shuffles", kind: "neutral", digits: 0, unit: "n", calc: (d) => d.B, format: int, how: () => "the widget's shuffles so far (or this page's fixed run of 10,000)" },
+          { key: "count", label: "as extreme", kind: "vec2", digits: 0, unit: "n", calc: (d) => d.count, format: int, how: () => "shuffles with |T*| ≥ |T|" },
+          { key: "res", label: "step 1 / B", kind: "neutral", digits: 4, unit: "p", calc: (d) => 1 / d.B, how: (d) => `1 / ${int(d.B)}: the smallest change p can make` },
+          { key: "p", label: "p-value", kind: "vec2", total: true, unit: "p", calc: (d) => d.count / d.B, full: () => 0.1, how: (d) => `${int(d.count)} / ${int(d.B)}` },
+        ],
+        results: [{ token: "p", label: "p-value", kind: "vec2", digits: 3 }] },
+      steps: [
+        { stage: "abs", title: "The real data", html: `|T| = {abs}.` },
+        { stage: "B", title: "Shuffle B times", html: `{B.text} shuffles, each with its own T*.` },
+        { stage: "count", title: "Count the extreme ones", html: `{count.text} of them have |T*| ≥ {abs}.` },
+        { stage: "res", title: "The resolution", html: `With {B.text} shuffles the p-value moves in steps of {res}.` },
+        { stage: "p", title: "Divide", html: `{count.text} / {B.text} = <b class="s-unc">{p}</b>.` },
+      ],
+      whatIf: [
+        { label: "Only 100 shuffles", set: { fn: (d) => ({ B: 100, count: Math.round((d.count / d.B) * 100) }) }, step: 4, html: `B = 100: the step is {res}, so the p-value can only be 0.00, 0.01, 0.02 … Here <b class="s-unc">{p}</b> (was {p.before}). Too coarse to compare with a small cutoff like 0.001.` },
+        { label: "Twice as many are extreme", set: { scale: { count: 2 } }, step: 4, html: `A T closer to 0 is beaten by more shuffles: {count.text.before} → {count.text}. The p-value doubles: {p.before} → <b class="s-unc">{p}</b>.` },
+        { label: "No shuffle beats T", set: { count: 0 }, step: 4, html: `Count 0 gives p = {p}. Do not report “0”: with {B.text} shuffles all you know is p &lt; 1/B = {res}.` },
+      ],
+      whatIfReset: "Back to the widget's shuffles",
+      why: [
+        `<b>Why does shuffling give the null distribution?</b> If the labels carry no information, every relabeling of the same 54 values was equally likely to be your dataset.`,
+        `<b>Why keep 29 and 25?</b> The statistic's spread depends on the group sizes, so each shuffle keeps them.`,
+        `<b>What it costs:</b> B times the compute of one test. Cheap for a t-statistic, slow for a statistic that needs a model fit.`,
+      ],
+      again: [{ href: "../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#bootstrap", label: "10-09 · The bootstrap", note: "the other re-sampling loop: rows with replacement, for a standard error." }, a1005,
+        { href: "13-04-survival-curves.html#logrank", label: "13-04 · Log-rank test", note: "gets a permutation p-value the same way." }],
+    });
+  })();
+</script>
+</body>
+</html>

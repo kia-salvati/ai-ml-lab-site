@@ -1,0 +1,893 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>13-04 · Survival curves</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page-local colors, listed in the colorkey: inference numbers (W, p-value, confidence bands) and the second group of a comparison. */
+    .s-unc { color: var(--vec2); font-weight: 700; }
+    .c-unc { --c: var(--vec2); }
+    .s-grp2 { color: var(--neg); font-weight: 700; }
+    .c-grp2 { --c: var(--neg); }
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .readout.tight { gap: 4px 18px; }
+    .plot-text { font: 700 13px var(--sans); fill: var(--text-dim); }
+    .plot-text.pred { fill: var(--pred); } .plot-text.err { fill: var(--loss); } .plot-text.data { fill: var(--data); }
+    @media (max-width: 640px) { .plot-text { font-size: 17px; } }
+
+    .km { fill: none; stroke: var(--pred); stroke-width: 2.6; stroke-linejoin: round; }
+    .km.g1 { stroke: var(--data); } .km.g2 { stroke: var(--neg); }
+    .km-band { fill: color-mix(in srgb, var(--vec2) 22%, transparent); stroke: none; }
+    .cens { stroke: var(--neutral); stroke-width: 1.6; }
+    .cens.g1 { stroke: var(--data); } .cens.g2 { stroke: var(--neg); }
+    .truth { fill: none; stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 6 5; }
+    .t-line { stroke: var(--text); stroke-width: 1.5; opacity: .6; }
+    .mark { stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .mark.km { fill: var(--pred); stroke-width: 1.5; } .mark.bad { fill: var(--loss); }
+    .life { stroke: var(--data); stroke-width: 5; stroke-linecap: round; }
+    .life.hidden-part { stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 3 6; opacity: .8; }
+    .ev { fill: var(--data); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .cn { fill: var(--bg-sunken); stroke: var(--neutral); stroke-width: 2.5; }
+    .end-line { stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 5 5; }
+    .bar-null { fill: color-mix(in srgb, var(--neutral) 40%, transparent); stroke: var(--neutral); stroke-width: .5; }
+
+    .three { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin: 14px 0; }
+    .three .card { margin: 0; } .three h4 { margin: 0 0 4px; font-size: 15px; } .three p { margin: 0; font-size: 14.5px; }
+    .cens-kinds svg { display: block; width: 100%; height: auto; margin: 6px 0 2px; }
+    table.grid2 td, table.grid2 th { text-align: center; padding: 8px 10px; }
+    table.grid2 td b { font-family: var(--mono); font-size: 1.05rem; }
+    table.grid2 .a { color: var(--data); } table.grid2 .b { color: var(--neg); }
+    table.coef td, table.coef th { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; padding: 7px 6px; }
+    table.coef td.r, table.coef th.r { text-align: right; }
+    pre { white-space: pre; overflow-x: auto; }
+    pre .c { color: var(--text-dim); } pre .o { color: var(--vec2); }
+    /* A code legend with a very long call: the call goes on its own line above its text (as one nowrap cell it left the text a 130px column, and on a phone pushed the page wider than the screen). */
+    .legend.stack { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+    .legend.stack dt { text-align: left; white-space: normal; overflow-wrap: anywhere; margin-top: 8px; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="13-01-clustering.html">13-01 Clustering</a>
+  <a href="13-02-matrix-completion.html">13-02 Matrix completion</a>
+  <a href="13-03-multiple-testing.html">13-03 Multiple testing</a>
+  <a href="13-04-survival-curves.html">13-04 Survival curves</a>
+  <a href="13-05-cox-model.html">13-05 Cox model</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 13 · Lesson 04 · ~50 min</span>
+  <h1>Survival curves</h1>
+  <p class="lede">How long until a disk fails? Until a customer cancels? After one year of watching, most disks are <b>still running</b>.
+    You do not know their lifetime, only that it is <b>more than a year</b>. That half-knowledge is called <b>censoring</b>.
+    This lesson shows how to use it properly: the Kaplan–Meier survival curve, and the log-rank test to compare two curves.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: times, events · group 1</span>
+    <span class="chip c-grp2">this page: group 2 of a comparison</span>
+    <span class="chip c-pred">estimate: the survival curve Ŝ(t)</span>
+    <span class="chip c-loss">error: a biased estimate</span>
+    <span class="chip c-unc">this page: inference numbers (confidence band, W, p-value)</span>
+    <span class="chip c-neutral">censored · the hidden truth · settings</span>
+  </div>
+
+  <div class="callout why">
+    <strong>You already have this data</strong>
+    Time until a disk fails. Time until a pod is OOM-killed. Time until a user churns. Time until an incident is resolved.
+    A CI job killed by its 60-minute timeout. In each case some clocks are <b>still running</b> when you look, and throwing those rows away, or pretending they stopped, gives the wrong answer.
+    The field is called <b>survival analysis</b> because it grew up in medicine; ISLP notes that machine learning has paid it little attention.
+  </div>
+
+  <div class="callout math">
+    <strong>Notation (ISLP's letters), and one substitution</strong>
+    <span class="mexpr">T</span> = the true time of the event. <span class="mexpr">C</span> = the time at which you stop watching. <span class="mexpr">Y</span> = what you record. <span class="mexpr">δ</span> (delta) = 1 if you saw the event, 0 if not.
+    <span class="mexpr">S(t)</span> = the survival function. ISLP says "death" for the event and "patient" for the unit; the words are generic (the event can be good news, like a paper being published).
+    <b>The book …; here …</b> ISLP's examples are medical studies. The lesson's small examples use <b>disks</b>; the book's cancer and publication data drive the two big widgets, the code and the lab.
+  </div>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="censoring">1. Time-to-event data, and why it is special</h2>
+  <p>The outcome is a <b>time until an event</b>. It looks like a regression target (<a href="../02-classic-ml/02-01-linear-regression.html">02-01</a>). The catch: for some rows the event has not happened yet when the data is collected.</p>
+  <div class="formula wrap">
+    <span class="eq"><span class="s-data">Y</span> = min( <span class="s-neutral">T</span>, <span class="s-neutral">C</span> )</span>
+    <span class="eq"><span class="s-data">δ</span> = 1 if <span class="s-neutral">T</span> ≤ <span class="s-neutral">C</span>, &nbsp; 0 if <span class="s-neutral">T</span> &gt; <span class="s-neutral">C</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">T</dt><dd>the <b>survival time</b> (also failure time, event time): when the event really happens. Often hidden.</dd>
+    <dt class="s-neutral">C</dt><dd>the <b>censoring time</b>: when you lose sight of the unit. The study ends, the disk is decommissioned, the customer is still subscribed today.</dd>
+    <dt class="s-data">Y</dt><dd>the time you <b>observe</b>: whichever comes first (ISLP 11.1).</dd>
+    <dt class="s-data">δ</dt><dd>the <b>status indicator</b>: 1 = event seen (Y is the true T), 0 = <b>censored</b> (you only know T &gt; Y).</dd>
+  </dl>
+  <p>So the data is n pairs (y<sub>i</sub>, δ<sub>i</sub>). ISLP's Figure 11.1 shows four patients in a 365-day study; here they are four disks:</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="tl-svg" viewBox="0 0 560 270" role="img" aria-label="Four disks on a time line; two fail, one is still running at the end of the study, one is taken out early"></svg>
+          <p class="legendline"><span class="s-data">━●</span> watched until it failed · <span class="s-data">━</span>○ censored · <span class="s-neutral">┄</span> what you could not see · ┊ end of the study</p></div>
+        <div id="tl-end"></div>
+        <div class="btn-row"><button id="tl-truth" aria-pressed="false">Show the hidden part</button><button id="tl-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="table-scroll"><table class="nums">
+          <thead><tr><th>disk</th><th class="r"><span class="keep-case">y<sub>i</sub></span> (days)</th><th class="r"><span class="keep-case">δ<sub>i</sub></span></th><th>what you know</th></tr></thead>
+          <tbody id="tl-rows"></tbody>
+        </table></div>
+        <p class="status" id="tl-status"></p>
+        <p class="small muted">Disks 1 and 3 fail in view: y = T, δ = 1. Disk 2 is still running when the study ends; disk 4 is taken out of the rack on day 230 for another reason ("lost to follow-up"): y = C, δ = 0.</p>
+      </div>
+    </div>
+  </div>
+  <div class="three">
+    <div class="card"><h4>Do not drop censored rows</h4><p>"Still running after 365 days" is valuable: it says this disk is a long-lived one. Delete those rows and only the early failures remain.</p></div>
+    <div class="card"><h4>Do not treat Y as T</h4><p>Regressing on y, or averaging it, pretends that every watched time is a lifetime. Lifetimes then look shorter than they are. (Regressing log Y on features fails for the same reason; <a href="13-05-cox-model.html">13-05</a> fixes it.)</p></div>
+    <div class="card"><h4>Not only time, not only medicine</h4><p>ISLP's examples: <b>churn</b> (time until a customer cancels; many have not cancelled yet), and a <b>scale that tops out</b>: any weight above its maximum is censored. The same methods apply.</p></div>
+  </div>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="assumption">2. A closer look at censoring</h2>
+  <h3 id="independent">The assumption everything rests on</h3>
+  <p>The methods below assume <b>independent censoring</b>: given the features, the event time T is independent of the censoring time C. In plain words: <b>the reason a unit leaves your sight has nothing to do with how soon its event would have happened</b>.</p>
+  <p>ISLP's counter-example: patients drop out of a cancer study because they are very sick. They vanish as "censored, alive". The survival of everyone looks better than it is.
+    The disk version: ops replaces a disk as soon as SMART warnings appear. It leaves the data as "removed, still working", days before it would have died.</p>
+  <div class="card">
+    <div class="btn-row pick" id="ic-mode">
+      <button data-mode="0" aria-pressed="true">Independent censoring</button>
+      <button data-mode="1">Dying disks are pulled early</button>
+    </div>
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="ic-svg" viewBox="0 0 560 330" role="img" aria-label="The estimated survival curve against the true one, with independent and with informative censoring"></svg>
+          <p class="legendline"><span class="s-neutral">┅</span> true S(t) of the simulated fleet · <span class="s-pred">━</span> Kaplan–Meier estimate from the censored records (Section 4)</p></div>
+        <div class="btn-row"><button class="primary" id="ic-new">🎲 New fleet</button><button id="ic-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight"><span>disks <b id="ic-n"></b></span><span>failures seen <b class="s-data" id="ic-ev"></b></span><span>censored <b id="ic-cens"></b></span></div>
+        <div class="readout tight"><span>at 24 months: true S <b id="ic-true"></b></span><span>estimate <b class="s-pred" id="ic-est"></b></span></div>
+        <p class="status" id="ic-status"></p>
+        <p class="small muted">Simulated: 400 disks, watched for 36 months. Left button: 30% are decommissioned at a random moment, whatever their health. Right button: 60% of the disks that are about to fail are pulled 1–3 months before, and recorded as censored.</p>
+      </div>
+    </div>
+  </div>
+  <div class="callout warn">
+    <strong>The data cannot tell you</strong>
+    Both buttons produce the same kind of table: times and 0/1 flags. ISLP: it is typically <b>not possible to check from the data</b> whether censoring is independent.
+    You have to think about <b>how the data was collected</b>. Why does a row end? If the answer is "because something was going wrong", the estimates are biased.
+    A second ISLP example: if very sick men drop out more often than very sick women, men will wrongly look as if they survive longer.
+    (ISLP adds in a footnote that the assumption can be relaxed to "non-informative censoring", and leaves it there. So do we.)
+  </div>
+
+  <h3 id="types">Right, left and interval censoring</h3>
+  <div class="three cens-kinds">
+    <div class="card"><h4>Right censoring</h4>
+      <svg viewBox="0 0 240 44" role="img" aria-label="Known up to a point, unknown to the right"><line x1="10" y1="22" x2="140" y2="22" class="life"/><circle cx="140" cy="22" r="6" class="cn"/><line x1="148" y1="22" x2="230" y2="22" class="life hidden-part"/></svg>
+      <p>T ≥ Y: the event is somewhere <b>to the right</b> of what you saw. A disk still running; a job killed at its timeout. <b>This chapter's case.</b></p></div>
+    <div class="card"><h4>Left censoring</h4>
+      <svg viewBox="0 0 240 44" role="img" aria-label="The event happened before the first look"><line x1="10" y1="22" x2="110" y2="22" class="life hidden-part"/><circle cx="118" cy="22" r="6" class="cn"/><line x1="126" y1="22" x2="230" y2="22" class="axis"/></svg>
+      <p>T ≤ Y: it had <b>already happened</b> when you first looked. ISLP: survey pregnancies 250 days after conception; some babies are already born. Disks: errors are present at the first scan.</p></div>
+    <div class="card"><h4>Interval censoring</h4>
+      <svg viewBox="0 0 240 44" role="img" aria-label="The event happened between two looks"><line x1="10" y1="22" x2="80" y2="22" class="life"/><circle cx="80" cy="22" r="6" class="cn"/><line x1="88" y1="22" x2="162" y2="22" class="life hidden-part"/><circle cx="170" cy="22" r="6" class="cn"/><line x1="178" y1="22" x2="230" y2="22" class="axis"/></svg>
+      <p>The event is <b>between two looks</b>. ISLP: patients are surveyed once a week. Ops: a health check every 5 minutes says "it died between 12:00 and 12:05".</p></div>
+  </div>
+  <p>Left and interval censoring need variants of the same ideas. From here on: right censoring only, as in ISLP.</p>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="survival">3. The survival function, and two estimates that fail</h2>
+  <p>The quantity to estimate is the <b>survival function</b> (or survival curve), ISLP 11.2:</p>
+  <div class="formula sm wrap">
+    <span class="eq"><span class="s-neutral">S(t)</span> = Pr( <span class="s-neutral">T</span> &gt; t )</span>
+  </div>
+  <p>The probability that the event has <b>not yet</b> happened at time t. It starts at 1 and can only go down. For churn: S(t) is the share of customers still subscribed after t months.</p>
+  <p>ISLP's data: <code>BrainCancer</code>, 88 patients with brain tumors; 35 died during the study and 53 were still alive at their last visit (censored). What is S(20), the chance to survive past 20 months? Two tempting answers:</p>
+  <div class="table-scroll"><table>
+    <thead><tr><th style="min-width: 120px">estimate</th><th style="min-width: 96px">computation</th><th style="min-width: 170px">what it silently assumes</th><th>result</th></tr></thead>
+    <tbody>
+      <tr><td>A: share of patients with Y &gt; 20</td><td><span id="nv-a"></span></td><td>the <span id="nv-c"></span> patients censored before month 20 all <b>died</b> before month 20</td><td class="s-loss" id="nv-ar"></td></tr>
+      <tr><td>B: drop the early-censored, then the same</td><td><span id="nv-b"></span></td><td>those patients carry <b>no information</b>. But someone censored at 19.9 months very likely passed 20</td><td class="s-loss" id="nv-br"></td></tr>
+      <tr><td>Kaplan–Meier (Section 4)</td><td>a product over the death times</td><td>independent censoring</td><td class="s-pred" id="nv-km"></td></tr>
+    </tbody>
+  </table></div>
+  <p>A counts censored people as dead: too low. B forgets that they lived for a while: also too low. The fix is to use each censored row <b>for exactly as long as it was watched</b>.</p>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="km">4. The Kaplan–Meier estimator</h2>
+  <p>Walk through time and stop only when an event happens. Three counts per stop:</p>
+  <dl class="legend">
+    <dt>d<sub>1</sub> &lt; d<sub>2</sub> &lt; … &lt; d<sub>K</sub></dt><dd>the K distinct times at which a (non-censored) event happened: the <b>death times</b>.</dd>
+    <dt class="s-data">q<sub>k</sub></dt><dd>how many events happened at d<sub>k</sub>.</dd>
+    <dt class="s-data">r<sub>k</sub></dt><dd>how many units were still under watch and event-free <b>just before</b> d<sub>k</sub>: the <b>risk set</b>. A censored unit counts in every risk set up to its censoring time, then leaves.</dd>
+  </dl>
+  <p>To be alive after d<sub>k</sub> you must be alive after d<sub>k−1</sub> <b>and</b> get through d<sub>k</sub>. ISLP writes it with the law of total probability; the term for "already dead" is 0, which leaves a chain:</p>
+  <div class="formula sm wrap">
+    <span class="eq">S(d<sub>k</sub>) = Pr(T &gt; d<sub>k</sub> | T &gt; d<sub>k−1</sub>) · S(d<sub>k−1</sub>)</span>
+  </div>
+  <p>The bar "|" reads "given that" (a <b>conditional probability</b>: among those who made it past d<sub>k−1</sub>). Each conditional factor has a natural estimate: of the r<sub>k</sub> at risk, r<sub>k</sub> − q<sub>k</sub> got through. Multiply them all (ISLP 11.3):</p>
+  <div class="formula wrap" id="km-formula">
+    <span class="eq"><span class="s-pred" data-sym="S">Ŝ(d<sub>k</sub>)</span> = <span data-sym="prod">∏<sub>j = 1…k</sub></span> <span data-sym="factor"><span class="frac"><span><span class="s-data" data-sym="r">r<sub>j</sub></span> − <span class="s-data" data-sym="q">q<sub>j</sub></span></span><span class="s-data" data-sym="r">r<sub>j</sub></span></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt>∏</dt><dd>capital pi: <b>multiply</b> the terms for j = 1 … k (as Σ adds).</dd>
+    <dt>(r<sub>j</sub> − q<sub>j</sub>) / r<sub>j</sub></dt><dd>the share of the risk set that survived death time d<sub>j</sub>.</dd>
+    <dt class="s-pred">Ŝ(t)</dt><dd>between two death times nothing changes: Ŝ(t) = Ŝ(d<sub>k</sub>) until d<sub>k+1</sub>. The curve is a <b>staircase</b> that steps down at each event.</dd>
+  </dl>
+  <p>Ten disks, watched for 12 months. Follow the risk set through the estimator, then break it the two ways of Section 3.</p>
+  <div id="km-scene"></div>
+
+  <h3 id="km-brain">The book's curve: BrainCancer</h3>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="km-svg" viewBox="0 0 560 380" role="img" aria-label="The Kaplan-Meier survival curve of the BrainCancer data with its confidence band"></svg>
+          <p class="legendline"><span class="s-pred">━</span> Kaplan–Meier Ŝ(t) · <span class="s-unc">▮</span> 95% confidence band · <span class="s-neutral">╵</span> a censored patient · <span class="s-loss">●</span> naive A · <span class="s-loss">◆</span> naive B</p></div>
+        <div id="km-t"></div>
+        <div class="btn-row"><button id="km-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight"><span>t <b id="km-tv"></b></span><span>at risk <b class="s-data" id="km-risk"></b></span><span>deaths so far <b class="s-data" id="km-dead"></b></span><span>censored so far <b id="km-cens"></b></span></div>
+        <div class="readout tight"><span><span class="s-pred">Ŝ(t)</span> <b class="s-pred" id="km-s"></b></span><span>95% band <b class="s-unc" id="km-ci"></b></span></div>
+        <div class="readout tight"><span>naive A <b class="s-loss" id="km-a"></b></span><span>naive B <b class="s-loss" id="km-b"></b></span></div>
+        <p class="status" id="km-status"></p>
+        <div class="tryit">
+          <strong>ISLP's Figure 11.2</strong>
+          <ol>
+            <li>At t = 20 months: Ŝ = <b>71%</b>, against 55% and 68% for the two naive estimates.</li>
+            <li>Slide t to the right. The band widens: few patients are still at risk, so each step is a guess from little data.</li>
+            <li>Ticks without a step are censored patients. They never pull the curve down. They make later steps <b>bigger</b>, because the risk set shrank.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="three">
+    <div class="card"><h4>Median survival</h4><p>The time at which Ŝ(t) crosses 0.5. For these patients: <b id="km-median"></b> months. If the curve never reaches 0.5 (most disks outlive the study), the median is simply unknown. The <b>mean</b> is even harder: it needs the whole right tail.</p></div>
+    <div class="card"><h4>The band</h4><p>ISLP draws "standard error bands" and gives no formula. The widget uses the same method as <code>lifelines</code> (Greenwood's formula on a log-log scale), recomputed in the page. Read it like any confidence interval (<a href="../10-statistical-learning/10-04-sampling-and-standard-errors.html#ci">10-04 §6</a>).</p></div>
+    <div class="card"><h4>The idea to keep</h4><p>ISLP: this <b>sequential construction</b>, moving through time and looking only at who is at risk at each event, is the basis of the log-rank test (next) and of the Cox model (<a href="13-05-cox-model.html">13-05</a>).</p></div>
+  </div>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="logrank">5. Comparing two curves: the log-rank test</h2>
+  <p>Do women survive longer than men in <code>BrainCancer</code>? The two Kaplan–Meier curves differ a little. Is that real? A two-sample t-test on the times (<a href="13-03-multiple-testing.html#recap">13-03 §1</a>) is the reflex, and censoring breaks it again: the mean survival time of each group is not known.</p>
+  <p>The <b>log-rank test</b> (also Mantel–Haenszel or Cochran–Mantel–Haenszel test) uses the sequential trick. At each death time d<sub>k</sub>, look only at who is at risk, split by group (ISLP Table 11.1):</p>
+  <div class="two-col">
+    <div class="table-scroll"><table class="grid2">
+      <thead><tr><th>at time <span class="keep-case">d<sub>k</sub></span></th><th class="a">group 1</th><th class="b">group 2</th><th>total</th></tr></thead>
+      <tbody>
+        <tr><th>died</th><td class="a"><b>q<sub>1k</sub></b></td><td class="b"><b>q<sub>2k</sub></b></td><td><b>q<sub>k</sub></b></td></tr>
+        <tr><th>survived</th><td class="a"><b>r<sub>1k</sub> − q<sub>1k</sub></b></td><td class="b"><b>r<sub>2k</sub> − q<sub>2k</sub></b></td><td><b>r<sub>k</sub> − q<sub>k</sub></b></td></tr>
+        <tr><th>at risk</th><td class="a"><b>r<sub>1k</sub></b></td><td class="b"><b>r<sub>2k</sub></b></td><td><b>r<sub>k</sub></b></td></tr>
+      </tbody>
+    </table></div>
+    <div>
+      <p><b>H<sub>0</sub>: the two survival curves are the same.</b> Then the q<sub>k</sub> deaths at d<sub>k</sub> hit the two groups in proportion to their share of the risk set. Group 1 should get (ISLP 11.5)</p>
+      <div class="formula sm wrap"><span class="eq">μ<sub>k</sub> = <span class="frac"><span class="s-data">r<sub>1k</sub></span><span>r<sub>k</sub></span></span> · q<sub>k</sub></span></div>
+      <p>deaths. Compare what group 1 <b>got</b> with what it <b>should have got</b>, summed over all death times.</p>
+    </div>
+  </div>
+  <p>Any statistic of the form (observed − expected) / √variance works as a test statistic (ISLP 11.4). With <span class="mexpr">X = Σ<sub>k</sub> q<sub>1k</sub></span>, the total number of deaths in group 1, this gives the <b>log-rank statistic</b> (ISLP 11.8):</p>
+  <div class="formula wrap" id="lr-formula">
+    <span class="eq"><span class="s-unc" data-sym="W">W</span> = <span class="frac"><span data-sym="num">Σ<sub>k</sub> ( <span class="s-data" data-sym="obs">q<sub>1k</sub></span> − <span data-sym="exp">μ<sub>k</sub></span> )</span><span data-sym="den">√( Σ<sub>k</sub> Var(q<sub>1k</sub>) )</span></span></span>
+    <span class="eq long">Var(q<sub>1k</sub>) = <span class="frac"><span>q<sub>k</sub> · (r<sub>1k</sub>/r<sub>k</sub>) · (1 − r<sub>1k</sub>/r<sub>k</sub>) · (r<sub>k</sub> − q<sub>k</sub>)</span><span>r<sub>k</sub> − 1</span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">q<sub>1k</sub></dt><dd>deaths in group 1 at death time d<sub>k</sub> (observed).</dd>
+    <dt>μ<sub>k</sub></dt><dd>deaths expected in group 1 at d<sub>k</sub> if the group label did not matter.</dd>
+    <dt>Var(q<sub>1k</sub>)</dt><dd>how much q<sub>1k</sub> wiggles by chance under H<sub>0</sub> (ISLP 11.6; it is the variance of drawing q<sub>k</sub> names from a hat with r<sub>1k</sub> of r<sub>k</sub> from group 1). With one death and no ties it is just (share of group 1) × (share of group 2).</dd>
+    <dt class="s-unc">W</dt><dd>for large samples approximately <b>N(0, 1)</b> under H<sub>0</sub>. Two-sided p-value = the area beyond ±|W| (<a href="13-03-multiple-testing.html#recap">13-03 §1</a>).</dd>
+  </dl>
+  <div class="card">
+    <div class="btn-row pick" id="lr-data">
+      <button data-set="0" aria-pressed="true">BrainCancer: male vs female</button>
+      <button data-set="1">Publication: positive vs negative result</button>
+    </div>
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="lr-svg" viewBox="0 0 560 360" role="img" aria-label="Two Kaplan-Meier curves and the current death time"></svg>
+          <p class="legendline"><span class="s-data">━</span> <span id="lr-n1"></span> · <span class="s-grp2">━</span> <span id="lr-n2"></span> · ╵ censored · │ death time d<sub>k</sub></p></div>
+        <div id="lr-k"></div>
+        <div class="btn-row"><button class="primary" id="lr-perm">🔀 1,000 label shuffles</button><button id="lr-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="table-scroll"><table class="nums">
+          <thead><tr><th id="lr-at"></th><th class="r s-data">group 1</th><th class="r s-grp2">group 2</th><th class="r">total</th></tr></thead>
+          <tbody>
+            <tr><td>died</td><td class="r" id="lr-q1"></td><td class="r" id="lr-q2"></td><td class="r" id="lr-q"></td></tr>
+            <tr><td>at risk</td><td class="r" id="lr-r1"></td><td class="r" id="lr-r2"></td><td class="r" id="lr-r"></td></tr>
+            <tr><td>expected deaths μ<sub>k</sub></td><td class="r" id="lr-mu"></td><td class="r"></td><td class="r"></td></tr>
+          </tbody>
+        </table></div>
+        <div class="readout tight"><span>up to d<sub>k</sub>: observed in group 1 <b class="s-data" id="lr-o"></b></span><span>expected <b id="lr-e"></b></span></div>
+        <div class="readout tight"><span>all K death times: <span class="s-unc">W</span> <b class="s-unc" id="lr-w"></b></span><span>p-value <b class="s-unc" id="lr-p"></b></span></div>
+        <div class="readout tight"><span>permutation p-value <b class="s-unc" id="lr-pp"></b></span></div>
+        <p class="status" id="lr-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Watch observed and expected drift apart</strong>
+    <ol>
+      <li><b>BrainCancer.</b> Slide k from 1 to the end. Men (group 1) collect a few more deaths than expected: 20 against 16.5. W = <b>1.20</b>, p-value <b>0.23</b>. ISLP: "we cannot reject" that the curves are equal.</li>
+      <li>Press <b>1,000 label shuffles</b>: shuffle who is called male, recompute W each time (<a href="13-03-multiple-testing.html#resampling">13-03 §9</a>). ISLP's run gave 0.25; yours will be near it.</li>
+      <li><b>Publication.</b> 244 clinical trials; the "event" is that the results get <b>published</b>, so S(t) is the share still unpublished. Trials with a positive result seem a bit faster, but p-value = <b>0.36</b>. Keep that number: <a href="13-05-cox-model.html#tables">13-05 §4</a> turns it around.</li>
+    </ol>
+  </div>
+  <div class="three">
+    <div class="card"><h4>Why "at risk" matters</h4><p>Late in a study one group may have 3 units left and the other 30. One death in the small group is then no surprise for the big one. Comparing with r<sub>1k</sub>/r<sub>k</sub> at <b>that moment</b> handles it.</p></div>
+    <div class="card"><h4>W or W²?</h4><p>ISLP reports W (normal distribution). <code>lifelines</code> reports <b>W²</b> and uses a χ² distribution with 1 degree of freedom. Same test, same p-value: 1.20² = 1.44.</p></div>
+    <div class="card"><h4>What it cannot do</h4><p>One yes/no split, no other features. If positive-result trials also differ in budget or size, the log-rank test cannot adjust for it. That is the job of regression: the Cox model.</p></div>
+  </div>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="code">6. The book's code: <code>lifelines</code> (lab 11.8.1 and the start of 11.8.2)</h2>
+<pre><code><span class="c"># the book: imports</span>
+from matplotlib.pyplot import subplots
+import numpy as np, pandas as pd
+from ISLP.models import ModelSpec as MS
+from ISLP import load_data
+from lifelines import KaplanMeierFitter, CoxPHFitter
+from lifelines.statistics import logrank_test, multivariate_logrank_test
+from ISLP.survival import sim_time
+
+BrainCancer = load_data('BrainCancer')
+BrainCancer.columns
+<span class="o">Index(['sex', 'diagnosis', 'loc', 'ki', 'gtv', 'stereo', 'status', 'time'], dtype='object')</span>
+BrainCancer['status'].value_counts()
+<span class="o">0    53
+1    35</span></code></pre>
+  <dl class="legend">
+    <dt><code>time</code>, <code>status</code></dt><dd>y<sub>i</sub> (months) and δ<sub>i</sub>. The other six columns are features for <a href="13-05-cox-model.html">13-05</a>: <code>sex</code>, <code>diagnosis</code> (meningioma, LG glioma, HG glioma, other), <code>loc</code> (tumor location), <code>ki</code> (Karnofsky index, a 0–100 score of how well the patient functions), <code>gtv</code> (tumor volume in cm³), <code>stereo</code> (radiation method: SRS or SRT).</dd>
+    <dt>Check the coding first</dt><dd>The book stops here on purpose. Most software uses <b>1 = event seen, 0 = censored</b>, but some datasets use the opposite. 35 patients died in this study and 35 rows have status 1: the usual coding. Getting it backwards gives a confident, wrong curve.</dd>
+  </dl>
+<pre><code><span class="c"># the book: Figure 11.2</span>
+fig, ax = subplots(figsize=(8, 8))
+km = KaplanMeierFitter()
+km_brain = km.fit(BrainCancer['time'], BrainCancer['status'])      <span class="c"># fit(durations, event_observed)</span>
+km_brain.plot(label='Kaplan Meier estimate', ax=ax)                <span class="c"># the step curve with its confidence band</span>
+
+<span class="c"># our additions: the numbers behind the picture</span>
+km_brain.predict(20)                     <span class="o"># 0.7132</span>   <span class="c">Ŝ(20)</span>
+km_brain.median_survival_time_           <span class="o"># 47.8</span>
+km_brain.event_table.head(4)             <span class="c"># per time: removed, observed (q), censored, at_risk (r)</span>
+<span class="o">          removed  observed  censored  entrance  at_risk
+event_at
+0.00            0         0         0        88       88
+0.07            1         1         0         0       88
+1.18            1         0         1         0       87
+1.41            1         1         0         0       86</span></code></pre>
+  <div class="callout warn">
+    <strong>The book …; today …</strong>
+    The book says <code>plot()</code> draws <b>90%</b> confidence intervals by default. In <code>lifelines</code> 0.30 the default is <code>alpha=0.05</code>: <b>95%</b> intervals (the columns are named <code>KM_estimate_lower_0.95</code> and <code>…upper_0.95</code>). For 90% write <code>KaplanMeierFitter(alpha=0.1)</code>.
+  </div>
+<pre><code><span class="c"># the book: Figure 11.3, one curve per sex</span>
+fig, ax = subplots(figsize=(8, 8))
+by_sex = {}
+for sex, df in BrainCancer.groupby('sex'):          <span class="c"># yields (value, sub-frame) pairs: ('Female', …), ('Male', …)</span>
+    by_sex[sex] = df                                <span class="c"># kept for the log-rank test below</span>
+    km_sex = km.fit(df['time'], df['status'])
+    km_sex.plot(label='Sex=%s' % sex, ax=ax)        <span class="c"># '%s' % sex: string interpolation, fills in the group name</span>
+
+logrank_test(by_sex['Male']['time'], by_sex['Female']['time'],
+             by_sex['Male']['status'], by_sex['Female']['status'])
+<span class="o">               t_0                -1
+ null_distribution       chi squared
+degrees_of_freedom                 1
+         test_name      logrank_test
+ test_statistic     p   -log2(p)
+           1.44  0.23       2.12</span></code></pre>
+  <dl class="legend stack">
+    <dt><code>logrank_test(durations_A, durations_B, event_observed_A, event_observed_B)</code></dt><dd>Mind the order: <b>both time vectors first</b>, then both status vectors. The result has <code>.test_statistic</code> (W² = 1.44), <code>.p_value</code> (0.23) and <code>.summary</code>.</dd>
+    <dt><code>-log2(p)</code></dt><dd>lifelines' extra column: the p-value in bits of surprise (2.12 bits ≈ as surprising as two heads in a row).</dd>
+    <dt><b>The book …; today …</b></dt><dd><code>groupby('sex')</code> on a categorical column now prints a FutureWarning about <code>observed</code>; write <code>groupby('sex', observed=True)</code>. Results are unchanged.</dd>
+  </dl>
+<pre><code><span class="c"># the book (lab 11.8.2): Figure 11.5, time to publication by result</span>
+fig, ax = subplots(figsize=(8, 8))
+Publication = load_data('Publication')              <span class="c"># 244 trials; status 1 = published (156 of them)</span>
+by_result = {}
+for result, df in Publication.groupby('posres'):    <span class="c"># posres: 1 = the trial had a positive (significant) result</span>
+    by_result[result] = df
+    km_result = km.fit(df['time'], df['status'])
+    km_result.plot(label='Result=%d' % result, ax=ax)
+
+<span class="c"># our addition: the log-rank test that ISLP's text quotes (p-value 0.36)</span>
+r = logrank_test(by_result[1]['time'], by_result[0]['time'], by_result[1]['status'], by_result[0]['status'])
+r.test_statistic, r.p_value
+<span class="o">(0.844, 0.358)</span></code></pre>
+  <p>The book's lab gets the 0.36 from a one-feature Cox model instead, and compares more than two groups with <code>multivariate_logrank_test</code> on simulated call-center data. Both are in <a href="13-05-cox-model.html#code">13-05 §8</a>.</p>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>Survival data = pairs (<span class="s-data">y<sub>i</sub></span>, <span class="s-data">δ<sub>i</sub></span>): <span class="mexpr">Y = min(T, C)</span>, δ = 1 if the event was seen, 0 if <b>censored</b> (you only know T &gt; Y).</li>
+      <li>Never drop censored rows, never treat them as events. Both make survival look worse (BrainCancer at 20 months: 55% and 68% against 71%).</li>
+      <li>Everything assumes <b>independent censoring</b>: leaving the study is unrelated to the event time. The data cannot verify it; the collection process must.</li>
+      <li>Right censoring (T ≥ Y) is the standard case; left and interval censoring exist.</li>
+      <li><span class="mexpr">S(t) = Pr(T &gt; t)</span>. <b>Kaplan–Meier</b>: <span class="mexpr"><span class="s-pred">Ŝ(d<sub>k</sub>)</span> = ∏ (r<sub>j</sub> − q<sub>j</sub>) / r<sub>j</sub></span>: at each event time, the share of the <b>risk set</b> that got through. A staircase; censored units leave without a step.</li>
+      <li><b>Log-rank test</b>: at each event time compare the deaths in group 1 with their expected number r<sub>1k</sub>/r<sub>k</sub> · q<sub>k</sub>. <span class="mexpr"><span class="s-unc">W</span> = Σ(q<sub>1k</sub> − μ<sub>k</sub>) / √ΣVar</span> ≈ N(0, 1) under H<sub>0</sub>. BrainCancer by sex: W = 1.20, p-value 0.23.</li>
+      <li>Code: <code>KaplanMeierFitter().fit(time, status)</code> · <code>.plot()</code> · <code>.predict(t)</code> · <code>.event_table</code> · <code>logrank_test(timeA, timeB, statusA, statusB)</code>.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/13-04_survival_curves.py</code></strong><br>
+    You build the observed pairs (y, δ) from true and censoring times, code the two naive estimates, the risk-set table, the Kaplan–Meier curve and the log-rank statistic with its normal and permutation p-values.
+    On the book's <code>BrainCancer</code> and <code>Publication</code> data your functions must agree with <code>KaplanMeierFitter</code> and <code>logrank_test</code>: Ŝ(20) = 0.713, W = 1.20, p-values 0.23 and 0.36.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Book</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i>, <b>chapter 11</b> "Survival Analysis and Censored Data": 11.1–11.4, and from the lab 11.8.1 (Kaplan–Meier, log-rank) and the first cell of 11.8.2. The rest of the chapter (hazard, Cox model, 11.5–11.7 and the remaining lab) is <a href="13-05-cox-model.html">13-05</a>.
+    <b>The book …; here …</b> Disks stand in for patients in the small examples and in the scene; the informative-censoring simulation, the median, the confidence-band method, <code>predict</code> / <code>event_table</code> and the explicit <code>logrank_test</code> on <code>Publication</code> are additions. The BrainCancer and Publication widgets run on the book's data, recomputed in the page.
+    <br><b>Sources the book cites:</b> Selingerová et al. (2016), "Survival of patients with primary brain tumors: comparison of two statistical approaches", <i>PLoS One</i> 11(2) (the BrainCancer data); Gordon et al. (2013), "Publication of trials funded by the National Heart, Lung, and Blood Institute", <i>New England Journal of Medicine</i> 369(20) (the Publication data).
+  </div>
+
+  <div class="next-prev">
+    <a href="13-03-multiple-testing.html"><small>◀ Previous</small>13-03 · Multiple testing</a>
+    <a class="next" href="13-05-cox-model.html"><small>Next ▶</small>13-05 · The Cox model</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+/* Pure math for this lesson. No DOM, so it can be tested from node against lifelines. */
+const Surv = (() => {
+  /* Upper tail of N(0, 1) (West 2005). */
+  function normSf(x) {
+    const z = Math.abs(x);
+    let c;
+    if (z > 37) c = 0;
+    else {
+      const e = Math.exp(-z * z / 2);
+      if (z < 7.07106781186547) {
+        let n = 3.52624965998911e-2 * z + 0.700383064443688; n = n * z + 6.37396220353165; n = n * z + 33.912866078383; n = n * z + 112.079291497871; n = n * z + 221.213596169931; n = n * z + 220.206867912376;
+        let d = 8.83883476483184e-2 * z + 1.75566716318264; d = d * z + 16.064177579207; d = d * z + 86.7807322029461; d = d * z + 296.564248779674; d = d * z + 637.333633378831; d = d * z + 793.826512519948; d = d * z + 440.413735824752;
+        c = (e * n) / d;
+      } else { let b = z + 0.65; b = z + 4 / b; b = z + 3 / b; b = z + 2 / b; b = z + 1 / b; c = e / b / 2.506628274631; }
+    }
+    return x > 0 ? c : 1 - c;
+  }
+  /* Kaplan–Meier (ISLP 11.3). rows: [[y, δ, …], …].  Returns one entry per death time:
+     { t, r (at risk just before t), q (events at t), S, lo, hi }  (lo, hi: 95% band, Greenwood on the log-log scale, as lifelines)
+     and cens = the censoring times. */
+  function km(rows, z = 1.959964) {
+    const s = [...rows].sort((a, b) => a[0] - b[0]), steps = [], cens = [];
+    let r = s.length, S = 1, green = 0, i = 0;
+    while (i < s.length) {
+      const t = s[i][0];
+      let q = 0, n = 0;
+      while (i < s.length && s[i][0] === t) { n += 1; if (s[i][1] === 1) q += 1; else cens.push(t); i += 1; }
+      if (q > 0) {
+        S *= (r - q) / r;
+        green += r > q ? q / (r * (r - q)) : 0;
+        let lo = S, hi = S;
+        if (S > 0 && S < 1) { const v = Math.log(-Math.log(S)), se = Math.sqrt(green) / Math.abs(Math.log(S)); lo = Math.exp(-Math.exp(v + z * se)); hi = Math.exp(-Math.exp(v - z * se)); }
+        steps.push({ t, r, q, S, lo, hi });
+      }
+      r -= n;
+    }
+    return { steps, cens, n: s.length };
+  }
+  /* The last step at or before time t (a step with S = 1 before the first death). */
+  function at(fit, t) { let cur = { t: 0, r: fit.n, q: 0, S: 1, lo: 1, hi: 1 }; for (const st of fit.steps) { if (st.t <= t) cur = st; else break; } return cur; }
+  function median(fit) { const st = fit.steps.find((x) => x.S <= 0.5); return st ? st.t : null; }
+  /* Log-rank test (ISLP 11.5–11.8). rows: [[y, δ, g], …], g = 1 for group 1. tab = the 2×2 table at each death time. */
+  function logrank(rows, withTable = true) {
+    const s = [...rows].sort((a, b) => a[0] - b[0]), tab = [];
+    let r = s.length, r1 = 0, X = 0, mu = 0, v = 0, i = 0;
+    for (const row of s) if (row[2] === 1) r1 += 1;
+    while (i < s.length) {
+      const t = s[i][0];
+      let q = 0, q1 = 0, n = 0, n1 = 0;
+      while (i < s.length && s[i][0] === t) { n += 1; if (s[i][2] === 1) n1 += 1; if (s[i][1] === 1) { q += 1; if (s[i][2] === 1) q1 += 1; } i += 1; }
+      if (q > 0) {
+        const m = (r1 / r) * q;
+        X += q1; mu += m; v += r > 1 ? (q * (r1 / r) * (1 - r1 / r) * (r - q)) / (r - 1) : 0;
+        if (withTable) tab.push({ t, r, r1, q, q1, mu: m, X, MU: mu });
+      }
+      r -= n; r1 -= n1;
+    }
+    const W = (X - mu) / Math.sqrt(v);
+    return { tab, X, mu, v, W, p: 2 * normSf(Math.abs(W)) };
+  }
+  return { normSf, km, at, median, logrank };
+})();
+/* The book's data (bundled with the ISLP package). Rows are [time in months, status, group].
+   BC: BrainCancer, group 1 = male. PB: Publication, group 1 = positive result (posres). */
+const BC = [[57.64,0,0],[8.98,1,1],[26.46,0,0],[47.8,1,0],[6.3,1,1],[52.75,0,0],[55.8,0,1],[42.1,0,1],[34.66,0,0],[11.48,0,1],[35.93,1,1],[34.26,0,0],[32.98,0,0],[50.85,0,1],[41.44,0,0],[7.05,1,0],[6.82,1,0],[82.56,0,1],[6.92,1,1],[30.16,0,0],[24.39,0,0],[14,1,1],[10.49,0,0],[51.02,1,0],[33.41,1,0],[25.02,1,1],[11.57,1,1],[0.07,1,1],[36.1,0,1],[65.02,0,0],[6.1,1,0],[44.39,0,1],[10.82,1,0],[57.11,0,1],[5.51,0,0],[7.18,0,0],[14.75,0,0],[6.23,1,1],[29.7,1,1],[45.74,0,0],[2.03,0,0],[16.43,1,1],[14.56,0,0],[4.16,1,1],[18.95,0,1],[31.25,1,1],[5.15,0,1],[39.54,1,0],[1.41,1,1],[11.51,0,0],[31.67,0,0],[26.85,0,0],[9.77,1,1],[39.54,0,1],[16.92,1,0],[54.43,0,1],[33.67,0,1],[19.9,1,1],[22.03,1,0],[17.57,0,0],[7.25,1,0],[14.62,1,1],[3.38,1,0],[67.38,0,1],[78.75,0,1],[52.23,0,0],[4.56,1,0],[23.67,0,1],[10.1,0,0],[32.82,0,0],[19.41,0,1],[31.15,1,1],[20.13,0,1],[11.02,1,0],[19.74,0,1],[57.25,0,0],[73.74,0,0],[49.05,0,0],[39.25,0,0],[1.54,0,0],[46.16,1,0],[47.11,0,0],[1.18,0,1],[20.69,1,1],[6.39,1,1],[32.82,0,1],[42.07,0,1],[13.9,0,1]];
+const PB = [[11.2033,1,0],[15.1786,1,0],[24.4107,1,0],[2.59548,1,0],[8.6078,1,0],[8.6078,1,0],[40.0493,1,0],[27.0719,1,1],[36.0082,1,0],[9.62628,1,0],[14.1273,1,0],[25.0349,1,0],[11.2361,1,0],[34.0041,1,0],[22.538,1,0],[50.9897,1,1],[3.64682,1,1],[14.6858,1,1],[5.58522,1,0],[1.54415,1,0],[1.47844,1,0],[10.3162,1,0],[10.5791,1,0],[130.99,0,0],[2.79261,1,1],[56.0821,1,0],[29.0103,1,0],[4.73101,1,1],[16.6571,1,0],[22.6037,1,0],[3.97536,1,0],[8.44353,1,0],[8.44353,1,0],[22.5051,1,0],[37.0595,1,0],[10.4148,1,1],[119.064,0,0],[10.4476,1,0],[31.4743,1,1],[30.0616,1,0],[6.20945,1,0],[20.9938,1,1],[16.46,1,1],[34.9569,1,1],[84.9938,0,0],[46.7187,1,0],[17.0513,1,1],[3.8768,1,0],[5.05955,1,0],[3.48255,1,0],[69.848,0,0],[39.9836,0,0],[0.985626,1,1],[6.04517,1,0],[9.29774,1,1],[12.7803,1,0],[4.56674,1,1],[12.1232,1,0],[52.3696,1,0],[8.41068,1,1],[14.883,1,0],[7.88501,1,0],[16.5585,1,1],[26.9733,0,0],[5.22382,1,1],[16.4928,1,0],[38.9979,1,0],[9.98768,0,0],[23.3593,1,0],[41.9877,0,1],[30.0287,1,0],[63.7372,1,0],[6.83368,1,1],[6.70226,1,0],[16,0,0],[9.62628,1,1],[12.0246,0,0],[25.1006,1,0],[5.51951,1,0],[14.9815,1,0],[33.0185,0,0],[14.9815,0,0],[34.0041,0,1],[70.1437,1,1],[21.5524,1,1],[26.9733,0,0],[14.9815,0,1],[18.0698,1,0],[27.4333,1,0],[3.94251,1,0],[39.7864,1,1],[23.5236,1,0],[4.10678,1,0],[16.4271,1,1],[43.9589,0,0],[16.6571,0,0],[20.6982,0,0],[20.961,0,1],[60.0246,0,1],[45.5359,1,1],[39.9836,1,1],[43.9918,0,1],[24.0493,1,1],[80.1643,1,1],[13.076,1,0],[16,0,0],[19.3511,1,1],[6.80082,1,1],[29.7659,1,0],[20.4025,1,0],[34.9897,1,0],[30.6858,1,0],[130.004,0,0],[37.6509,0,1],[5.74949,1,1],[66.9897,0,1],[120.016,0,0],[39.9507,1,0],[17.0513,1,0],[39.1951,1,1],[18.3984,1,1],[17.8398,1,1],[19.4825,1,0],[17.0185,1,1],[29.8973,1,0],[21.9138,1,1],[16,1,1],[43.9589,0,0],[25.0021,1,1],[25.7906,1,1],[14.7515,1,1],[24.0164,1,0],[27.9589,0,1],[53.0924,1,1],[35.0883,1,1],[19.8111,1,1],[25.4292,1,0],[37.9466,0,0],[16,0,1],[47.0144,0,0],[26.0862,1,0],[59.0062,0,0],[17.7413,1,0],[18.9897,1,1],[24.0164,0,0],[11.729,1,1],[11.0062,0,0],[18.9897,1,1],[10.0205,0,1],[13.8973,1,1],[40.0493,1,0],[4.00821,0,0],[19.5154,1,1],[5.97947,1,1],[49.7413,1,1],[49.9055,1,1],[35.5811,1,0],[89.9877,0,0],[68.0082,0,0],[30.9158,1,0],[11.8275,1,0],[11.0062,1,1],[4.56674,1,0],[58.2834,0,0],[8.14784,1,0],[22.9979,1,0],[6.99795,0,0],[21.7823,1,1],[48.46,1,1],[68.271,1,1],[31.9671,0,1],[58.0862,1,1],[24.5749,1,0],[18.9897,0,0],[13.9302,0,0],[6.01232,0,1],[27.2361,1,0],[47.8686,1,1],[13.0431,1,0],[13.0431,1,0],[40.9692,0,0],[11.9918,0,0],[11.9918,0,1],[8.01643,0,1],[21.0267,0,1],[4.00821,0,0],[22.9979,0,0],[23.1294,1,1],[34.0041,0,0],[14.9815,0,0],[24.0164,0,0],[33.0185,0,0],[22.8994,1,0],[6.89938,1,1],[53.3881,0,0],[13.8973,1,1],[12.0903,1,0],[41.4949,0,0],[23.9836,1,0],[48.9856,0,0],[3.97536,0,0],[9.03491,0,0],[9.98768,0,1],[25.9548,0,1],[29.1745,0,0],[11.0062,0,1],[5.97947,0,0],[6.01232,0,0],[2.46407,1,0],[15.5072,0,0],[7.98357,0,0],[22.5051,1,0],[4.46817,1,0],[22.2423,0,1],[9.42916,1,1],[22.8665,0,1],[4.99384,0,0],[4.3039,1,0],[9.06776,1,1],[22.9979,0,1],[8.1807,0,0],[38.1109,1,1],[41.0349,1,1],[21.5195,1,1],[18.4312,0,1],[28.9446,0,0],[7.98357,1,1],[2.98973,0,0],[4.99384,0,0],[19.9754,0,1],[6.01232,0,0],[30.3901,0,1],[35.0226,1,1],[4.00821,0,1],[5.97947,0,0],[11.8604,0,0],[13.0431,0,1],[9.69199,1,1],[16.46,1,1],[65.0185,1,0],[66.9897,0,1],[9.98768,0,0],[21.9795,0,0],[4.63244,0,1]];
+</script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, clamp, fmt, svg } = AiLab;
+  const EX = {};
+  const pct = (v, digits = 0) => `${fmt(100 * v, digits)}%`;
+  const setLine = (node, x1, y1, x2, y2) => { node.setAttribute("x1", x1); node.setAttribute("y1", y1); node.setAttribute("x2", x2); node.setAttribute("y2", y2); };
+  const status = (id, cls, text) => { const st = $(id); st.className = `status ${cls}`; st.innerHTML = text; };
+  function shuffle(a, r) { for (let i = a.length - 1; i > 0; i -= 1) { const j = Math.floor(r() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  /* A Kaplan–Meier staircase as an SVG path, from time 0 to tEnd. pick = which value of a step to draw. */
+  function stairs(p, fit, tEnd, pick = (st) => st.S) {
+    let d = `M${p.x(0).toFixed(1)},${p.y(1).toFixed(1)}`, y = 1;
+    for (const st of fit.steps) { if (st.t > tEnd) break; d += `L${p.x(st.t).toFixed(1)},${p.y(y).toFixed(1)}`; y = pick(st); d += `L${p.x(st.t).toFixed(1)},${p.y(y).toFixed(1)}`; }
+    return `${d}L${p.x(tEnd).toFixed(1)},${p.y(y).toFixed(1)}`;
+  }
+  function band(p, fit, tEnd) {
+    const up = stairs(p, fit, tEnd, (st) => st.hi), pts = [[0, 1]];
+    let y = 1;
+    for (const st of fit.steps) { if (st.t > tEnd) break; pts.push([st.t, y]); y = st.lo; pts.push([st.t, y]); }
+    pts.push([tEnd, y]);
+    return `${up}${pts.reverse().map(([t, v]) => `L${p.x(t).toFixed(1)},${p.y(v).toFixed(1)}`).join("")}Z`;
+  }
+  function ticks(layer, p, fit, cls) { fit.cens.forEach((t) => { const y = p.y(Surv.at(fit, t).S); svg("line", { class: `cens ${cls}`, x1: p.x(t).toFixed(1), x2: p.x(t).toFixed(1), y1: (y - 6).toFixed(1), y2: (y + 1).toFixed(1) }, layer); }); }
+  const naive = (rows, t) => { const alive = rows.filter((r) => r[0] > t).length, early = rows.filter((r) => r[0] <= t && r[1] === 0).length; return { alive, early, n: rows.length, a: alive / rows.length, b: alive / (rows.length - early) }; };
+
+  /* The book's fit, once. */
+  const KMB = Surv.km(BC), NV20 = naive(BC, 20), S20 = Surv.at(KMB, 20).S;
+  (() => {
+    setText("nv-a", `${NV20.alive} / ${NV20.n}`); setText("nv-ar", pct(NV20.a)); setText("nv-c", String(NV20.early));
+    setText("nv-b", `${NV20.alive} / (${NV20.n} − ${NV20.early}) = ${NV20.alive} / ${NV20.n - NV20.early}`); setText("nv-br", pct(NV20.b)); setText("nv-km", pct(S20));
+    setText("km-median", fmt(Surv.median(KMB), 1));
+  })();
+
+  /* ── 1. Four disks on a time line ── */
+  (() => {
+    const DISKS = [{ T: 300, C: Infinity }, { T: 520, C: Infinity }, { T: 150, C: Infinity }, { T: 410, C: 230 }], XMAX = 560;
+    const p = AiLab.plot($("tl-svg"), { xMin: 0, xMax: XMAX, yMin: 0, yMax: 4, xTicks: [0, 100, 200, 300, 365, 500], xLabel: "days since the disk was installed", pad: { left: 64, bottom: 44, top: 8 } });
+    const layer = svg("g", {}, p.layer), endLine = svg("line", { class: "end-line" }, p.layer);
+    DISKS.forEach((_, i) => { svg("text", { class: "plot-text", x: 8, y: p.y(3.5 - i) + 5 }, $("tl-svg")).textContent = `Disk ${i + 1}`; });
+    let truth = false;
+    function render() {
+      const E = eS.value;
+      layer.replaceChildren();
+      setLine(endLine, p.x(E), p.y(0), p.x(E), p.y(4));
+      let rows = "", cens = 0;
+      DISKS.forEach((d, i) => {
+        const y = Math.min(d.T, d.C, E), delta = d.T <= Math.min(d.C, E) ? 1 : 0, yy = p.y(3.5 - i);
+        if (truth && !delta) { svg("line", { class: "life hidden-part", x1: p.x(y), x2: p.x(d.T), y1: yy, y2: yy }, layer); svg("circle", { class: "ev", cx: p.x(d.T), cy: yy, r: 5, opacity: 0.45 }, layer); }
+        svg("line", { class: "life", x1: p.x(0), x2: p.x(y), y1: yy, y2: yy }, layer);
+        svg("circle", { class: delta ? "ev" : "cn", cx: p.x(y), cy: yy, r: 7 }, layer);
+        if (!delta) cens += 1;
+        const why = delta ? `failed on day ${y}: T = ${y}` : d.C <= E ? `taken out on day ${y}, working: T &gt; ${y}` : `running when the study ended: T &gt; ${y}`;
+        rows += `<tr><td>${i + 1}</td><td class="r">${y}</td><td class="r">${delta}</td><td>${why}</td></tr>`;
+      });
+      setHtml("tl-rows", rows);
+      $("tl-truth").setAttribute("aria-pressed", String(truth));
+      status("tl-status", cens > 2 ? "slow" : "", `Study length ${E} days: ${4 - cens} event${4 - cens === 1 ? "" : "s"} seen, ${cens} censored. A shorter study censors more: the same disks, less knowledge.`);
+    }
+    const eS = AiLab.slider($("tl-end"), { label: "the study ends on day", kind: "neutral", min: 100, max: 365, step: 5, value: 365, format: (v) => String(v), onInput: render });
+    $("tl-truth").addEventListener("click", () => { truth = !truth; render(); });
+    $("tl-reset").addEventListener("click", () => { truth = false; eS.reset(); render(); });
+    render();
+  })();
+
+  /* ── 2. Independent vs informative censoring ── */
+  (() => {
+    const N = 400, END = 36, SHAPE = 1.3, SCALE = 40, trueS = (t) => Math.exp(-((t / SCALE) ** SHAPE));
+    const p = AiLab.plot($("ic-svg"), { xMin: 0, xMax: END, yMin: 0, yMax: 1.02, xTicks: [0, 6, 12, 18, 24, 30, 36], yTicks: [0, 0.2, 0.4, 0.6, 0.8, 1], xLabel: "months in service", yLabel: "share still working" });
+    let d = "";
+    for (let i = 0; i <= 72; i += 1) d += `${i ? "L" : "M"}${p.x(i / 2).toFixed(1)},${p.y(trueS(i / 2)).toFixed(1)}`;
+    svg("path", { class: "truth", d }, p.layer);
+    const curve = svg("path", { class: "km" }, p.layer), tl = svg("line", { class: "t-line", x1: p.x(24), x2: p.x(24), y1: p.y(0), y2: p.y(1) }, p.layer);
+    let mode = 0, seed = 4;
+    function render() {
+      const r = AiLab.rng(seed);
+      const rows = Array.from({ length: N }, () => {
+        const T = SCALE * (-Math.log(1 - r())) ** (1 / SHAPE);
+        let C = END;
+        if (mode === 0) { if (r() < 0.3) C = r() * END; }
+        else if (T < END && r() < 0.6) C = Math.max(0.1, T - (1 + 2 * r()));
+        return T <= C ? [T, 1] : [C, 0];
+      });
+      const fit = Surv.km(rows), est = Surv.at(fit, 24).S, ev = rows.filter((x) => x[1] === 1).length;
+      curve.setAttribute("d", stairs(p, fit, END));
+      setText("ic-n", String(N)); setText("ic-ev", String(ev)); setText("ic-cens", String(N - ev)); setText("ic-true", pct(trueS(24))); setText("ic-est", pct(est));
+      AiLab.pressOne($("ic-mode"), "data-mode", String(mode));
+      if (mode === 0) status("ic-status", "good", `Censoring is unrelated to health: the estimate follows the truth (${pct(est)} against ${pct(trueS(24))} at 24 months), although ${N - ev} of ${N} lifetimes were never seen.`);
+      else status("ic-status", "bad", `Dying disks leave as “censored”: the estimate says ${pct(est)} survive 24 months; the truth is ${pct(trueS(24))}. The fleet looks healthier than it is, and nothing in the table warns you.`);
+    }
+    $("ic-mode").querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { mode = Number(b.dataset.mode); render(); }));
+    $("ic-new").addEventListener("click", () => { seed += 1; render(); });
+    $("ic-reset").addEventListener("click", () => { seed = 4; mode = 0; render(); });
+    render();
+  })();
+
+  /* ── 4. Kaplan–Meier on BrainCancer ── */
+  (() => {
+    const TMAX = 84;
+    const p = AiLab.plot($("km-svg"), { xMin: 0, xMax: TMAX, yMin: 0, yMax: 1.02, xTicks: [0, 20, 40, 60, 80], yTicks: [0, 0.2, 0.4, 0.6, 0.8, 1], xLabel: "months", yLabel: "estimated probability of survival" });
+    svg("path", { class: "km-band", d: band(p, KMB, TMAX) }, p.layer);
+    svg("path", { class: "km", d: stairs(p, KMB, TMAX) }, p.layer);
+    ticks(p.layer, p, KMB, "");
+    const tl = svg("line", { class: "t-line" }, p.layer), mk = svg("circle", { class: "mark km", r: 6 }, p.layer);
+    const ma = svg("circle", { class: "mark bad", r: 6 }, p.layer), mb = svg("rect", { class: "mark bad", width: 10, height: 10 }, p.layer);
+    function render() {
+      const t = tS.value, st = Surv.at(KMB, t), nv = naive(BC, t), dead = BC.filter((r) => r[0] <= t && r[1] === 1).length, risk = BC.filter((r) => r[0] >= t).length;
+      setLine(tl, p.x(t), p.y(0), p.x(t), p.y(1));
+      mk.setAttribute("cx", p.x(t)); mk.setAttribute("cy", p.y(st.S));
+      ma.setAttribute("cx", p.x(t)); ma.setAttribute("cy", p.y(nv.a));
+      mb.setAttribute("x", p.x(t) - 5); mb.setAttribute("y", p.y(nv.b) - 5); mb.setAttribute("transform", `rotate(45 ${p.x(t)} ${p.y(nv.b)})`);
+      setText("km-tv", `${fmt(t, 1)} months`); setText("km-risk", String(risk)); setText("km-dead", String(dead)); setText("km-cens", String(nv.early));
+      setText("km-s", pct(st.S, 1)); setText("km-ci", `${pct(st.lo)} – ${pct(st.hi)}`); setText("km-a", pct(nv.a)); setText("km-b", pct(nv.b));
+      if (!nv.early) status("km-status", "good", "Nobody has been censored yet: all three estimates are the same number, the plain share still alive.");
+      else status("km-status", "slow", `${nv.early} patients were censored before month ${fmt(t, 1)}. Naive A counts them as dead (${pct(nv.a)}). Naive B deletes them (${pct(nv.b)}). Kaplan–Meier keeps each one in the risk set until the day it left: ${pct(st.S, 1)}.`);
+    }
+    const tS = AiLab.slider($("km-t"), { symbol: "t", label: "months after the start of treatment", kind: "neutral", min: 0, max: 82, step: 0.5, value: 20, format: (v) => fmt(v, 1), onInput: render });
+    $("km-reset").addEventListener("click", () => { tS.reset(); render(); });
+    render();
+  })();
+
+  /* ── 5. The log-rank test ── */
+  const LR = { set: 0, fit: null };
+  (() => {
+    const SETS = [
+      { rows: BC, names: ["male", "female"], xMax: 84, xTicks: [0, 20, 40, 60, 80], yLabel: "probability of survival", ev: "died" },
+      { rows: PB, names: ["positive result", "negative result"], xMax: 132, xTicks: [0, 20, 40, 60, 80, 100, 120], yLabel: "probability of not being published", ev: "published" },
+    ];
+    const root = $("lr-svg");
+    let p, tl, permP = null;
+    function load(k) {
+      LR.set = k; permP = null;
+      const S = SETS[k];
+      root.replaceChildren();
+      p = AiLab.plot(root, { xMin: 0, xMax: S.xMax, yMin: 0, yMax: 1.02, xTicks: S.xTicks, yTicks: [0, 0.2, 0.4, 0.6, 0.8, 1], xLabel: "months", yLabel: S.yLabel });
+      [1, 0].forEach((g, i) => { const fit = Surv.km(S.rows.filter((r) => r[2] === g)); svg("path", { class: `km g${i + 1}`, d: stairs(p, fit, S.xMax) }, p.layer); ticks(p.layer, p, fit, `g${i + 1}`); });
+      tl = svg("line", { class: "t-line" }, p.layer);
+      LR.fit = Surv.logrank(S.rows);
+      const n1 = S.rows.filter((r) => r[2] === 1).length;
+      setText("lr-n1", `group 1: ${S.names[0]} (${n1})`); setText("lr-n2", `group 2: ${S.names[1]} (${S.rows.length - n1})`);
+      AiLab.pressOne($("lr-data"), "data-set", String(k));
+    }
+    const kOf = () => clamp(Math.round(1 + (kS.value / 100) * (LR.fit.tab.length - 1)), 1, LR.fit.tab.length);
+    function render() {
+      const S = SETS[LR.set], f = LR.fit, k = kOf(), row = f.tab[k - 1];
+      setLine(tl, p.x(row.t), p.y(0), p.x(row.t), p.y(1));
+      setHtml("lr-at", `<span class="keep-case">d<sub>${k}</sub></span> = ${fmt(row.t, 2)} months`);
+      setText("lr-q1", String(row.q1)); setText("lr-q2", String(row.q - row.q1)); setText("lr-q", String(row.q));
+      setText("lr-r1", String(row.r1)); setText("lr-r2", String(row.r - row.r1)); setText("lr-r", String(row.r)); setText("lr-mu", fmt(row.mu, 3));
+      setText("lr-o", String(row.X)); setText("lr-e", fmt(row.MU, 2));
+      setText("lr-w", fmt(f.W, 2)); setText("lr-p", fmt(f.p, 2)); setText("lr-pp", permP === null ? "press the button" : fmt(permP, 3));
+      const more = f.X > f.mu;
+      status("lr-status", f.p < 0.05 ? "good" : "slow", `Over all ${f.tab.length} event times, group 1 (${S.names[0]}) had ${f.X} events; ${fmt(f.mu, 1)} were expected if the groups were alike. ${more ? "More" : "Fewer"} than expected, W = ${fmt(f.W, 2)}, p-value ${fmt(f.p, 2)}: ${f.p < 0.05 ? "reject H₀." : "a gap this size is ordinary chance. Do not reject H₀."}`);
+      if (EX.lr) EX.lr.refresh();
+    }
+    function permute() {
+      const S = SETS[LR.set], r = AiLab.rng(410 + LR.set), g = S.rows.map((x) => x[2]), B = 1000, at = Math.abs(LR.fit.W);
+      let count = 0;
+      for (let b = 0; b < B; b += 1) { shuffle(g, r); if (Math.abs(Surv.logrank(S.rows.map((x, i) => [x[0], x[1], g[i]]), false).W) >= at) count += 1; }
+      permP = count / B;
+    }
+    const kS = AiLab.slider($("lr-k"), { symbol: "k", label: "walk through the event times", kind: "neutral", min: 0, max: 100, step: 1, value: 0, format: () => (LR.fit ? `${kOf()} of ${LR.fit.tab.length}` : ""), onInput: render });
+    $("lr-data").querySelectorAll("[data-set]").forEach((b) => b.addEventListener("click", () => { load(Number(b.dataset.set)); kS.set(kS.value); render(); }));
+    $("lr-perm").addEventListener("click", () => { permute(); render(); });
+    $("lr-reset").addEventListener("click", () => { load(0); kS.reset(); render(); });
+    load(0); kS.set(0); render();
+  })();
+
+  /* ── Scene: the Kaplan–Meier estimator, one event at a time ── */
+  const FLEET = [[2, 1], [3, 0], [5, 1], [6, 0], [8, 1], [9, 0], [11, 1], [12, 0], [12, 0], [12, 0]];
+  const KMF = Surv.km(FLEET);
+  (() => {
+    const st = KMF.steps, T0 = 10, nv = naive(FLEET, T0), sT0 = Surv.at(KMF, T0).S;
+    const frac = (s) => `${s.r - s.q}/${s.r}`, prod = (k) => st.slice(0, k).map(frac).join(" × ");
+    /* The Ŝ tile is rounded like the text (fmt): 0.9 × 0.875 = 0.7875 showed as 0.788 on the tile and 0.787 in the card. */
+    const tiles = (month, r, q, f, S) => ({ month, r, q, f, S: typeof S === "number" ? Number(fmt(S, 3)) : S });
+    const curveState = (S) => ({ bar: S, barText: `Ŝ = ${fmt(S, 3)}` });
+    const eventStep = (k, before) => {
+      const s = st[k - 1], prev = k > 1 ? st[k - 2].S : 1;
+      return { name: `Month ${s.t}`, title: `Month ${s.t}: ${s.q} of ${s.r} fails`,
+        body: [`${before}${s.r} disks are at risk just before month ${s.t}. ${s.q} fails; ${s.r - s.q} get through: a factor of ${frac(s)} = ${fmt((s.r - s.q) / s.r, 3)}.`, `Ŝ = ${fmt(prev, 3)} × ${fmt((s.r - s.q) / s.r, 3)} = <b>${fmt(s.S, 3)}</b>. The curve steps down.`],
+        changes: [["~", `at risk → ${s.r}`], ["~", `Ŝ ${fmt(prev, 3)} → ${fmt(s.S, 3)}`]],
+        metrics: tiles(s.t, s.r, s.q, frac(s), s.S),
+        detail: `Ŝ(${s.t}) = <span class="in">${prod(k)}</span> = <span class="out">${fmt(s.S, 3)}</span>`,
+        state: { focus: ["risk", "fail", "factor", "curve"], nodes: { risk: { queue: s.r, queueText: `${s.r} at risk` }, fail: { badge: `${s.q} failed` }, factor: { badge: frac(s), badgeTone: "pred" }, curve: curveState(s.S) },
+          flows: [{ wire: "r-f", packet: "ev", once: true, period: 1.2 }, { wire: "r-fa", packet: "ok", once: true, count: 3, period: 1.4 }, { wire: "fa-cu", packet: "est", once: true, delay: 1.4, period: 1.2 }], cycle: 5 } };
+    };
+    const last = st[st.length - 1];
+    AiLab.scene($("km-scene"), {
+      id: "km-steps", label: "The Kaplan-Meier estimator: at each failure time the risk set splits into failed and survived; censored disks leave the risk set without changing the curve",
+      size: { w: 620, h: 400 }, narrow: "column",
+      nodes: [
+        { id: "risk", x: 86, y: 200, kind: "data", icon: "server", label: "Risk set", sub: "disks under watch", queue: { kind: "data", cols: 5, rows: 2 } },
+        { id: "fail", x: 262, y: 96, kind: "data", icon: "bolt", label: "Failed", sub: "the event: q" },
+        { id: "factor", x: 420, y: 96, kind: "pred", icon: "knobs", label: "Share survived", sub: "(r − q) / r" },
+        { id: "curve", x: 540, y: 232, kind: "pred", icon: "target", label: "Ŝ(t)", sub: "product of the shares", bar: { label: "survival", kind: "pred", w: 96 } },
+        { id: "cens", x: 262, y: 318, kind: "neutral", icon: "cloud", label: "Censored", sub: "left, no event seen" },
+      ],
+      wires: [
+        { id: "r-f", from: "risk", to: "fail" },
+        { id: "r-fa", from: "risk", to: "factor", via: [[86, 30], [420, 30]] },
+        { id: "fa-cu", from: "factor", to: "curve" },
+        { id: "r-c", from: "risk", to: "cens" },
+        { id: "c-f", from: "cens", to: "fail", dashed: true },
+      ],
+      packets: {
+        ev: { kind: "data", label: "a disk that fails" },
+        ok: { kind: "pred", label: "disks that got through" },
+        est: { kind: "pred", label: "the new factor" },
+        out: { kind: "neutral", label: "a censored disk" },
+      },
+      legend: [{ kind: "data", label: "disks at risk", shape: "square" }],
+      metrics: [
+        { id: "month", label: "Month" },
+        { id: "r", label: "At risk r", digits: 0, kind: "data" },
+        { id: "q", label: "Failed q", digits: 0, kind: "data" },
+        { id: "f", label: "Factor" },
+        { id: "S", label: "Ŝ(t)", digits: 3, fixed: true, kind: "pred" },
+      ],
+      detailTitle: "The product so far",
+      state: { wires: { "c-f": { hidden: true } } },
+      steps: [
+        { name: "Start", title: "Ten disks go into service",
+          body: ["All ten are in the <b>risk set</b>: under watch, no failure yet. Ŝ(0) = 1.", "The estimator only wakes up when a disk fails."],
+          metrics: tiles(0, 10, 0, "–", 1),
+          detail: `Ŝ(0) = <span class="out">1</span>`,
+          state: { focus: ["risk", "curve"], nodes: { risk: { queue: 10, queueText: "10 at risk" }, curve: curveState(1) } } },
+        eventStep(1, ""),
+        { name: "Month 3", title: "Month 3: a disk is censored",
+          body: ["A healthy disk is moved to another cluster. You lose sight of it: <b>censored</b>.", `No failure, so <b>no step</b>: Ŝ stays ${fmt(st[0].S, 3)}. But the risk set shrinks from 9 to 8. The disk counted as “survived” at month 2; from now on it counts for nothing.`],
+          tip: "This is the whole trick: a censored unit is used for exactly as long as it was watched.",
+          changes: [["~", "at risk 9 → 8"], ["~", "Ŝ unchanged"]],
+          metrics: tiles(3, 8, 0, "–", st[0].S),
+          detail: `Ŝ(3) = <span class="in">${prod(1)}</span> = <span class="out">${fmt(st[0].S, 3)}</span> &nbsp; <span class="srv">no new factor</span>`,
+          state: { focus: ["risk", "cens", "curve"], nodes: { risk: { queue: 8, queueText: "8 at risk" }, cens: { badge: "1 left" }, curve: curveState(st[0].S) },
+            flows: [{ wire: "r-c", packet: "out", once: true, period: 1.6 }], cycle: 4 } },
+        eventStep(2, ""),
+        eventStep(3, "At month 6 another disk was censored. "),
+        eventStep(4, "At month 9 a third one left. "),
+        { name: "End", title: "Month 12: the study ends",
+          body: ["Three disks are still running. They are censored too, at month 12. No step.", `Final curve: 1 → ${st.map((s) => fmt(s.S, 3)).join(" → ")}. Four failures, six censored disks, and every row was used.`],
+          changes: [["~", "at risk 3 → 0"]],
+          metrics: tiles(12, 3, 0, "–", last.S),
+          detail: `Ŝ(12) = <span class="in">${prod(4)}</span> = <span class="out">${fmt(last.S, 3)}</span>`,
+          state: { focus: ["risk", "cens", "curve"], nodes: { risk: { queue: 3, queueText: "3 at risk" }, cens: { badge: "3 more leave" }, curve: curveState(last.S) },
+            flows: [{ wire: "r-c", packet: "out", once: true, count: 3, period: 1.8 }], cycle: 4 } },
+        { name: "As failed", tag: "problem", title: "Break it: count censored disks as failed",
+          body: [`“Which share survived past month ${T0}?” Count the rows with y &gt; ${T0}: ${nv.alive} of ${nv.n} = <b>${pct(nv.a)}</b>.`, `That treats the ${nv.early} disks that left early as if they had died. On the book’s BrainCancer data the same mistake gives ${NV20.alive}/${NV20.n} = ${pct(NV20.a)} at 20 months.`],
+          changes: [["!", `${nv.early} censored disks counted as failures`], ["!", `Ŝ(${T0}) ${fmt(sT0, 3)} → ${fmt(nv.a, 3)}`]],
+          metrics: tiles(T0, nv.n, "–", `${nv.alive}/${nv.n}`, { value: nv.a, tone: "loss" }),
+          detail: `<span class="bad">${nv.alive} / ${nv.n} = ${fmt(nv.a, 3)}</span> &nbsp; <span class="srv">Kaplan–Meier: ${fmt(sT0, 3)}</span>`,
+          state: { focus: ["cens", "fail", "curve"], nodes: { cens: { tone: "loss", badge: `${nv.early} relabeled` }, fail: { badge: `${nv.n - nv.alive} “failed”` }, curve: { tone: "loss", bar: nv.a, barText: `${fmt(nv.a, 3)}: too low` } },
+            wires: { "c-f": { hidden: false, tone: "loss", label: "as failures" } }, flows: [{ wire: "c-f", packet: "out", count: 3, period: 2 }] } },
+        { name: "Dropped", tag: "problem", title: "Break it: delete the censored rows",
+          body: [`Drop the ${nv.early} early-censored disks, then count: ${nv.alive} of ${nv.n - nv.early} = <b>${pct(nv.b)}</b>.`, `Better, still too low: the months those disks <b>did</b> survive are thrown away. BrainCancer: ${NV20.alive}/${NV20.n - NV20.early} = ${pct(NV20.b)}.`],
+          changes: [["!", `${nv.early} rows deleted`], ["!", `Ŝ(${T0}) ${fmt(sT0, 3)} → ${fmt(nv.b, 3)}`]],
+          metrics: tiles(T0, nv.n - nv.early, "–", `${nv.alive}/${nv.n - nv.early}`, { value: nv.b, tone: "loss" }),
+          detail: `<span class="bad">${nv.alive} / ${nv.n - nv.early} = ${fmt(nv.b, 3)}</span> &nbsp; <span class="srv">Kaplan–Meier: ${fmt(sT0, 3)}</span>`,
+          state: { focus: ["risk", "cens", "curve"], nodes: { risk: { queue: nv.n - nv.early, queueText: `${nv.n - nv.early} rows kept` }, cens: { tone: "loss", badge: "deleted" }, curve: { tone: "loss", bar: nv.b, barText: `${fmt(nv.b, 3)}: too low` } },
+            wires: { "r-c": { cut: true, tone: "loss" } } } },
+        { name: "KM", tag: "fix", title: "Fix: keep each row in the risk set while it was watched",
+          body: [`Kaplan–Meier at month ${T0}: ${prod(3)} = <b>${pct(sT0, 1)}</b>. Every censored disk sat in the denominators up to its last month.`, `BrainCancer at 20 months: <b>${pct(S20)}</b>, against ${pct(NV20.a)} and ${pct(NV20.b)}.`],
+          changes: [["~", `Ŝ(${T0}): ${fmt(nv.a, 2)} / ${fmt(nv.b, 2)} → ${fmt(sT0, 3)}`], ["+", "censored rows used, not as failures"]],
+          metrics: tiles(T0, FLEET.filter((r) => r[0] >= T0).length, "–", "product", sT0),
+          detail: `Ŝ(${T0}) = <span class="in">${prod(3)}</span> = <span class="out">${fmt(sT0, 3)}</span>`,
+          state: { nodes: { risk: { queue: 4, queueText: "4 at risk after month 9" }, cens: { badge: "3 left, counted while here" }, curve: curveState(sT0) },
+            flows: [{ wire: "r-fa", packet: "ok", count: 3, period: 2.2 }, { wire: "fa-cu", packet: "est", count: 1, period: 2.2 }, { wire: "r-c", packet: "out", count: 1, period: 2.6 }] } },
+      ],
+    });
+  })();
+
+  /* ── Explainers ── */
+  (() => {
+    const S = (cls, t) => `<span class="${cls}">${t}</span>`;
+    const st = KMF.steps;
+    const a1305 = { href: "13-05-cox-model.html#partial", label: "13-05 · The Cox model", note: "the same walk through the risk sets, with features." };
+
+    /* 1. Kaplan–Meier */
+    EX.km = AiLab.explain($("km-formula"), {
+      says: `The chance to survive past a time = the chance to get through <b>every</b> event time before it. Each of those chances is “share of the risk set that got through”.`,
+      readAloud: [{ say: "S-hat at d-k", key: "S" }, "equals", { say: "the product, for j from 1 to k, of", key: "prod" }, { say: "r-j minus q-j, over r-j", key: "factor" }],
+      symbols: [
+        { symbol: S("s-pred", "Ŝ(d<sub>k</sub>)"), name: "S-hat", say: "S hat at d k", key: "S", means: "The estimated probability of surviving past the k-th event time.", example: "0.788 after month 5" },
+        { symbol: "∏", name: "capital pi", say: "the product of", key: "prod", means: "Multiply all the terms.", example: "like a running *= in a loop" },
+        { symbol: S("s-data", "r<sub>j</sub>"), name: "at risk", say: "r j", key: "r", means: "Units under watch and event-free just before event time d<sub>j</sub>.", example: "8 disks before month 5" },
+        { symbol: S("s-data", "q<sub>j</sub>"), name: "events", say: "q j", key: "q", means: "How many had the event at d<sub>j</sub>.", example: "1" },
+      ],
+      symbolsRule: `<b>The rule:</b> a hat (ˆ) means “estimated from data”. S is the truth, Ŝ is your estimate.`,
+      parts: [
+        { key: "factor", fig: "f1 f2 f3 f4", means: "Share of the risk set that survived one event time.", depends: "who is still at risk: failures AND censoring shrink r" },
+        { key: "S", fig: "S", means: "All shares multiplied.", depends: "can only go down; drops only at event times" },
+      ],
+      buildSteps: [
+        { math: `S(d<sub>k</sub>) = Pr(T &gt; d<sub>k</sub> | T &gt; d<sub>k−1</sub>) · S(d<sub>k−1</sub>)`, caption: "To pass d<sub>k</sub> you must have passed d<sub>k−1</sub>.", step: 0 },
+        { math: `= Pr(T &gt; d<sub>k</sub> | T &gt; d<sub>k−1</sub>) × … × Pr(T &gt; d<sub>1</sub>)`, caption: "Unroll the chain down to the first event time.", step: 3 },
+        { math: `Pr(T &gt; d<sub>j</sub> | T &gt; d<sub>j−1</sub>) ≈ (${S("s-data", "r<sub>j</sub>")} − ${S("s-data", "q<sub>j</sub>")}) / ${S("s-data", "r<sub>j</sub>")}`, caption: "Estimate each link from the risk set at that moment.", step: 1 },
+        { math: `${S("s-pred", "Ŝ(d<sub>k</sub>)")} = ∏ (r<sub>j</sub> − q<sub>j</sub>) / r<sub>j</sub>`, caption: "ISLP (11.3).", step: 4, key: "S" },
+      ],
+      figure: { kind: "ladder", label: "Kaplan-Meier on the ten disks: one factor per failure time", digits: 3,
+        data: () => ({ r1: st[0].r, q1: st[0].q, r2: st[1].r, q2: st[1].q, r3: st[2].r, q3: st[2].q, r4: st[3].r, q4: st[3].q }),
+        rows: [
+          ...[1, 2, 3, 4].map((j) => ({ key: `f${j}`, label: `month ${st[j - 1].t}: (r−q)/r`, kind: "data", unit: "p", full: () => 1,
+            calc: (d) => (d[`r${j}`] - d[`q${j}`]) / d[`r${j}`], how: (d) => `(${Math.round(d[`r${j}`])} − ${Math.round(d[`q${j}`])}) / ${Math.round(d[`r${j}`])}` })),
+          { key: "S", label: "Ŝ(11)", kind: "pred", unit: "p", total: true, calc: (d, v) => v.f1 * v.f2 * v.f3 * v.f4, how: (d, v, t) => `${t(v.f1)} × ${t(v.f2)} × ${t(v.f3)} × ${t(v.f4)}` },
+        ],
+        results: [{ token: "S", label: "Ŝ(11)", kind: "pred", digits: 3 }] },
+      steps: [
+        { stage: "f1", title: "Month 2", html: `{r1|0} at risk, {q1|0} fails: {f1} get through.` },
+        { stage: "f2", title: "Month 5", html: `Only {r2|0} at risk (one failed, one was censored): {f2}.` },
+        { stage: "f3", title: "Month 8", html: `{r3|0} at risk: {f3}.` },
+        { stage: "f4", title: "Month 11", html: `{r4|0} at risk: {f4}. Late factors are coarse: one disk is a quarter of the risk set.` },
+        { stage: "S", title: "Multiply", html: `{f1} × {f2} × {f3} × {f4} = <b class="s-pred">{S}</b>.` },
+      ],
+      whatIf: [
+        { label: "Nobody is censored", set: { r2: 9, r3: 8, r4: 7 }, step: 4, html: `Risk sets 10, 9, 8, 7: the product telescopes to 6/10 = <b class="s-pred">{S}</b>, the plain share still running. Without censoring, Kaplan–Meier <b>is</b> the naive estimate.` },
+        { label: "Two disks fail at month 5", set: { fn: (d) => ({ q2: 2, r3: d.r3 - 1, r4: d.r4 - 1 }) }, step: 4, html: `q<sub>2</sub> = 2: the month-5 factor drops to {f2}, and the later risk sets are one smaller. Ŝ(11): {S.before} → <b class="s-pred">{S}</b>.` },
+        { label: "One disk left at month 11", set: { r4: 1 }, step: 4, html: `If only 1 disk were at risk and it failed, the last factor is {f4} and Ŝ falls to <b class="s-pred">{S}</b>. The right end of a survival curve hangs on very few units: read it with its band.` },
+      ],
+      whatIfReset: "Back to the ten disks",
+      why: [
+        `<b>Why a product of conditional shares?</b> Each share only needs the units that are still watched at that moment. So a unit censored at month 6 helps to estimate months 1–6 and is silent afterwards.`,
+        `<b>Why no step at a censoring time?</b> Nothing happened that is evidence about failing. Only the next denominator changes.`,
+      ],
+      again: [a1305, { href: "../10-statistical-learning/10-04-sampling-and-standard-errors.html#ci", label: "10-04 · Confidence intervals", note: "how to read the band around the curve." }],
+    });
+
+    /* 2. Log-rank */
+    const pv = (v) => fmt(v, 3);
+    EX.lr = AiLab.explain($("lr-formula"), {
+      says: `Add up, over all event times, how many more events group 1 had than its share of the risk set predicts. Divide by how much that sum wiggles by chance.`,
+      readAloud: [{ say: "W", key: "W" }, "equals", { say: "the sum over k of q-one-k minus mu-k", key: "num" }, "divided by", { say: "the square root of the summed variances", key: "den" }],
+      symbols: [
+        { symbol: S("s-unc", "W"), name: "the log-rank statistic", say: "W", key: "W", means: "Observed minus expected, in standard deviations.", example: "1.20 for male vs female" },
+        { symbol: S("s-data", "q<sub>1k</sub>"), name: "q-one-k", say: "q one k", key: "obs", means: "Events in group 1 at the k-th event time.", example: "0 or 1 when there are no ties" },
+        { symbol: "μ<sub>k</sub>", name: "mu-k", say: "mu k", key: "exp", means: "Expected events in group 1 at that time under H<sub>0</sub>: (r<sub>1k</sub> / r<sub>k</sub>) · q<sub>k</sub>.", example: "43 of 88 at risk are male → 0.489" },
+        { symbol: "Σ<sub>k</sub>", name: "sigma", say: "the sum over k", key: "num", means: "Add over all K event times.", example: "35 death times in BrainCancer" },
+      ],
+      symbolsRule: `<b>The rule:</b> (observed − expected) / standard deviation is the shape of almost every test statistic (ISLP 11.4).`,
+      parts: [
+        { key: "obs", fig: "X", means: "What happened in group 1.", depends: "the data" },
+        { key: "exp", fig: "mu", means: "What H<sub>0</sub> predicts for group 1.", depends: "group 1's share of each risk set" },
+        { key: "den", fig: "sd", means: "The chance wiggle of the sum.", depends: "grows with the number of events" },
+        { key: "W", fig: "W p", means: "The gap in standard deviations, and its p-value.", depends: "≈ N(0, 1) under H<sub>0</sub>" },
+      ],
+      buildSteps: [
+        { math: `μ<sub>k</sub> = (r<sub>1k</sub> / r<sub>k</sub>) · q<sub>k</sub>`, caption: "If the label does not matter, group 1 gets its share of the events (11.5).", step: 1 },
+        { math: `X − μ = Σ<sub>k</sub> (${S("s-data", "q<sub>1k</sub>")} − μ<sub>k</sub>)`, caption: "Total observed minus total expected.", step: 2 },
+        { math: `${S("s-unc", "W")} = (X − μ) / √( Σ<sub>k</sub> Var(q<sub>1k</sub>) )`, caption: "Standardize (11.8). ISLP notes the q<sub>1k</sub> may be correlated; the summed variance is the usual estimate.", step: 4, key: "W" },
+        { math: `p-value = Pr( |N(0, 1)| ≥ |W| )`, caption: "Two-sided tail area.", step: 5 },
+      ],
+      figure: { kind: "ladder", label: "The log-rank statistic for the data set picked in the widget", digits: 2,
+        data: () => ({ X: LR.fit.X, mu: LR.fit.mu, v: LR.fit.v, tot: LR.fit.tab.reduce((s, r) => s + r.q, 0) }),
+        rows: [
+          { key: "X", label: "observed X", kind: "data", unit: "n", digits: 0, calc: (d) => d.X, how: () => "events in group 1, all event times" },
+          { key: "mu", label: "expected μ", kind: "neutral", unit: "n", calc: (d) => d.mu, how: () => "Σ (r₁ₖ / rₖ) · qₖ" },
+          { key: "diff", label: "X − μ", kind: "data", unit: "n", calc: (d, v) => v.X - v.mu, how: (d, v, t) => `${t(v.X, 0)} − ${t(v.mu)}` },
+          { key: "sd", label: "√ΣVar", kind: "neutral", unit: "n", calc: (d) => Math.sqrt(d.v), how: (d, v, t) => `√${t(d.v)}` },
+          { key: "W", label: "W", kind: "vec2", total: true, calc: (d, v) => v.diff / v.sd, full: () => 3, how: (d, v, t) => `${t(v.diff)} / ${t(v.sd)}` },
+          { key: "p", label: "p-value", kind: "vec2", digits: 3, calc: (d, v) => 2 * Surv.normSf(Math.abs(v.W)), full: () => 1, format: pv, how: (d, v) => `area of N(0, 1) beyond ±${fmt(Math.abs(v.W), 2)}` },
+        ],
+        results: [{ token: "W", label: "W", kind: "vec2", digits: 2 }, { token: "p", label: "p-value", kind: "vec2", digits: 3 }] },
+      steps: [
+        { stage: "X", title: "Observed", html: `Group 1 had <b class="s-data">{X|0}</b> events.` },
+        { stage: "mu", title: "Expected under H₀", html: `Its share of the risk sets predicts {mu}.` },
+        { stage: "diff", title: "The gap", html: `{X|0} − {mu} = {diff}.` },
+        { stage: "sd", title: "The yardstick", html: `By chance alone the sum wiggles by about {sd}.` },
+        { stage: "W", title: "Standardize", html: `{diff} / {sd} = <b class="s-unc">{W}</b>.` },
+        { stage: "p", title: "The p-value", html: `Under H<sub>0</sub>, |W| ≥ {W} happens with probability <b class="s-unc">{p.text}</b>.` },
+      ],
+      whatIf: [
+        { label: "Exactly as expected", set: { fn: (d) => ({ X: d.mu }) }, step: 5, html: `Observed = expected: W = {W}, p-value {p.text}. The two curves lie on top of each other.` },
+        { label: "4× the data, same curves", set: { scale: { X: 4, mu: 4, v: 4 } }, step: 5, html: `Four times the events: the gap is 4× ({diff.before} → {diff}), the yardstick only 2× ({sd.before} → {sd}). W doubles to <b class="s-unc">{W}</b>, p-value {p.text.before} → <b>{p.text}</b>. The same difference becomes detectable.` },
+        { label: "Swap the two groups", set: { fn: (d) => ({ X: d.tot - d.X, mu: d.tot - d.mu }) }, step: 5, html: `Count group 2 instead: observed {X|0}, expected {mu}. W flips its sign ({W.before} → <b class="s-unc">{W}</b>); the two-sided p-value is the same, {p.text}.` },
+      ],
+      whatIfReset: "Back to the widget's data",
+      why: [
+        `<b>Why per event time?</b> The groups' sizes change as units fail and are censored. “Expected” must use who is at risk <b>at that moment</b>.`,
+        `<b>Why not a t-test on the times?</b> Censored times are not lifetimes. This statistic only asks “who had the event, among those at risk”, which censoring does not spoil.`,
+        `<b>Link:</b> it is exactly the score test of a Cox model with one yes/no feature (13-05).`,
+      ],
+      again: [{ href: "13-03-multiple-testing.html#resampling", label: "13-03 · Permutation p-values", note: "shuffle the group labels for a p-value without the normal curve." },
+        { href: "../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#pipeline", label: "10-05 · A test as a pipeline", note: "data → statistic → null distribution → p-value." }, a1305],
+    });
+  })();
+</script>
+</body>
+</html>

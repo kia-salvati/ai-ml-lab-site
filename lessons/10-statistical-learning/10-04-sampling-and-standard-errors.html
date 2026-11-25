@@ -1,0 +1,1196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>10-04 · Sampling and standard errors</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page-local color: everything that measures uncertainty (SE, intervals). Listed in the colorkey. */
+    .s-unc { color: var(--vec2); font-weight: 700; }
+    .c-unc { --c: var(--vec2); }
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .readout.tight { gap: 4px 18px; }
+
+    .truth-line { stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 7 6; fill: none; }
+    .ghost-fit { stroke: var(--pred); stroke-width: 1.2; fill: none; opacity: .22; }
+    .mean-fit { stroke: var(--text); stroke-width: 2.2; fill: none; stroke-dasharray: 3 5; stroke-linecap: round; }
+    .pop-area { fill: color-mix(in srgb, var(--neutral) 16%, transparent); stroke: var(--neutral); stroke-width: 1.5; }
+    .band1 { fill: color-mix(in srgb, var(--vec2) 30%, transparent); }
+    .band2 { fill: color-mix(in srgb, var(--vec2) 13%, transparent); }
+    .bar-data { fill: color-mix(in srgb, var(--data) 55%, transparent); stroke: var(--data); stroke-width: .6; }
+    .bar-est { fill: color-mix(in srgb, var(--param) 55%, transparent); stroke: var(--param); stroke-width: .6; }
+    .unc-curve { fill: none; stroke: var(--vec2); stroke-width: 2.4; }
+    .norm-curve { fill: none; stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 6 5; }
+    .est-line { stroke: var(--param); stroke-width: 3; stroke-linecap: round; }
+    .mu-line { stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 6 5; }
+    .se-bracket { stroke: var(--vec2); stroke-width: 4; stroke-linecap: round; }
+    .resid { stroke: var(--loss); stroke-width: 2; }
+    .plot-text { font: 700 13px var(--sans); fill: var(--text-dim); paint-order: stroke; stroke: var(--bg-sunken); stroke-width: 3px; }  /* halo: a label stays readable on top of a line */
+    .plot-text.unc { fill: var(--vec2); } .plot-text.est { fill: var(--param); } .plot-text.err { fill: var(--loss); }
+    .ci-hit { stroke: var(--vec2); stroke-width: 2.2; stroke-linecap: round; }
+    .ci-miss { stroke: var(--loss); stroke-width: 2.6; stroke-linecap: round; }
+    .ci-dot { fill: var(--param); }
+    .ci-new { stroke-width: 4.5; }
+    .q-line { stroke: var(--vec2); stroke-width: 2; }
+    .bar3 rect { transition: height .25s, y .25s; }
+    @media (max-width: 640px) { .plot-text { font-size: 17px; } }
+
+    .three { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin: 14px 0; }
+    .three .card { margin: 0; }
+    .three h4 { margin: 0 0 4px; font-size: 15px; }
+    .three p { margin: 0; font-size: 14.5px; }
+    .counter { font: 700 1.5rem var(--mono); color: var(--vec2); }
+    .counter small { font: 600 13px var(--sans); color: var(--text-dim); }
+    pre { white-space: pre; overflow-x: auto; }
+    pre .c { color: var(--text-dim); } pre .o { color: var(--vec2); }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="10-01-python-data-stack.html">10-01 Python data stack</a>
+  <a href="10-02-what-is-statistical-learning.html">10-02 Statistical learning</a>
+  <a href="10-03-k-nearest-neighbors.html">10-03 k-NN</a>
+  <a href="10-04-sampling-and-standard-errors.html">10-04 Standard errors</a>
+  <a href="10-05-hypothesis-tests-for-regression.html">10-05 Hypothesis tests</a>
+  <a href="10-06-regression-in-practice.html">10-06 Regression in practice</a>
+  <a href="10-07-generative-classifiers.html">10-07 Generative classifiers</a>
+  <a href="10-08-likelihood-and-glms.html">10-08 Likelihood &amp; GLMs</a>
+  <a href="10-09-cross-validation-and-bootstrap.html">10-09 CV &amp; bootstrap</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 10 · Lesson 04 · ~50 min</span>
+  <h1>Sampling and standard errors</h1>
+  <p class="lede">You fitted a line and got a slope of 3.1. Collect the data again and you get 2.8. Which one is right? Neither.
+    Every number computed from data <b>wiggles</b> when the data changes. This lesson makes the wiggle visible, gives it a name
+    (the <span class="s-unc">standard error</span>) and turns it into an honest range (a <span class="s-unc">confidence interval</span>).</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: x, y</span>
+    <span class="chip c-param">estimates from data: μ̂, β̂ (the knobs)</span>
+    <span class="chip c-pred">prediction / fitted line</span>
+    <span class="chip c-loss">residual / RSS / RSE</span>
+    <span class="chip c-neutral">hidden truth (μ, σ, β) · settings you pick (n, level)</span>
+    <span class="chip c-unc">this page: uncertainty (SE, interval)</span>
+  </div>
+
+  <div class="callout why">
+    <strong>You already think this way</strong>
+    A load test says p50 latency = 102 ms. You run it again: 97 ms. Nobody changed the code. You would not page anyone over 5 ms,
+    because you know <b>one run is one sample</b>. Statistics puts a number on "how much can one run be off?"
+  </div>
+
+  <div class="callout math">
+    <strong>Notation on the ISLP pages</strong>
+    ISLP writes <span class="mexpr"><span class="s-neutral">β<sub>0</sub></span></span> for the intercept (our <i>b</i>),
+    <span class="mexpr"><span class="s-neutral">β<sub>j</sub></span></span> for a slope (our <i>w<sub>j</sub></i>), "p predictors" for our d features, and n for the number of rows.
+    A <b>hat</b> means "estimated from data": <span class="mexpr"><span class="s-param">β̂<sub>1</sub></span></span> is your fitted slope,
+    <span class="mexpr"><span class="s-neutral">β<sub>1</sub></span></span> is the true one that nobody sees.
+    ISLP's <b>residual</b> is <span class="mexpr">e = <span class="s-data">y</span> − <span class="s-pred">ŷ</span></span>: the opposite sign of the error ŷ − y in <a href="../02-classic-ml/02-02-loss-functions.html">02-02</a>. Squared, they are the same.
+  </div>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="describe">1. Describe a pile of numbers: mean, variance, the bell curve</h2>
+  <p>Three numbers you need all the time. Take 30 measured <span class="s-data">latencies</span>.</p>
+  <dl class="legend">
+    <dt class="s-param">ȳ</dt><dd><b>mean</b>: add them, divide by n. The balance point of the pile.</dd>
+    <dt>s²</dt><dd><b>variance</b>: the average squared distance from the mean. In squared units (ms²), so hard to read.</dd>
+    <dt>s</dt><dd><b>standard deviation</b> (sd) = √variance. Back in ms: "a typical point is about this far from the mean".</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="bell-svg" viewBox="0 0 560 330" role="img" aria-label="A bell curve with 30 sampled points under it"></svg>
+          <p class="legendline"><span class="s-neutral">▬</span> the population: a normal (bell) curve · <span class="s-data">●</span> 30 measured values ·
+            <span class="s-unc">▮</span> within 1 sd · <span class="s-unc" style="opacity:.55">▮</span> within 2 sd</p></div>
+        <div id="bell-mu"></div>
+        <div id="bell-sigma"></div>
+        <div class="btn-row"><button class="primary" id="bell-new">🎲 Measure 30 again</button><button id="bell-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight">
+          <span>mean <b class="s-param" id="bell-mean"></b></span>
+          <span>variance <b id="bell-var"></b></span>
+          <span>sd <b id="bell-sd"></b></span>
+        </div>
+        <div class="readout tight">
+          <span>within 1 sd of μ: <b class="s-unc" id="bell-in1"></b></span>
+          <span>within 2 sd: <b class="s-unc" id="bell-in2"></b></span>
+        </div>
+        <p class="status" id="bell-status"></p>
+        <div class="callout math" style="margin-top:8px">
+          <strong>The 68–95 rule</strong>
+          For a <b>normal distribution</b> with center <span class="s-neutral">μ</span> and spread <span class="s-neutral">σ</span>:
+          about <b>68%</b> of values fall within 1σ of μ, about <b>95%</b> within 2σ, and 99.7% within 3σ.
+          This "2" is where the famous "± 2 standard errors" comes from (Section 6).
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="callout warn">
+    <strong>Divide by n or by n − 1?</strong>
+    The <b>sample</b> variance divides by <b>n − 1</b>: <span class="mexpr">s² = Σ(<span class="s-data">y<sub>i</sub></span> − <span class="s-param">ȳ</span>)² / (n − 1)</span>.
+    Why: the points are a bit closer to their own mean ȳ than to the true μ, so dividing by n comes out too small. One number (ȳ) was already "used up".
+    <code>np.var(y)</code> divides by n; <code>np.var(y, ddof=1)</code> and pandas <code>.var()</code> divide by n − 1 (<a href="10-01-python-data-stack.html">10-01</a>). The same idea returns as n − 2 in Section 5.
+  </div>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="correlation">2. Two columns together: covariance and correlation</h2>
+  <p>Do <span class="s-data">x</span> and <span class="s-data">y</span> move together? Multiply the two distances from their means, point by point, and average.</p>
+  <div class="formula sm wrap">
+    <span class="eq">Cov(<span class="s-data">x</span>, <span class="s-data">y</span>) = <span class="frac"><span>Σ (<span class="s-data">x<sub>i</sub></span> − x̄)(<span class="s-data">y<sub>i</sub></span> − ȳ)</span><span>n − 1</span></span></span>
+    <span class="eq">Cor(<span class="s-data">x</span>, <span class="s-data">y</span>) = r = <span class="frac"><span>Σ (<span class="s-data">x<sub>i</sub></span> − x̄)(<span class="s-data">y<sub>i</sub></span> − ȳ)</span><span>√Σ(<span class="s-data">x<sub>i</sub></span> − x̄)² · √Σ(<span class="s-data">y<sub>i</sub></span> − ȳ)²</span></span></span>
+  </div>
+  <dl class="legend">
+    <dt>Cov</dt><dd><b>covariance</b>. Positive: both above (or both below) their means together. Its size depends on the units, so it is hard to judge.</dd>
+    <dt>r</dt><dd><b>correlation</b> (ISLP 3.18) = covariance ÷ (sd of x · sd of y). No units, always between −1 and +1. It measures how well a <b>straight line</b> describes the cloud.</dd>
+    <dt class="s-param">β̂<sub>1</sub></dt><dd>the least-squares slope for one feature (ISLP 3.4) is <span class="mexpr">Cov(x, y) / Var(x)</span>, and
+      <span class="mexpr"><span class="s-param">β̂<sub>0</sub></span> = ȳ − <span class="s-param">β̂<sub>1</sub></span>·x̄</span>. The general matrix formula is in <a href="../02-classic-ml/02-01-linear-regression.html#normal-equation">02-01 §6</a>.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="cor-svg" viewBox="0 0 560 380" role="img" aria-label="A cloud of points whose correlation you set"></svg>
+          <p class="legendline"><span class="s-data">●</span> 80 points · <span class="s-pred">━</span> least-squares line · quadrants: <span class="s-pred">＋</span> products above 0, <span class="s-loss">－</span> below 0</p></div>
+        <div id="cor-rho"></div>
+        <div id="cor-sy"></div>
+        <div class="btn-row"><button id="cor-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight">
+          <span>Cov <b id="cor-cov"></b></span>
+          <span>r <b id="cor-r"></b></span>
+          <span>slope <b class="s-param" id="cor-b1"></b></span>
+          <span>r² <b id="cor-r2"></b></span>
+        </div>
+        <p class="status" id="cor-status"></p>
+        <div class="tryit">
+          <strong>Feel the difference</strong>
+          <ol>
+            <li>Slide <b>ρ</b> to 0. The cloud is round, the line is flat, r ≈ 0.</li>
+            <li>Set ρ = 0.9, then triple the <b>spread of y</b>. Cov and the slope triple. <b>r stays.</b> Correlation ignores units.</li>
+            <li>ρ = −0.9: same strength, the other direction.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="muted small">r² will come back in <a href="10-05-hypothesis-tests-for-regression.html#r2">10-05 §5</a>: with one feature, R² is exactly r².</p>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="sampling">3. One sample is one draw: the sampling distribution</h2>
+  <p>The <b>population</b> is everything that could happen: every request your service will ever serve. Its mean <span class="s-neutral">μ</span> is fixed and hidden.
+    You measure <span class="s-neutral">n</span> requests: a <b>sample</b>. Its mean <span class="s-param">μ̂ = ȳ</span> is your estimate. Another sample, another ȳ.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="sm-pop" viewBox="0 0 560 250" role="img" aria-label="The population and the current sample"></svg>
+          <p class="legendline"><span class="s-neutral">▬</span> population (μ = 100 ms, σ = 20 ms) · <span class="s-data">●</span> this sample · <span class="s-param">┃</span> its mean ȳ</p></div>
+        <div class="stage"><svg id="sm-hist" viewBox="0 0 560 250" role="img" aria-label="Histogram of the sample means so far"></svg>
+          <p class="legendline"><span class="s-param">▮</span> the means of all samples so far · <span class="s-unc">━</span> theory: a bell with sd = σ/√n ·
+            <span class="s-unc">▬</span> ± 1 SE</p></div>
+      </div>
+      <div>
+        <div id="sm-n"></div>
+        <div class="btn-row pick" id="sm-shape">
+          <span class="muted small">Population:</span>
+          <button data-shape="bell" aria-pressed="true">bell</button>
+          <button data-shape="skew" aria-pressed="false">skewed (real latencies)</button>
+        </div>
+        <div class="btn-row">
+          <button class="primary" id="sm-one">🎲 Draw a sample</button>
+          <button id="sm-many">▶ 300 samples</button>
+          <button id="sm-reset">↺ Reset</button>
+        </div>
+        <div class="readout tight">
+          <span>samples <b id="sm-count"></b></span>
+          <span>mean of the ȳ's <b class="s-param" id="sm-mean"></b></span>
+        </div>
+        <div class="readout tight">
+          <span>sd of the ȳ's <b class="s-unc" id="sm-sd"></b></span>
+          <span>σ/√n <b class="s-unc" id="sm-se"></b></span>
+        </div>
+        <p class="status" id="sm-status"></p>
+        <div class="formula" id="sem-formula">
+          <span class="eq"><span class="s-unc" data-sym="se">SE(μ̂)</span> = <span class="frac"><span class="s-neutral" data-sym="sigma">σ</span><span data-sym="root">√<span class="s-neutral" data-sym="n">n</span></span></span></span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <dl class="legend">
+    <dt>sampling distribution</dt><dd>the pile you get when you repeat "draw n, compute ȳ" forever. The orange histogram is building it.</dd>
+    <dt class="s-unc">SE</dt><dd><b>standard error</b> = the standard deviation of that pile. "How far is one sample's estimate typically from the truth?" ISLP (3.7): <span class="mexpr">Var(μ̂) = SE(μ̂)² = σ²/n</span>.</dd>
+    <dt>unbiased</dt><dd>the pile is centered on the truth: no systematic over- or under-shoot. One ȳ can be off; the <b>average of many</b> lands on μ.</dd>
+  </dl>
+  <div class="tryit">
+    <strong>Watch the pile</strong>
+    <ol>
+      <li><b>n = 4</b>, 300 samples. The ȳ's scatter widely: SE = 20/√4 = 10 ms.</li>
+      <li><b>n = 100</b>. Same population, a narrow pile: SE = 2 ms. <b>4× the data halves the wiggle</b>, 100× divides it by 10.</li>
+      <li>Switch to <b>skewed</b>. Single requests are lopsided; the pile of <b>means</b> is still a bell once n is not tiny. That is the central limit theorem, and it is why the bell curve shows up everywhere in this module.</li>
+    </ol>
+  </div>
+  <div class="three">
+    <div class="card"><h4>sd vs SE</h4><p><b>sd</b> (σ = 20 ms) is the spread of <b>single values</b>. It does not shrink with more data.
+      <span class="s-unc">SE</span> is the spread of an <b>estimate</b>. It shrinks like 1/√n.</p></div>
+    <div class="card"><h4>The catch in the formula</h4><p>σ²/n holds when the n values are <b>uncorrelated</b> (ISLP footnote). 100 requests from one stuck client are not 100 independent facts. More in <a href="10-06-regression-in-practice.html#correlated">10-06 §4</a>.</p></div>
+    <div class="card"><h4>Devops reading</h4><p>An error bar on a dashboard panel should be an SE (or a multiple). "p50 = 102 ± 2 ms" tells you a 5 ms move is real. "102 ± 10 ms" tells you it is noise.</p></div>
+  </div>
+  <div class="callout warn">
+    <strong>"Bias": three meanings in this course</strong>
+    <b>1.</b> The intercept <i>b</i> of a model (<a href="../00-big-picture/00-01-ai-ml-dl-llm.html">00-01</a>, ISLP's β<sub>0</sub>).
+    <b>2.</b> A model's bias: too stiff to reach the truth, the bias² of <a href="../02-classic-ml/02-05-overfitting-and-regularization.html#bias-variance">02-05 §2</a>.
+    <b>3.</b> An estimator's bias (this page): its average over many samples misses the true value. ȳ and the least-squares coefficients are <b>unbiased</b>.
+    2 and 3 are the same idea (average answer vs truth), once for a whole curve and once for one number.
+  </div>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="lines">4. The same for a line: fitted lines wiggle too</h2>
+  <p>ISLP's model for a straight-line relationship (3.5):</p>
+  <div class="formula">
+    <span class="eq"><span class="s-data">Y</span> = <span class="s-neutral">β<sub>0</sub></span> + <span class="s-neutral">β<sub>1</sub></span>·<span class="s-data">X</span> + <span class="s-neutral">ε</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">β<sub>0</sub> + β<sub>1</sub>X</dt><dd>the <b>population regression line</b>: the best straight line through <i>all</i> possible data. Fixed, hidden.</dd>
+    <dt class="s-neutral">ε</dt><dd>the <b>error term</b>, mean 0, spread <span class="s-neutral">σ</span>. A catch-all for what the line misses: the truth is not exactly straight, other variables matter, measurements are noisy. Assumed independent of X.</dd>
+    <dt class="s-pred">ŷ = β̂<sub>0</sub> + β̂<sub>1</sub>x</dt><dd>the <b>least squares line</b>: fitted on your one sample (<a href="../02-classic-ml/02-01-linear-regression.html">02-01</a>). You can always compute it. You never see the population line.</dd>
+  </dl>
+  <p>ISLP's Figure 3.3 simulates <span class="mexpr">Y = 2 + 3X + ε</span> and fits ten samples. Here you can fit as many as you like.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="ln-svg" viewBox="0 0 560 400" role="img" aria-label="The population line and many least squares lines"></svg>
+          <p class="legendline"><span class="s-neutral">┅</span> population line 2 + 3x · <span class="s-data">●</span> newest sample · <span class="s-pred">━</span> its least squares line ·
+            thin green = earlier fits · <b>┅</b> white = average of all fits</p></div>
+        <div class="btn-row">
+          <button class="primary" id="ln-one">🎲 New sample</button>
+          <button id="ln-many">▶ 200 samples</button>
+          <button id="ln-reset">↺ Reset</button>
+        </div>
+        <div id="ln-n"></div>
+        <div id="ln-sigma"></div>
+        <div id="ln-spread"></div>
+      </div>
+      <div>
+        <div class="stage"><svg id="ln-hist" viewBox="0 0 560 300" role="img" aria-label="Histogram of the fitted slopes"></svg>
+          <p class="legendline"><span class="s-param">▮</span> fitted slopes β̂<sub>1</sub> · <span class="s-neutral">┅</span> true slope 3 · <span class="s-unc">━</span> theory · <span class="s-unc">▬</span> ± 1 SE</p></div>
+        <div class="readout tight">
+          <span>fits <b id="ln-count"></b></span>
+          <span>newest β̂<sub>1</sub> <b class="s-param" id="ln-b1"></b></span>
+          <span>mean of β̂<sub>1</sub> <b class="s-param" id="ln-mean"></b></span>
+        </div>
+        <div class="readout tight">
+          <span>sd of the slopes <b class="s-unc" id="ln-sd"></b></span>
+          <span>formula SE(β̂<sub>1</sub>) <b class="s-unc" id="ln-se"></b></span>
+        </div>
+        <p class="status" id="ln-status"></p>
+      </div>
+    </div>
+  </div>
+  <p>The spread of that orange pile has a formula (ISLP 3.8). No simulation needed:</p>
+  <div class="formula wrap" id="seb1-formula">
+    <span class="eq"><span class="s-unc" data-sym="se">SE(β̂<sub>1</sub>)</span><sup data-sym="sq">2</sup> = <span class="frac"><span data-sym="var"><span class="s-neutral">σ</span>²</span><span data-sym="sxx"><span class="s-neutral">Σ</span> (<span class="s-data">x<sub>i</sub></span> − <span class="s-data">x̄</span>)²</span></span></span>
+    <span class="eq"><span class="live" id="seb1-live"></span></span>
+  </div>
+  <div class="formula sm wrap">
+    <span class="eq"><span class="s-unc">SE(β̂<sub>0</sub>)</span>² = <span class="s-neutral">σ</span>² · [ <span class="frac"><span>1</span><span>n</span></span> + <span class="frac"><span><span class="s-data">x̄</span>²</span><span>Σ (<span class="s-data">x<sub>i</sub></span> − <span class="s-data">x̄</span>)²</span></span> ]</span>
+  </div>
+  <div class="tryit">
+    <strong>Three ways to a steadier slope</strong>
+    <ol>
+      <li>Press <b>200 samples</b>. The white average lies on the dashed truth: least squares is <b>unbiased</b>. The sd of the slopes matches the formula.</li>
+      <li><b>More points</b> (n ↑): the fan of lines closes.</li>
+      <li><b>Less noise</b> (σ ↓): same.</li>
+      <li><b>Spread of x</b> down to 0.4: the lines pivot wildly. With all x close together you have no <b>leverage</b> to pin a slope. ISLP: "SE(β̂<sub>1</sub>) is smaller when the x<sub>i</sub> are more spread out".</li>
+    </ol>
+  </div>
+  <div class="callout">
+    <strong>The book …; here …</strong>
+    The book draws 100 random X's and shows ten fits. Here n starts at 30 so the wiggle is easy to see, the x positions stay fixed and only the noise is redrawn (that is exactly the situation the formula describes), and you can draw hundreds of fits.
+    For x̄ = 0 the intercept formula becomes σ²/n: the SE of a mean from Section 3 (then β̂<sub>0</sub> = ȳ).
+  </div>
+  <div class="callout warn">
+    <strong>Two assumptions inside (3.8)</strong>
+    Every ε<sub>i</sub> has the <b>same variance σ²</b>, and the errors are <b>uncorrelated</b>. ISLP notes this is "clearly not true" for the Advertising data (the points fan out), yet the formula is still a good approximation.
+    When the assumptions fail badly, the SEs lie: <a href="10-06-regression-in-practice.html#checklist">10-06 §4</a>.
+  </div>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="rse">5. σ is hidden too: the residual standard error</h2>
+  <p>The formula needs <span class="s-neutral">σ</span>, the spread of the noise. Nobody knows it. But the <span class="s-loss">residuals</span> of your fit are a sample of the noise. So estimate σ from them:</p>
+  <div class="formula wrap" id="rse-formula">
+    <span class="eq"><span class="s-loss" data-sym="rse">RSE</span> = <span data-sym="root">√</span>( <span class="frac"><span class="s-loss" data-sym="rss">RSS</span><span data-sym="df"><span class="s-neutral">n</span> − 2</span></span> )
+      , &nbsp; <span class="s-loss" data-sym="rss">RSS</span> = <span class="s-neutral">Σ</span> (<span class="s-data">y<sub>i</sub></span> − <span class="s-pred">ŷ<sub>i</sub></span>)²</span>
+    <span class="eq"><span class="live" id="rse-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-loss">RSS</dt><dd><b>residual sum of squares</b>. ISLP's name for what least squares minimizes. Our MSE is RSS / n: same best line, see <a href="../02-classic-ml/02-01-linear-regression.html">02-01</a>.</dd>
+    <dt class="s-loss">RSE</dt><dd><b>residual standard error</b> (ISLP 3.15). "A typical point sits about this far from the line", in the units of y. It <b>estimates σ</b>.</dd>
+    <dt>n − 2</dt><dd><b>degrees of freedom</b>. The line used up two numbers (β̂<sub>0</sub>, β̂<sub>1</sub>) to hug the points, so the residuals are a bit smaller than the true errors. Dividing by n − 2 corrects for it. With p predictors: n − p − 1 (ISLP 3.25).</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="df-svg" viewBox="0 0 560 300" role="img" aria-label="Three estimates of the noise variance, averaged over many samples"></svg>
+          <p class="legendline">average over 4,000 samples of size n · <span class="s-neutral">┅</span> the truth σ² = 4</p></div>
+        <div id="df-n"></div>
+        <div class="btn-row"><button id="df-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <p class="status" id="df-status"></p>
+        <div class="callout warn" style="margin-top:6px">
+          <strong>RSE is not RMSE</strong>
+          <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#regression-metrics">02-06 §7</a>: RMSE = √(RSS / <b>n</b>), a score you can compute on any data.
+          ISLP's RSE = √(RSS / <b>(n − p − 1)</b>), computed on the <b>training</b> data as an estimate of σ.
+          For large n they are nearly equal. For n = 5 the difference is big (slide n).
+        </div>
+        <p class="small muted">With 2 points a line fits perfectly: RSS = 0 and n − 2 = 0. There is nothing left to estimate σ with.</p>
+      </div>
+    </div>
+  </div>
+  <div class="callout book">
+    <strong>ISLP's numbers (Advertising, sales on TV, n = 200)</strong>
+    RSE = <b>3.26</b>: actual sales deviate from the true line by about 3,260 units on average. Mean sales ≈ 14,000 units, so the typical miss is 3,260 / 14,000 = <b>23%</b>.
+    ISLP calls RSE an <b>absolute</b> measure of lack of fit: whether 3.26 is good depends on the problem. The scale-free partner is R² (<a href="10-05-hypothesis-tests-for-regression.html#r2">10-05 §5</a>).
+    Plugging RSE into (3.8) in place of σ gives the SEs your software prints: 0.4578 for the intercept and 0.0027 for TV (Table 3.1). Strictly that is an estimated SE; ISLP drops the extra hat.
+  </div>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="ci">6. Confidence intervals: an honest range</h2>
+  <p>Report the estimate <b>with</b> its wiggle. ISLP (3.9):</p>
+  <div class="formula wrap" id="ci-formula">
+    <span class="eq"><span class="s-param" data-sym="b1">β̂<sub>1</sub></span> <span data-sym="pm">±</span> <span class="s-neutral" data-sym="tstar">2</span> · <span class="s-unc" data-sym="se">SE(β̂<sub>1</sub>)</span></span>
+    <span class="eq"><span class="live" id="ci-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-unc">95% CI</dt><dd><b>confidence interval</b>: a range computed from the sample. The procedure is built so that, over repeated samples, <b>95% of the intervals contain the true value</b>.</dd>
+    <dt class="s-neutral">2</dt><dd>the rule-of-thumb multiplier. Exactly, it is the 97.5% quantile of a <b>t-distribution</b> with n − 2 degrees of freedom (ISLP footnote 3). See the next widget.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="t-svg" viewBox="0 0 560 300" role="img" aria-label="The t distribution compared with the normal distribution"></svg>
+          <p class="legendline"><span class="s-unc">━</span> t-distribution · <span class="s-neutral">┅</span> normal · <span class="s-unc">▮</span> the middle 95% · <span class="s-unc">┃</span> the multiplier t*</p></div>
+        <div id="t-df"></div>
+        <div class="btn-row"><button id="t-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight">
+          <span>n <b id="t-n"></b></span>
+          <span>multiplier t* <b class="s-unc" id="t-star"></b></span>
+          <span>normal <b>1.96</b></span>
+        </div>
+        <p class="status" id="t-status"></p>
+        <p><b>Why a new curve?</b> You divide by an SE built from <span class="s-loss">RSE</span>, itself an estimate. With few points RSE can come out too small by luck, so extreme ratios happen more often than under a bell.
+          The <b>t-distribution</b> is a bell with <b>heavier tails</b> that accounts for this. By n ≈ 30 it is almost the normal curve, and t* ≈ 2.</p>
+      </div>
+    </div>
+  </div>
+  <p>Does "95%" really hold? Simulate it. Every sample of 30 points from <span class="mexpr">Y = 2 + 3X + ε</span> gives one fitted slope and one interval.</p>
+  <div class="card">
+    <div class="stage"><svg id="cv-svg" viewBox="0 0 900 330" role="img" aria-label="One hundred confidence intervals around the true slope"></svg>
+      <p class="legendline"><span class="s-neutral">┅</span> true slope 3 · <span class="s-param">●</span> one sample's β̂<sub>1</sub> · <span class="s-unc">┃</span> its interval covers the truth · <span class="s-loss">┃</span> it misses</p></div>
+    <div class="two-col">
+      <div>
+        <div class="btn-row">
+          <button class="primary" id="cv-one">🎲 One interval</button>
+          <button id="cv-run">▶ 100 intervals</button>
+          <button id="cv-fast">⏩ 10,000 more (count only)</button>
+          <button id="cv-reset">↺ Reset</button>
+        </div>
+        <div class="btn-row pick" id="cv-level">
+          <span class="muted small">Level:</span>
+          <button data-level="0.8">80%</button>
+          <button data-level="0.95" aria-pressed="true">95%</button>
+          <button data-level="0.99">99%</button>
+        </div>
+        <div class="btn-row pick" id="cv-mult">
+          <span class="muted small">Multiplier:</span>
+          <button data-mult="t" aria-pressed="true">exact t*</button>
+          <button data-mult="z">normal z (ignores that σ is estimated)</button>
+        </div>
+        <div id="cv-n"></div>
+      </div>
+      <div>
+        <div class="counter" id="cv-count"></div>
+        <p class="status" id="cv-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Check the promise</strong>
+    <ol>
+      <li><b>100 intervals</b> at 95%. About 5 are red. Not exactly 5: the count is random too. Press <b>10,000 more</b>: the share settles near 95%.</li>
+      <li><b>99%</b>: fewer misses, but every interval is wider. <b>80%</b>: narrow and wrong one time in five. Confidence costs width.</li>
+      <li>Set <b>n = 5</b> and the multiplier to <b>normal z</b>. Coverage drops well below 95%. Back to <b>exact t*</b>: fixed. That is the job of the t-distribution.</li>
+    </ol>
+  </div>
+  <div class="callout warn">
+    <strong>What a confidence interval does not say</strong>
+    The true slope is a fixed number. It is in <b>your</b> interval or it is not; you never learn which. "95%" describes the <b>procedure</b>: use it all your life and 19 of 20 intervals will catch their truth.
+    The interval is also only as good as the model: Gaussian errors, common variance, uncorrelated errors (ISLP footnote 3).
+  </div>
+  <div class="callout book">
+    <strong>ISLP's numbers (Advertising)</strong>
+    β<sub>0</sub>: <b>[6.130, 7.935]</b>. With no advertising, sales average somewhere between 6,130 and 7,935 units.
+    β<sub>1</sub>: <b>[0.042, 0.053]</b>. Each extra $1,000 of TV budget goes with 42 to 53 more units sold.
+    Recomputed from Table 3.1 with the exact multiplier (n − 2 = 198 degrees of freedom, t* = 1.972): 7.0325 ± 1.972 × 0.4578 = [6.130, 7.935] ✓.
+    Neither interval contains 0. That is the bridge to the next lesson.
+  </div>
+
+  <!-- ─────────────────────────────── 7 -->
+  <h2 id="code">7. Where these numbers are in the book's code</h2>
+  <p>ISLP's lab (3.6.2) fits <code>medv</code> (median house value, in $1,000) on <code>lstat</code> (% of households with low socioeconomic status) for 506 Boston neighborhoods.
+    The fitting pipeline (<code>ModelSpec</code> → <code>sm.OLS</code> → <code>summarize</code>) is taught step by step in <a href="10-01-python-data-stack.html">10-01</a>. Here: where to read this lesson's numbers.</p>
+<pre><code><span class="c"># the book (ISLP lab 3.6.2); run today on ISLP 0.6.0 + statsmodels 0.15</span>
+Boston = load_data("Boston")
+design = MS(['lstat'])
+X = design.fit_transform(Boston)        <span class="c"># model matrix: a column of ones named 'intercept', then lstat</span>
+y = Boston['medv']
+results = sm.OLS(y, X).fit()
+summarize(results)
+<span class="o">             coef  std err       t  P>|t|
+intercept  34.5538    0.563  61.415    0.0
+lstat      -0.9500    0.039 -24.528    0.0</span>
+
+results.params                          <span class="c"># the coefficients alone: intercept 34.553841, lstat -0.950049</span>
+results.bse                             <span class="c"># the SE column alone: 0.5626, 0.0387</span>
+results.summary()                       <span class="c"># the long report: everything on this page and the next, in one printout</span>
+np.sqrt(results.scale)                  <span class="c"># RSE = 6.216   (results.scale = RSS / (n − 2))</span>
+results.conf_int(alpha=0.05)            <span class="c"># 95% intervals, exact t* (504 degrees of freedom → 1.965)</span>
+<span class="o">                   0          1
+intercept  33.448457  35.659225
+lstat      -1.026148  -0.873951</span></code></pre>
+  <div class="table-scroll"><table class="outmap calls">
+    <thead><tr><th>Output</th><th>This lesson</th><th>Read it as</th></tr></thead>
+    <tbody>
+      <tr><td><code>coef</code></td><td><span class="s-param">β̂<sub>0</sub>, β̂<sub>1</sub></span></td><td>One more percentage point of <code>lstat</code> goes with a median value lower by $950.</td></tr>
+      <tr><td><code>std err</code></td><td><span class="s-unc">SE</span> (Section 4), with RSE in place of σ</td><td>Another 506 neighborhoods would move the slope by about ±0.039.</td></tr>
+      <tr><td><code>np.sqrt(results.scale)</code></td><td><span class="s-loss">RSE</span> (Section 5)</td><td>A typical neighborhood is $6,216 away from the line.</td></tr>
+      <tr><td><code>conf_int()</code></td><td><span class="s-unc">95% CI</span> (Section 6)</td><td>The slope is between −1.03 and −0.87. −0.9500 ± 1.965 × 0.0387.</td></tr>
+      <tr><td><code>t</code>, <code>P&gt;|t|</code></td><td>next lesson</td><td>"Is the slope different from 0?"</td></tr>
+    </tbody>
+  </table></div>
+  <div class="callout">
+    <strong>The book …; today …</strong>
+    The book writes <code>MS(['lstat'])</code>. On ISLP 0.6.0 this still works, but every <code>fit</code> prints a FutureWarning: "ModelSpec will move to its own package in ISLP 0.7", where the intercept column will be off by default.
+    Write <code>MS(['lstat'], intercept=True)</code> to say what you mean, and silence the notice with
+    <code>warnings.filterwarnings('ignore', message='ModelSpec will move')</code>. The numbers above are the book's, to the last digit.
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>A <b>sample</b> is one draw from a <b>population</b>. Every number computed from it (<span class="s-param">ȳ, β̂</span>) would change with another draw.</li>
+      <li>The <b>sampling distribution</b> is the pile of estimates over all possible samples. Its sd is the <span class="s-unc">standard error</span>.</li>
+      <li><span class="mexpr"><span class="s-unc">SE(μ̂)</span> = σ/√n</span>. 4× the data → half the SE.</li>
+      <li><span class="mexpr"><span class="s-unc">SE(β̂<sub>1</sub>)</span>² = σ² / Σ(x<sub>i</sub> − x̄)²</span>. Steadier with more points, less noise, and <b>more spread in x</b>.</li>
+      <li><b>Unbiased</b>: the average of many estimates is the truth. True for ȳ and for least squares.</li>
+      <li>σ is unknown. <span class="mexpr"><span class="s-loss">RSE</span> = √(RSS / (n − 2))</span> estimates it. RSE ≠ RMSE (which divides by n).</li>
+      <li><span class="mexpr"><span class="s-unc">95% CI</span> ≈ β̂ ± 2·SE</span> (exactly: the t* of n − 2 degrees of freedom). 95% of such intervals catch the truth.</li>
+      <li>In the book's code: <code>summarize(results)</code> → <code>std err</code>; <code>np.sqrt(results.scale)</code>; <code>results.conf_int()</code>.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/10-04_sampling_and_standard_errors.py</code></strong><br>
+    You code the mean, variance, covariance and correlation, the one-feature least squares fit, RSE, both standard errors and the confidence interval.
+    Then you simulate 2,000 samples and check that the sd of the slopes equals the formula and that about 95% of your intervals cover the truth.
+    The last part runs the book's Boston fit with statsmodels and compares its <code>std err</code> and <code>conf_int()</code> with your own numbers.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Book</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i>, <b>chapter 3, sections 3.1.2 and 3.1.3</b> (the parts on standard errors, confidence intervals and RSE), and the matching lines of lab 3.6.2.
+    Sections 1–3 of this page are background the book assumes (mean, variance, correlation, sampling distributions, the normal and t distributions). They are not an ISLP section; the book uses them without teaching them.
+    Hypothesis tests, R² and the F-statistic from the same sections are the next lesson.
+    <br><b>Sources the book cites:</b> none in these sections. The Advertising data is the book's own example (it is not shipped in the <code>ISLP</code> package, so its numbers here are quoted from Tables 3.1–3.2); the Boston data in the lab comes from Harrison &amp; Rubinfeld, <i>"Hedonic housing prices and the demand for clean air"</i> (1978), which the package documentation names.
+  </div>
+
+  <div class="next-prev">
+    <a href="10-03-k-nearest-neighbors.html"><small>◀ Previous</small>10-03 · k-nearest neighbors</a>
+    <a class="next" href="10-05-hypothesis-tests-for-regression.html"><small>Next ▶</small>10-05 · Hypothesis tests for regression</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+/* Pure math for this lesson. No DOM, so it can be tested from node against SciPy. */
+const Stat = (() => {
+  const LG = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059,
+    12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+  function lgamma(z) {
+    if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - lgamma(1 - z);
+    z -= 1;
+    let x = LG[0];
+    for (let i = 1; i < 9; i += 1) x += LG[i] / (z + i);
+    const t = z + 7.5;
+    return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x);
+  }
+  /* Continued fraction for the incomplete beta function (Lentz). */
+  function betacf(a, b, x) {
+    const TINY = 1e-300;
+    let c = 1, d = 1 - ((a + b) * x) / (a + 1);
+    if (Math.abs(d) < TINY) d = TINY;
+    d = 1 / d;
+    let h = d;
+    for (let m = 1; m <= 300; m += 1) {
+      const m2 = 2 * m;
+      let aa = (m * (b - m) * x) / ((a + m2 - 1) * (a + m2));
+      d = 1 + aa * d; if (Math.abs(d) < TINY) d = TINY;
+      c = 1 + aa / c; if (Math.abs(c) < TINY) c = TINY;
+      d = 1 / d; h *= d * c;
+      aa = (-(a + m) * (a + b + m) * x) / ((a + m2) * (a + m2 + 1));
+      d = 1 + aa * d; if (Math.abs(d) < TINY) d = TINY;
+      c = 1 + aa / c; if (Math.abs(c) < TINY) c = TINY;
+      d = 1 / d;
+      const del = d * c;
+      h *= del;
+      if (Math.abs(del - 1) < 1e-13) break;
+    }
+    return h;
+  }
+  /* Regularized incomplete beta I_x(a, b). */
+  function ibeta(a, b, x) {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    const bt = Math.exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+    return x < (a + 1) / (a + b + 2) ? (bt * betacf(a, b, x)) / a : 1 - (bt * betacf(b, a, 1 - x)) / b;
+  }
+  const normPdf = (z) => Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI);
+  const tPdf = (t, df) => Math.exp(lgamma((df + 1) / 2) - lgamma(df / 2)) / Math.sqrt(df * Math.PI) * (1 + (t * t) / df) ** (-(df + 1) / 2);
+  /* P(|T| > t) for a t-distribution with df degrees of freedom. */
+  const tTwoSided = (t, df) => ibeta(df / 2, 0.5, df / (df + t * t));
+  /* The multiplier t*: the middle `level` of the t-distribution lies in −t* … +t*. */
+  function tStar(level, df) {
+    let lo = 0, hi = 1000;
+    for (let i = 0; i < 80; i += 1) { const mid = (lo + hi) / 2; if (1 - tTwoSided(mid, df) < level) lo = mid; else hi = mid; }
+    return (lo + hi) / 2;
+  }
+  const Z = { 0.8: 1.2815515655, 0.95: 1.9599639845, 0.99: 2.5758293035 };
+
+  const mean = (v) => v.reduce((s, a) => s + a, 0) / v.length;
+  function sd(v, ddof = 1) {
+    if (v.length <= ddof) return 0;
+    const m = mean(v);
+    return Math.sqrt(v.reduce((s, a) => s + (a - m) ** 2, 0) / (v.length - ddof));
+  }
+  /* One-feature least squares with everything this lesson names. */
+  function fitLine(xs, ys) {
+    const n = xs.length, xbar = mean(xs), ybar = mean(ys);
+    let sxx = 0, sxy = 0, syy = 0;
+    for (let i = 0; i < n; i += 1) { sxx += (xs[i] - xbar) ** 2; sxy += (xs[i] - xbar) * (ys[i] - ybar); syy += (ys[i] - ybar) ** 2; }
+    const b1 = sxy / sxx, b0 = ybar - b1 * xbar;
+    let rss = 0;
+    for (let i = 0; i < n; i += 1) rss += (ys[i] - b0 - b1 * xs[i]) ** 2;
+    const rse = n > 2 ? Math.sqrt(rss / (n - 2)) : 0;
+    return { n, xbar, ybar, sxx, sxy, syy, b0, b1, rss, rse, se1: rse / Math.sqrt(sxx), r: sxy / Math.sqrt(sxx * syy) };
+  }
+  /* n fixed x positions, evenly spread over −half … +half. */
+  const grid = (n, half) => Array.from({ length: n }, (_, i) => -half + (2 * half * (i + 0.5)) / n);
+  return { lgamma, ibeta, normPdf, tPdf, tTwoSided, tStar, Z, mean, sd, fitLine, grid };
+})();
+</script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, clamp, fmt, svg } = AiLab;
+  const EX = {};
+  const B0 = 2, B1 = 3;                       // ISLP (3.6): Y = 2 + 3X + ε
+  const pct = (v, digits = 0) => `${fmt(100 * v, digits)}%`;
+  function curvePath(p, f, lo, hi, steps = 160, close = false) {
+    let d = "";
+    for (let i = 0; i <= steps; i += 1) {
+      const x = lo + ((hi - lo) * i) / steps;
+      d += `${i ? "L" : "M"}${p.x(x).toFixed(1)},${p.y(f(x)).toFixed(1)}`;
+    }
+    return close ? `${d}L${p.x(hi).toFixed(1)},${p.y(0).toFixed(1)}L${p.x(lo).toFixed(1)},${p.y(0).toFixed(1)}Z` : d;
+  }
+  /* Histogram bars: counts per bin, drawn with height = count · scale. */
+  function drawHist(group, p, counts, lo, binWidth, scale, cls) {
+    group.replaceChildren();
+    counts.forEach((count, i) => {
+      if (!count) return;
+      const h = Math.min(count * scale, p.yMax);
+      svg("rect", { class: cls, x: p.x(lo + i * binWidth).toFixed(1), width: Math.max(1, p.x(lo + (i + 1) * binWidth) - p.x(lo + i * binWidth) - 0.6).toFixed(1),
+        y: p.y(h).toFixed(1), height: Math.max(0, p.y(0) - p.y(h)).toFixed(1) }, group);
+    });
+  }
+
+  /* ── 1. Mean, variance, the bell curve ── */
+  (() => {
+    const p = AiLab.plot($("bell-svg"), { xMin: 20, xMax: 180, yMin: 0, yMax: 1.12, xTicks: [20, 60, 100, 140, 180], xLabel: "latency (ms)", pad: { left: 16 } });
+    const band2 = svg("path", { class: "band2" }, p.layer), band1 = svg("path", { class: "band1" }, p.layer);
+    const curve = svg("path", { class: "pop-area", style: "fill:none" }, p.layer);
+    const dots = svg("g", {}, p.layer);
+    const meanLine = svg("line", { class: "est-line" }, p.layer);
+    const meanText = svg("text", { class: "plot-text est", "text-anchor": "middle" }, p.layer);
+    let seed = 11, zs = [];
+    const draw = () => { const r = AiLab.rng(seed); zs = Array.from({ length: 30 }, () => r.normal()); };
+    function render() {
+      const mu = muS.value, sigma = sgS.value;
+      const f = (x) => Math.exp(-0.5 * ((x - mu) / sigma) ** 2) * Math.min(1, 12 / sigma);   // same area for every σ, peak 1 at σ = 12
+      curve.setAttribute("d", curvePath(p, f, 20, 180));
+      band1.setAttribute("d", curvePath(p, f, mu - sigma, mu + sigma, 60, true));
+      band2.setAttribute("d", curvePath(p, f, mu - 2 * sigma, mu + 2 * sigma, 80, true));
+      const ys = zs.map((z) => mu + sigma * z);
+      dots.replaceChildren();
+      ys.forEach((y, i) => svg("circle", { class: "pt", cx: p.x(clamp(y, 20, 180)).toFixed(1), cy: (p.y(0) - 8 - (i % 5) * 9).toFixed(1), r: 4.5 }, dots));
+      const m = Stat.mean(ys), s = Stat.sd(ys);
+      meanLine.setAttribute("x1", p.x(m)); meanLine.setAttribute("x2", p.x(m)); meanLine.setAttribute("y1", p.y(0)); meanLine.setAttribute("y2", p.y(0) - 62);
+      meanText.setAttribute("x", clamp(p.x(m), 40, 520)); meanText.setAttribute("y", p.y(0) - 68); meanText.textContent = `ȳ = ${fmt(m, 1)}`;
+      const in1 = zs.filter((z) => Math.abs(z) <= 1).length, in2 = zs.filter((z) => Math.abs(z) <= 2).length;
+      setText("bell-mean", `${fmt(m, 1)} ms`); setText("bell-var", `${fmt(s * s, 0)} ms²`); setText("bell-sd", `${fmt(s, 1)} ms`);
+      setText("bell-in1", `${in1} of 30 = ${pct(in1 / 30)}`); setText("bell-in2", `${in2} of 30 = ${pct(in2 / 30)}`);
+      setText("bell-status", `The sample's mean and sd (${fmt(m, 1)}, ${fmt(s, 1)}) are close to the population's μ and σ (${mu}, ${sigma}), never equal.`);
+    }
+    const muS = AiLab.slider($("bell-mu"), { symbol: "μ", label: "center of the population", kind: "neutral", min: 70, max: 130, step: 1, value: 100, format: (v) => `${v} ms`, onInput: render });
+    const sgS = AiLab.slider($("bell-sigma"), { symbol: "σ", label: "spread of the population", kind: "neutral", min: 6, max: 30, step: 1, value: 20, format: (v) => `${v} ms`, onInput: render });
+    $("bell-new").addEventListener("click", () => { seed += 1; draw(); render(); });
+    $("bell-reset").addEventListener("click", () => { seed = 11; muS.reset(); sgS.reset(); draw(); render(); });
+    draw(); render();
+  })();
+
+  /* ── 2. Covariance and correlation ── */
+  (() => {
+    const p = AiLab.plot($("cor-svg"), { xMin: -3.2, xMax: 3.2, yMin: -10, yMax: 10, xTicks: [-3, -2, -1, 0, 1, 2, 3], yTicks: [-10, -5, 0, 5, 10], xLabel: "x", yLabel: "y" });
+    svg("line", { class: "mu-line", x1: p.x(0), x2: p.x(0), y1: p.y(-10), y2: p.y(10) }, p.layer);
+    svg("line", { class: "mu-line", x1: p.x(-3.2), x2: p.x(3.2), y1: p.y(0), y2: p.y(0) }, p.layer);
+    [[2.6, 8.6, "＋", "var(--pred)"], [-2.6, -8.6, "＋", "var(--pred)"], [-2.6, 8.6, "－", "var(--loss)"], [2.6, -8.6, "－", "var(--loss)"]].forEach(([x, y, t, c]) => {
+      svg("text", { class: "plot-text", x: p.x(x), y: p.y(y) + 5, "text-anchor": "middle", style: `fill:${c};font-size:18px` }, p.layer).textContent = t;
+    });
+    const dots = svg("g", {}, p.layer), line = svg("line", { class: "fit-line" }, p.layer);
+    const r = AiLab.rng(5), N = 80;
+    /* two independent standard-normal columns, centered and scaled so the sample has exactly sd 1 and correlation 0 */
+    let u = Array.from({ length: N }, () => r.normal()), v = Array.from({ length: N }, () => r.normal());
+    const center = (a) => { const m = Stat.mean(a); return a.map((z) => z - m); };
+    u = center(u); v = center(v);
+    const dot = (a, b) => a.reduce((s, z, i) => s + z * b[i], 0);
+    const k = dot(u, v) / dot(u, u); v = v.map((z, i) => z - k * u[i]);
+    const su = Stat.sd(u), sv = Stat.sd(v); u = u.map((z) => z / su); v = v.map((z) => z / sv);
+    function render() {
+      const rho = rhoS.value, sy = syS.value;
+      const xs = u, ys = u.map((z, i) => sy * (rho * z + Math.sqrt(1 - rho * rho) * v[i]));
+      const f = Stat.fitLine(xs, ys);
+      dots.replaceChildren();
+      xs.forEach((x, i) => svg("circle", { class: "pt", cx: p.x(x).toFixed(1), cy: p.y(clamp(ys[i], -10, 10)).toFixed(1), r: 4 }, dots));
+      line.setAttribute("x1", p.x(-3.2)); line.setAttribute("x2", p.x(3.2)); line.setAttribute("y1", p.y(f.b0 - 3.2 * f.b1)); line.setAttribute("y2", p.y(f.b0 + 3.2 * f.b1));
+      setText("cor-cov", fmt(f.sxy / (N - 1), 2)); setText("cor-r", fmt(f.r, 2)); setText("cor-b1", fmt(f.b1, 2)); setText("cor-r2", fmt(f.r * f.r, 2));
+      const strength = Math.abs(f.r) < 0.15 ? "no linear relationship" : Math.abs(f.r) < 0.5 ? "a weak linear relationship" : Math.abs(f.r) < 0.85 ? "a clear linear relationship" : "an almost perfect line";
+      setText("cor-status", `r = ${fmt(f.r, 2)}: ${strength}${Math.abs(f.r) >= 0.15 ? (f.r > 0 ? ", going up" : ", going down") : ""}. Slope = Cov / Var(x) = ${fmt(f.sxy / (N - 1), 2)} / ${fmt(f.sxx / (N - 1), 2)} = ${fmt(f.b1, 2)}.`);
+    }
+    const rhoS = AiLab.slider($("cor-rho"), { symbol: "ρ", label: "correlation of the cloud", kind: "neutral", min: -1, max: 1, step: 0.05, value: 0.6, onInput: render });
+    const syS = AiLab.slider($("cor-sy"), { label: "spread of y (its sd)", kind: "data", min: 1, max: 3, step: 0.5, value: 1, format: (v) => fmt(v, 1), onInput: render });
+    $("cor-reset").addEventListener("click", () => { rhoS.reset(); syS.reset(); render(); });
+    render();
+  })();
+
+  /* ── 3. Sampling distribution of the mean ── */
+  const SM = { mu: 100, sigma: 20, sizes: [1, 4, 9, 16, 25, 64, 100], shape: "bell", means: [], sample: [], r: AiLab.rng(21) };
+  (() => {
+    const LO = 50, HI = 150, BW = 1, NB = (HI - LO) / BW;
+    const popPdf = (x) => (SM.shape === "bell" ? Math.exp(-0.5 * ((x - 100) / 20) ** 2) : x < 80 ? 0 : Math.exp(-(x - 80) / 20));
+    const drawOne = () => (SM.shape === "bell" ? 100 + 20 * SM.r.normal() : 80 - 20 * Math.log(1 - SM.r()));
+    const pp = AiLab.plot($("sm-pop"), { xMin: LO, xMax: HI, yMin: 0, yMax: 1.15, xTicks: [60, 80, 100, 120, 140], xLabel: "latency of one request (ms)", pad: { left: 16 } });
+    const hp = AiLab.plot($("sm-hist"), { xMin: LO, xMax: HI, yMin: 0, yMax: 1.25, xTicks: [60, 80, 100, 120, 140], xLabel: "mean of one sample, ȳ (ms)", pad: { left: 16 } });
+    const popArea = svg("path", { class: "pop-area" }, pp.layer);
+    svg("line", { class: "mu-line", x1: pp.x(100), x2: pp.x(100), y1: pp.y(0), y2: pp.y(1.15) }, pp.layer);
+    svg("text", { class: "plot-text", x: pp.x(100) + 6, y: pp.y(1.06) }, pp.layer).textContent = "μ = 100";
+    const dots = svg("g", {}, pp.layer), meanLine = svg("line", { class: "est-line" }, pp.layer), meanText = svg("text", { class: "plot-text est" }, pp.layer);
+    const bars = svg("g", {}, hp.layer), theory = svg("path", { class: "unc-curve" }, hp.layer);
+    svg("line", { class: "mu-line", x1: hp.x(100), x2: hp.x(100), y1: hp.y(0), y2: hp.y(1.25) }, hp.layer);
+    const bracket = svg("line", { class: "se-bracket" }, hp.layer), bracketText = svg("text", { class: "plot-text unc", "text-anchor": "middle" }, hp.layer);
+    const n = () => SM.sizes[nS.value];
+    SM.n = n; SM.se = () => SM.sigma / Math.sqrt(n());
+    function render() {
+      const se = SM.se();
+      popArea.setAttribute("d", curvePath(pp, popPdf, LO, HI, 200, true));
+      dots.replaceChildren();
+      SM.sample.forEach((y, i) => svg("circle", { class: "pt", cx: pp.x(clamp(y, LO, HI)).toFixed(1), cy: (pp.y(0) - 7 - (i % 6) * 8).toFixed(1), r: SM.sample.length > 30 ? 3 : 4.5 }, dots));
+      const last = SM.means[SM.means.length - 1];
+      const show = last !== undefined;
+      meanLine.style.display = show ? "" : "none"; meanText.style.display = show ? "" : "none";
+      if (show) {
+        const cx = pp.x(clamp(last, LO, HI));
+        meanLine.setAttribute("x1", cx); meanLine.setAttribute("x2", cx); meanLine.setAttribute("y1", pp.y(0)); meanLine.setAttribute("y2", pp.y(0.8));
+        meanText.setAttribute("x", clamp(cx + 6, 20, 440)); meanText.setAttribute("y", pp.y(0.72)); meanText.textContent = `ȳ = ${fmt(last, 1)}`;
+      }
+      const counts = new Array(NB).fill(0);
+      for (const m of SM.means) { const b = Math.floor((m - LO) / BW); if (b >= 0 && b < NB) counts[b] += 1; }
+      /* heights relative to the peak of the theoretical curve */
+      drawHist(bars, hp, counts, LO, BW, SM.means.length ? (se * Math.sqrt(2 * Math.PI)) / (SM.means.length * BW) : 0, "bar-est");
+      theory.setAttribute("d", curvePath(hp, (x) => Math.exp(-0.5 * ((x - 100) / se) ** 2), LO, HI, 400));
+      bracket.setAttribute("x1", hp.x(100 - se)); bracket.setAttribute("x2", hp.x(100 + se)); bracket.setAttribute("y1", hp.y(1.12)); bracket.setAttribute("y2", hp.y(1.12));
+      bracketText.setAttribute("x", hp.x(100)); bracketText.setAttribute("y", hp.y(1.16)); bracketText.textContent = `± SE = ± ${fmt(se, 1)} ms`;
+      const k = SM.means.length;
+      setText("sm-count", String(k)); setText("sm-mean", k ? `${fmt(Stat.mean(SM.means), 1)} ms` : "–");
+      setText("sm-sd", k > 1 ? `${fmt(Stat.sd(SM.means), 2)} ms` : "–"); setText("sm-se", `${fmt(se, 2)} ms`);
+      const st = $("sm-status");
+      if (k < 2) { st.className = "status"; st.textContent = `Each sample has n = ${n()} requests. Draw some.`; }
+      else if (k < 100) { st.className = "status slow"; st.textContent = "Few samples yet: the pile is still rough."; }
+      else { st.className = "status good"; st.textContent = `The pile is centered on μ = 100 (unbiased) and its sd ≈ σ/√n = 20/√${n()} = ${fmt(se, 2)} ms.`; }
+      if (EX.sem) EX.sem.refresh();
+    }
+    function one() { SM.sample = Array.from({ length: n() }, drawOne); SM.means.push(Stat.mean(SM.sample)); }
+    const run = AiLab.ticker(() => {
+      for (let i = 0; i < 6 && left > 0; i += 1, left -= 1) one();
+      render();
+      if (left <= 0) { stop(); return false; }
+      return true;
+    }, 40);
+    let left = 0;
+    function stop() { run.stop(); $("sm-many").textContent = "▶ 300 samples"; }
+    function clear() { stop(); SM.means = []; SM.sample = []; SM.r = AiLab.rng(21); }
+    const nS = AiLab.slider($("sm-n"), { symbol: "n", label: "requests per sample", kind: "neutral", min: 0, max: SM.sizes.length - 1, step: 1, value: 1,
+      format: (v) => String(SM.sizes[v]), onInput: () => { clear(); render(); } });
+    $("sm-one").addEventListener("click", () => { stop(); one(); render(); });
+    $("sm-many").addEventListener("click", () => {
+      if (run.running) { stop(); return; }
+      left = 300; $("sm-many").textContent = "❚❚ Pause"; run.start();
+    });
+    $("sm-reset").addEventListener("click", () => { clear(); nS.reset(); SM.shape = "bell"; AiLab.pressOne($("sm-shape"), "data-shape", "bell"); render(); });
+    $("sm-shape").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-shape]"); if (!b) return;
+      SM.shape = b.dataset.shape; AiLab.pressOne($("sm-shape"), "data-shape", SM.shape); clear(); render();
+    });
+    SM.render = render;
+    render();
+  })();
+
+  /* ── 4. Many least squares lines ── */
+  const LN = { fits: [], xs: [], ys: [], r: AiLab.rng(303) };
+  (() => {
+    const p = AiLab.plot($("ln-svg"), { xMin: -2.2, xMax: 2.2, yMin: -10, yMax: 14, xTicks: [-2, -1, 0, 1, 2], yTicks: [-10, -5, 0, 5, 10], xLabel: "x", yLabel: "y" });
+    const ghosts = svg("g", {}, p.layer);
+    svg("line", { class: "truth-line", x1: p.x(-2.2), x2: p.x(2.2), y1: p.y(B0 - 2.2 * B1), y2: p.y(B0 + 2.2 * B1) }, p.layer);
+    const avg = svg("line", { class: "mean-fit" }, p.layer), dots = svg("g", {}, p.layer), line = svg("line", { class: "fit-line" }, p.layer);
+    const HLO = 0, HHI = 6, BW = 0.05, NB = Math.round((HHI - HLO) / BW);
+    const hp = AiLab.plot($("ln-hist"), { xMin: HLO, xMax: HHI, yMin: 0, yMax: 1.25, xTicks: [0, 1, 2, 3, 4, 5, 6], xLabel: "fitted slope β̂₁", pad: { left: 16 } });
+    const bars = svg("g", {}, hp.layer), theory = svg("path", { class: "unc-curve" }, hp.layer);
+    svg("line", { class: "mu-line", x1: hp.x(3), x2: hp.x(3), y1: hp.y(0), y2: hp.y(1.25) }, hp.layer);
+    const bracket = svg("line", { class: "se-bracket" }, hp.layer), bracketText = svg("text", { class: "plot-text unc", "text-anchor": "middle" }, hp.layer);
+    const setLine = (node, b0, b1) => { node.setAttribute("x1", p.x(-2.2)); node.setAttribute("x2", p.x(2.2)); node.setAttribute("y1", p.y(b0 - 2.2 * b1)); node.setAttribute("y2", p.y(b0 + 2.2 * b1)); };
+    LN.sxx = () => Stat.grid(nS.value, spS.value).reduce((s, x) => s + x * x, 0);      // x̄ = 0 for this grid
+    LN.se = () => sgS.value / Math.sqrt(LN.sxx());
+    LN.sigma = () => sgS.value; LN.n = () => nS.value;
+    function one(drawGhost = true) {
+      LN.xs = Stat.grid(nS.value, spS.value);
+      LN.ys = LN.xs.map((x) => B0 + B1 * x + sgS.value * LN.r.normal());
+      const f = Stat.fitLine(LN.xs, LN.ys);
+      LN.fits.push(f);
+      if (drawGhost && LN.fits.length <= 400) setLine(svg("line", { class: "ghost-fit" }, ghosts), f.b0, f.b1);
+    }
+    function render() {
+      const f = LN.fits[LN.fits.length - 1], se = LN.se(), k = LN.fits.length;
+      dots.replaceChildren();
+      LN.xs.forEach((x, i) => svg("circle", { class: "pt", cx: p.x(x).toFixed(1), cy: p.y(clamp(LN.ys[i], -10, 14)).toFixed(1), r: LN.xs.length > 80 ? 2.6 : LN.xs.length > 40 ? 3.4 : 4.5 }, dots));
+      setLine(line, f.b0, f.b1);
+      setLine(avg, Stat.mean(LN.fits.map((g) => g.b0)), Stat.mean(LN.fits.map((g) => g.b1)));
+      avg.style.display = k > 1 ? "" : "none";
+      const counts = new Array(NB).fill(0);
+      for (const g of LN.fits) { const b = Math.floor((g.b1 - HLO) / BW); if (b >= 0 && b < NB) counts[b] += 1; }
+      drawHist(bars, hp, counts, HLO, BW, (se * Math.sqrt(2 * Math.PI)) / (k * BW), "bar-est");
+      theory.setAttribute("d", curvePath(hp, (x) => Math.exp(-0.5 * ((x - 3) / se) ** 2), HLO, HHI, 600));
+      bracket.setAttribute("x1", hp.x(Math.max(HLO, 3 - se))); bracket.setAttribute("x2", hp.x(Math.min(HHI, 3 + se))); bracket.setAttribute("y1", hp.y(1.12)); bracket.setAttribute("y2", hp.y(1.12));
+      bracketText.setAttribute("x", hp.x(3)); bracketText.setAttribute("y", hp.y(1.16)); bracketText.textContent = `± SE = ± ${fmt(se, 3)}`;
+      setText("ln-count", String(k)); setText("ln-b1", fmt(f.b1, 2));
+      setText("ln-mean", fmt(Stat.mean(LN.fits.map((g) => g.b1)), 3));
+      setText("ln-sd", k > 1 ? fmt(Stat.sd(LN.fits.map((g) => g.b1)), 3) : "–"); setText("ln-se", fmt(se, 3));
+      setHtml("seb1-live", `= ${fmt(sgS.value, 1)}² / ${fmt(LN.sxx(), 1)} = ${fmt(se * se, 4)} &nbsp;→&nbsp; SE = ${fmt(se, 3)}`);
+      setHtml("rse-live", `newest sample above: √( ${fmt(f.rss, 1)} / ${f.n - 2} ) = ${fmt(f.rse, 2)} &nbsp; (true σ = ${fmt(sgS.value, 1)})`);
+      const st = $("ln-status");
+      if (k < 30) { st.className = "status"; st.textContent = `This sample says the slope is ${fmt(f.b1, 2)}. The truth is 3. One sample cannot tell you how far off it is.`; }
+      else { st.className = "status good"; st.textContent = `${k} fits: their mean is ${fmt(Stat.mean(LN.fits.map((g) => g.b1)), 2)} (truth 3) and their sd is ${fmt(Stat.sd(LN.fits.map((g) => g.b1)), 3)}; the formula says ${fmt(se, 3)}.`; }
+      if (EX.seb1) EX.seb1.refresh();
+      if (EX.rse) EX.rse.refresh();
+    }
+    let left = 0;
+    const run = AiLab.ticker(() => {
+      for (let i = 0; i < 4 && left > 0; i += 1, left -= 1) one();
+      render();
+      if (left <= 0) { stop(); return false; }
+      return true;
+    }, 40);
+    function stop() { run.stop(); $("ln-many").textContent = "▶ 200 samples"; }
+    function restart() { stop(); LN.fits = []; ghosts.replaceChildren(); LN.r = AiLab.rng(303); one(); render(); }
+    const nS = AiLab.slider($("ln-n"), { symbol: "n", label: "points per sample", kind: "neutral", min: 5, max: 200, step: 5, value: 30, format: (v) => String(v), onInput: restart });
+    const sgS = AiLab.slider($("ln-sigma"), { symbol: "σ", label: "spread of the noise ε", kind: "neutral", min: 0.5, max: 4, step: 0.5, value: 2, format: (v) => fmt(v, 1), onInput: restart });
+    const spS = AiLab.slider($("ln-spread"), { label: "spread of x: from −this to +this", kind: "data", min: 0.4, max: 2, step: 0.2, value: 2, format: (v) => `± ${fmt(v, 1)}`, onInput: restart });
+    $("ln-one").addEventListener("click", () => { stop(); one(); render(); });
+    $("ln-many").addEventListener("click", () => {
+      if (run.running) { stop(); return; }
+      left = 200; $("ln-many").textContent = "❚❚ Pause"; run.start();
+    });
+    $("ln-reset").addEventListener("click", () => { nS.reset(); sgS.reset(); spS.reset(); restart(); });
+    restart();
+  })();
+
+  /* ── 5. Why n − 2 ── */
+  const DF = {};
+  (() => {
+    const p = AiLab.plot($("df-svg"), { xMin: 0, xMax: 3, yMin: 0, yMax: 5, yTicks: [0, 1, 2, 3, 4, 5],
+      xTicks: [{ at: 0.5, label: "RSS / n" }, { at: 1.5, label: "RSS / (n − 2)" }, { at: 2.5, label: "true σ²" }], yLabel: "average value" });
+    const g = svg("g", { class: "bar3" }, p.layer);
+    const rects = [0, 1, 2].map((i) => svg("rect", { x: p.x(i + 0.22), width: p.x(0.56) - p.x(0), style: `fill: color-mix(in srgb, var(--${i === 2 ? "neutral" : "loss"}) ${i === 0 ? 35 : 60}%, transparent); stroke: var(--${i === 2 ? "neutral" : "loss"})` }, g));
+    const labels = [0, 1, 2].map((i) => svg("text", { class: `plot-text${i === 2 ? "" : " err"}`, x: p.x(i + 0.5), "text-anchor": "middle" }, p.layer));
+    svg("line", { class: "mu-line", x1: p.x(0), x2: p.x(3), y1: p.y(4), y2: p.y(4) }, p.layer);
+    const cache = {};
+    function sim(n) {
+      if (cache[n]) return cache[n];
+      const r = AiLab.rng(900 + n), xs = Stat.grid(n, 2);
+      let total = 0;
+      for (let k = 0; k < 4000; k += 1) total += Stat.fitLine(xs, xs.map((x) => B0 + B1 * x + 2 * r.normal())).rss;
+      cache[n] = total / 4000;
+      return cache[n];
+    }
+    function render() {
+      const n = nS.value, rss = sim(n), vals = [rss / n, rss / (n - 2), 4];
+      vals.forEach((v, i) => {
+        rects[i].setAttribute("y", p.y(Math.min(v, 5))); rects[i].setAttribute("height", Math.max(0, p.y(0) - p.y(Math.min(v, 5))));
+        labels[i].setAttribute("y", p.y(Math.min(v, 5)) - 6); labels[i].textContent = fmt(v, 2);
+      });
+      DF.n = n; DF.rss = rss;
+      const st = $("df-status");
+      st.className = n <= 10 ? "status slow" : "status good";
+      st.textContent = `n = ${n}: dividing by n gives ${fmt(vals[0], 2)} on average, ${pct(1 - vals[0] / 4)} too low. Dividing by n − 2 gives ${fmt(vals[1], 2)}: right on average.`;
+    }
+    const nS = AiLab.slider($("df-n"), { symbol: "n", label: "points per sample", kind: "neutral", min: 3, max: 40, step: 1, value: 5, format: (v) => String(v), onInput: render });
+    $("df-reset").addEventListener("click", () => { nS.reset(); render(); });
+    render();
+  })();
+
+  /* ── 6a. t vs normal ── */
+  (() => {
+    const p = AiLab.plot($("t-svg"), { xMin: -5, xMax: 5, yMin: 0, yMax: 0.42, xTicks: [-4, -2, 0, 2, 4], xLabel: "estimate − truth, in standard errors", pad: { left: 16 } });
+    const area = svg("path", { class: "band1" }, p.layer), norm = svg("path", { class: "norm-curve" }, p.layer), tc = svg("path", { class: "unc-curve" }, p.layer);
+    const q1 = svg("line", { class: "q-line" }, p.layer), q2 = svg("line", { class: "q-line" }, p.layer);
+    const qt = svg("text", { class: "plot-text unc", "text-anchor": "middle" }, p.layer);
+    norm.setAttribute("d", curvePath(p, Stat.normPdf, -5, 5));
+    function render() {
+      const df = dfS.value, ts = Stat.tStar(0.95, df), tq = Math.min(ts, 5);
+      tc.setAttribute("d", curvePath(p, (t) => Stat.tPdf(t, df), -5, 5));
+      area.setAttribute("d", curvePath(p, (t) => Stat.tPdf(t, df), -tq, tq, 120, true));
+      [q1, q2].forEach((q, i) => { const x = p.x(i ? tq : -tq); q.setAttribute("x1", x); q.setAttribute("x2", x); q.setAttribute("y1", p.y(0)); q.setAttribute("y2", p.y(0.2)); });
+      qt.setAttribute("x", clamp(p.x(tq), 60, 500)); qt.setAttribute("y", p.y(0.22)); qt.textContent = ts > 5 ? `t* = ${fmt(ts, 2)} →` : `t* = ${fmt(ts, 2)}`;
+      setText("t-n", String(df + 2)); setText("t-star", fmt(ts, 3));
+      const st = $("t-status");
+      st.className = df < 10 ? "status slow" : "status good";
+      st.textContent = df < 10 ? `Only ${df + 2} points: heavy tails. You need ± ${fmt(ts, 2)} SE to catch 95%, not ± 2.`
+        : `${df + 2} points: the two curves almost coincide. ± ${fmt(ts, 2)} SE ≈ the book's ± 2.`;
+    }
+    const dfS = AiLab.slider($("t-df"), { label: "degrees of freedom, n − 2", kind: "neutral", min: 1, max: 60, step: 1, value: 3, format: (v) => String(v), onInput: render });
+    $("t-reset").addEventListener("click", () => { dfS.reset(); render(); });
+    render();
+  })();
+
+  /* ── 6b. Coverage of confidence intervals ── */
+  const CV = { list: [], hit: 0, total: 0, level: 0.95, mult: "t", r: AiLab.rng(4711) };
+  (() => {
+    const p = AiLab.plot($("cv-svg"), { xMin: 0, xMax: 101, yMin: 0, yMax: 6, xTicks: [1, 20, 40, 60, 80, 100], yTicks: [0, 1, 2, 3, 4, 5, 6], xLabel: "sample number", yLabel: "slope" });
+    svg("line", { class: "truth-line", x1: p.x(0), x2: p.x(101), y1: p.y(3), y2: p.y(3) }, p.layer);
+    const g = svg("g", {}, p.layer);
+    const SIGMA = 2;
+    CV.n = () => nS.value;
+    CV.mul = () => (CV.mult === "t" ? Stat.tStar(CV.level, nS.value - 2) : Stat.Z[CV.level]);
+    function make() {
+      const xs = Stat.grid(nS.value, 2), f = Stat.fitLine(xs, xs.map((x) => B0 + B1 * x + SIGMA * CV.r.normal()));
+      const half = CV.mul() * f.se1;
+      return { b1: f.b1, se: f.se1, lo: f.b1 - half, hi: f.b1 + half, hit: f.b1 - half <= B1 && B1 <= f.b1 + half };
+    }
+    function add(draw = true) {
+      const c = make();
+      CV.total += 1; CV.hit += c.hit ? 1 : 0; CV.last = c;
+      if (draw) { if (CV.list.length >= 100) CV.list = []; CV.list.push(c); }
+    }
+    function render() {
+      g.replaceChildren();
+      CV.list.forEach((c, i) => {
+        const x = p.x(i + 1), last = i === CV.list.length - 1;
+        svg("line", { class: `${c.hit ? "ci-hit" : "ci-miss"}${last ? " ci-new" : ""}`, x1: x, x2: x, y1: p.y(clamp(c.lo, 0, 6)), y2: p.y(clamp(c.hi, 0, 6)) }, g);
+        svg("circle", { class: "ci-dot", cx: x, cy: p.y(clamp(c.b1, 0, 6)), r: last ? 4 : 2.6 }, g);
+      });
+      const shown = CV.list.length, shownHit = CV.list.filter((c) => c.hit).length;
+      setHtml("cv-count", CV.total ? `${CV.hit.toLocaleString("en-US")} of ${CV.total.toLocaleString("en-US")} cover = ${pct(CV.hit / CV.total, 1)}<br><small>on screen: ${shownHit} of ${shown} cover, ${shown - shownHit} miss</small>`
+        : `0 intervals<br><small>draw some</small>`);
+      const st = $("cv-status"), share = CV.total ? CV.hit / CV.total : 0;
+      if (CV.total < 100) { st.className = "status"; st.textContent = `Each interval: β̂₁ ± ${fmt(CV.mul(), 2)} · SE, from one sample of ${nS.value} points.`; }
+      else if (Math.abs(share - CV.level) < 0.02) { st.className = "status good"; st.textContent = `As promised: about ${pct(CV.level)} of the intervals contain the true slope 3.`; }
+      else { st.className = "status bad"; st.textContent = `${pct(share, 1)} is not ${pct(CV.level)}: ${CV.mult === "z" ? "the normal multiplier is too small when σ is estimated from few points." : "draw more intervals, the count is still noisy."}`; }
+      const c = CV.last;
+      setHtml("ci-live", c ? `newest interval: ${fmt(c.b1, 2)} ± ${fmt(CV.mul(), 2)} · ${fmt(c.se, 3)} = [${fmt(c.lo, 2)}, ${fmt(c.hi, 2)}] ${c.hit ? "✓ contains 3" : "✗ misses 3"}` : "");
+      if (EX.ci) EX.ci.refresh();
+    }
+    let left = 0;
+    const run = AiLab.ticker(() => {
+      add(); left -= 1; render();
+      if (left <= 0) { stop(); return false; }
+      return true;
+    }, 35);
+    function stop() { run.stop(); $("cv-run").textContent = "▶ 100 intervals"; }
+    function clear() { stop(); CV.list = []; CV.hit = 0; CV.total = 0; CV.r = AiLab.rng(4711); for (let i = 0; i < 20; i += 1) add(); }
+    const nS = AiLab.slider($("cv-n"), { symbol: "n", label: "points per sample", kind: "neutral", min: 4, max: 100, step: 1, value: 30, format: (v) => String(v), onInput: () => { clear(); render(); } });
+    $("cv-one").addEventListener("click", () => { stop(); add(); render(); });
+    $("cv-run").addEventListener("click", () => {
+      if (run.running) { stop(); return; }
+      CV.list = []; left = 100; $("cv-run").textContent = "❚❚ Pause"; run.start();
+    });
+    $("cv-fast").addEventListener("click", () => { stop(); for (let i = 0; i < 10000; i += 1) add(false); render(); });
+    $("cv-reset").addEventListener("click", () => { CV.level = 0.95; CV.mult = "t"; AiLab.pressOne($("cv-level"), "data-level", "0.95"); AiLab.pressOne($("cv-mult"), "data-mult", "t"); nS.reset(); clear(); render(); });
+    $("cv-level").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-level]"); if (!b) return;
+      CV.level = Number(b.dataset.level); AiLab.pressOne($("cv-level"), "data-level", b.dataset.level); clear(); render();
+    });
+    $("cv-mult").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-mult]"); if (!b) return;
+      CV.mult = b.dataset.mult; AiLab.pressOne($("cv-mult"), "data-mult", CV.mult); clear(); render();
+    });
+    clear(); render();
+  })();
+
+  /* ── Formula explainers ── */
+  (() => {
+    const S = (cls, t) => `<span class="${cls}">${t}</span>`;
+    const SYM = { se: S("s-unc", "SE"), sigma: S("s-neutral", "σ"), n: S("s-neutral", "n"), b1: S("s-param", "β̂<sub>1</sub>"), rss: S("s-loss", "RSS"), rse: S("s-loss", "RSE"),
+      x: S("s-data", "x<sub>i</sub>"), xbar: S("s-data", "x̄"), y: S("s-data", "y<sub>i</sub>"), yhat: S("s-pred", "ŷ<sub>i</sub>"), muhat: S("s-param", "μ̂") };
+    const again05 = { href: "10-05-hypothesis-tests-for-regression.html", label: "10-05 · Hypothesis tests", note: "the SE is the denominator of the t-statistic: estimate ÷ its standard error." };
+    const again09 = { href: "10-09-cross-validation-and-bootstrap.html", label: "10-09 · Cross-validation and bootstrap", note: "the bootstrap gets a standard error by re-sampling your one dataset, when no formula exists." };
+
+    /* 1. SE of a mean */
+    EX.sem = AiLab.explain($("sem-formula"), {
+      says: `How far a sample's mean typically lands from the true mean: <b>the spread of single values, divided by the square root of how many you averaged</b>.`,
+      readAloud: [{ say: "the standard error of mu-hat", key: "se" }, "equals", { say: "sigma", key: "sigma" }, "over", { say: "the square root of n", key: "n" }],
+      symbols: [
+        { symbol: SYM.muhat, name: "mu-hat", say: "mu hat", key: "se", means: "The sample mean ȳ, used as the estimate of the true mean μ.", example: "<code>statistics.mean(latencies)</code>" },
+        { symbol: S("s-unc", "SE( )"), name: "standard error of …", say: "standard error of", key: "se", means: "The standard deviation of an <b>estimate</b> across repeated samples.", example: "Run the load test 100 times, take the sd of the 100 averages." },
+        { symbol: SYM.sigma, name: "sigma", say: "sigma", key: "sigma", means: "The standard deviation of <b>one</b> value in the population.", example: "20 ms: how much single requests differ." },
+        { symbol: "√", name: "square root", say: "the square root of", key: "root", means: "The number that, times itself, gives what is under it.", example: "√100 = 10" },
+        { symbol: SYM.n, name: "n", say: "n", key: "n", means: "How many values are in one sample.", example: "requests per load test" },
+      ],
+      symbolsRule: `<b>The rule:</b> SE( thing ) always means "the sd of <i>thing</i> if you repeated the whole study".`,
+      parts: [
+        { key: "sigma", fig: "sigma", means: "How noisy one value is.", depends: "the population. You cannot change it" },
+        { key: "n", fig: "n root", means: "How many values you average.", depends: "your budget. This is the knob you have" },
+        { key: "se", fig: "se seen", means: "How noisy the average is.", depends: "both: up with σ, down with √n" },
+      ],
+      buildSteps: [
+        { math: `Var(y<sub>1</sub> + … + y<sub>n</sub>) = n·${SYM.sigma}²`, caption: "Variances of independent values add up. n values, each with variance σ².", step: 0 },
+        { math: `Var(${SYM.muhat}) = Var( sum / n ) = n·${SYM.sigma}² / n² = ${SYM.sigma}² / n`, caption: "Dividing a number by n divides its variance by n². One n cancels.", step: 1 },
+        { math: `${SYM.se}(${SYM.muhat}) = √( ${SYM.sigma}² / n ) = ${SYM.sigma} / √n`, caption: "The standard error is the square root of that variance. This is ISLP (3.7).", step: 3, key: "se" },
+      ],
+      figure: { kind: "ladder", label: "The standard error of a mean, step by step", digits: 2,
+        data: () => ({ sigma: SM.sigma, n: SM.n(), seen: SM.means.length > 1 ? Stat.sd(SM.means) : 0, draws: SM.means.length }),
+        rows: [
+          { key: "sigma", label: "σ (one value)", kind: "neutral", unit: "ms", calc: (d) => d.sigma, how: () => "the population's sd, in ms" },
+          { key: "n", label: "n", kind: "neutral", digits: 0, calc: (d) => d.n, how: () => "values per sample" },
+          { key: "root", label: "√n", kind: "neutral", calc: (d) => Math.sqrt(d.n), how: (d, v, t) => `√${t(d.n)}` },
+          { key: "se", label: "SE = σ/√n", kind: "vec2", unit: "ms", total: true, calc: (d, v) => d.sigma / v.root, how: (d, v, t) => `${t(d.sigma)} / ${t(v.root)}` },
+          { key: "seen", label: "sd of the ȳ's", kind: "param", unit: "ms", calc: (d) => d.seen, how: (d) => (d.draws > 1 ? `measured on the ${Math.round(d.draws)} sample means in the widget` : "draw samples in the widget to measure it") },
+        ],
+        results: [{ token: "se", label: "SE(μ̂)", kind: "vec2" }, { token: "seen", label: "measured", kind: "param" }] },
+      steps: [
+        { stage: "sigma", title: "One value is noisy", html: `A single request differs from the mean by about σ = {sigma} ms.` },
+        { stage: "n", title: "You average n of them", html: `Each sample has n = {n|0} requests. High and low values partly cancel in the average.` },
+        { stage: "root", title: "The cancelling grows like √n", html: `Not like n: the square root. √{n|0} = {root}.` },
+        { stage: "se", title: "Divide", html: `{sigma} / {root} = <b class="s-unc">{se} ms</b>. That is how far a sample mean typically is from μ.` },
+        { stage: "seen", title: "Check it against the widget", html: `The sd of the sample means drawn so far is <b class="s-param">{seen} ms</b> ({draws|0} samples). With many samples it matches the formula.` },
+      ],
+      whatIf: [
+        { label: "4× the data", set: { scale: { n: 4 } }, step: 3, html: `n: {n.before|0} → {n|0}. √n doubles, so the SE <b>halves</b>: {se.before} → <b class="s-unc">{se} ms</b>. Halving the error bar costs four times the data.` },
+        { label: "100× the data", set: { scale: { n: 100 } }, step: 3, html: `n = {n|0}. SE {se.before} → <b class="s-unc">{se} ms</b>: ten times smaller, for a hundred times the cost.` },
+        { label: "Noisier population", set: { scale: { sigma: 2 } }, step: 3, html: `σ: {sigma.before} → {sigma} ms. The SE doubles with it: <b class="s-unc">{se} ms</b>. Noisy things need more data.` },
+        { label: "n = 1", set: { n: 1 }, step: 3, html: `One value is its own average: SE = σ = <b class="s-unc">{se} ms</b>. No cancelling at all.` },
+      ],
+      whatIfReset: "Back to the widget's n",
+      why: [
+        `<b>Why √n and not n?</b> Errors do not all point the same way. Their squares (variances) add up, and the square root comes back at the end.`,
+        `<b>Why it matters:</b> it tells you how much data a decision needs. To see a 2 ms difference you need an SE well below 2 ms.`,
+        `<b>The fine print:</b> the values must be uncorrelated. Correlated values cancel less, and the true SE is larger than this formula says.`,
+      ],
+      again: [again05, again09, { href: "../02-classic-ml/02-06-train-val-test-and-metrics.html", label: "02-06 · Train / val / test", note: "a k-fold score is a mean of k numbers; its error bar is sd/√k." }],
+    });
+
+    /* 2. SE of the slope */
+    EX.seb1 = AiLab.explain($("seb1-formula"), {
+      says: `How much the fitted slope wiggles from sample to sample: <b>the noise, divided by how much the x values spread out</b>.`,
+      readAloud: [{ say: "the standard error of beta-one-hat", key: "se" }, { say: "squared", key: "sq" }, "equals", { say: "sigma squared", key: "var" }, "over", { say: "the sum of the squared distances of each x from x-bar", key: "sxx" }],
+      symbols: [
+        { symbol: SYM.b1, name: "beta-one-hat", say: "beta one hat", key: "se", means: "The slope you fitted on your sample.", example: "0.0475 for TV in ISLP's Table 3.1" },
+        { symbol: S("s-unc", "SE( )"), name: "standard error of …", say: "standard error of", key: "se", means: "The sd of the slope over repeated samples.", example: "the width of the orange pile above" },
+        { symbol: `${SYM.sigma}²`, name: "sigma squared", say: "sigma squared", key: "var", means: "The variance of the error term ε: how far points scatter around the true line.", example: "σ = 2 → σ² = 4" },
+        { symbol: S("s-neutral", "Σ"), name: "sigma (capital)", say: "the sum of", key: "sxx", means: "Add up over all n points.", example: "<code>sum(...)</code>" },
+        { symbol: `${SYM.x} − ${SYM.xbar}`, name: "x i minus x-bar", say: "x i minus x bar", key: "sxx", means: "How far point i sits from the middle of the x values.", example: "a point at x = 2 when the mean is 0: distance 2" },
+      ],
+      symbolsRule: `<b>The rule:</b> the bottom, Σ(x<sub>i</sub> − x̄)², is often written S<sub>xx</sub>. It grows with more points <b>and</b> with points further apart.`,
+      parts: [
+        { key: "var", fig: "sigma var", means: "The noise in y.", depends: "the data. Less noise = steadier slope" },
+        { key: "sxx", fig: "sxx", means: "The total spread of the x positions.", depends: "n and how far apart the x's are" },
+        { key: "se", fig: "se2 se seen", means: "The wiggle of the slope.", depends: "noise up → SE up; spread or n up → SE down" },
+      ],
+      buildSteps: [
+        { math: `${SYM.b1} = Σ (${SYM.x} − ${SYM.xbar})·${SYM.y} / S<sub>xx</sub>`, caption: "The least-squares slope is a weighted sum of the y's. Points far from x̄ get big weights.", step: 2 },
+        { math: `Var(${SYM.b1}) = Σ (${SYM.x} − ${SYM.xbar})²·${SYM.sigma}² / S<sub>xx</sub>²`, caption: "Each y carries noise with variance σ². A weight c multiplies a variance by c². Independent pieces add up.", step: 2 },
+        { math: `= ${SYM.sigma}²·S<sub>xx</sub> / S<sub>xx</sub>² = ${SYM.sigma}² / S<sub>xx</sub>`, caption: "The top sum is S<sub>xx</sub> itself, so one factor cancels. This is ISLP (3.8).", step: 3, key: "se" },
+        { math: `${SYM.se}(${SYM.b1}) = ${SYM.sigma} / √S<sub>xx</sub>`, caption: "Square root: back to the units of the slope.", step: 4, key: "se" },
+      ],
+      figure: { kind: "ladder", label: "The standard error of a slope, step by step", digits: 3,
+        data: () => ({ sigma: LN.sigma(), n: LN.n(), msd: LN.sxx() / LN.n(), seen: LN.fits.length > 1 ? Stat.sd(LN.fits.map((f) => f.b1)) : 0, draws: LN.fits.length }),
+        rows: [
+          { key: "sigma", label: "σ (noise)", kind: "neutral", digits: 2, calc: (d) => d.sigma, how: () => "the sd of ε, set by the slider" },
+          { key: "var", label: "σ²", kind: "neutral", digits: 2, calc: (d) => d.sigma ** 2, how: (d, v, t) => `${t(d.sigma)}²` },
+          { key: "sxx", label: "Σ(x − x̄)²", kind: "data", digits: 1, calc: (d) => d.n * d.msd, how: (d, v, t) => `${Math.round(d.n)} points × their mean squared distance from x̄ (${t(d.msd)})` },
+          { key: "se2", label: "SE² = σ²/Sxx", kind: "vec2", digits: 4, calc: (d, v) => v.var / v.sxx, how: (d, v, t) => `${t(v.var)} / ${t(v.sxx)}` },
+          { key: "se", label: "SE(β̂₁)", kind: "vec2", unit: "slope", total: true, calc: (d, v) => Math.sqrt(v.se2), how: (d, v, t) => `√${t(v.se2)}` },
+          { key: "seen", label: "sd of slopes", kind: "param", unit: "slope", calc: (d) => d.seen, how: (d) => (d.draws > 1 ? `measured on the ${Math.round(d.draws)} fits in the widget` : "draw more samples in the widget") },
+        ],
+        results: [{ token: "se", label: "SE(β̂₁)", kind: "vec2" }, { token: "seen", label: "measured", kind: "param" }] },
+      steps: [
+        { stage: "var", title: "The noise", html: `Points scatter around the true line with sd σ = {sigma|2}, so variance σ² = {var|2}.` },
+        { stage: "sxx", title: "The spread of x", html: `{n|0} x positions; their squared distances from x̄ add up to S<sub>xx</sub> = {sxx|1}. This is the "lever arm" of the fit.` },
+        { stage: "se2", title: "Divide", html: `{var|2} / {sxx|1} = {se2|4}. That is the <b>variance</b> of the slope.` },
+        { stage: "se", title: "Square root", html: `√{se2|4} = <b class="s-unc">{se}</b>. A fitted slope is typically this far from the true 3.` },
+        { stage: "seen", title: "Check it against the fits", html: `The slopes of the {draws|0} fits in the widget have sd <b class="s-param">{seen}</b>. The formula predicted {se} without drawing a single sample.` },
+      ],
+      whatIf: [
+        { label: "x twice as spread out", set: { scale: { msd: 4 } }, step: 3, html: `Every distance from x̄ doubles, so S<sub>xx</sub> is 4× larger: {sxx.before|1} → {sxx|1}. The SE <b>halves</b>: {se.before} → <b class="s-unc">{se}</b>. No extra data needed, only a wider range of x.` },
+        { label: "4× the points", set: { scale: { n: 4 } }, step: 3, html: `Four times as many terms in the sum: S<sub>xx</sub> = {sxx|1}. SE {se.before} → <b class="s-unc">{se}</b>. The same 1/√n as for a mean.` },
+        { label: "Twice the noise", set: { scale: { sigma: 2 } }, step: 3, html: `σ² goes from {var.before|2} to {var|2}. The SE doubles: <b class="s-unc">{se}</b>.` },
+        { label: "All x nearly equal", set: { msd: 0.01 }, step: 3, html: `S<sub>xx</sub> shrinks to {sxx|1}. SE = <b class="s-unc">{se}</b>: the slope is almost undetermined. You cannot learn how y changes with x if x never changes.` },
+      ],
+      whatIfReset: "Back to the widget's settings",
+      why: [
+        `<b>Why S<sub>xx</sub> on the bottom?</b> A slope is rise over run. Noise in the rise matters less when the run is long.`,
+        `<b>Design lesson:</b> if you choose the x values (an A/B test with a dose, a load test with request rates), spread them out.`,
+        `<b>In practice σ is replaced by RSE</b> (Section 5). That is what <code>summarize</code> prints as <code>std err</code>.`,
+      ],
+      again: [again05, { href: "10-06-regression-in-practice.html#collinearity", label: "10-06 · Collinearity", note: "with two correlated features the usable spread of each one shrinks, and its SE is inflated by the VIF." },
+        { href: "10-06-regression-in-practice.html#leverage", label: "10-06 · Leverage", note: "the same (x<sub>i</sub> − x̄)² decides how much one point can move the line." }],
+    });
+
+    /* 3. RSE */
+    const newest = () => LN.fits[LN.fits.length - 1];
+    EX.rse = AiLab.explain($("rse-formula"), {
+      says: `The typical distance of a point from the fitted line: <b>add up the squared residuals, divide by the degrees of freedom, take the root</b>. It estimates the hidden σ.`,
+      readAloud: [{ say: "R S E", key: "rse" }, "equals", { say: "the square root of", key: "root" }, { say: "R S S", key: "rss" }, "over", { say: "n minus two", key: "df" }],
+      symbols: [
+        { symbol: SYM.rse, name: "residual standard error", say: "R S E", key: "rse", means: "The estimate of σ, the sd of the error term.", example: "3.26 (thousand units) for sales on TV" },
+        { symbol: SYM.rss, name: "residual sum of squares", say: "R S S", key: "rss", means: "Σ (y<sub>i</sub> − ŷ<sub>i</sub>)²: every residual squared, added up.", example: "n × MSE" },
+        { symbol: `${SYM.y} − ${SYM.yhat}`, name: "residual", say: "y i minus y-hat i", key: "rss", means: "What the line misses at point i.", example: "actual − predicted" },
+        { symbol: `${SYM.n} − 2`, name: "degrees of freedom", say: "n minus two", key: "df", means: "Points minus the numbers the fit estimated (intercept and slope).", example: "30 points → 28" },
+      ],
+      symbolsRule: `<b>The rule:</b> with p predictors the bottom is n − p − 1: one for each slope and one for the intercept.`,
+      parts: [
+        { key: "rss", fig: "rss", means: "Total squared miss on the training data.", depends: "the data and the fit" },
+        { key: "df", fig: "df", means: "How many independent pieces of noise are left.", depends: "n and the number of fitted coefficients" },
+        { key: "rse", fig: "ms rse rmse sigma", means: "The estimate of σ.", depends: "RSS up → RSE up" },
+      ],
+      buildSteps: [
+        { math: `e<sub>i</sub> = ${SYM.y} − ${SYM.yhat}`, caption: "One residual per point.", step: 0 },
+        { math: `${SYM.rss} = Σ e<sub>i</sub>²`, caption: "Square them (so + and − do not cancel) and add.", step: 0, key: "rss" },
+        { math: `${SYM.rss} / (${SYM.n} − 2)`, caption: "An average squared residual, but divided by n − 2: the fitted line already bent toward the points.", step: 2, key: "df" },
+        { math: `${SYM.rse} = √( ${SYM.rss} / (${SYM.n} − 2) )`, caption: "Root: back to the units of y. ISLP (3.15).", step: 3, key: "rse" },
+      ],
+      figure: { kind: "ladder", label: "RSE from the newest sample", digits: 2,
+        data: () => ({ rss: newest().rss, n: newest().n, sigma: LN.sigma() }),
+        rows: [
+          { key: "rss", label: "RSS", kind: "loss", digits: 1, calc: (d) => d.rss, how: (d) => `the ${Math.round(d.n)} squared residuals of the newest sample, added` },
+          { key: "df", label: "n − 2", kind: "neutral", digits: 0, calc: (d) => d.n - 2, how: (d) => `${Math.round(d.n)} − 2` },
+          { key: "ms", label: "RSS / (n − 2)", kind: "loss", calc: (d, v) => d.rss / v.df, how: (d, v, t) => `${t(d.rss)} / ${Math.round(v.df)}` },
+          { key: "rse", label: "RSE", kind: "loss", unit: "y", total: true, calc: (d, v) => Math.sqrt(v.ms), how: (d, v, t) => `√${t(v.ms)}` },
+          { key: "rmse", label: "RMSE (÷ n)", kind: "loss", unit: "y", calc: (d) => Math.sqrt(d.rss / d.n), how: (d, v, t) => `√( ${t(d.rss)} / ${Math.round(d.n)} ): the metric of 02-06` },
+          { key: "sigma", label: "true σ", kind: "neutral", unit: "y", calc: (d) => d.sigma, how: () => "known here only because we simulate" },
+        ],
+        results: [{ token: "rse", label: "RSE", kind: "loss" }, { token: "rmse", label: "RMSE", kind: "loss" }, { token: "sigma", label: "σ", kind: "neutral" }] },
+      steps: [
+        { stage: "rss", title: "Add up the squared residuals", html: `The newest sample in Section 4 has {n|0} points. Their squared residuals add up to RSS = {rss|1}.` },
+        { stage: "df", title: "Count what is left", html: `The line used 2 numbers. {n|0} − 2 = {df|0} degrees of freedom remain.` },
+        { stage: "ms", title: "Average over those", html: `{rss|1} / {df|0} = {ms}. This estimates σ².` },
+        { stage: "rse", title: "Square root", html: `<b class="s-loss">RSE = {rse}</b>. The true σ is {sigma}: close, never exact, because RSE is computed from one sample too.` },
+        { stage: "sigma", title: "Next to RMSE and the truth", html: `RMSE divides by n: {rmse}. It is always a bit smaller than RSE ({rse}). True σ = {sigma}.` },
+      ],
+      whatIf: [
+        { label: "Same RSS, only 4 points", set: { n: 4 }, step: 4, html: `Only {df|0} degrees of freedom. RSE jumps to <b class="s-loss">{rse}</b> while RMSE is {rmse}: with tiny samples the two disagree a lot, and RMSE is the one that is too optimistic.` },
+        { label: "10× the points, same average miss", set: { scale: { rss: 10, n: 10 } }, step: 4, html: `n = {n|0}. RSE {rse} and RMSE {rmse} are now almost equal. The "− 2" stops mattering.` },
+        { label: "Every residual twice as big", set: { scale: { rss: 4 } }, step: 3, html: `Squares grow 4×: RSS = {rss|1}. RSE doubles: {rse.before} → <b class="s-loss">{rse}</b>.` },
+      ],
+      whatIfReset: "Back to the newest sample",
+      why: [
+        `<b>Why estimate σ at all?</b> Every SE and every interval on this page needs it. RSE is the stand-in.`,
+        `<b>Why n − 2?</b> Then RSS / (n − 2) is right on average (unbiased) for σ². The widget next to the formula shows it.`,
+        `<b>Two jobs:</b> ISLP also reads RSE as an absolute measure of lack of fit, in the units of y.`,
+      ],
+      again: [{ href: "../02-classic-ml/02-06-train-val-test-and-metrics.html", label: "02-06 · Metrics", note: "RMSE, MAE and R² as scores on held-out data." }, again05,
+        { href: "10-05-hypothesis-tests-for-regression.html#f-test", label: "10-05 · The F-statistic", note: "RSS / (n − p − 1) is its denominator." }],
+    });
+
+    /* 4. Confidence interval */
+    EX.ci = AiLab.explain($("ci-formula"), {
+      says: `A range around your estimate that is wide enough to catch the truth in 95% of samples: <b>estimate, plus and minus about two standard errors</b>.`,
+      readAloud: [{ say: "beta-one-hat", key: "b1" }, { say: "plus or minus", key: "pm" }, { say: "two", key: "tstar" }, "times", { say: "the standard error of beta-one-hat", key: "se" }],
+      symbols: [
+        { symbol: SYM.b1, name: "beta-one-hat", say: "beta one hat", key: "b1", means: "The slope fitted on your sample: the center of the interval.", example: "0.0475" },
+        { symbol: "±", name: "plus or minus", say: "plus or minus", key: "pm", means: "Two numbers: one below, one above.", example: "[center − half, center + half]" },
+        { symbol: S("s-neutral", "2"), name: "the multiplier", say: "two", key: "tstar", means: "How many SEs wide each side is. Exactly: t*, the 97.5% quantile of the t-distribution with n − 2 degrees of freedom.", example: "2.05 for n = 30, 1.97 for n = 200" },
+        { symbol: S("s-unc", "SE(β̂<sub>1</sub>)"), name: "standard error", say: "the standard error of beta one hat", key: "se", means: "The typical wiggle of the slope (Section 4), with RSE in place of σ.", example: "0.0027" },
+      ],
+      symbolsRule: `<b>The rule:</b> every confidence interval in this module has this shape: estimate ± multiplier × SE.`,
+      parts: [
+        { key: "b1", fig: "b1", means: "Where the interval is centered.", depends: "your sample" },
+        { key: "tstar", fig: "tstar", means: "How cautious you are.", depends: "the level (95%) and n" },
+        { key: "se", fig: "se half", means: "The unit of width.", depends: "noise, n, spread of x" },
+      ],
+      buildSteps: [
+        { math: `(${SYM.b1} − β<sub>1</sub>) / ${SYM.se} &nbsp;follows a t-distribution`, caption: "How many SEs the estimate lands from the truth. Its curve is known (the first widget of this section).", step: 2 },
+        { math: `95% of the time: −t* ≤ (${SYM.b1} − β<sub>1</sub>) / ${SYM.se} ≤ t*`, caption: "t* is chosen so the middle of that curve holds 95%.", step: 2, key: "tstar" },
+        { math: `${SYM.b1} − t*·${SYM.se} ≤ β<sub>1</sub> ≤ ${SYM.b1} + t*·${SYM.se}`, caption: "Solve for the unknown β<sub>1</sub>. Same event, now read as a range around your estimate.", step: 5, key: "b1" },
+        { math: `${SYM.b1} ± 2·${SYM.se}`, caption: "For n above about 30, t* ≈ 2. ISLP (3.9).", step: 5 },
+      ],
+      figure: { kind: "ladder", label: "One confidence interval, step by step", digits: 3,
+        data: () => ({ b1: CV.last.b1, se: CV.last.se, n: CV.n(), level: CV.level, z: CV.mult === "z" ? 1 : 0 }),
+        rows: [
+          { key: "b1", label: "β̂₁", kind: "param", unit: "b", calc: (d) => d.b1, how: () => "the slope of the newest sample in the widget" },
+          { key: "se", label: "SE(β̂₁)", kind: "vec2", calc: (d) => d.se, how: () => "RSE / √Sxx of that sample" },
+          { key: "tstar", label: "multiplier", kind: "neutral", digits: 2, calc: (d) => (d.z ? Stat.Z[d.level] || Stat.tStar(d.level, 1e6) : Stat.tStar(d.level, Math.max(1, d.n - 2))),
+            how: (d) => (d.z ? `normal quantile for ${Math.round(d.level * 100)}%` : `t* for ${Math.round(d.level * 100)}% and ${Math.round(d.n - 2)} degrees of freedom`) },
+          { key: "half", label: "half-width", kind: "vec2", unit: "b", calc: (d, v) => v.tstar * v.se, how: (d, v, t) => `${t(v.tstar)} × ${t(v.se)}` },
+          { key: "lo", label: "lower end", kind: "vec2", unit: "b", total: true, calc: (d, v) => v.b1 - v.half, how: (d, v, t) => `${t(v.b1)} − ${t(v.half)}` },
+          { key: "hi", label: "upper end", kind: "vec2", unit: "b", calc: (d, v) => v.b1 + v.half, how: (d, v, t) => `${t(v.b1)} + ${t(v.half)}` },
+          { key: "truth", label: "true β₁", kind: "neutral", unit: "b", calc: () => B1, how: () => "known here only because we simulate" },
+        ],
+        results: [{ token: "lo", label: "from", kind: "vec2" }, { token: "hi", label: "to", kind: "vec2" }] },
+      steps: [
+        { stage: "b1", title: "The center", html: `The newest sample in the coverage widget gives β̂<sub>1</sub> = <b class="s-param">{b1}</b>.` },
+        { stage: "se", title: "The unit of width", html: `Its standard error is {se}.` },
+        { stage: "tstar", title: "The multiplier", html: `For n = {n|0} the multiplier is {tstar|2}.` },
+        { stage: "half", title: "Half-width", html: `{tstar|2} × {se} = {half}.` },
+        { stage: "hi", title: "The interval", html: `[{lo}, {hi}].` },
+        { stage: "truth", title: "Did it catch the truth?", html: `The true slope is 3. Compare it with [{lo}, {hi}]. About 19 of 20 samples say yes.` },
+      ],
+      whatIf: [
+        { label: "99% instead of 95%", set: { level: 0.99 }, step: 4, html: `Multiplier {tstar.before|2} → {tstar|2}. Half-width {half.before} → <b class="s-unc">{half}</b>. More confidence = a wider, less useful range.` },
+        { label: "Only 5 points, same SE", set: { n: 5 }, step: 4, html: `3 degrees of freedom: the multiplier becomes {tstar|2}, far from 2. The interval grows to [{lo}, {hi}].` },
+        { label: "4× the data", set: { scale: { se: 0.5 } }, step: 4, html: `The SE halves to {se}, so the half-width halves: {half.before} → <b class="s-unc">{half}</b>. Precision is bought with √n.` },
+        { label: "A 50% interval", set: { level: 0.5 }, step: 4, html: `Multiplier {tstar|2}: a narrow range [{lo}, {hi}] that misses the truth every second time.` },
+      ],
+      whatIfReset: "Back to the newest interval",
+      why: [
+        `<b>Why a range, not a number?</b> A single estimate hides how shaky it is. The range shows it.`,
+        `<b>Why 95%?</b> Convention. Pick the level before you look at the data.`,
+        `<b>Reading tip:</b> if the interval for a slope contains 0, the data cannot tell the effect from no effect. That is exactly the test of the next lesson.`,
+      ],
+      again: [again05, { href: "10-05-hypothesis-tests-for-regression.html#predict", label: "10-05 · Confidence vs prediction intervals", note: "the same recipe for a fitted value, and a wider one for a single new point." }, again09],
+    });
+  })();
+</script>
+</body>
+</html>

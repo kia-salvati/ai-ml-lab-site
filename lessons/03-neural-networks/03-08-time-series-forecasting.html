@@ -1,0 +1,863 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>03-08 · Time series forecasting</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    pre .k-data { color: var(--data); } pre .k-param { color: var(--param); } pre .k-pred { color: var(--pred); }
+    pre .k-loss { color: var(--loss); } pre .k-dim { color: var(--text-dim); }
+    .s-neutral { font-weight: 700; }
+
+    /* series pictures */
+    svg .ser { fill: none; stroke: var(--data); stroke-width: 1.8; stroke-linejoin: round; }
+    svg .ser.dim { stroke: var(--neutral); stroke-width: 1.4; stroke-dasharray: 4 3; }
+    svg .ser.fc { stroke: var(--pred); stroke-width: 2.2; }
+    svg .band-name { font: 600 12.5px var(--sans); fill: var(--text); }
+    svg .split-line { stroke: var(--test); stroke-width: 1.5; stroke-dasharray: 5 4; }
+    svg .win-box { fill: color-mix(in srgb, var(--data) 16%, transparent); stroke: var(--data); stroke-width: 1.5; }
+    svg .tgt { fill: var(--data); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    svg .hat { fill: var(--pred); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    svg .miss { stroke: var(--loss); stroke-width: 2.5; }
+    svg .acf-bar { fill: color-mix(in srgb, var(--data) 45%, transparent); }
+    svg .acf-bar.on { fill: var(--data); }
+    svg .pair { fill: var(--data); opacity: .7; }
+    svg .diag { stroke: var(--neutral); stroke-width: 1; stroke-dasharray: 3 3; }
+    svg .lag-line { fill: none; stroke-width: 2.2; }
+    svg .lag-dot { stroke: var(--bg-sunken); stroke-width: 1.5; }
+    svg .mark { stroke: var(--text-dim); stroke-width: 1; stroke-dasharray: 3 3; }
+    svg .note { font: 600 12px var(--sans); fill: var(--text); }
+
+    /* the matrix M and y */
+    .mat { font: 13.5px var(--mono); border-collapse: collapse; width: auto; margin: 8px auto; }
+    .mat th, .mat td { padding: 5px 9px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    .mat th { font-size: 12px; text-transform: none; letter-spacing: 0; }
+    .mat td.one { color: var(--text-dim); } .mat td.x { color: var(--data); } .mat td.y { color: var(--data); font-weight: 700; border-left: 2px solid var(--line); }
+    .mat th.y { border-left: 2px solid var(--line); }
+    .mat td.day { color: var(--text-dim); text-align: left; }
+
+    /* result bars */
+    .bars { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 7px 10px; align-items: center; margin: 10px 0; font-size: 14px; }
+    .bars .track { height: 16px; border-radius: 4px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .bars .track i { display: block; height: 100%; background: var(--c, var(--pred)); border-radius: 3px; transition: width .5s; min-width: 2px; }
+    .bars .val { font: 700 14px var(--mono); text-align: right; }
+    .bars .name small { display: block; color: var(--text-dim); font-size: 12px; }
+    .wk { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; height: 170px; margin: 8px 0 0; }
+    .wk div { position: relative; height: 100%; font: 12.5px var(--mono); color: var(--text-dim); border-bottom: 0; background: linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px no-repeat; }
+    .wk i { position: absolute; left: 15%; width: 70%; border-radius: 3px; background: var(--data); }
+    .wk span { position: absolute; left: 0; right: 0; text-align: center; }
+    .wk-axis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; font: 600 12.5px var(--mono); text-align: center; border-top: 1px solid var(--line); padding-top: 4px; }
+
+    @media (max-width: 640px) {
+      svg .band-name { font-size: 17px; } svg .note { font-size: 17px; }
+      .mat { font-size: 12px; } .mat th, .mat td { padding: 4px 5px; }
+      .bars { grid-template-columns: minmax(0, 1fr) max-content; grid-auto-flow: row dense; } .bars .name { grid-column: 1; } .bars .val { grid-column: 2; } .bars .track { grid-column: 1 / -1; grid-row: auto; }   /* dense: each value lands next to its own name, the bar below both */
+    }
+    @media (max-width: 640px) { td:first-child code { overflow-wrap: anywhere; } td:first-child:has(> code) { min-width: 10.5em; } #ar-formula .eq { white-space: normal; } }   /* a long call must not push the text column off a phone */
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="03-01-the-neuron.html">03-01 Neuron</a>
+  <a href="03-02-activation-functions.html">03-02 Activations</a>
+  <a href="03-03-layers-and-forward-pass.html">03-03 Layers</a>
+  <a href="03-04-backpropagation.html">03-04 Backprop</a>
+  <a href="03-05-training-loop-in-pytorch.html">03-05 PyTorch loop</a>
+  <a href="03-06-convolutional-networks.html">03-06 CNNs</a>
+  <a href="03-07-recurrent-networks.html">03-07 RNNs</a>
+  <a href="03-08-time-series-forecasting.html">03-08 Time series</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 03 · Lesson 08 · ~35 min</span>
+  <h1>Time series forecasting</h1>
+  <p class="lede">Tomorrow's load looks a lot like today's. A <b>time series</b> can predict itself: you cut one long series into thousands of short windows, and then every model you know can forecast it. A straight-line fit, a dense net, an RNN.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: the series v, r, z · a window X · the target y</span>
+    <span class="chip c-param">parameters: β (AR) · W, U, B (RNN)</span>
+    <span class="chip c-pred">forecast v̂</span>
+    <span class="chip c-loss">miss / error</span>
+    <span class="chip c-neutral">settings you pick: lag L, hidden units K, epochs</span>
+    <span class="chip c-train">training rows</span>
+    <span class="chip c-test">test rows</span>
+  </div>
+
+  <div class="callout">
+    <strong>Where we left off (03-07)</strong>
+    An <a href="03-07-recurrent-networks.html">RNN</a> reads a sequence step by step and keeps a memory <span class="s-neutral">A</span>. There you had 25,000 separate reviews.
+    Here you have <b>one</b> sequence, 6,051 days long, and the thing you predict is part of that same sequence.
+  </div>
+
+  <div class="callout book">
+    <strong>ISLP's names → this course</strong>
+    <span class="s-data">v<sub>t</sub></span>, <span class="s-data">r<sub>t</sub></span>, <span class="s-data">z<sub>t</sub></span> = the three measurements on day t.
+    <span class="s-neutral">L</span> = the <b>lag</b>: how many past days one row sees. <span class="s-neutral">T</span> = the number of days.
+    <span class="s-param">β<sub>0</sub></span> = our bias b, <span class="s-param">β<sub>1</sub>…β<sub>L</sub></span> = our weights w (<a href="../02-classic-ml/02-01-linear-regression.html">02-01</a>).
+    <b>R²</b> here is always on <span class="s-test">test</span> days. On held-out data it can go below 0 (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#regression-metrics">02-06 §7</a>); ISLP's other chapters quote it on training data.
+  </div>
+
+  <!-- ─────────────────────────────── 1. Autocorrelation -->
+  <h2 id="autocorrelation">1. One long series that remembers</h2>
+  <p>The book's data: the New York Stock Exchange, every trading day from December 3, 1962 to December 31, 1986. <span class="s-neutral">T</span> = 6,051 days, three numbers per day:</p>
+  <div class="table-scroll"><table>
+    <tr><th>Column</th><th>Symbol</th><th>What it is</th></tr>
+    <tr><td><code>log_volume</code></td><td><span class="s-data">v<sub>t</sub></span></td><td>How much was traded that day, compared with the average of the last 100 days, on a log scale. <b>This is what we forecast.</b></td></tr>
+    <tr><td><code>DJ_return</code></td><td><span class="s-data">r<sub>t</sub></span></td><td>The day's change of the Dow Jones index (difference of its log on two consecutive days).</td></tr>
+    <tr><td><code>log_volatility</code></td><td><span class="s-data">z<sub>t</sub></span></td><td>How wildly prices moved that day (from absolute price moves), on a log scale.</td></tr>
+  </table></div>
+  <p>Prices are famously hard to predict. <b>Volume</b> is easier, and useful for planning. For you, read "volume" as requests per second, queue depth or disk usage: the method is the same.</p>
+
+  <div class="card">
+    <div class="stage"><svg id="ser-chart" viewBox="0 0 640 318" role="img" aria-label="The three series over 165 trading days"></svg>
+      <p class="stage-caption">165 real trading days (<span id="ser-from"></span> to <span id="ser-to"></span>), each column standardized: 0 = its 24-year mean, 1 = one standard deviation. The book's Figure 10.14 shows all 24 years.</p></div>
+  </div>
+
+  <p>Look at the top line. A busy day is usually followed by a busy day. Days are <b>not independent</b>. The name for this is <b>autocorrelation</b>: the correlation of a series with itself, some days earlier.</p>
+  <div class="formula" id="acf-formula">
+    <span class="eq"><span data-sym="acf">autocorrelation(<span class="s-neutral" data-sym="lag">ℓ</span>)</span> = <span data-sym="cor">Cor</span>( <span class="s-data" data-sym="today">v<sub>t</sub></span> , <span class="s-data" data-sym="earlier">v<sub>t−ℓ</sub></span> )</span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">ℓ</dt><dd>the <b>lag</b>: how many days apart the two values are.</dd>
+    <dt class="s-data">v<sub>t</sub>, v<sub>t−ℓ</sub></dt><dd>every pair of days that are ℓ apart. All pairs go into one correlation.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="controls"><div id="acf-lag"></div></div>
+    <div class="pair">
+      <div class="stage"><svg id="acf-bars" viewBox="0 0 400 300" role="img" aria-label="The autocorrelation for every lag from 1 to 37"></svg>
+        <p class="stage-caption">All 6,051 days: the autocorrelation at every lag (the book's Figure 10.15). Bright bar = your lag.</p></div>
+      <div class="stage"><svg id="acf-scatter" viewBox="0 0 400 300" role="img" aria-label="Each day's volume against the volume some days earlier"></svg>
+        <p class="stage-caption">The 165 days above: one dot per pair (<span class="s-data">v<sub>t−ℓ</sub></span>, <span class="s-data">v<sub>t</sub></span>). A thin diagonal cloud = strong autocorrelation.</p></div>
+    </div>
+    <div class="readout">
+      <span>lag <b class="s-neutral" id="acf-l"></b></span>
+      <span>all 6,051 days <b class="s-data" id="acf-full"></b></span>
+      <span>these 165 days <b class="s-data" id="acf-win"></b></span>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="acf-play">▶ Sweep the lag</button>
+      <button id="acf-reset">↺ Reset</button>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Slide the lag</strong>
+    <ol>
+      <li>Lag 1: 0.67. Yesterday says a lot about today.</li>
+      <li>Lag 5: still 0.46, a little <b>above</b> lag 4. Five trading days = one week: the same weekday again.</li>
+      <li>Lag 20: 0.23. Even a month back there is signal. The book: "correlations above 0.2 as far as 20 days apart".</li>
+    </ol>
+  </div>
+  <div class="grid">
+    <div class="card"><h4>The target is also an input</h4><p>You predict <span class="s-data">v<sub>t</sub></span> from <span class="s-data">v<sub>t−1</sub></span>, <span class="s-data">v<sub>t−2</sub></span>, … The same column is on both sides. In every earlier lesson features and label were different columns.</p></div>
+    <div class="card"><h4>Rows are not independent</h4><p>Neighboring days share information. So a <b>random</b> train / test split lets the model peek. You must split by time (<a href="#window-10">break it below</a>).</p></div>
+    <div class="card"><h4>One series, not 25,000</h4><p>03-07 had many documents. Here there is a single series. The trick of the next section turns it into many short ones.</p></div>
+  </div>
+  <div class="callout why">
+    <strong>DevOps twin: your dashboards are time series</strong>
+    Requests per second at 14:05 is close to the value at 14:04 (lag 1), and close to yesterday's 14:05 (a seasonal lag). Autoscalers and capacity plans are forecasts of exactly this kind.
+  </div>
+
+  <!-- ─────────────────────────────── 2. The sliding window -->
+  <h2 id="sliding-window">2. The sliding window: one series becomes 6,046 rows</h2>
+  <p>Pick a lag <span class="s-neutral">L</span> (the book: 5 days). Lay a window of <span class="s-neutral">L</span> days on the series. The window is <span class="s-data">X</span>, the next day's volume is <span class="s-data">y</span>. Move one day, repeat.</p>
+  <div class="formula sm">
+    <span class="eq"><span class="s-data">X<sub>1</sub></span> = (<span class="s-data">v<sub>t−L</sub></span>, <span class="s-data">r<sub>t−L</sub></span>, <span class="s-data">z<sub>t−L</sub></span>)</span>
+    <span class="eq">…</span>
+    <span class="eq"><span class="s-data">X<sub>L</sub></span> = (<span class="s-data">v<sub>t−1</sub></span>, <span class="s-data">r<sub>t−1</sub></span>, <span class="s-data">z<sub>t−1</sub></span>)</span>
+    <span class="eq"><span class="s-data">Y</span> = <span class="s-data">v<sub>t</sub></span></span>
+  </div>
+  <p class="muted small">ISLP (10.20). Each <span class="s-data">X<sub>ℓ</sub></span> is one day: a vector of 3 numbers. A row is <span class="s-neutral">L</span> such days, oldest first. Every day t from L + 1 to T gives one row: T − L rows.</p>
+
+  <div class="card">
+    <div id="window-scene"></div>
+    <p class="muted small">Row counts are computed on this page from T = 6,051 and L = 5. The first rows in the detail box are the real first days of the data.
+      The four R² values were measured with the lab's code on all 6,051 days (AR(5) by least squares, test = 1980 to 1986).</p>
+  </div>
+
+  <div class="callout warn">
+    <strong>The book says 4,281 training sequences. It is 4,276</strong>
+    4,281 is the number of <b>days</b> before January 2, 1980. The first 5 days have no full window behind them, so they give no row: 4,281 − 5 = <b>4,276</b> training rows, plus 1,770 test rows = the 6,046 the book also states. The lab prints these counts.
+  </div>
+  <div class="callout">
+    <strong>"Is it cheating to use test days as inputs?" No.</strong>
+    To forecast January 9, 1980 the window holds January 2 to 8: days from the <span class="s-test">test</span> period. That is fine. The rule is not "never touch test data". The rule is <b>past → future</b>: an input may never be later than the day it predicts, and the <span class="s-param">weights</span> were fit on <span class="s-train">training</span> days only.
+    The split rule itself is leak 3, "time travel", in <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#leakage">02-06 §2</a>.
+  </div>
+
+  <!-- ─────────────────────────────── 3. AR(L) -->
+  <h2 id="autoregression">3. AR(L): a straight-line fit on the past</h2>
+  <p>The simplest model for these rows is linear regression (<a href="../02-classic-ml/02-01-linear-regression.html">02-01</a>). Features = the last <span class="s-neutral">L</span> values of the series. It is called <b>autoregression</b>, AR(<span class="s-neutral">L</span>): the series regressed on itself.</p>
+  <p>First with the volume alone. The rows of the sliding window, written as the matrix <span class="s-data">M</span> and the vector <span class="s-data">y</span> of ISLP (10.21). These are the real first rows (day 1 = December 3, 1962):</p>
+  <div class="table-scroll"><table class="mat" id="mat"></table></div>
+  <p class="muted small">The column of 1s is for the intercept <span class="s-param">β<sub>0</sub></span>. Note the diagonal pattern: each value walks one column to the right per row. ISLP orders the columns newest first; the RNN below wants oldest first. Least squares does not care about column order.</p>
+
+  <div class="formula" id="ar-formula">
+    <span class="eq"><span class="s-pred" data-sym="hat">v̂<sub>t</sub></span> = <span class="s-param" data-sym="b0">β<sub>0</sub></span> + <span data-sym="t1"><span class="s-param" data-sym="beta">β<sub>1</sub></span> <span class="s-data" data-sym="past">v<sub>t−1</sub></span></span> + <span data-sym="t2"><span class="s-param">β<sub>2</sub></span> <span class="s-data">v<sub>t−2</sub></span></span> + <span data-sym="dots">⋯</span> + <span data-sym="tL"><span class="s-param">β<sub>L</sub></span> <span class="s-data">v<sub>t−L</sub></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">v̂<sub>t</sub></dt><dd>the forecast for day t ("v-hat").</dd>
+    <dt class="s-param">β<sub>0</sub> … β<sub>L</sub></dt><dd>L + 1 weights, fit once by least squares on the <span class="s-train">training</span> rows.</dd>
+    <dt class="s-data">v<sub>t−1</sub> … v<sub>t−L</sub></dt><dd>the window: yesterday back to L days ago.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="btn-row pick" id="fc-model">
+      <button data-m="arv" aria-pressed="true">AR(5), volume only</button>
+      <button data-m="ar3">AR(5), all three series</button>
+      <button data-m="straw">"Same as yesterday"</button>
+    </div>
+    <div class="stage"><svg id="fc-chart" viewBox="0 0 640 300" role="img" aria-label="Observed volume and the forecast, day by day, over the first 160 test days"></svg>
+      <p class="stage-caption"><span class="s-data">blue</span> = what happened · <span class="s-pred">green</span> = the forecast, made one day ahead · box = the 5-day window · <span class="s-loss">red</span> = today's miss</p></div>
+    <div class="controls"><div id="fc-day"></div></div>
+    <div class="readout">
+      <span>forecast <b class="s-pred" id="fc-hat"></b></span>
+      <span>happened <b class="s-data" id="fc-true"></b></span>
+      <span>miss <b class="s-loss" id="fc-miss"></b></span>
+      <span>R² on these 160 days <b id="fc-r2"></b></span>
+    </div>
+    <p class="status muted" id="fc-status"></p>
+    <div class="btn-row">
+      <button class="primary" id="fc-play">▶ Slide the window</button>
+      <button id="fc-reset">↺ Reset</button>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Baseline first</strong>
+    <ol>
+      <li>Press <b>"Same as yesterday"</b>. The green line is the blue line shifted one day right. It looks good! This is the <b>straw man</b>: a simple, sensible forecast to beat.</li>
+      <li>Back to <b>AR(5)</b>. The green line is smoother: it does not chase every spike one day late.</li>
+      <li>Compare the R² values. Then read the full-test numbers below: on all 1,770 test days the gap is larger.</li>
+    </ol>
+  </div>
+
+  <h3>All three series: 3L + 1 columns</h3>
+  <p>Yesterday's return and volatility may help too. Put them into the row: <span class="s-neutral">L</span> days × 3 numbers = 15 features, plus the intercept = <b>16</b> weights. Turning the 5 × 3 window into one flat row of 15 is called <b>flattening</b>.</p>
+  <div class="card">
+    <div class="bars" id="ar-bars"></div>
+    <p class="muted small">Test R² on all 1,770 test days (1980 to 1986), measured by the lab. The book: 0.18 for the straw man, 0.41 for AR(5) with all three series.</p>
+  </div>
+
+  <h3>How long should the window be?</h3>
+  <div class="card">
+    <div class="stage"><svg id="lag-chart" viewBox="0 0 640 280" role="img" aria-label="Test R squared of AR(L) for L from 1 to 10"></svg>
+      <p class="stage-caption">AR(L) with all three series (solid) and volume only (dashed), L = 1 … 10. The curve flattens at L = 5: one trading week.</p></div>
+  </div>
+  <div class="callout warn">
+    <strong>Do not pick L from this chart</strong>
+    It shows <span class="s-test">test</span> R², to teach. The book: L "should be chosen with care, perhaps using validation data". Cut a validation period off the <b>end</b> of the training years, pick L there, then score once on the test years (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#leakage">02-06 §2</a>, leak 5).
+  </div>
+
+  <p>The book's code builds the lag columns with pandas, then fits scikit-learn's <code>LinearRegression</code>:</p>
+  <pre><code>NYSE = load_data('NYSE')                               <span class="k-dim"># from ISLP import load_data · bundled, no download</span>
+cols = ['DJ_return', 'log_volume', 'log_volatility']
+<span class="k-data">X</span> = pd.DataFrame(StandardScaler(with_mean=True, with_std=True).fit_transform(NYSE[cols]),
+                 columns=NYSE[cols].columns, index=NYSE.index)
+
+for lag in range(1, 6):                                <span class="k-dim"># 5 lags × 3 columns = 15 new columns</span>
+    for col in cols:
+        newcol = np.zeros(<span class="k-data">X</span>.shape[0]) * np.nan
+        newcol[lag:] = <span class="k-data">X</span>[col].values[:-lag]            <span class="k-dim"># the column, moved down by `lag` days</span>
+        <span class="k-data">X</span>.insert(len(<span class="k-data">X</span>.columns), "{0}_{1}".format(col, lag), newcol)
+<span class="k-data">X</span>.insert(len(<span class="k-data">X</span>.columns), 'train', NYSE['train'])
+<span class="k-data">X</span> = <span class="k-data">X</span>.dropna()                                        <span class="k-dim"># the first 5 days have no full history: 6,046 rows left</span>
+
+<span class="k-data">Y</span>, train = <span class="k-data">X</span>['log_volume'], <span class="k-data">X</span>['train']
+<span class="k-data">X</span> = <span class="k-data">X</span>.drop(columns=['train'] + cols)                  <span class="k-dim"># drop TODAY's three columns: only the past stays</span>
+
+<span class="k-param">M</span> = LinearRegression()
+<span class="k-param">M</span>.fit(<span class="k-data">X</span>[train], <span class="k-data">Y</span>[train])
+<span class="k-param">M</span>.score(<span class="k-data">X</span>[~train], <span class="k-data">Y</span>[~train])                         <span class="k-dim"># test R²: 0.4129</span></code></pre>
+  <div class="table-scroll"><table>
+    <tr><th>Call</th><th>What it does</th></tr>
+    <tr><td><code>StandardScaler().fit_transform(…)</code></td><td>Each column: minus its mean, divided by its standard deviation (<a href="../02-classic-ml/02-01-linear-regression.html#scaling">02-01 §5</a>).</td></tr>
+    <tr><td><code>newcol[lag:] = X[col].values[:-lag]</code></td><td>The shift. Row t gets the value of row t − lag. The first <code>lag</code> rows stay empty (<code>np.nan</code>, "not a number").</td></tr>
+    <tr><td><code>X.dropna()</code></td><td>Removes rows with an empty cell: the days without a full window.</td></tr>
+    <tr><td><code>X.drop(columns=['train'] + cols)</code></td><td>Removes today's values. Forgetting this is the leak of <a href="#window-8">step 8</a>.</td></tr>
+    <tr><td><code>M.score(X, Y)</code></td><td>R² of a fitted scikit-learn regressor on the rows you pass.</td></tr>
+  </table></div>
+  <div class="callout">
+    <strong>The book fits the scaler on all days, test years included</strong>
+    Strictly that is leak 1 of <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#leakage">02-06 §2</a>: the test years help to set the mean and the spread. For least squares it changes nothing: rescaling a column does not change what a linear model can fit (02-01 §5), and the lab measures the same 0.4129 with a train-only scaler. For a neural net it can matter. In your own work, fit the scaler on the training period.
+  </div>
+
+  <!-- ─────────────────────────────── 4. RNN vs AR vs dense -->
+  <h2 id="three-models">4. Three models on the same windows</h2>
+  <div class="grid">
+    <div class="card"><h4>AR(5)</h4><p>Flatten the window to 15 numbers. One weighted sum. <b>16</b> <span class="s-param">weights</span>. Fit exactly by least squares, in milliseconds.</p></div>
+    <div class="card"><h4>Non-linear AR</h4><p>The same 15 numbers into a dense net with one hidden layer (<a href="03-03-layers-and-forward-pass.html">03-03</a>). It can bend the fit. Trained with SGD (<a href="03-05-training-loop-in-pytorch.html">03-05</a>).</p></div>
+    <div class="card"><h4>RNN</h4><p>Keep the window as 5 steps × 3 numbers. Read it day by day with shared <span class="s-param">W</span>, <span class="s-param">U</span>; predict from the last memory <span class="s-neutral">A<sub>5</sub></span> (<a href="03-07-recurrent-networks.html">03-07</a>).</p></div>
+  </div>
+  <p>"The RNN and AR models are very similar" (ISLP). Same rows, same target. The RNN adds a hidden state and a non-linearity. The price is more knobs:</p>
+  <div class="formula sm">
+    <span class="eq">RNN: <span class="s-param">13</span> + <span class="s-neutral">12</span> × (1 + <span class="s-neutral">3</span> + <span class="s-neutral">12</span>) = <span class="s-param">205</span></span>
+    <span class="eq">AR(5): 3 × <span class="s-neutral">5</span> + 1 = <span class="s-param">16</span></span>
+  </div>
+  <p class="muted small"><span class="s-neutral">K</span> = 12 hidden units, 3 inputs per day. 12 × (1 + 3 + 12): each unit has an intercept, 3 input weights (<span class="s-param">W</span>) and 12 memory weights (<span class="s-param">U</span>). 13: the output layer <span class="s-param">B</span>. The count is explained in <a href="03-07-recurrent-networks.html#count-formula">03-07 §4</a>.
+    PyTorch's <code>nn.RNN</code> keeps two intercept vectors per unit, so its summary shows 12 more: <b>217</b>.</p>
+
+  <p>The RNN wants each row as a small table, <b>oldest day first</b>. The book reorders the columns and reshapes:</p>
+  <pre><code>ordered_cols = []
+for lag in range(5, 0, -1):                      <span class="k-dim"># 5, 4, 3, 2, 1: oldest first</span>
+    for col in cols:
+        ordered_cols.append('{0}_{1}'.format(col, lag))
+<span class="k-data">X</span> = <span class="k-data">X</span>.reindex(columns=ordered_cols)
+<span class="k-data">X_rnn</span> = <span class="k-data">X</span>.to_numpy().reshape((-1, 5, 3))        <span class="k-dim"># (6046, 5, 3): rows, days, numbers per day. -1 = "work it out"</span>
+
+class NYSEModel(nn.Module):
+    def __init__(self):
+        super(NYSEModel, self).__init__()
+        self.<span class="k-param">rnn</span> = nn.RNN(3, 12, batch_first=True)  <span class="k-dim"># 3 inputs per step, K = 12 hidden units</span>
+        self.<span class="k-param">dense</span> = nn.Linear(12, 1)
+        self.dropout = nn.Dropout(0.1)
+    def forward(self, x):
+        val, h_n = self.<span class="k-param">rnn</span>(x)                    <span class="k-dim"># val [B, 5, 12]: the memory A after every day</span>
+        val = self.<span class="k-param">dense</span>(self.dropout(val[:, -1]))  <span class="k-dim"># keep only the LAST day: A₅ → one number</span>
+        return torch.flatten(val)
+
+nyse_dm = SimpleDataModule(nyse_train, nyse_test, num_workers=min(4, max_num_workers),
+                           validation=nyse_test, batch_size=64)
+nyse_optimizer = RMSprop(nyse_model.parameters(), lr=0.001)
+nyse_module = SimpleModule.regression(nyse_model, optimizer=nyse_optimizer, metrics={'r2': R2Score()})
+nyse_trainer = Trainer(deterministic=True, max_epochs=200, callbacks=[ErrorTracker()])
+nyse_trainer.fit(nyse_module, datamodule=nyse_dm)
+nyse_trainer.test(nyse_module, datamodule=nyse_dm)     <span class="k-dim"># [{'test_loss': 0.6141, 'test_r2': 0.4172}]</span></code></pre>
+  <div class="table-scroll"><table>
+    <tr><th>Call</th><th>What it does</th></tr>
+    <tr><td><code>nn.RNN(3, 12, batch_first=True)</code></td><td>The cell of 03-07: 3 numbers in per step, 12 hidden units. <code>batch_first=True</code>: input shape [batch, steps, features]. Its activation is tanh unless you pass <code>nonlinearity='relu'</code>.</td></tr>
+    <tr><td><code>val[:, -1]</code></td><td>Of all 5 memories keep the last. That is ISLP's "only O<sub>L</sub> is used".</td></tr>
+    <tr><td><code>nn.Dropout(0.1)</code></td><td>In training, zero a random 10% of the 12 numbers and scale the rest by 1 / 0.9. Off in <code>eval()</code> mode (<a href="03-05-training-loop-in-pytorch.html#dropout">03-05 §11</a>).</td></tr>
+    <tr><td><code>SimpleDataModule(…)</code></td><td>ISLP's helper around the <code>DataLoader</code>s of <a href="03-05-training-loop-in-pytorch.html">03-05 §6</a>: train (shuffled), validation, test.</td></tr>
+    <tr><td><code>SimpleModule.regression(…)</code></td><td>ISLP's helper that holds the model, the loss (MSE), the optimizer and the metrics. Lightning's <code>Trainer</code> then runs the loop of <a href="03-05-training-loop-in-pytorch.html#the-loop">03-05 §5</a> for you (both helpers: <a href="03-05-training-loop-in-pytorch.html#packaged">03-05 §11</a>).</td></tr>
+    <tr><td><code>R2Score()</code></td><td>R² from the <code>torchmetrics</code> package, computed on the GPU.</td></tr>
+    <tr><td><code>RMSprop(…, lr=0.001)</code></td><td>The optimizer: per-knob step sizes, like Adam without momentum (<a href="../02-classic-ml/02-03-gradient-descent-deep-dive.html#adam">02-03 §6</a>).</td></tr>
+  </table></div>
+  <div class="callout warn">
+    <strong>The book …; today …</strong>
+    <ul>
+      <li>The book: <code>from pytorch_lightning.utilities.seed import seed_everything</code>. Today (Lightning 2.x): <code>from pytorch_lightning import seed_everything</code>. The old line is an ImportError.</li>
+      <li>The book: <code>pd.merge(X, pd.get_dummies(NYSE['day_of_week']), on='date')</code>. Today (pandas 2.3) this stops with <code>InvalidIndexError</code>: <code>day_of_week</code> is a categorical column, so the dummy columns get a categorical index. Write <code>pd.get_dummies(NYSE['day_of_week'].astype(str))</code>.</li>
+      <li><code>num_workers=min(4, max_num_workers)</code> in a <b>script</b> needs <code>if __name__ == "__main__":</code> on Python 3.14 (<code>labs/README.md</code>). The lab uses <code>num_workers=0</code>: 4,276 small rows are already in memory.</li>
+      <li><code>validation=nyse_test</code>: the book passes the test set as validation data to watch progress, and warns: do not use it for early stopping, "since then the test performance would be biased".</li>
+    </ul>
+  </div>
+
+  <h3>The scoreboard</h3>
+  <div class="card">
+    <div class="btn-row pick" id="res-pick">
+      <button data-k="plain" aria-pressed="true">lags only</button>
+      <button data-k="day">+ day_of_week</button>
+    </div>
+    <div class="bars" id="res-bars"></div>
+    <p class="muted small" id="res-note"></p>
+  </div>
+  <div class="two-col">
+    <div>
+      <p><b>day_of_week.</b> The weekday of the target day is known in advance from the calendar, so it is a legal input. Five trading days → five 0/1 columns (one-hot, <a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>). 15 + 5 = 20 features.</p>
+      <p>Every model gains about 0.05. The book's non-linear AR on these 20 features:</p>
+      <pre><code>class NonLinearARModel(nn.Module):
+    def __init__(self):
+        super(NonLinearARModel, self).__init__()
+        self._forward = nn.Sequential(nn.Flatten(),
+                                      nn.Linear(20, 32),
+                                      nn.ReLU(),
+                                      nn.Dropout(0.5),
+                                      nn.Linear(32, 1))
+    def forward(self, x):
+        return torch.flatten(self._forward(x))</code></pre>
+    </div>
+    <div class="card">
+      <h4>Mean volume by weekday</h4>
+      <div class="wk" id="wk"></div>
+      <div class="wk-axis"><span>mon</span><span>tue</span><span>wed</span><span>thu</span><span>fri</span></div>
+      <p class="muted small">All 6,051 days, standardized volume. <b>The book says</b> "trading volume is often higher on Mondays and Fridays". <b>In this data</b> Monday is the quietest day and Wednesday the busiest. Either way the weekday carries signal.</p>
+    </div>
+  </div>
+  <div class="callout why">
+    <strong>13 times the knobs, the same score</strong>
+    AR(5): 16 weights, R² 0.41. RNN: 205 weights, R² 0.42. The book's LSTM runs gained "up to 1%" more. When a simple model does as well, take the simple one: it trains in milliseconds and you can read its weights (ISLP 10.6).
+    Try the big model too, but always next to the baseline.
+  </div>
+
+  <!-- ─────────────────────────────── 5. Your own metrics -->
+  <h2 id="your-metrics">5. Forecasting your own metrics: the checklist</h2>
+  <div class="table-scroll"><table>
+    <tr><th>Do</th><th>Why</th><th>Here</th></tr>
+    <tr><td><b>Baseline first</b></td><td>"Same as last value" is free and often strong. A model must beat it.</td><td>R² 0.18 → 0.41</td></tr>
+    <tr><td><b>Split by time</b></td><td>Rows next to each other share information. A random split flatters the model.</td><td><a href="#window-10">0.53 vs the honest 0.41</a></td></tr>
+    <tr><td><b>Only the past in X</b></td><td>Any column measured at time t (or later) is not available when you forecast t.</td><td><a href="#window-8">0.51 with today's columns</a></td></tr>
+    <tr><td><b>Calendar features are fine</b></td><td>Weekday, hour, holiday: known ahead of time.</td><td>+0.05 from <code>day_of_week</code></td></tr>
+    <tr><td><b>Pick L on validation data</b></td><td>The lag is a setting like any other.</td><td>flat after L = 5</td></tr>
+    <tr><td><b>Scale with training statistics</b></td><td>Mean and spread of the future are not known today.</td><td>no effect on least squares</td></tr>
+    <tr><td><b>Linear model before neural net</b></td><td>Fewer knobs, exact fit, readable weights.</td><td>16 vs 205 weights</td></tr>
+  </table></div>
+  <div class="grid">
+    <div class="card"><h4>Seasonality as a lag</h4><p>For per-minute metrics, add the value 1 day and 1 week ago to the window (lags 1440 and 10080), or hour-of-day and weekday as one-hot columns.</p></div>
+    <div class="card"><h4>More than one step ahead</h4><p>This lesson forecasts 1 day ahead. For h steps: make <span class="s-data">y</span> = <span class="s-data">v<sub>t+h−1</sub></span> and train one model per horizon, or feed forecasts back in as inputs (errors add up).</p></div>
+    <div class="card"><h4>What ISLP leaves out</h4><p>Trends, seasonal models (ARIMA and friends) and prediction intervals are a field of their own. The window idea here is what neural forecasters and gradient-boosted trees use too.</p></div>
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>A time series is <b>autocorrelated</b>: values near in time are similar. NYSE volume: 0.67 at lag 1, still 0.23 at lag 20.</li>
+      <li>The <b>sliding window</b> turns one series of T days into T − L rows: the last <span class="s-neutral">L</span> days are <span class="s-data">X</span>, the next value is <span class="s-data">y</span>. 6,051 days, L = 5 → 6,046 rows.</li>
+      <li><b>AR(L)</b> = linear regression on the flattened window: <span class="mexpr"><span class="s-pred">v̂<sub>t</sub></span> = <span class="s-param">β<sub>0</sub></span> + <span class="s-param">β<sub>1</sub></span><span class="s-data">v<sub>t−1</sub></span> + ⋯ + <span class="s-param">β<sub>L</sub></span><span class="s-data">v<sub>t−L</sub></span></span>. With 3 series: 3L + 1 = 16 weights.</li>
+      <li><b>Split by time.</b> Train on 1962 to 1979, test on 1980 to 1986. Test-period days may be inputs; they may never be later than the target.</li>
+      <li>Always score against a <b>straw man</b>: "same as yesterday" gets R² 0.18, AR(5) 0.41.</li>
+      <li>RNN (205 weights) 0.42, non-linear AR 0.42. With <code>day_of_week</code>: 0.46 / 0.46 / 0.47. More knobs bought almost nothing.</li>
+      <li>Two leaks that look like success: today's columns left in X (0.51), a random split (0.53).</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/03-08_time_series_forecasting.py</code></strong><br>
+    You write the autocorrelation, the sliding window, R², the straw man and AR(5) by least squares in NumPy, add <code>day_of_week</code>, then build the book's <code>NYSEModel</code> and train it and the non-linear AR with Lightning (ISLP's <code>SimpleDataModule</code> / <code>SimpleModule</code>). The NYSE data ships with the ISLP package: no download.
+    Filled, it runs about 1 minute (200 epochs of the RNN, as the book) and prints your device. Setup: <code>labs/README.md</code>, ISLP section.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>An Introduction to Statistical Learning (ISLP), Chapter 10</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor. <b>10.5.2</b> <i>"Time Series Forecasting"</i> (RNN forecaster, autoregression) and the "Time Series Prediction" half of lab <b>10.9.6</b>.
+    Same data, models and code as the book. Changed or added here: the pictures show 165 of the 6,051 days; the leak and random-split experiments, the scaler note, the L sweep and the checklist are extras; the book's 4,281 sequences are 4,276; its Monday / Friday remark does not match the data; two API changes are labeled above.
+    The LSTM variant (+1%) is only quoted. Measured today vs the book: AR(5) 0.413 / 0.41, + day 0.460 / 0.46, RNN 0.416–0.418 / 0.417, non-linear AR + day 0.464–0.466 / 0.466.
+    <br><b>Sources the book cites:</b> NYSE data: LeBaron &amp; Weigend, <i>"A bootstrap evaluation of the effect of data splitting on financial time series"</i>, IEEE Transactions on Neural Networks 9(1): 213–220 (1998).
+  </div>
+
+  <div class="next-prev">
+    <a href="03-07-recurrent-networks.html"><small>◀ Previous</small>03-07 · Recurrent networks</a>
+    <a class="next" href="../04-tokens-and-embeddings/04-01-tokenization.html"><small>Next ▶</small>04-01 · Tokens</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, clamp, fmt, num, svg, player, pressOne } = AiLab;
+  const EX = {}, LIVE = {};
+  const refresh = (...names) => names.forEach((name) => { if (EX[name]) EX[name].refresh(); });
+
+  /* ── Real data, embedded. win = 165 consecutive days (5 before the first test day + the first 160 test days), each [r, v, z],
+     standardized with the mean and std of all 6,051 days. acf = autocorrelation of log_volume, lags 1…37, all days.
+     head = the first 8 days of the data. b0, b = AR(5) on all three series; bv0, bv = AR(5) on the volume alone: both fit by least
+     squares on the 4,276 training rows (rows of b and entries of bv: oldest day first). Source: labs/03-08, ISLP's NYSE data. ── */
+  const NYSE = {"first":"1980-01-02","last":"1980-08-18","win":[[0.61,0.01,-0.41],[0.02,-1.25,-0.37],[0.44,-0.91,-0.56],[0.14,-0.49,-0.62],[0.06,-1.11,-0.69],[-1.61,0.54,0.27],[-0.57,1.45,0.38],[1.22,0.37,0.5],[0.47,0.92,0.21],[2.31,1.69,0.38],[0.86,2.53,0.73],[-0.01,1.84,0.61],[0.37,1.58,0.49],[0.14,1.57,0.37],[-0.63,1.5,0.39],[0.63,2.57,0.38],[-0.23,1.59,0.22],[-0.75,0.98,0.19],[-0.46,1.04,0.13],[0.43,1.24,0.07],[0.11,1.23,0.11],[1.09,1.85,0.3],[-0.24,0.86,0.11],[-0.25,1.41,0.34],[0.31,1.52,0.26],[-0.72,1.16,0.42],[0.1,2.21,0.29],[1.17,0.71,0.38],[-0.74,0.37,0.3],[-0.03,0.24,0.24],[0.61,1.15,0.31],[0.59,1.58,0.3],[0.37,1.58,0.33],[0.5,1.61,0.34],[-1.33,0.76,0.46],[0.59,2.05,0.44],[-0.71,0.94,0.32],[-1.13,0.59,0.39],[-0.94,-0.13,0.26],[1.07,0.36,0.31],[0.61,0.99,0.25],[-2.23,0.68,0.87],[-0.82,-0.21,0.74],[-0.51,-0.12,0.63],[0.24,0.51,0.72],[-0.92,-0.09,0.76],[0.09,-0.26,0.63],[-0.94,-0.28,0.59],[-1.49,0.35,0.87],[-1.83,0.8,0.89],[0.86,0.82,0.94],[-1.13,0.91,0.95],[-0.75,0.25,0.87],[1.2,0,0.87],[-0.66,-0.37,0.83],[-1.39,-0.95,0.87],[-0.69,-0.68,0.8],[-0.28,-0.46,0.75],[-3.52,0.58,1.35],[-0.21,-0.54,1.29],[-0.19,-1.03,1.2],[-0.01,-1.09,1.1],[-0.33,-0.26,1.08],[-3.06,0.2,1.52],[-0.64,-0.49,1.34],[-1.56,1.75,1.34],[2.56,0.4,1.57],[-0.22,-0.75,1.47],[0.09,-1.23,1.35],[-0.83,-0.86,1.32],[-0.08,-1.84,1.19],[0.01,-1.67,1.09],[1.74,-1.31,1.21],[0.11,-1.14,1.07],[0.94,-1.02,1.01],[-0.01,-1.55,0.87],[0.31,-2.66,0.72],[1.72,-2.03,0.86],[-0.61,-0.33,0.84],[-2.01,-1.16,0.99],[-0.25,-1.98,0.89],[0.36,-1.86,0.78],[2.74,0.5,1.04],[0.21,-0.01,0.89],[-0.07,-0.76,0.76],[0.75,-1.72,0.71],[-1.38,-1.43,0.82],[-0.68,-1.8,0.74],[-0.4,-1.37,0.66],[0.61,-1.21,0.63],[0.8,-1.83,0.62],[-0.92,-1.55,0.63],[0.22,-0.93,0.55],[1.08,-1.18,0.59],[0.17,-0.94,0.54],[-0.22,-0.54,0.45],[0.5,0.05,0.44],[1.05,0.46,0.46],[-0.07,-0.19,0.33],[-0.61,0.27,0.33],[-0.38,0.18,0.3],[1.76,0.67,0.55],[1.06,0.87,0.55],[-0.61,0.82,0.47],[0.27,0.45,0.39],[-0.9,0.48,0.42],[1.55,0.54,0.46],[-0.38,-0.5,0.39],[-0.59,0.01,0.35],[0.84,-0.14,0.36],[0.02,-0.1,0.25],[0.5,-0.52,0.2],[1.43,0.82,0.31],[0.92,0.33,0.33],[-0.87,-0.31,0.33],[1.49,0.41,0.42],[0.84,0.37,0.42],[0.14,0.92,0.34],[0.09,0.36,0.26],[0.1,-0.07,0.18],[-0.34,0.15,0.13],[0.87,0.23,0.16],[0.89,0.53,0.19],[0.23,0.9,0.13],[0.2,0.39,0.06],[-0.2,0.72,0.01],[-0.07,0.3,-0.08],[0.82,-0.82,-0.05],[-0.39,-0.01,-0.11],[-1.18,-0.4,-0.01],[1.37,0.32,0.11],[0.58,0.68,0.08],[0.69,-0.31,0.07],[0.61,0.01,0.05],[-0.63,-0.1,0.04],[-0.43,-0.07,0],[1.84,0.54,0.21],[0.2,0.44,0.14],[1.27,0.39,0.21],[1.29,0.59,0.27],[0.36,0.84,0.21],[-0.39,0.84,0.17],[-0.61,0.08,0.14],[0.55,0.33,0.12],[0.31,0.12,0.05],[-0.3,0.02,0],[1.02,0.37,0.06],[-0.41,0.24,0.03],[-0.34,-0.33,-0.01],[-0.1,-0.2,-0.08],[1.52,0.61,0.08],[-0.1,0.37,0.02],[0.94,0.89,0.06],[1.17,1.58,0.11],[1.17,1.02,0.13],[0.72,0.62,0.11],[0.34,0.76,0.05],[-1.27,0.45,0.13],[0.24,0.35,0.08],[0.24,0.82,0.01],[-0.47,0.56,-0.02],[1.72,1.4,0.16],[0.01,0.91,0.09],[-0.35,0.22,0.04],[-1.89,0.23,0.24]],"acf":[0.673,0.498,0.459,0.46,0.455,0.384,0.335,0.335,0.328,0.336,0.293,0.267,0.255,0.266,0.263,0.222,0.199,0.202,0.232,0.227,0.176,0.151,0.165,0.197,0.179,0.131,0.127,0.148,0.163,0.141,0.109,0.107,0.126,0.138,0.097,0.067,0.058],"head":[[-0.55,0.18,-4.36],[0.91,1.52,-2.53],[0.43,2.28,-2.42],[-0.43,0.94,-2.37],[0.05,0.22,-2.5],[-1.3,0.61,-1.37],[-0.01,-0.01,-1.51],[0.38,0.04,-1.55]],"headDates":["1962-12-03","1962-12-04","1962-12-05","1962-12-06","1962-12-07","1962-12-10","1962-12-11","1962-12-12"],"b0":-0.0063,"b":[[-0.0301,0.0981,0.1522],[-0.0054,0.1196,-0.0354],[0.0377,0.0746,0.2195],[-0.028,0.0411,-0.9373],[0.0946,0.5075,0.5799]],"bv0":-0.0036,"bv":[0.0975,0.0986,0.0958,-0.0267,0.574]};
+  const T_DAYS = 6051, LAG = 5, TRAIN_DAYS = 4281;                 /* the book's numbers; the rest is computed */
+  const ROWS = T_DAYS - LAG, TRAIN_ROWS = TRAIN_DAYS - LAG, TEST_ROWS = T_DAYS - TRAIN_DAYS;
+  /* test R², measured by the lab on all 1,770 test days (cannot be recomputed from 165 days) */
+  const R2 = { straw: 0.1803, arv: 0.3732, ar3: 0.4129, leak: 0.5087, shuffled: 0.5331,
+    sweep3: [0.345, 0.365, 0.3868, 0.4004, 0.4129, 0.4133, 0.4111, 0.4128, 0.4125, 0.4155],
+    sweepV: [0.3335, 0.3347, 0.3501, 0.3625, 0.3732, 0.374, 0.3734, 0.3753, 0.3758, 0.3783] };
+  const V = NYSE.win.map((day) => day[1]);                         /* the volume of the 165 days */
+  const N = V.length - LAG;                                        /* 160 forecast days */
+  const meanOf = (list) => list.reduce((sum, v) => sum + v, 0) / list.length;
+  const r2Of = (y, pred) => { const m = meanOf(y); return 1 - y.reduce((s, v, i) => s + (v - pred[i]) ** 2, 0) / y.reduce((s, v) => s + (v - m) ** 2, 0); };
+  const corr = (a, b) => {
+    const ma = meanOf(a), mb = meanOf(b);
+    let sab = 0, saa = 0, sbb = 0;
+    a.forEach((v, i) => { sab += (v - ma) * (b[i] - mb); saa += (v - ma) ** 2; sbb += (b[i] - mb) ** 2; });
+    return { sab, saa, sbb, r: sab / Math.sqrt(saa * sbb) };
+  };
+  const f2 = (v) => fmt(v, 2), f3 = (v) => fmt(v, 3);
+  const pathOf = (points) => points.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
+  const niceDate = (iso) => { const [y, m, d] = iso.split("-").map(Number); return `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1]} ${d}, ${y}`; };
+
+  /* ── 1a. The three series ── */
+  {
+    const node = $("ser-chart"), bands = [["log_volume  v", 1], ["DJ_return  r", 0], ["log_volatility  z", 2]];
+    const left = 14, right = 630, bandH = 92, top = 6;
+    setText("ser-from", niceDate("1979-12-21")); setText("ser-to", niceDate(NYSE.last));
+    bands.forEach(([name, col], k) => {
+      const values = NYSE.win.map((day) => day[col]), lo = Math.min(...values), hi = Math.max(...values), y0 = top + k * (bandH + 12);
+      const X = (i) => left + (i / (values.length - 1)) * (right - left), Y = (v) => y0 + bandH - 6 - ((v - lo) / (hi - lo)) * (bandH - 26);
+      svg("rect", { x: left, y: y0, width: right - left, height: bandH, rx: 4, fill: "none", stroke: "var(--line)" }, node);
+      if (lo < 0 && hi > 0) svg("line", { class: "gridline", x1: left, x2: right, y1: Y(0), y2: Y(0) }, node);
+      svg("path", { class: "ser", d: pathOf(values.map((v, i) => [X(i), Y(v)])) }, node);
+      svg("text", { class: "band-name", x: left + 8, y: y0 + 15 }, node).textContent = name;
+      svg("line", { class: "split-line", x1: X(LAG - 0.5), x2: X(LAG - 0.5), y1: y0, y2: y0 + bandH }, node);
+    });
+  }
+
+  /* ── 1b. Autocorrelation: bars for every lag (all days) + the pairs of the 165-day window ── */
+  const pairsAt = (lag) => ({ today: V.slice(lag), earlier: V.slice(0, V.length - lag) });
+  {
+    const barsNode = $("acf-bars"), scNode = $("acf-scatter");
+    const bp = AiLab.plot(barsNode, { xMin: 0, xMax: 38, yMin: 0, yMax: 0.8, xTicks: [1, 5, 10, 15, 20, 25, 30, 35], yTicks: [0, 0.2, 0.4, 0.6, 0.8], xLabel: "lag ℓ (days)", yLabel: "autocorrelation" });
+    const bars = NYSE.acf.map((value, i) => svg("rect", { class: "acf-bar", x: bp.x(i + 1) - 3.4, width: 6.8, y: bp.y(value), height: bp.y(0) - bp.y(value) }, bp.layer));
+    const sp = AiLab.plot(scNode, { xMin: -3, xMax: 3, yMin: -3, yMax: 3, xTicks: [-2, 0, 2], yTicks: [-2, 0, 2], xLabel: "volume ℓ days earlier", yLabel: "volume today" });
+    svg("line", { class: "diag", x1: sp.x(-3), y1: sp.y(-3), x2: sp.x(3), y2: sp.y(3) }, sp.layer);
+    const dots = svg("g", {}, sp.layer);
+    const slider = AiLab.slider($("acf-lag"), { symbol: "ℓ", label: "lag: days between the two values", kind: "neutral", min: 1, max: 37, step: 1, value: 1, format: (v) => `${v} day${v > 1 ? "s" : ""}`, onInput: () => { sweep.stop(); render(); } });
+    function render() {
+      const lag = slider.value, { today, earlier } = pairsAt(lag);
+      bars.forEach((bar, i) => bar.classList.toggle("on", i + 1 === lag));
+      dots.replaceChildren();
+      today.forEach((v, i) => svg("circle", { class: "pair", cx: sp.x(earlier[i]), cy: sp.y(v), r: 3 }, dots));
+      setText("acf-l", `${lag}`); setText("acf-full", f2(NYSE.acf[lag - 1])); setText("acf-win", `${f2(corr(today, earlier).r)} (${today.length} pairs)`);
+      LIVE.lag = lag; refresh("acf");
+    }
+    const sweep = player($("acf-play"), "▶ Sweep the lag", () => { if (slider.value >= 37) return false; slider.set(slider.value + 1); render(); return true; }, 180);
+    $("acf-play").addEventListener("click", () => { if (sweep.running) { sweep.stop(); return; } if (slider.value >= 37) { slider.set(1); render(); } sweep.start(); });
+    $("acf-reset").addEventListener("click", () => { sweep.stop(); slider.reset(); render(); });
+    render();
+  }
+
+  /* ── 3a. The matrix M and the vector y, from the real first days (volume only, L = 5) ── */
+  {
+    const v = NYSE.head.map((day) => day[1]);
+    const head = `<tr><th>target t</th><th>1</th>${[1, 2, 3, 4, 5].map((k) => `<th>v<sub>t−${k}</sub></th>`).join("")}<th class="y">y = v<sub>t</sub></th></tr>`;
+    const rows = [5, 6, 7].map((t) => `<tr><td class="day">day ${t + 1}</td><td class="one">1</td>${[1, 2, 3, 4, 5].map((k) => `<td class="x">${f2(v[t - k])}</td>`).join("")}<td class="y">${f2(v[t])}</td></tr>`);
+    setHtml("mat", head + rows.join("") + `<tr><td class="day">… ${(ROWS - 3).toLocaleString("en-US")} more</td><td class="one">⋮</td><td class="x" colspan="5" style="text-align:center">⋮</td><td class="y">⋮</td></tr>`);
+  }
+
+  /* ── 3b. Forecasts over the 160 test days, recomputed here from the embedded window and weights ── */
+  const window3 = (i) => NYSE.win.slice(i, i + LAG);              /* the 5 days before forecast day i, oldest first */
+  const MODELS = {
+    arv: { name: "AR(5), volume only", predict: (i) => NYSE.bv0 + window3(i).reduce((sum, day, k) => sum + NYSE.bv[k] * day[1], 0), full: R2.arv },
+    ar3: { name: "AR(5), all three series", predict: (i) => NYSE.b0 + window3(i).reduce((sum, day, k) => sum + day.reduce((s, value, c) => s + NYSE.b[k][c] * value, 0), 0), full: R2.ar3 },
+    straw: { name: "same as yesterday", predict: (i) => V[i + LAG - 1], full: R2.straw },
+  };
+  const Y160 = V.slice(LAG);
+  Object.values(MODELS).forEach((model) => { model.pred = Y160.map((_, i) => model.predict(i)); model.r2 = r2Of(Y160, model.pred); });
+  {
+    const node = $("fc-chart");
+    const p = AiLab.plot(node, { xMin: 0, xMax: V.length - 1, yMin: -3.2, yMax: 3.2, yTicks: [-2, 0, 2], xTicks: [{ at: 5, label: "Jan 2" }, { at: 45, label: "Feb 29" }, { at: 85, label: "Apr 25" }, { at: 125, label: "Jun 23" }, { at: 164, label: "Aug 18" }],
+      xLabel: "trading days of 1980 (test period)", yLabel: "log_volume (standardized)", pad: { left: 52, right: 30 } });
+    const box = svg("rect", { class: "win-box", rx: 3 }, p.layer);
+    svg("path", { class: "ser", d: pathOf(V.map((v, i) => [p.x(i), p.y(v)])) }, p.layer);
+    const line = svg("path", { class: "ser fc" }, p.layer), miss = svg("line", { class: "miss" }, p.layer);
+    const target = svg("circle", { class: "tgt", r: 5 }, p.layer), hat = svg("circle", { class: "hat", r: 5 }, p.layer);
+    let key = "arv";
+    const slider = AiLab.slider($("fc-day"), { symbol: "t", label: "the day to forecast", kind: "data", min: 0, max: N - 1, step: 1, value: 24, format: (i) => `test day ${i + 1} of ${N}`, onInput: () => { run.stop(); render(); } });
+    function render() {
+      const model = MODELS[key], i = slider.value, at = i + LAG, pred = model.pred[i];
+      line.setAttribute("d", pathOf(model.pred.map((v, k) => [p.x(k + LAG), p.y(v)])));
+      box.setAttribute("x", p.x(i - 0.5)); box.setAttribute("width", p.x(LAG) - p.x(0)); box.setAttribute("y", p.y(3.2)); box.setAttribute("height", p.y(-3.2) - p.y(3.2));
+      target.setAttribute("cx", p.x(at)); target.setAttribute("cy", p.y(V[at])); hat.setAttribute("cx", p.x(at)); hat.setAttribute("cy", p.y(pred));
+      miss.setAttribute("x1", p.x(at)); miss.setAttribute("x2", p.x(at)); miss.setAttribute("y1", p.y(V[at])); miss.setAttribute("y2", p.y(pred));
+      setText("fc-hat", f2(pred)); setText("fc-true", f2(V[at])); setText("fc-miss", f2(pred - V[at])); setText("fc-r2", f2(model.r2));
+      setHtml("fc-status", `${model.name}: R² ${f2(model.r2)} on these 160 days · <b>${f2(model.full)}</b> on all ${TEST_ROWS.toLocaleString("en-US")} test days. A small window of time can look easier than the whole test period.`);
+      LIVE.day = i; refresh("ar");
+    }
+    const run = player($("fc-play"), "▶ Slide the window", () => { if (slider.value >= N - 1) return false; slider.set(slider.value + 1); render(); return true; }, 70);
+    $("fc-play").addEventListener("click", () => { if (run.running) { run.stop(); return; } if (slider.value >= N - 1) { slider.set(0); render(); } run.start(); });
+    $("fc-model").addEventListener("click", (event) => { const button = event.target.closest("button"); if (!button) return; key = button.dataset.m; pressOne($("fc-model"), "data-m", key); render(); });
+    $("fc-reset").addEventListener("click", () => { run.stop(); slider.reset(); key = "arv"; pressOne($("fc-model"), "data-m", key); render(); });
+    render();
+  }
+
+  /* ── 3c. Bars: straw man vs AR(5) ── */
+  const barRow = (name, sub, value, kind, max = 0.6) => `<div class="name">${name}${sub ? `<small>${sub}</small>` : ""}</div><div class="track c-${kind}"><i style="width:${clamp(value / max, 0, 1) * 100}%"></i></div><div class="val">${f3(value)}</div>`;
+  setHtml("ar-bars", barRow("Same as yesterday", "0 weights", R2.straw, "neutral") + barRow("AR(5), volume only", "L + 1 = 6 weights", R2.arv, "pred") + barRow("AR(5), all three series", "3L + 1 = 16 weights", R2.ar3, "pred"));
+
+  /* ── 3d. Test R² against the lag L ── */
+  {
+    const p = AiLab.plot($("lag-chart"), { xMin: 0.5, xMax: 10.5, yMin: 0.3, yMax: 0.44, xTicks: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], yTicks: [0.3, 0.34, 0.38, 0.42], xLabel: "lag L (days in the window)", yLabel: "test R²" });
+    svg("line", { class: "mark", x1: p.x(5), x2: p.x(5), y1: p.y(0.3), y2: p.y(0.44) }, p.layer);
+    [[R2.sweep3, "var(--pred)", ""], [R2.sweepV, "var(--pred)", "6 4"]].forEach(([list, color, dash]) => {
+      svg("path", { class: "lag-line", stroke: color, "stroke-dasharray": dash, d: pathOf(list.map((v, i) => [p.x(i + 1), p.y(v)])) }, p.layer);
+      list.forEach((v, i) => svg("circle", { class: "lag-dot", fill: color, cx: p.x(i + 1), cy: p.y(v), r: i === 4 ? 5.5 : 3.5 }, p.layer));
+    });
+    svg("text", { class: "note", x: p.x(5.15), y: p.y(0.4129) + 18 }, p.layer).textContent = `L = 5: ${f3(R2.sweep3[4])}`;
+    svg("text", { class: "note", x: p.x(7.1), y: p.y(0.374) + 20 }, p.layer).textContent = "volume only";
+  }
+
+  /* ── 4. Scoreboard: the book's numbers and today's (lab, RTX 3080) ── */
+  {
+    const BOARD = {
+      plain: [["Same as yesterday", "0 weights", 0.18, R2.straw, "neutral"], ["AR(5)", "16 weights", 0.41, R2.ar3, "pred"], ["RNN, K = 12", "205 weights (torch: 217)", 0.42, 0.416, "pred"], ["Non-linear AR", "15 → 32 → 1", 0.42, null, "pred"]],
+      day: [["Same as yesterday", "0 weights", 0.18, R2.straw, "neutral"], ["AR(5) + day", "21 weights", 0.46, 0.4596, "pred"], ["RNN + day", "", 0.46, null, "pred"], ["Non-linear AR + day", "20 → 32 → 1 · 705 weights", 0.47, 0.464, "pred"]],
+    };
+    const NOTE = {
+      plain: "Bar = the book's test R². Right: the book · measured today by the lab (– = the book's lab does not fit this one). The RNN gives 0.416 to 0.418 from run to run.",
+      day: "With five 0/1 weekday columns. Every model gains about 0.05. The book's lab code fits the linear and the non-linear AR this way; the RNN + day number is from its text.",
+    };
+    function show(kind) {
+      setHtml("res-bars", BOARD[kind].map(([name, sub, book, today, color]) =>
+        `<div class="name">${name}${sub ? `<small>${sub}</small>` : ""}</div><div class="track c-${color}"><i style="width:${(book / 0.6) * 100}%"></i></div><div class="val">${f2(book)} · ${today === null ? "–" : f3(today)}</div>`).join(""));
+      setText("res-note", NOTE[kind]); pressOne($("res-pick"), "data-k", kind);
+    }
+    $("res-pick").addEventListener("click", (event) => { const button = event.target.closest("button"); if (button) show(button.dataset.k); });
+    show("plain");
+    /* mean standardized volume by weekday, all 6,051 days (lab) */
+    const WK = [-0.324, 0.061, 0.19, 0.149, -0.089];
+    setHtml("wk", WK.map((v) => { const h = (Math.abs(v) / 0.35) * 38; return v < 0
+      ? `<div><i style="top:50%;height:${h}%"></i><span style="top:${50 + h + 1}%">${fmt(v, 2)}</span></div>`
+      : `<div><i style="bottom:50%;height:${h}%"></i><span style="bottom:${50 + h + 1}%">+${fmt(v, 2)}</span></div>`; }).join(""));
+  }
+
+  /* ── 2. The sliding window as a system ── */
+  {
+    const big = (v) => v.toLocaleString("en-US");
+    const h = NYSE.head, cell = (v) => fmt(v, 2).padStart(6, " ");
+    const dayLine = (i, cls) => `<span class="ln ${cls}">${NYSE.headDates[i]}   <span class="in">${cell(h[i][1])} ${cell(h[i][0])} ${cell(h[i][2])}</span></span>`;
+    const table = (from, target) => [`<span class="ln">date            v      r      z</span>`,
+      ...h.map((_, i) => dayLine(i, i === target ? "new" : i >= from && i < from + LAG ? "on" : ""))].join("\n");
+    const CODE = ["X = StandardScaler().fit_transform(NYSE[cols])", "for lag in range(1, 6):", "    for col in cols:", "        newcol[lag:] = X[col].values[:-lag]",
+      "X = X.dropna()", "Y, train = X['log_volume'], X['train']", "X = X.drop(columns=['train'] + cols)", "M = LinearRegression().fit(X[train], Y[train])", "M.score(X[~train], Y[~train])"];
+    const code = (marks = {}, swap = {}, tail = "") => CODE.map((text, i) => `<span class="ln ${marks[i] || ""}">${AiLab.esc(swap[i] || text)}</span>`).join("\n") + (tail ? `\n<span class="ln bad">${AiLab.esc(tail)}</span>` : "");
+    const on = (...lines) => Object.fromEntries(lines.map((i) => [i, "on"]));
+    const tiles = (rows, cols, train, test, r2, alert) => ({ rows, cols, train, test, r2: alert ? { value: r2, tone: "loss" } : r2 });
+    const FLOW = { feed: { path: ["s-w", "w-r"], packet: "day", count: 3, period: 2.4 }, split: [{ wire: "r-m", packet: "tr", count: 3, period: 2.2 }, { wire: "r-f", packet: "te", count: 2, period: 2.6 }] };
+    const fit = [{ wire: "r-m", packet: "tr", count: 3, period: 2.2 }];
+    const forecast = [{ wire: "r-f", packet: "te", count: 2, period: 2.2 }, { wire: "m-f", packet: "w", count: 2, period: 2.2 }];
+    const r3 = (v) => fmt(v, 3);
+
+    AiLab.scene($("window-scene"), {
+      id: "window", label: "The sliding window as a system: the series, the window, the table of rows, the model and the forecast",
+      size: { w: 620, h: 372 }, narrow: "column",
+      nodes: [
+        { id: "series", x: 76, y: 132, kind: "data", icon: "table", shape: "cylinder", label: "NYSE series", sub: `${big(T_DAYS)} days × 3` },
+        { id: "win", x: 216, y: 222, kind: "neutral", icon: "search", shape: "flat", label: "Window", sub: `L = ${LAG} days`, badgeAt: [0, 74] },
+        { id: "rows", x: 356, y: 132, kind: "data", icon: "table", label: "Rows X, y", sub: "one per target day", bar: { label: "rows built", kind: "data", w: 96 }, labelAt: "above", barAt: [-112, -40], badgeAt: [0, 62], narrow: { badgeAt: [118, -34], barAt: [200, -34] } },
+        { id: "model", x: 470, y: 250, kind: "param", icon: "model", label: "AR(5)", sub: "least squares", badgeAt: [0, 74] },
+        { id: "fc", x: 560, y: 132, kind: "pred", icon: "target", label: "Forecast", sub: "one day ahead", labelAt: "above", badgeAt: [0, 64] },
+      ],
+      wires: [
+        { id: "s-w", from: "series", to: "win", labelOffset: [-56, 30] },
+        { id: "w-r", from: "win", to: "rows", labelOffset: [66, 30] },
+        { id: "r-m", from: "rows", to: "model", labelOffset: [-58, 22], narrow: { labelAt: 0.62 } },
+        { id: "r-f", from: "rows", to: "fc", labelOffset: [0, -14] },
+        { id: "m-f", from: "model", to: "fc", labelOffset: [50, 16] },
+      ],
+      packets: {
+        day: { kind: "data", label: "days of the series" },
+        tr: { kind: "train", label: "training rows (before 1980)" },
+        te: { kind: "test", label: "test rows (1980 to 1986)" },
+        w: { kind: "param", label: "the fitted weights" },
+      },
+      legend: [{ kind: "data", label: "rows built", shape: "bar" }],
+      metrics: [
+        { id: "rows", label: "Rows", format: (v) => big(Math.round(v)) },
+        { id: "cols", label: "Features" },
+        { id: "train", label: "Train rows", kind: "train", format: (v) => big(Math.round(v)) },
+        { id: "test", label: "Test rows", kind: "test", format: (v) => big(Math.round(v)) },
+        { id: "r2", label: "Test R²", digits: 3, fixed: true },
+      ],
+      detailTitle: "The data and the code", detailClass: "code",
+      steps: [
+        { name: "Series", title: "One long table",
+          body: [`${big(T_DAYS)} trading days, three numbers each: volume <span class="in">v</span>, return <span class="in">r</span>, volatility <span class="in">z</span>.`, "No rows to learn from yet: there is no X and no y, only one sequence."],
+          tip: "Each column was standardized first: minus its mean, divided by its spread.",
+          metrics: tiles(0, "–", "–", "–", "–"), detail: table(-9, -1),
+          state: { focus: ["series"], flows: [] } },
+        { name: "Window", title: `Lay a window on days 1 to ${LAG}`,
+          body: [`The ${LAG} lit days are <b>X</b>: ${LAG} × 3 = ${LAG * 3} numbers. Day ${LAG + 1}'s volume is <b>y</b> = ${f2(h[LAG][1])}.`, "That is one training example: five days of history → the next day."],
+          tip: "y is only the volume. The return and volatility of day 6 are not predicted, and not used.",
+          changes: [["+", `row 1: X = days 1–${LAG}, y = day ${LAG + 1}`]],
+          metrics: tiles(1, LAG * 3, "–", "–", "–"), detail: table(0, LAG),
+          state: { focus: ["series", "win", "rows"], nodes: { win: { badge: `days 1–${LAG}` }, rows: { bar: 0.02, barText: "1 row" } }, wires: { "s-w": { label: `${LAG} days` }, "w-r": { label: "X, y" } },
+            flows: [{ path: ["s-w", "w-r"], packet: "day", once: true, count: LAG, spread: 0.5, period: 2.4 }], cycle: 4 } },
+        { name: "Slide", title: "Slide one day, again and again",
+          body: [`Days 2–${LAG + 1} → y = day ${LAG + 2}. Days 3–${LAG + 2} → y = day ${LAG + 3}. Every day from ${LAG + 1} to ${big(T_DAYS)} becomes a target once.`, `${big(T_DAYS)} − ${LAG} = <b>${big(ROWS)}</b> rows. Neighboring rows share ${LAG - 1} of their ${LAG} days.`],
+          tip: "That overlap is why rows are not independent, and why the split must be by time.",
+          changes: [["~", `Rows 1 → ${big(ROWS)}`]],
+          metrics: tiles(ROWS, LAG * 3, "–", "–", "–"), detail: table(1, LAG + 1),
+          state: { focus: ["series", "win", "rows"], nodes: { win: { badge: `days 2–${LAG + 1}, 3–${LAG + 2}, …` }, rows: { bar: 1, barText: `${big(ROWS)} rows`, sub: `${big(ROWS)} × ${LAG * 3}` } }, flows: [FLOW.feed] } },
+        { name: "Flatten", title: `Flatten: ${LAG} × 3 → ${LAG * 3} columns`,
+          body: [`For linear regression each row is one flat list of ${LAG * 3} numbers: <code>log_volume_1</code> … <code>log_volatility_5</code>.`, `An RNN keeps the row as a ${LAG} × 3 table and reads it day by day (section 4). Same numbers, other shape.`],
+          tip: `The book builds the ${LAG * 3} lag columns with a double loop and drops the rows that have an empty cell.`,
+          changes: [["+", `${LAG * 3} lag columns`], ["-", `the first ${LAG} days (no full window)`]],
+          metrics: tiles(ROWS, LAG * 3, "–", "–", "–"), detail: code(on(1, 2, 3, 4)),
+          state: { focus: ["win", "rows"], nodes: { rows: { bar: 1, barText: `${big(ROWS)} rows`, sub: `${big(ROWS)} × ${LAG * 3}` } }, flows: [FLOW.feed] } },
+        { name: "Split", title: "Split by time",
+          body: [`Rows whose target day is before January 2, 1980 are <span class="s-train">training</span> rows: ${big(TRAIN_DAYS)} − ${LAG} = ${big(TRAIN_ROWS)}.`, `The ${big(TEST_ROWS)} later ones are <span class="s-test">test</span> rows. The model never sees a test target while it learns.`],
+          tip: "The data ships with a ready True / False column named <code>train</code>.",
+          changes: [["+", `${big(TRAIN_ROWS)} training rows`], ["+", `${big(TEST_ROWS)} test rows`]],
+          metrics: tiles(ROWS, LAG * 3, TRAIN_ROWS, TEST_ROWS, "–"), detail: code(on(5)),
+          state: { focus: ["rows", "model", "fc"], nodes: { rows: { bar: 1, barText: `${big(ROWS)} rows`, badge: "cut at 1980-01-02" } }, wires: { "r-m": { label: "before 1980" }, "r-f": { label: "1980 and later" } }, flows: FLOW.split } },
+        { name: "Fit", title: "Fit AR(5) on the training rows",
+          body: [`Least squares finds ${LAG * 3 + 1} weights: one per column, plus the intercept. No epochs, no learning rate: one exact solve (02-01).`, "Today's three values are dropped from X first. Only the past stays."],
+          tip: "Yesterday's volume gets the weight 0.51. Volatility gets +0.58 for yesterday and −0.94 for the day before: the fit looks at its <b>change</b>.",
+          changes: [["+", `${LAG * 3 + 1} weights`]],
+          metrics: tiles(ROWS, LAG * 3, TRAIN_ROWS, TEST_ROWS, "–"), detail: code(on(6, 7)),
+          state: { focus: ["rows", "model"], nodes: { rows: { bar: 1, barText: `${big(ROWS)} rows` }, model: { badge: `${LAG * 3 + 1} weights`, badgeTone: "param" } }, wires: { "r-m": { label: `${big(TRAIN_ROWS)} rows` } }, flows: fit } },
+        { name: "Forecast", title: "Forecast the test years, one day ahead",
+          body: [`Each test row goes through the frozen weights: ${big(TEST_ROWS)} forecasts. Its window holds real test-period days. That is allowed: they are in the past of the target.`,
+            `Test R² = <b>${r3(R2.ar3)}</b>. "Same as yesterday" gets ${r3(R2.straw)}.`],
+          tip: "R² 0.41: the forecast explains 41% of the day-to-day variance of the volume.",
+          changes: [["+", `${big(TEST_ROWS)} forecasts`], ["+", `test R² ${r3(R2.ar3)}`]],
+          metrics: tiles(ROWS, LAG * 3, TRAIN_ROWS, TEST_ROWS, R2.ar3), detail: code(on(8)),
+          state: { focus: ["rows", "model", "fc"], nodes: { rows: { bar: 1, barText: `${big(ROWS)} rows` }, model: { badge: "frozen", badgeTone: "neutral" }, fc: { badge: `R² ${r3(R2.ar3)}`, badgeTone: "pred" } }, wires: { "r-f": { label: "test rows" }, "m-f": { label: "weights" } }, flows: forecast } },
+        { name: "Leak", tag: "problem", title: "Break it: today's columns stay in X",
+          body: [`Skip the <code>drop</code>: X now also holds <b>today's</b> return and volatility. A wild day is a busy day, so they nearly give the answer away.`,
+            `Test R² jumps to <b>${r3(R2.leak)}</b>. It looks like a better model. In production it cannot run: at forecast time today has not happened.`],
+          tip: "A score that jumps after a small data change is a leak until proven otherwise.",
+          changes: [["!", "2 columns measured on the target day"], ["~", `Features ${LAG * 3} → ${LAG * 3 + 2}`], ["~", `Test R² ${r3(R2.ar3)} → ${r3(R2.leak)}`]],
+          metrics: tiles(ROWS, { value: LAG * 3 + 2, tone: "loss" }, TRAIN_ROWS, TEST_ROWS, R2.leak, true),
+          detail: code({ 6: "bad" }, { 6: "X = X.drop(columns=['train', 'log_volume'])   # r, z of TODAY stay" }),
+          state: { focus: ["win", "rows", "fc"], nodes: { win: { tone: "loss", badge: `days t−${LAG} … t`, sub: "one day too many" }, rows: { bar: 1, barText: `${big(ROWS)} rows`, sub: `${big(ROWS)} × ${LAG * 3 + 2}` }, fc: { badge: `R² ${r3(R2.leak)} ?`, badgeTone: "loss" } },
+            wires: { "w-r": { label: "includes day t", tone: "loss" } }, flows: [FLOW.feed, ...forecast] } },
+        { name: "Past only", tag: "fix", title: "Fix: only columns from before the target day",
+          body: ["Drop every column measured on day t. Ask of each feature: would I have this number at the moment I make the forecast?", `Back to the honest ${r3(R2.ar3)}.`],
+          tip: "Calendar facts about day t (its weekday) are fine: they are known in advance.",
+          changes: [["+", "<code>X.drop(columns=['train'] + cols)</code>"], ["~", `Test R² ${r3(R2.leak)} → ${r3(R2.ar3)}`]],
+          metrics: tiles(ROWS, LAG * 3, TRAIN_ROWS, TEST_ROWS, R2.ar3), detail: code({ 6: "new" }),
+          state: { focus: ["win", "rows", "fc"], nodes: { win: { badge: `days t−${LAG} … t−1`, badgeTone: "pred" }, rows: { bar: 1, barText: `${big(ROWS)} rows` }, fc: { badge: `R² ${r3(R2.ar3)}`, badgeTone: "pred" } }, flows: [FLOW.feed, ...forecast] } },
+        { name: "Shuffle", tag: "problem", title: "Break it: a random train / test split",
+          body: [`Shuffle the ${big(ROWS)} rows and take ${big(TEST_ROWS)} at random as the test set, as for independent data.`,
+            `Test R² = <b>${r3(R2.shuffled)}</b>. Every test row now has training rows from the days right next to it, with ${LAG - 1} shared days. And the model has seen all the years it is tested on.`],
+          tip: "The real job is to forecast years the model has never seen. Only a split by time measures that.",
+          changes: [["!", "test days mixed in between training days"], ["~", `Test R² ${r3(R2.ar3)} → ${r3(R2.shuffled)}`]],
+          metrics: tiles(ROWS, LAG * 3, TRAIN_ROWS, TEST_ROWS, R2.shuffled, true),
+          detail: code({ 5: "bad" }, { 5: "X_tr, X_te, Y_tr, Y_te = train_test_split(X, Y, shuffle=True)" }),
+          state: { focus: ["rows", "model", "fc"], nodes: { rows: { tone: "loss", bar: 1, barText: `${big(ROWS)} rows`, badge: "shuffled" }, fc: { badge: `R² ${r3(R2.shuffled)} ?`, badgeTone: "loss" } },
+            wires: { "r-m": { label: "random rows", tone: "loss" }, "r-f": { label: "random rows", tone: "loss" } }, flows: [{ wire: "r-m", packet: "tr", count: 2, period: 2.2 }, { wire: "r-m", packet: "te", count: 2, period: 2.2, phase: 0.5 }, { wire: "r-f", packet: "te", count: 1, period: 2.6 }, { wire: "r-f", packet: "tr", count: 1, period: 2.6, phase: 0.5 }] } },
+        { name: "By time", tag: "fix", title: "Fix: cut once, at a date",
+          body: ["Everything before the date trains, everything after tests. For tuning, cut a validation period off the end of the training years.", `Test R² ${r3(R2.ar3)}: lower, and true.`],
+          tip: `<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#leakage">02-06 §2</a>, leak 3: "time travel".`,
+          changes: [["+", "<code>X[train]</code> / <code>X[~train]</code>: the book's date split"], ["~", `Test R² ${r3(R2.shuffled)} → ${r3(R2.ar3)}`]],
+          metrics: tiles(ROWS, LAG * 3, TRAIN_ROWS, TEST_ROWS, R2.ar3), detail: code({ 5: "new", 7: "on", 8: "on" }),
+          state: { nodes: { rows: { bar: 1, barText: `${big(ROWS)} rows`, badge: "cut at 1980-01-02", badgeTone: "pred" }, fc: { badge: `R² ${r3(R2.ar3)}`, badgeTone: "pred" } }, wires: { "r-m": { label: "before 1980" }, "r-f": { label: "1980 and later" } }, flows: [...FLOW.split, { wire: "m-f", packet: "w", count: 2, period: 2.2 }] } },
+        { name: "Recap", tag: "idea", title: "Window → rows → split by time → fit → forecast",
+          body: [`One series became ${big(ROWS)} ordinary rows. After that it is plain supervised learning, with two extra rules.`, "Rule 1: X holds only the past of its target. Rule 2: the test set is the future of the training set."],
+          tip: { label: "Key idea", html: "Any model can sit in the orange box: AR, a dense net, an RNN, boosted trees. The window is the same." },
+          metrics: tiles(ROWS, LAG * 3, TRAIN_ROWS, TEST_ROWS, R2.ar3), detail: code(on(1, 2, 3, 4, 5, 6, 7, 8)),
+          state: { nodes: { rows: { bar: 1, barText: `${big(ROWS)} rows` }, fc: { badge: `R² ${r3(R2.ar3)}`, badgeTone: "pred" } }, flows: [FLOW.feed, ...FLOW.split, { wire: "m-f", packet: "w", count: 2, period: 2.2 }] } },
+      ],
+    });
+  }
+
+  /* ── Formula explainers ── */
+  {
+    const S = {
+      v: `<span class="s-data">v</span>`, vt: `<span class="s-data">v<sub>t</sub></span>`, vl: `<span class="s-data">v<sub>t−ℓ</sub></span>`, lag: `<span class="s-neutral">ℓ</span>`,
+      hat: `<span class="s-pred">v̂<sub>t</sub></span>`, b0: `<span class="s-param">β<sub>0</sub></span>`, bk: `<span class="s-param">β<sub>k</sub></span>`, L: `<span class="s-neutral">L</span>`,
+    };
+    const frac = (top, bottom) => `<span class="frac"><span>${top}</span><span>${bottom}</span></span>`;
+    const M0201 = `<a href="../02-classic-ml/02-01-linear-regression.html">02-01</a>`, M0102 = `<a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>`;
+
+    /* 1. Autocorrelation at the slider's lag, on the 165 days shown on the page */
+    EX.acf = AiLab.explain($("acf-formula"), {
+      says: `Pair every day with the day ${S.lag} days before it. <b>Do the two values go up and down together?</b> +1 = always, 0 = no link.`,
+      readAloud: [{ say: "the autocorrelation at lag l", key: "acf" }, "equals", { say: "the correlation", key: "cor" }, "of", { say: "v at day t", key: "today" }, "and", { say: "v, l days earlier", key: "earlier" }],
+      symbols: [
+        { symbol: S.vt, name: "the value on day t", say: "v t", key: "today", means: "The series today. One number per day.", example: "Requests per second in this minute." },
+        { symbol: S.vl, name: "the value ℓ days earlier", say: "v, t minus l", key: "earlier", means: "The same series, read ℓ rows higher up in the table.", example: "<code>LAG(v, 5)</code> in SQL: the value 5 rows back." },
+        { symbol: S.lag, name: "the lag", say: "l (a small L)", key: "lag", means: "The gap in days between the two values.", example: "Lag 5 on trading days = one week ago." },
+        { symbol: "Cor", name: "correlation coefficient", say: "correlation of", key: "cor", means: "A number from −1 to +1: how well one value predicts the other with a straight line.", example: `The cosine of two centered vectors (${M0102}).` },
+        { symbol: "auto", name: "self", say: "auto", key: "acf", means: "Both values come from the same series. Hence auto-correlation.", example: "A <code>JOIN</code> of a table with itself, shifted." },
+      ],
+      symbolsRule: `<b>The rule:</b> a subscript like t − ℓ is an address in time. ${S.vl} = "the value of v, ℓ steps before now".`,
+      parts: [
+        { key: "today", fig: "n", means: "The later value of each pair.", depends: "the data" },
+        { key: "earlier", fig: "n", means: "The earlier value of each pair.", depends: "the data and the lag" },
+        { key: "lag", fig: "n", means: "How far apart the pair is. A bigger lag leaves fewer pairs.", depends: "you: it is the question you ask" },
+        { key: "cor", fig: "sab saa sbb den", means: "Multiply the two deviations from the mean, add up, divide by the spreads.", depends: "the pairs" },
+        { key: "acf", fig: "acf", means: "One number per lag. All lags together: the autocorrelation function (ACF).", depends: "the series and the lag" },
+      ],
+      buildSteps: [
+        { math: `pairs: ( ${S.vl} , ${S.vt} ) for every day t`, caption: "Slide the series against itself by ℓ days. Each overlap is one pair.", step: 0, key: "earlier" },
+        { math: `a = ${S.vt} − mean, &nbsp; b = ${S.vl} − mean`, caption: "Measure each value from its average: above = plus, below = minus." },
+        { math: `Σ a·b`, caption: "Same side of the average → a positive product. Opposite sides → negative. Add them all.", step: 1, key: "cor" },
+        { math: `Cor = ${frac("Σ a·b", "√(Σ a² · Σ b²)")}`, caption: `Divide by the two spreads, so the result is between −1 and +1 whatever the units (${M0102}: the cosine).`, step: 4, key: "cor" },
+        { math: `autocorrelation(${S.lag}) for ${S.lag} = 1, 2, 3, …`, caption: "Repeat for every lag: the bar chart on the page.", step: 5, key: "acf" },
+      ],
+      figure: { kind: "ladder", label: "The autocorrelation as a recipe: pairs, sum of products, the two spreads, the ratio", digits: 2,
+        data: () => ({ v: V, lag: LIVE.lag || 1, gain: 1 }),
+        rows: [
+          { key: "n", label: "pairs", kind: "neutral", digits: 0, calc: (d) => d.v.length - d.lag, how: (d) => `165 days − lag ${d.lag}` },
+          { key: "sab", label: "Σ a·b", kind: "data", unit: "s", calc: (d) => corr(d.v.slice(d.lag).map((x) => x * d.gain), d.v.slice(0, d.v.length - d.lag)).sab, how: () => "products of the deviations, added" },
+          { key: "saa", label: "Σ a²", kind: "neutral", unit: "s", calc: (d) => corr(d.v.slice(d.lag).map((x) => x * d.gain), d.v.slice(0, d.v.length - d.lag)).saa, how: () => "spread of today's values" },
+          { key: "sbb", label: "Σ b²", kind: "neutral", unit: "s", calc: (d) => corr(d.v.slice(d.lag), d.v.slice(0, d.v.length - d.lag)).sbb, how: () => "spread of the earlier values" },
+          { key: "den", label: "√(Σa²·Σb²)", kind: "neutral", unit: "s", calc: (d, v) => Math.sqrt(v.saa * v.sbb), how: (d, v, t) => `√(${t(v.saa)} × ${t(v.sbb)})` },
+          { key: "acf", label: "autocorrelation", kind: "data", total: true, full: () => 1, calc: (d, v) => (v.den > 0 ? v.sab / v.den : 0), how: (d, v, t) => `${t(v.sab)} ÷ ${t(v.den)}` },
+        ],
+        results: [{ token: "acf", label: "autocorrelation", kind: "data", digits: 2 }] },
+      steps: [
+        { stage: "n", title: "Make the pairs", html: `The 165 days of the page, lag {lag|0} (the slider): <b>{n}</b> pairs of (earlier, today).` },
+        { stage: "sab", title: "Σ a·b: do they move together?", html: `Each value minus its mean, multiplied pair by pair, added up: <b>{sab}</b>. Positive: busy days follow busy days.` },
+        { stage: "saa", title: "The spread of today's values", html: `Σ a² = {saa}. How much the later values vary by themselves.` },
+        { stage: "sbb", title: "The spread of the earlier values", html: `Σ b² = {sbb}. Almost the same days, so almost the same number.` },
+        { stage: "den", title: "The largest Σ a·b could be", html: `√({saa} × {sbb}) = {den}. Σ a·b can never be larger than this.` },
+        { stage: "acf", title: "The ratio", html: `{sab} ÷ {den} = <b class="s-data">{acf}</b>. The full bar = 1 = a perfect copy. On all 6,051 days the page shows the value next to it.` },
+      ],
+      whatIf: [
+        { label: "Lag 0: with itself", set: { lag: 0 }, step: 5, html: `Every day paired with itself: Σ a·b = Σ a² = Σ b². The ratio is exactly <b>{acf}</b>. That is the ceiling.` },
+        { label: "Lag 1", set: { lag: 1 }, step: 5, html: `Yesterday and today: <b>{acf}</b> on these 165 days (0.67 on all days). The strongest link.` },
+        { label: "Lag 20", set: { lag: 20 }, step: 5, html: `Four weeks apart: {n} pairs, autocorrelation <b>{acf}</b>. With the slider's lag it was {acf.before}.` },
+        { label: "Measure today in other units (× 10)", set: { gain: 10 }, step: 5, html: `Today's values × 10: Σ a·b becomes {sab} (before {sab.before}) and the ceiling {den} (before {den.before}). The ratio stays <b>{acf}</b>. Correlation ignores units.` },
+      ],
+      whatIfReset: "Back to the slider's lag",
+      why: [
+        `<b>Why divide by the spreads?</b> So that series in different units can be compared, and the answer is always between −1 and +1.`,
+        `<b>Why look at many lags?</b> The shape tells you how long the window should be, and reveals cycles: here a bump at 5, 10, 15 (weeks).`,
+        `<b>Why does it matter for testing?</b> If neighbors are correlated, a randomly chosen test row has near-copies in the training set.`,
+      ],
+      again: [
+        { href: "../01-math-toolkit/01-02-dot-product.html", label: "01-02 Dot product", note: "correlation is the cosine similarity of two centered vectors." },
+        { href: "../02-classic-ml/02-06-train-val-test-and-metrics.html", label: "02-06 Train / val / test", note: "leak 3, time travel: why correlated rows need a split by time." },
+      ],
+    });
+
+    /* 2. AR(5) on the volume alone, for the day picked with the slider under the forecast chart */
+    const names = ["v(t−1)", "v(t−2)", "v(t−3)", "v(t−4)", "v(t−5)"];
+    const arData = () => { const i = LIVE.day || 0, past = [1, 2, 3, 4, 5].map((k) => V[i + LAG - k]); return { a: [...NYSE.bv].reverse(), b: past, bias: NYSE.bv0 }; };
+    EX.ar = AiLab.explain($("ar-formula"), {
+      says: `The forecast is a <b>weighted sum of the last ${S.L} values</b>, plus a constant. The weights were fit once, on the training years.`,
+      readAloud: [{ say: "v-hat t", key: "hat" }, "equals", { say: "beta zero", key: "b0" }, "plus", { say: "beta one times v t minus one", key: "t1" }, "plus", { say: "beta two times v t minus two", key: "t2" }, { say: "and so on,", key: "dots" }, "plus", { say: "beta L times v t minus L", key: "tL" }],
+      symbols: [
+        { symbol: S.hat, name: "the forecast", say: "v-hat t", key: "hat", means: "The model's guess for day t, made the evening before.", example: "Tomorrow's expected traffic." },
+        { symbol: `<span class="s-data">v<sub>t−k</sub></span>`, name: "the value k days ago", say: "v, t minus k", key: "past", means: "A past value of the same series. k = 1 is yesterday.", example: "The last 5 points of a Grafana panel." },
+        { symbol: S.bk, name: "the weight of lag k", say: "beta k", key: "beta", means: "How much the value k days ago counts. ISLP's β = this course's weight w.", example: `β₁ = ${f2(NYSE.bv[4])}: 57% of yesterday's value goes into the forecast.` },
+        { symbol: S.b0, name: "the intercept", say: "beta zero", key: "b0", means: "The forecast when every past value is 0 (= average). ISLP's β₀ = our bias b.", example: `${fmt(NYSE.bv0, 4)}: about 0, because the series is standardized.` },
+        { symbol: S.L, name: "the order (the lag)", say: "L", means: "How many past days are used. AR(5): five.", example: "The window length of a moving average." },
+      ],
+      symbolsRule: `<b>The rule:</b> the hat means "estimated". ${S.hat} is the forecast, ${S.vt} is what really happened.`,
+      parts: [
+        { key: "b0", fig: "bias", means: "A constant offset.", depends: "training" },
+        { key: "t1", fig: "prod", means: "Yesterday's contribution: the largest one.", depends: "yesterday's value and β₁" },
+        { key: "t2", fig: "prod", means: "The day before yesterday.", depends: "that day's value and β₂" },
+        { key: "tL", fig: "prod", means: "The oldest day in the window.", depends: "its value and β_L" },
+        { key: "beta", fig: "a", means: "The knobs. The same for every day.", depends: "least squares on the training rows" },
+        { key: "past", fig: "b", means: "The window: it changes every day.", depends: "the series" },
+        { key: "hat", fig: "sum bias result", means: "All contributions added.", depends: "everything above" },
+      ],
+      buildSteps: [
+        { math: `ŷ = w·x + b`, caption: `${M0201}: a line through one feature.` },
+        { math: `ŷ = w₁x₁ + w₂x₂ + ⋯ + w_d x_d + b`, caption: "Several features: a weighted sum. Still linear regression." },
+        { math: `x₁ = ${`<span class="s-data">v<sub>t−1</sub></span>`}, x₂ = ${`<span class="s-data">v<sub>t−2</sub></span>`}, …`, caption: "The features are the series' own past values: one column per lag.", step: 0, key: "past" },
+        { math: `${S.hat} = ${S.b0} + Σ ${S.bk} ${`<span class="s-data">v<sub>t−k</sub></span>`}`, caption: "Rename w → β, b → β₀, ŷ → v̂ₜ. This is AR(L).", step: 3, key: "hat" },
+        { math: `minimize Σ ( ${S.vt} − ${S.hat} )²`, caption: `Fit: least squares over all training rows, as in ${M0201}. One exact solve.` },
+      ],
+      figure: { kind: "dotSum", label: "AR(5): the five weights times the five past values, added up, plus the intercept",
+        data: arData, aLabel: "β", bLabel: "v", aKind: "param", bKind: "data", names, resultLabel: "v̂", resultKind: "pred", biasLabel: "β₀", digits: 2 },
+      steps: [
+        { stage: "pairs", title: "The window meets the weights", html: `The day picked under the forecast chart. Its window, newest first: {b1}, {b2}, {b3}, {b4}, {b5}. The weights: {a1}, {a2}, {a3}, {a4}, {a5}.` },
+        { stage: "multiply", title: "× : each day's contribution", html: `Yesterday: {a1} × {b1|s} = <b>{p1}</b>. The other four days together add little: their weights are small.` },
+        { stage: "sum", title: "Add them up", html: `The five products add up to {sum}. The biggest piece is day {big}: {big.val}.` },
+        { stage: "bias", title: "+ β₀: the forecast", html: `{sum} + ({bias|4}) = <b class="s-pred">v̂ = {total}</b>. The green dot in the chart.` },
+      ],
+      whatIf: [
+        { label: "A calm week: every past value 0", set: { b: [0, 0, 0, 0, 0] }, step: 3, html: `All products are 0. The forecast is the intercept alone: <b>{total}</b> ≈ the long-run average. Before: {result.before}.` },
+        { label: "Yesterday spiked to +3", set: { fn: (row) => ({ b: [3, ...row.b.slice(1)] }) }, step: 3, html: `Yesterday's piece becomes {a1} × 3 = {p1}. Forecast: <b>{total}</b> (before {result.before}). The model expects the spike to fade by almost half.` },
+        { label: "Only the spike was 5 days ago", set: { b: [0, 0, 0, 0, 3] }, step: 3, html: `The same spike, 5 days back: {a5} × 3 = {p5}. Forecast {total}. Old news counts for little.` },
+        { label: "The straw man: β₁ = 1, the rest 0", set: { a: [1, 0, 0, 0, 0], bias: 0 }, step: 3, html: `"Same as yesterday" is an AR model too, with fixed weights: v̂ = {b1} = {total}. Least squares found better ones: R² ${f2(R2.arv)} instead of ${f2(R2.straw)}.` },
+      ],
+      whatIfReset: "Back to the picked day",
+      why: [
+        `<b>Why linear?</b> It is the simplest thing that uses the autocorrelation, it fits in one step, and its weights can be read.`,
+        `<b>Why is β₁ about 0.57 and not 1?</b> A busy day is usually followed by a less extreme one. The fit shrinks the forecast toward the average.`,
+        `<b>Why does this count as a neural-network topic?</b> AR(L) is a network with no hidden layer on the flattened window. Add a hidden layer: non-linear AR. Read the window step by step: an RNN.`,
+      ],
+      again: [
+        { href: "../02-classic-ml/02-01-linear-regression.html", label: "02-01 Linear regression", note: "the same weighted sum and the same least-squares fit." },
+        { href: "03-07-recurrent-networks.html", label: "03-07 Recurrent networks", note: "the RNN reads the same window one day at a time." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

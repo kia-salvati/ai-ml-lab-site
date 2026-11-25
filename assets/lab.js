@@ -15,6 +15,9 @@
  *                                       a tick is a number, or { at, label } for your own text ("B=4", "epoch 3")
  *                                       pad: { left, right, top, bottom }; give only the sides you change
  *                                            (a bigger right pad leaves room for a label at the end of a line)
+ *                                            left: leave it out. It is then sized from the widest y tick label and the y title,
+ *                                            so they never overlap, also at the phone font sizes (46, or more for wide ticks).
+ *                                            Give left only for a plot with no y ticks that should start at the edge (left: 16)
  *                                       yLog: true = log₁₀ y axis. yMin, yMax and yTicks stay real values (0.01 … 10);
  *                                            y(v) clamps v into yMin … yMax first, so 0 and ∞ stay on the chart
  *   AiLab.fitPicture(svg, points, plotOptions)
@@ -121,6 +124,8 @@
  *               aLabel: "a", bLabel: "b", aKind: "data", bKind: "param",               row names (plain text) and their color (a CSS variable name)
  *               names: ["size", "rooms"], resultLabel: "ŷ", resultKind: "pred", biasLabel: "b", digits: 2,
  *               post: { label: "√", fn: (total, row) => Math.sqrt(total) } }           the last operation (optional)
+ *       The number of pairs may change while the page runs (a "how many inputs" slider): call the explainer's refresh() as usual
+ *         and the picture is drawn again for the new number, at the same step. names, and a what-if's { a: […] }, are read by position.
  *       several rows (matrix × vector): data: () => ({ b: x, rows: [{ a: W[0], bias: b[0], label: "row 1 of W", out: "y₁" }, …] })
  *         a row may bring its own b. step.row = which row the picture shows (0, 1, …).
  *     step.stage:  "pairs" → "multiply" (bars) → "sum" (strip) → "bias" (+ b) → "post" (the last operation)
@@ -281,6 +286,8 @@
  *                                                  loop chat image memory clock table target knobs cloud text bolt), or your own 24×24 path "M…"
  *                shape: "box",                     "box" (default) · "flat" (a low slab) · "cylinder" (a store)
  *                label: "GPU", sub: "vLLM",        plain text (drawn in the SVG). Keep both short: ≤ 14 and ≤ 22 characters
+ *                subKind: "grad",                  the sub-label's own color, a CSS variable name like kind (default: none = the usual dim text).
+ *                                                  For a sub-label that names a colored quantity ("× λ = 0.1"). Red (tone: "loss") still wins
  *                labelAt: "below",                 "below" (wide default) · "above" · "right" (narrow default) · "left"
  *                bar: { label: "KV cache", kind: "vec2", w: 96 },     a gauge; a step fills it with state.nodes.gpu.bar (0 … 1)
  *                queue: { kind: "data", cols: 8, rows: 2 },           waiting items as small squares; a step sets state.nodes.gpu.queue (a count)
@@ -310,7 +317,8 @@
  *                                       always that many decimals (a loss column: 1.000). format: your own text for the number; the unit is
  *                                       added after it (leave unit out, or end your text with it, if you write the unit yourself).
  *                                       label: html, shown in capitals; Greek letters keep their case (τ, η). A long label or value shrinks to
- *                                       fit its tile (a phone shows 4 tiles in a row: about 9 characters at full size); then a label wraps
+ *                                       fit its tile (a phone at 390px shows 3 tiles in a row: a label fits about 12 characters at full size and 14 at its smallest,
+ *                                       a value about 9 and 14); then a label wraps
  *                                       onto a second line and a value ends in "…". Aim for label ≤ 12, value with unit ≤ 10 characters.
  *     detailTitle: "On the wire", detailClass: "wire",                a box under the picture for each step's detail html (shown if any step has one).
  *                                       Shared span colors inside it, no page CSS needed: <span class="in"> data · "out" prediction · "par"
@@ -331,6 +339,7 @@
  *         focus: ["api", "gpu"],        the nodes of this step; all others are dimmed (none given = all lit)
  *         nodes: { gpu: { badge: "prefill", tone: "loss" (the tile turns this color; "loss" also pulses), badgeTone: "pred",
  *                         label: "new name", sub: "new sub-label",       both only for this step (plain text)
+ *                         subKind: "pred",                               the sub-label's color in this step ("" = none)
  *                         bar: 0.44, barText: "14 tokens · 168 KB", queue: 118, queueText: "waiting", queueKind: "loss",
  *                         hidden: true } },                      hidden: not in the picture in this step (its wires go with it)
  *         wires: { "q-gpu": { label: "14 token ids", tone: "loss", cut: true, hidden: true } },
@@ -379,8 +388,14 @@
  *   CSS: SCENE in style.css (everything is .scene / .sc-…).
  *
  * Small helpers:
- *   AiLab.$(id)                         document.getElementById
- *   AiLab.setText(id, text)             set textContent by id          AiLab.setHtml(id, html) sets innerHTML
+ *   AiLab.$(id)                         document.getElementById. Given an element, it returns that element
+ *   AiLab.setText(id, text)             set textContent                AiLab.setHtml(id, html) sets innerHTML
+ *                                       id = an id ("out") or the element itself: setText(cell, "3") works too
+ *   AiLab.keepCase(root = document)     table headers (<th>) are shown in capitals by CSS; Greek letters in them keep their case
+ *                                       (γ must not become Γ, λ not Λ). Runs by itself, also for tables a script builds later:
+ *                                       you never need to call it. It puts each Greek run in <span class="keep-case">,
+ *                                       and so the letter a <sub> / <sup> hangs on (x in xᵢ). style.css keeps <code>, <var>,
+ *                                       <sub>, <sup>, .mexpr and .formula in a header as written
  *   AiLab.svg(tag, attrs, parent)       create an SVG element
  *   AiLab.el(tag, className, html)      create an HTML element
  *   AiLab.esc(text)                     text → safe HTML (& < > " escaped)
@@ -521,10 +536,63 @@ const AiLab = (() => {
   const signed = (value, digits = 2) => (value < 0 ? `(${fmt(value, digits)})` : fmt(value, digits));
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const smoothstep = (t) => t * t * (3 - 2 * t);
-  const $ = (id) => document.getElementById(id);
+  /* an id or the element itself: $("out") and $(outElement) give the same element (so setText / setHtml take both) */
+  const $ = (id) => (id && id.nodeType ? id : document.getElementById(id));
   const setText = (id, text) => { $(id).textContent = text; };
   const setHtml = (id, html) => { $(id).innerHTML = html; };
   const reducedMotion = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* <th> is uppercased by style.css. Greek letters keep their case (γ must not become Γ, λ not Λ, η not Η, τ not Τ): each run of
+   * Greek letters (with its accents; also the micro sign µ) gets <span class="keep-case">. The text nodes a page script may hold
+   * stay in the page (they are split, not replaced). */
+  const GREEK = /[\u00b5\u0370-\u03ff\u1f00-\u1fff][\u0300-\u036f\u00b5\u0370-\u03ff\u1f00-\u1fff]*/;
+  function keepCaseIn(th) {
+    /* the letter a subscript / superscript hangs on keeps its case too (x in xᵢ, e in e^coef): the last 1–3 characters before it.
+     * (style.css keeps <sub>, <sup>, <var>, <code>, .mexpr and .formula themselves as written) */
+    for (const script of th.querySelectorAll("sub, sup")) {
+      const before = script.previousSibling;
+      if (!before || before.nodeType !== 3 || before.parentElement.closest(".keep-case")) continue;
+      const m = /(?:^|[\s\d()[\]{}=+\-−·×\/|,:;])([^\s\d()[\]{}=+\-−·×\/|,:;]{1,3})$/.exec(before.data);   // a short token, not the end of a word
+      if (!m || m[1] === m[1].toUpperCase()) continue;
+      const at = before.data.length - m[1].length, base = at ? before.splitText(at) : before, span = document.createElement("span");
+      span.className = "keep-case";
+      base.parentNode.insertBefore(span, base);
+      span.appendChild(base);
+    }
+    if (!GREEK.test(th.textContent)) return;
+    const walker = document.createTreeWalker(th, NodeFilter.SHOW_TEXT), nodes = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement.closest(".keep-case")) nodes.push(node);
+    for (let node of nodes) {
+      for (let m = GREEK.exec(node.data); m; m = GREEK.exec(node.data)) {
+        const greek = m.index ? node.splitText(m.index) : node, rest = greek.data.length > m[0].length ? greek.splitText(m[0].length) : null;
+        const span = document.createElement("span");
+        span.className = "keep-case";
+        greek.parentNode.insertBefore(span, greek);
+        span.appendChild(greek);
+        if (!rest) break;
+        node = rest;
+      }
+    }
+  }
+  function keepCase(root = document) {
+    if (root.nodeType === 1 && root.closest("th")) keepCaseIn(root.closest("th"));
+    else if (root.querySelectorAll) root.querySelectorAll("th").forEach(keepCaseIn);
+  }
+  if (typeof document !== "undefined" && typeof MutationObserver !== "undefined") {
+    const start = () => {
+      keepCase(document);
+      /* tables a script builds or rewrites later */
+      new MutationObserver((records) => {
+        for (const record of records) {
+          const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+          const th = target && target.closest("th");
+          if (th) { keepCaseIn(th); continue; }
+          for (const node of record.addedNodes) if (node.nodeType === 1 && (node.tagName === "TH" || node.getElementsByTagName("th").length)) keepCase(node);
+        }
+      }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
+  }
 
   function el(tag, className, html) {
     const node = document.createElement(tag);
@@ -621,17 +689,29 @@ const AiLab = (() => {
   /* ── Plot ─────────────────────────────────────────────
    * The <svg> must have a viewBox. Returns scale functions and a clipped <g> to draw into.
    */
+  /* The left pad when the page gives none: room for the widest y tick label and, left of it, the rotated y-axis title.
+   * In viewBox units, for the PHONE font sizes of style.css (they are the bigger ones, so the desktop sizes fit too):
+   *   tick labels: 17 units, monospace = 10.2 per character, right-aligned 7 left of the axis
+   *   y title: 18 units, rotated, baseline at x = 13: its right edge (the descenders) is at about 17.4
+   * The usual 46 stays while the two keep at least 1 unit apart (ticks of 1–2 characters, or up to 3 with no title);
+   * wider ticks get their width + a gap of 3. Counted from the text, not measured: it also works in a hidden panel. */
+  const PLOT_PAD_LEFT = 46, TICK_CHAR = 17 * 0.6, TICK_GAP = 7, Y_TITLE_RIGHT = 17.4;
+  function autoPadLeft(tickLabels, yLabel) {
+    const widest = Math.max(0, ...tickLabels.map((label) => [...String(label ?? "")].length)) * TICK_CHAR;
+    const tight = (yLabel ? Y_TITLE_RIGHT : 0) + widest + TICK_GAP;
+    return tight + 1 <= PLOT_PAD_LEFT ? PLOT_PAD_LEFT : Math.round(tight + 3);
+  }
   function plot(svgNode, options) {
     const { xMin, xMax, yMin, yMax, xTicks = [], yTicks = [], xLabel = "", yLabel = "", yLog = false } = options;
-    const pad = { left: 46, right: 14, top: 14, bottom: 40, ...options.pad };
+    const tickAt = (tick) => (typeof tick === "object" ? tick.at : tick);
+    const tickLabel = (tick) => (typeof tick === "object" ? tick.label : tick);
+    const pad = { left: autoPadLeft(yTicks.map(tickLabel), yLabel), right: 14, top: 14, bottom: 40, ...options.pad };
     const [, , width, height] = svgNode.getAttribute("viewBox").split(/\s+/).map(Number);
     /* log axis: work in log₁₀ units; values outside yMin … yMax sit on the edge */
     const scaleY = yLog ? (v) => Math.log10(clamp(v, yMin, yMax)) : (v) => v;
     const yLow = scaleY(yMin), yHigh = scaleY(yMax);
     const x = (v) => pad.left + ((v - xMin) / (xMax - xMin)) * (width - pad.left - pad.right);
     const y = (v) => height - pad.bottom - ((scaleY(v) - yLow) / (yHigh - yLow)) * (height - pad.top - pad.bottom);
-    const tickAt = (tick) => (typeof tick === "object" ? tick.at : tick);
-    const tickLabel = (tick) => (typeof tick === "object" ? tick.label : tick);
 
     for (const tick of xTicks) {
       const at = tickAt(tick);
@@ -1220,7 +1300,7 @@ const AiLab = (() => {
     const W = 560, H1 = 250, H2 = 150, H3 = 78;
     const root = svg("svg", { class: "ex-svg", viewBox: `0 0 ${W} ${H1 + H2 + H3}`, role: "img", "aria-label": f.label || "The formula, computed step by step" }, stageEl);
     const top = svg("g", { viewBox: `0 0 ${W} ${H1}` }, root);   // AiLab.plot reads the viewBox attribute for its size
-    const p = plot(top, { ...f.plot, pad: { left: 46, right: 14, top: 12, bottom: 38, ...(f.plot.pad || {}) } });
+    const p = plot(top, { ...f.plot, pad: { right: 14, top: 12, bottom: 38, ...(f.plot.pad || {}) } });
     const xL = p.x(p.xMin), xR = p.x(p.xMax);
     const make = (tag, cls, fig, parent, attrs = {}) => svg(tag, fig ? { class: cls, "data-fig": fig, ...attrs } : { class: cls, ...attrs }, parent);
     const each = (fn) => f.points.map((_, i) => fn(i));
@@ -1495,6 +1575,21 @@ const AiLab = (() => {
   /* Figure kind "dotSum": two rows of numbers → multiply pair by pair → add up (→ + bias → a last operation such as √).
    * Top: the pairs as chips. Middle: one bar per pair (its product). Bottom: all products added up on one strip. Spec: see the header. */
   function dotSumFigure(stageEl, f, ui) {
+    /* the picture is built for one number of pairs. When the page's live data has another number of pairs at refresh(), it is built
+       again, at the same step, with the same what-if and highlight */
+    const pairs = () => { const d = typeof f.data === "function" ? f.data() : f.data; return ((d.rows || [d])[0].a || []).length; };
+    let inner = dotSumBuild(stageEl, f, ui);
+    return { go: (...args) => inner.go(...args), stop: () => inner.stop(), highlight: (layers) => inner.highlight(layers), apply: (...args) => inner.apply(...args),
+      values: () => inner.values(), results: () => inner.results(), get svg() { return inner.svg; },
+      refresh() {
+        if (pairs() === inner.n) { inner.refresh(); return; }
+        const old = inner, state = old.state();
+        old.stop();
+        inner = dotSumBuild(stageEl, f, ui, state);
+        old.svg.replaceWith(inner.svg);
+      } };
+  }
+  function dotSumBuild(stageEl, f, ui, state) {
     const digits = f.digits === undefined ? 2 : f.digits, post = f.post || null;
     const aLabel = f.aLabel || "a", bLabel = f.bLabel || "b", resultKind = f.resultKind || "pred", names = f.names || [];
     const read = () => (typeof f.data === "function" ? f.data() : f.data);
@@ -1641,8 +1736,17 @@ const AiLab = (() => {
       const rows = scenario(engine.active).rows, base = engine.active ? scenario(null).rows : null;
       return rows.map((row, k) => ({ label: row.out, kind: resultKind, digits, value: measure(row).result, before: base && base[k] ? measure(base[k]).result : undefined }));
     }
+    let glowing = [];
+    if (state) {                                  /* built again for another number of pairs: same view, same what-if, same highlight */
+      engine.V = { ...engine.V, ...state.V };
+      engine.active = state.active;
+      engine.S = scenario(engine.active);
+      glowing = state.glowing;
+      if (glowing.length) engine.highlight(glowing);
+    }
     engine.paint();
-    return { go: engine.go, stop: engine.stop, highlight: engine.highlight, apply: engine.apply, refresh: engine.refresh, values, results: resultList, svg: root };
+    return { go: engine.go, stop: engine.stop, highlight: (layers) => { glowing = layers; engine.highlight(layers); }, apply: engine.apply, refresh: engine.refresh,
+      values, results: resultList, svg: root, n, state: () => ({ V: { ...engine.V }, active: engine.active, glowing }) };
   }
 
   /* Figure kind "curve": one or more functions on a plot, a point on the curve, a second point h further, the rise / run triangle,
@@ -1669,7 +1773,7 @@ const AiLab = (() => {
 
     const W = 560, H = 330;
     const root = svg("svg", { class: "ex-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": f.label || "A curve, a point on it, and its slope" }, stageEl);
-    const p = plot(root, { ...f.plot, pad: { left: 46, right: 14, top: 12, bottom: 38, ...(f.plot.pad || {}) } });
+    const p = plot(root, { ...f.plot, pad: { right: 14, top: 12, bottom: 38, ...(f.plot.pad || {}) } });
     const make = (tag, cls, fig, attrs = {}) => svg(tag, fig ? { class: cls, "data-fig": fig, ...attrs } : { class: cls, ...attrs }, p.layer);
     const yLow = p.yMin - (p.yMax - p.yMin), yHigh = p.yMax + (p.yMax - p.yMin), PX = (x) => p.x(x), PY = (y) => p.y(clamp(y, yLow, yHigh));
     const paths = fns.map((fn) => make("path", "ex-curve", `curve ${fn.key}`, { style: `--c:var(--${fn.kind})` }));
@@ -2851,7 +2955,7 @@ const AiLab = (() => {
         const badgePos = badgeAt ? [x + badgeAt[0], y + badgeAt[1], "middle"] : sideways ? [x + lx, y + stackY + 6, anchor] : side === "above" ? [x, y + bottom + 16, "middle"] : [x, y + top - TH - 14, "middle"];
         if (!badgeAt && sideways) stackY += 22; else if (!badgeAt && side === "above") stackY += 24;
         if (mine.some((s) => s.badge)) grow(badgePos[0], badgePos[1] - 11, badgePos[0], badgePos[1] + 11);      /* sideways a pill keeps itself inside (pill.set) */
-        const part = { g, tg, name, sub, badge, badgePos, kind: n.kind, baseLabel: n.label || "", baseSub: n.sub || "" };
+        const part = { g, tg, name, sub, badge, badgePos, kind: n.kind, baseLabel: n.label || "", baseSub: n.sub || "", subKind: n.subKind || "" };
         const left = (width) => (stackAnchor === "start" ? stackX : stackAnchor === "end" ? stackX - width : stackX - width / 2);
         if (n.bar) {
           const width = n.bar.w || 96, barAt = opt(n, "barAt"), bx = x + (barAt ? barAt[0] : left(width)), by = y + (barAt ? barAt[1] : stackY);
@@ -2918,6 +3022,9 @@ const AiLab = (() => {
         for (const g of [part.g, part.tg]) { g.classList.toggle("dim", !lit); g.classList.toggle("alert", s.tone === "loss"); g.style.setProperty("--c", color(s.tone || part.kind)); }
         part.name.textContent = s.label === undefined ? part.baseLabel : s.label;
         part.sub.textContent = s.sub === undefined ? part.baseSub : s.sub;
+        const subKind = s.subKind === undefined ? part.subKind : s.subKind;      /* no subKind anywhere = the class is never set */
+        part.sub.classList.toggle("kind", Boolean(subKind));
+        if (subKind) part.sub.style.setProperty("--c", color(subKind)); else part.sub.style.removeProperty("--c");
         part.badge.g.style.display = s.badge ? "" : "none";
         part.badge.g.style.setProperty("--c", color(s.badgeTone || s.tone || part.kind));
         part.badge.g.classList.toggle("alert", (s.badgeTone || s.tone) === "loss");
@@ -3115,7 +3222,7 @@ const AiLab = (() => {
 
   return { math, sleep, fmt, num, signed, clamp, smoothstep, $, setText, setHtml, el, svg, rng, shuffled,
     stepper, slider, plot, fitPicture, vecGrid, arrowhead, pointerToSvg, pointerToData, bowl, heatUrl, contourMap,
-    replay, wireAnimations, ticker, tween, player, pressOne, markCurrentNav, esc, chip, explain, fillTokens, scene };
+    replay, wireAnimations, ticker, tween, player, pressOne, markCurrentNav, keepCase, esc, chip, explain, fillTokens, scene };
 })();
 
 if (typeof module !== "undefined") module.exports = AiLab;

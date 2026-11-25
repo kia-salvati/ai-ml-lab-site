@@ -1,0 +1,1983 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>10-07 · Generative classifiers: LDA, QDA, naive Bayes</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page-local colors: one per class. Class 1 = the shared data blue; classes 2 and 3 use the shared extra pair colors. */
+    :root { --k1: var(--data); --k2: var(--neg); --k3: var(--vec2); }
+    .c-k1 { --c: var(--k1); } .c-k2 { --c: var(--k2); } .c-k3 { --c: var(--k3); }
+    .s-k1 { color: var(--k1); font-weight: 700; } .s-k2 { color: var(--k2); font-weight: 700; } .s-k3 { color: var(--k3); font-weight: 700; }
+
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .readout.tight { gap: 4px 18px; }
+    .curve { fill: none; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+    .curve.k1 { stroke: var(--k1); } .curve.k2 { stroke: var(--k2); } .curve.k3 { stroke: var(--k3); }
+    .curve.thin { stroke-width: 1.3; stroke-dasharray: 5 5; opacity: .75; }
+    .curve.post { stroke: var(--pred); }
+    .area.k1 { fill: color-mix(in srgb, var(--k1) 16%, transparent); } .area.k2 { fill: color-mix(in srgb, var(--k2) 16%, transparent); }
+    .area.err { fill: color-mix(in srgb, var(--loss) 38%, transparent); }
+    .xline { stroke: var(--text); stroke-width: 1.5; opacity: .7; }
+    .stick.k1 { stroke: var(--k1); } .stick.k2 { stroke: var(--k2); } .stick { stroke-width: 6; stroke-linecap: butt; }
+    .cut-bayes { stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 7 6; }
+    .cut-fit { stroke: var(--pred); stroke-width: 3; }
+    .cut-ghost { stroke: var(--pred); stroke-width: 1.2; opacity: .22; }
+    .dotk.k1 { fill: var(--k1); } .dotk.k2 { fill: var(--k2); } .dotk.k3 { fill: var(--k3); }
+    .dotk { stroke: var(--bg-sunken); stroke-width: 1.2; }
+    .dotk.wrong { stroke: var(--loss); stroke-width: 2.2; }
+    .mean-tick { stroke-width: 3; stroke-linecap: round; } .mean-tick.k1 { stroke: var(--k1); } .mean-tick.k2 { stroke: var(--k2); }
+    .plot-note { font: 600 12.5px var(--sans); fill: var(--text-dim); }
+    .plot-note.pred { fill: var(--pred); } .plot-note.k1 { fill: var(--k1); } .plot-note.k2 { fill: var(--k2); } .plot-note.k3 { fill: var(--k3); }
+    .ellipse { fill: none; stroke-width: 1.6; stroke-dasharray: 4 4; opacity: .9; }
+    .ellipse.k1 { stroke: var(--k1); } .ellipse.k2 { stroke: var(--k2); } .ellipse.k3 { stroke: var(--k3); } .ellipse.one { stroke: var(--param); stroke-dasharray: none; stroke-width: 2.2; }
+    .bd-bayes { fill: none; stroke: var(--text); stroke-width: 1.7; stroke-linecap: round; opacity: .9; }
+    .bd-fit { fill: none; stroke: var(--pred); stroke-width: 3.2; stroke-linecap: round; }
+    .handle { stroke: var(--text); stroke-width: 2.5; cursor: grab; touch-action: none; }
+    .handle.k1 { fill: var(--k1); } .handle.k2 { fill: var(--k2); } .handle.k3 { fill: var(--k3); } .handle.probe { fill: var(--bg-sunken); stroke: var(--pred); stroke-width: 3; }
+    .handle-label { font: 700 13px var(--sans); fill: var(--text); pointer-events: none; }
+    .drag-svg { touch-action: none; user-select: none; }
+    @media (max-width: 640px) { .plot-note, .handle-label { font-size: 17px; } }
+
+    /* Confusion tables, in either layout */
+    .cmt { width: auto; margin: 8px auto; font: 14px var(--mono); border-collapse: separate; border-spacing: 4px; }
+    .cmt th, .cmt td { border: 0; padding: 8px 12px; text-align: center; text-transform: none; letter-spacing: 0; font-size: 13.5px; }
+    .cmt td { border-radius: 8px; background: var(--bg-sunken); font-size: 1.05rem; font-weight: 700; min-width: 74px; }
+    .cmt td small { display: block; font: 600 11px var(--sans); color: var(--text-dim); }
+    .cmt td.ok { background: color-mix(in srgb, var(--pred) 16%, var(--bg-sunken)); color: var(--pred); }
+    .cmt td.bad { background: color-mix(in srgb, var(--loss) 16%, var(--bg-sunken)); color: var(--loss); }
+    .cmt td.tot { background: none; color: var(--text-dim); font-weight: 600; }
+    .cmt th.side { text-align: right; } .cmt th.axis { color: var(--text); font-size: 12.5px; }
+    .cmt th.axis.rows { writing-mode: vertical-rl; transform: rotate(180deg); padding: 4px 2px; }
+    .cm-pair { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
+    .cm-pair > div { min-width: 0; overflow-x: auto; }
+    .cm-pair h4 { margin: 0 0 2px; text-align: center; font-size: .95rem; }
+    @media (max-width: 640px) { .cmt th, .cmt td { padding: 6px 6px; } .cmt td { min-width: 58px; font-size: .95rem; } }
+
+    .ln2 { fill: none; stroke-width: 2.4; stroke-linejoin: round; }
+    .ln2.all { stroke: var(--text); } .ln2.miss { stroke: var(--loss); stroke-dasharray: 7 5; } .ln2.alarm { stroke: var(--neutral); stroke-dasharray: 2 5; stroke-linecap: round; }
+    .cursor { stroke: var(--text); stroke-width: 1.5; opacity: .55; }
+
+    .pbar { fill: var(--param); } .pbar.shared { fill: color-mix(in srgb, var(--param) 55%, var(--bg-sunken)); }
+    .hist { fill: color-mix(in srgb, var(--k1) 30%, transparent); stroke: var(--k1); stroke-width: 1; }
+    .hist.cat { fill: color-mix(in srgb, var(--param) 45%, transparent); stroke: var(--param); }
+    .est { fill: none; stroke: var(--param); stroke-width: 2.6; }
+    .rug { stroke: var(--k1); stroke-width: 1.5; opacity: .8; }
+    .star-x { fill: var(--text); font: 700 14px var(--sans); }
+    .mat { display: inline-grid; grid-template-columns: auto auto; gap: 2px 16px; padding: 4px 10px; vertical-align: middle; text-align: right;
+      border-left: 2px solid var(--text-dim); border-right: 2px solid var(--text-dim); border-radius: 7px; font: 700 .95em var(--mono); color: var(--param); }
+    .toy-box { fill: none; stroke: var(--line); }
+    .toy-bar.k1 { fill: color-mix(in srgb, var(--k1) 45%, transparent); stroke: var(--k1); } .toy-bar.k2 { fill: color-mix(in srgb, var(--k2) 45%, transparent); stroke: var(--k2); }
+    .toy-bar.hit { stroke-width: 2.5; }
+    .toy-t { font: 600 12.5px var(--sans); fill: var(--text-dim); } .toy-v { font: 700 13px var(--mono); fill: var(--text); }
+    @media (max-width: 640px) { .toy-t, .toy-v, .star-x { font-size: 19px; } #toy-svg .plot-note { font-size: 25px; } #toy-svg .toy-v { font-size: 24px; } #toy-svg .star-x, #toy-svg .toy-t { font-size: 22px; } #toy-svg .toy-long { display: none; } }
+    @media (max-width: 480px) { dl.legend.wide-dt { display: block; } dl.legend.wide-dt dt { text-align: left; margin-top: 10px; } dl.legend.wide-dt dd { margin-top: 2px; } }
+
+    .nest { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); margin: 12px 0; }
+    .nest .box { text-align: left; min-width: 0; } .nest .box small { font-size: 13px; } .nest .box small b { display: inline; color: inherit; }
+    .box.c-pred, .box.c-param, .box.c-neutral, .box.c-data { --c: var(--pred); }
+    .box.c-param { --c: var(--param); } .box.c-neutral { --c: var(--neutral); } .box.c-data { --c: var(--data); }
+
+    .boxp .whisk { stroke: var(--text-dim); stroke-width: 1.5; }
+    .boxp .body { fill: color-mix(in srgb, var(--pred) 22%, transparent); stroke: var(--pred); stroke-width: 1.6; }
+    .boxp .med { stroke: var(--pred); stroke-width: 3; }
+    .boxp .best .body { fill: color-mix(in srgb, var(--pred) 50%, transparent); }
+    .boxp .floor { stroke: var(--neutral); stroke-width: 1.5; stroke-dasharray: 6 5; }
+    .routes { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @media (max-width: 760px) { .routes { grid-template-columns: minmax(0, 1fr); } }
+    .routes .card { margin: 0; } .routes .flow { justify-content: flex-start; }
+    pre { white-space: pre; overflow-x: auto; }
+    pre .out { color: var(--text-dim); } pre .cm { color: var(--text-dim); font-style: italic; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="10-01-python-data-stack.html">10-01 Python data stack</a>
+  <a href="10-02-what-is-statistical-learning.html">10-02 Statistical learning</a>
+  <a href="10-03-k-nearest-neighbors.html">10-03 k-NN</a>
+  <a href="10-04-sampling-and-standard-errors.html">10-04 Standard errors</a>
+  <a href="10-05-hypothesis-tests-for-regression.html">10-05 Hypothesis tests</a>
+  <a href="10-06-regression-in-practice.html">10-06 Regression in practice</a>
+  <a href="10-07-generative-classifiers.html">10-07 Generative classifiers</a>
+  <a href="10-08-likelihood-and-glms.html">10-08 Likelihood &amp; GLMs</a>
+  <a href="10-09-cross-validation-and-bootstrap.html">10-09 CV &amp; bootstrap</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 10 · Lesson 07 · ~60 min</span>
+  <h1>Generative classifiers: LDA, QDA, naive Bayes</h1>
+  <p class="lede">Logistic regression draws the border between classes directly. A <b>generative</b> classifier takes a detour:
+    it first learns <b>what each class looks like</b>, then asks which class a new point resembles more.
+    Three classic versions (LDA, QDA, naive Bayes) differ in one thing only: how they describe a class.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data x · class 1</span>
+    <span class="chip c-k2">this page: class 2</span>
+    <span class="chip c-k3">this page: class 3</span>
+    <span class="chip c-param">estimated parameters: π̂, μ̂, σ̂, Σ̂</span>
+    <span class="chip c-pred">prediction: posterior, score δ, fitted border</span>
+    <span class="chip c-loss">error</span>
+    <span class="chip c-neutral">settings: threshold, n · the hidden truth (Bayes border)</span>
+  </div>
+
+  <div class="callout book">
+    <strong>Reading ISLP's symbols</strong>
+    This lesson follows ISLP (James et al., <i>An Introduction to Statistical Learning, with Applications in Python</i>) sections 4.4–4.5 and lab 4.7.3–4.7.5.
+    <ul>
+      <li>ISLP's β<sub>0</sub> is our bias <span class="s-param">b</span>, β<sub>j</sub> is our weight <span class="s-param">w<sub>j</sub></span>, "<b>p predictors</b>" are our d features, n is the number of observations (rows).</li>
+      <li><b>p has two jobs.</b> p = the number of predictors, and p<sub>k</sub>(x) = a probability. This page writes "p predictors" in full.</li>
+      <li><b>π<sub>k</sub> is not 3.14159.</b> It is the prior probability of class k. The number π ≈ 3.14 appears only inside the bell-curve formula.</li>
+      <li><b>Σ has two jobs.</b> A big <span class="mexpr">Σ</span> with a subscript under it is "add up". A bold <span class="mexpr"><b>Σ</b></span> is a covariance matrix (section 4).</li>
+      <li><b>K has two jobs.</b> K = the number of classes here. In k-NN (<a href="10-03-k-nearest-neighbors.html">10-03</a>) K is the number of neighbors.</li>
+    </ul>
+  </div>
+
+  <div class="callout why">
+    <strong>You already do this in alert triage</strong>
+    A latency alert fires. Is the host failing? You weigh two things: <b>how common</b> failures are (the base rate), and
+    <b>how typical</b> this latency is for a failing host versus a healthy one. Base rate × typicality, compared across the two stories.
+    That is Bayes' theorem, and it is the whole lesson.
+  </div>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="routes">1. Two routes to the same probability</h2>
+  <p>Every classifier here wants the same thing: <span class="mexpr"><span class="s-pred">Pr(Y = k | X = x)</span></span>, the probability of class k <b>given</b> the features x. There are two routes to it.</p>
+  <div class="routes" data-anim>
+    <div class="card">
+      <h4>Discriminative: model the border</h4>
+      <div class="flow">
+        <div class="box c-data a" style="--i:0"><b>x</b><small>features</small></div><span class="arrow a" style="--i:1">→</span>
+        <div class="box c-param a" style="--i:1"><b>w·x + b</b><small>one formula</small></div><span class="arrow a" style="--i:2">→</span>
+        <div class="box c-pred a" style="--i:2"><b>Pr(Y | x)</b><small>directly</small></div>
+      </div>
+      <p class="small muted">Logistic regression (<a href="../02-classic-ml/02-04-logistic-regression.html">02-04</a>). It never asks what a class looks like. It only learns where one class ends and the next begins.</p>
+    </div>
+    <div class="card">
+      <h4>Generative: model each class, then flip</h4>
+      <div class="flow">
+        <div class="box c-param a" style="--i:3"><b>π<sub>k</sub></b><small>how common is class k?</small></div><span class="plus a" style="--i:4">×</span>
+        <div class="box c-param a" style="--i:4"><b>f<sub>k</sub>(x)</b><small>how typical is x for class k?</small></div><span class="arrow a" style="--i:5">→</span>
+        <div class="box c-pred a" style="--i:5"><b>Pr(Y | x)</b><small>by Bayes' theorem</small></div>
+      </div>
+      <p class="small muted">LDA, QDA, naive Bayes. They model Pr(<span class="s-data">X</span> | Y) for each class: the picture of a class. Bayes' theorem flips it into Pr(Y | <span class="s-data">X</span>).</p>
+    </div>
+    <div style="grid-column: 1 / -1"><button data-replay>↻ Replay</button></div>
+  </div>
+  <p>The word <b>generative</b>: once you know π<sub>k</sub> and f<sub>k</sub>, you could <b>generate</b> new fake data. Pick a class with probability π<sub>k</sub>, then draw an x from f<sub>k</sub>. A discriminative model cannot do that.</p>
+  <div class="callout why">
+    <strong>Why another method, when logistic regression works?</strong>
+    ISLP gives three reasons.
+    <ul>
+      <li><b>Well-separated classes.</b> When a line splits the classes perfectly, logistic regression's weights grow without limit (<a href="../02-classic-ml/02-04-logistic-regression.html#bce">02-04 §5</a>) and the estimates become unstable. The generative methods just measure means and spreads. Nothing blows up.</li>
+      <li><b>Small n, bell-shaped classes.</b> If each class really looks like a bell curve, saying so is extra information. With little data that can beat logistic regression.</li>
+      <li><b>More than two classes.</b> The recipe below works for any number of classes K without change. (Multinomial logistic regression does too: <a href="10-08-likelihood-and-glms.html">10-08</a>.)</li>
+    </ul>
+  </div>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="bayes">2. Bayes' theorem: prior × density</h2>
+  <p>Two ingredients per class:</p>
+  <ul>
+    <li><span class="s-param">π<sub>k</sub></span>, the <b>prior</b>: the share of all observations that belong to class k. What you believe <b>before</b> looking at x.</li>
+    <li><span class="s-param">f<sub>k</sub>(x)</span>, the <b>density</b>: high where class-k points are common, low where they are rare. For a number that can take any value, it is a curve whose total area is 1.</li>
+  </ul>
+  <div class="formula wrap" id="bayes-formula">
+    <span class="eq"><span class="s-pred" data-sym="post">p<sub>k</sub>(x)</span> = <span class="s-pred" data-sym="post">Pr(Y = k | X = <span class="s-data">x</span>)</span></span>
+    <span class="eq cont">= <span class="frac"><span data-sym="joint"><span class="s-param" data-sym="prior">π<sub>k</sub></span> <span class="s-param" data-sym="dens">f<sub>k</sub>(<span class="s-data">x</span>)</span></span><span data-sym="total"><span class="big s-neutral">Σ</span><sub>l=1…K</sub> <span class="s-param">π<sub>l</sub></span> <span class="s-param">f<sub>l</sub>(<span class="s-data">x</span>)</span></span></span></span>
+    <span class="eq"><span class="live" id="by-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-param">π<sub>k</sub></dt><dd><b>prior</b> of class k ("pi k"). Easy to estimate: the share of training rows in class k.</dd>
+    <dt class="s-param">f<sub>k</sub>(x)</dt><dd><b>density</b> of class k at x. Hard to estimate: the rest of this page is three ways to do it.</dd>
+    <dt class="s-pred">p<sub>k</sub>(x)</dt><dd><b>posterior</b>: the probability of class k <b>after</b> seeing x. All K of them add up to 1.</dd>
+    <dt class="s-neutral">Σ<sub>l</sub></dt><dd>add the same product for every class l = 1 … K. It only rescales, so the posteriors sum to 1.</dd>
+  </dl>
+  <p class="small muted">ISLP eq. 4.15. ISLP writes f<sub>k</sub>(X) ≡ Pr(X | Y = k); strictly, for a continuous x, f<sub>k</sub>(x)·dx is the probability of landing in a tiny window of width dx around x (ISLP's footnote).</p>
+
+  <div class="card">
+    <p><b>Healthy or failing?</b> One metric <span class="s-data">x</span> (standardized). <span class="s-k1">Healthy</span> hosts center at −1.25, <span class="s-k2">failing</span> hosts at +1.25, both with spread 1 (ISLP Figure 4.4's two bells).
+      Move <span class="s-data">x</span> and the <span class="s-param">prior</span>.</p>
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="by-svg" viewBox="0 0 560 250" role="img" aria-label="Two class densities, each scaled by its prior"></svg>
+          <svg id="by-post" viewBox="0 0 560 170" role="img" aria-label="The posterior probability of the failing class against x"></svg>
+          <p class="legendline"><span class="s-k1">━</span> π₁·f₁ · <span class="s-k2">━</span> π₂·f₂ (solid: prior × density) · ┅ the density alone · <span class="s-pred">━</span> posterior of failing · <span class="s-neutral">┆</span> Bayes border</p></div>
+      </div>
+      <div>
+        <div id="by-x"></div>
+        <div id="by-prior"></div>
+        <div class="btn-row">
+          <button id="by-rare">failing is rare (3%)</button>
+          <button id="by-reset">↺ Reset</button>
+        </div>
+        <table class="nums">
+          <tr><th>class</th><th class="r">prior π</th><th class="r">density f(x)</th><th class="r">π · f</th><th class="r">posterior</th></tr>
+          <tr><td class="s-k1">healthy</td><td class="r" id="by-pi1"></td><td class="r" id="by-f1"></td><td class="r" id="by-j1"></td><td class="r s-pred" id="by-p1"></td></tr>
+          <tr><td class="s-k2">failing</td><td class="r" id="by-pi2"></td><td class="r" id="by-f2"></td><td class="r" id="by-j2"></td><td class="r s-pred" id="by-p2"></td></tr>
+        </table>
+        <p class="status" id="by-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="callout math">
+    <strong>The Bayes classifier</strong>
+    Pick the class with the largest posterior. If π<sub>k</sub> and f<sub>k</sub> are the <b>true</b> ones, no classifier has a lower error rate
+    (<a href="10-02-what-is-statistical-learning.html">10-02</a>: the Bayes classifier and the Bayes error rate). In real life nobody knows them.
+    <b>LDA, QDA and naive Bayes each plug estimates into this formula.</b> They differ only in the shape they assume for f<sub>k</sub>.
+    <br><span class="small muted">Two things named Bayes: Bayes' <b>theorem</b> is the formula above (it flips a conditional probability). The Bayes <b>classifier</b> is the rule "take the largest p<sub>k</sub>(x)".</span>
+  </div>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="lda1">3. LDA with one predictor</h2>
+  <p><b>Assumption 1:</b> inside each class, x follows a <b>normal</b> (Gaussian) bell curve. <b>Assumption 2:</b> all classes share <b>one</b> spread σ. Only the centers differ.</p>
+  <div class="formula" id="gauss-formula">
+    <span class="eq"><span class="s-param" data-sym="f">f<sub>k</sub>(<span class="s-data" data-sym="x">x</span>)</span> = <span data-sym="norm"><span class="frac"><span>1</span><span>√(2π) <span class="s-param" data-sym="sigma">σ<sub>k</sub></span></span></span></span></span>
+    <span class="eq cont">· <span data-sym="bell">exp( − <span class="frac"><span data-sym="dist">(<span class="s-data" data-sym="x">x</span> − <span class="s-param" data-sym="mu">μ<sub>k</sub></span>)²</span><span>2 <span class="s-param" data-sym="sigma">σ<sub>k</sub></span>²</span></span> )</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-param">μ<sub>k</sub></dt><dd><b>mean</b> of class k ("mu k"): where the bell is centered.</dd>
+    <dt class="s-param">σ<sub>k</sub></dt><dd><b>standard deviation</b> ("sigma k"): how wide the bell is. σ<sub>k</sub>² is the <b>variance</b> (<a href="10-04-sampling-and-standard-errors.html">10-04</a>). LDA sets σ<sub>1</sub> = … = σ<sub>K</sub> = σ.</dd>
+    <dt>√(2π)</dt><dd>here π is the number 3.14159…. The front factor only makes the area under the bell equal 1.</dd>
+  </dl>
+  <p class="small muted">ISLP eq. 4.16.</p>
+
+  <p>Plug the bell into Bayes' theorem, take the log, and drop everything that is the same for every class. What is left is one number per class, the <b>discriminant score</b>:</p>
+  <div class="formula wrap" id="delta-formula">
+    <span class="eq"><span class="s-pred" data-sym="delta">δ<sub>k</sub>(<span class="s-data">x</span>)</span> = <span data-sym="lin"><span class="s-data" data-sym="x">x</span> · <span class="frac"><span class="s-param" data-sym="mu">μ<sub>k</sub></span><span><span class="s-param" data-sym="s2">σ²</span></span></span></span></span>
+    <span class="eq cont">− <span data-sym="half"><span class="frac"><span><span class="s-param" data-sym="mu">μ<sub>k</sub></span>²</span><span>2 <span class="s-param" data-sym="s2">σ²</span></span></span></span> + <span data-sym="lp">log(<span class="s-param" data-sym="prior">π<sub>k</sub></span>)</span></span>
+    <span class="eq"><span class="live" id="l1-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">δ<sub>k</sub>(x)</dt><dd><b>discriminant score</b> of class k ("delta k"). The class with the <b>largest</b> δ wins. Same winner as the largest posterior.</dd>
+    <dt class="s-data">x · μ<sub>k</sub>/σ²</dt><dd>the only part with x in it, and x appears to the power 1. A straight line in x: that is the <b>linear</b> in <b>l</b>inear <b>d</b>iscriminant <b>a</b>nalysis.</dd>
+    <dt class="s-param">log(π<sub>k</sub>)</dt><dd>a head start for common classes. log is the natural log (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-exp-log">01-06 §3</a>).</dd>
+  </dl>
+  <p class="small muted">ISLP eq. 4.18. With two classes and equal priors the two scores tie at <span class="mexpr">x = (μ<sub>1</sub> + μ<sub>2</sub>) / 2</span>, halfway between the centers (eq. 4.19). That point is the <b>Bayes decision boundary</b>.</p>
+
+  <h3>The plug-in estimates</h3>
+  <p>Nobody hands you μ, σ and π. LDA <b>estimates</b> them from the training data and plugs them in (a hat = "estimated"):</p>
+  <div class="formula sm">
+    <span class="eq"><span class="s-param">μ̂<sub>k</sub></span> = <span class="frac"><span>1</span><span>n<sub>k</sub></span></span> <span class="big s-neutral">Σ</span><sub>i: y<sub>i</sub>=k</sub> <span class="s-data">x<sub>i</sub></span></span>
+    <span class="eq"><span class="s-param">σ̂²</span> = <span class="frac"><span>1</span><span>n − K</span></span> <span class="big s-neutral">Σ</span><sub>k</sub> <span class="big s-neutral">Σ</span><sub>i: y<sub>i</sub>=k</sub> (<span class="s-data">x<sub>i</sub></span> − <span class="s-param">μ̂<sub>k</sub></span>)²</span>
+    <span class="eq"><span class="s-param">π̂<sub>k</sub></span> = <span class="frac"><span>n<sub>k</sub></span><span>n</span></span></span>
+  </div>
+  <ul>
+    <li><span class="s-param">μ̂<sub>k</sub></span>: the average of the n<sub>k</sub> training points of class k.</li>
+    <li><span class="s-param">σ̂²</span>: the <b>pooled</b> variance. Measure every point's distance to <b>its own</b> class mean, square, add over all classes, divide by n − K. A weighted average of the class variances.</li>
+    <li><span class="s-param">π̂<sub>k</sub></span>: the share of class k in the training data (or a value you know from elsewhere).</li>
+  </ul>
+  <p class="small muted">ISLP eq. 4.20–4.22. Why n − K and not n: K means were estimated from the same data first (<a href="10-04-sampling-and-standard-errors.html">10-04</a>). scikit-learn's LDA divides by n instead (section 9); for large n the two agree.</p>
+
+  <div class="card">
+    <p><b>ISLP Figure 4.4, live.</b> The truth: μ₁ = −1.25, μ₂ = +1.25, σ = 1, equal priors. So the <span class="s-neutral">Bayes border</span> is at 0. LDA only sees a <b>sample</b> and puts its <span class="s-pred">border</span> halfway between the two sample means.</p>
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="l1-svg" viewBox="0 0 560 380" role="img" aria-label="A sample from each class, the Bayes border and the LDA border"></svg>
+          <p class="legendline"><span class="s-k1">●</span> <span class="s-k2">●</span> training points · ┅ true bells · <span class="s-neutral">┆</span> Bayes border · <span class="s-pred">┃</span> LDA border · <span class="s-loss">▮</span> LDA's extra error</p></div>
+      </div>
+      <div>
+        <div id="l1-n"></div>
+        <div class="btn-row">
+          <button class="primary" id="l1-new">🎲 New sample</button>
+          <button id="l1-many">▶ 200 samples</button>
+          <button id="l1-reset">↺ Reset</button>
+        </div>
+        <div class="readout tight">
+          <span>μ̂₁ <b class="s-param" id="l1-m1"></b></span><span>μ̂₂ <b class="s-param" id="l1-m2"></b></span><span>σ̂ <b class="s-param" id="l1-s"></b></span>
+        </div>
+        <div class="readout tight">
+          <span>LDA border <b class="s-pred" id="l1-cut"></b></span>
+          <span>Bayes error <b class="s-neutral" id="l1-bayes"></b></span>
+          <span>LDA test error <b class="s-loss" id="l1-err"></b></span>
+        </div>
+        <p class="status" id="l1-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="callout why">
+    <strong>The Bayes error rate is the floor</strong>
+    The two bells overlap, so even the perfect border at 0 misclassifies the tails: <span id="l1-floor"></span> of all points. No classifier can do better.
+    ISLP's sample of 20 + 20 gave LDA 11.1% against the Bayes 10.6%. Your samples above land in the same range. More data moves the LDA border closer to 0.
+  </div>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="ldap">4. LDA with several predictors</h2>
+  <p>With p predictors, a point is a vector <span class="mexpr"><span class="s-data"><b>x</b></span> = (x<sub>1</sub>, …, x<sub>p</sub>)</span> and a class is a <b>cloud</b>.
+    The bell curve becomes a hill: the <b>multivariate Gaussian</b>, written <span class="mexpr">X ~ N(<span class="s-param"><b>μ</b></span>, <span class="s-param"><b>Σ</b></span>)</span>.</p>
+  <ul>
+    <li><span class="s-param"><b>μ</b></span>: the <b>mean vector</b>, one mean per predictor. The top of the hill.</li>
+    <li><span class="s-param"><b>Σ</b></span>: the p × p <b>covariance matrix</b>. Its diagonal holds each predictor's variance. Off the diagonal: the <b>covariance</b> of each pair, = correlation × the two standard deviations. It sets the shape of the hill's base.</li>
+  </ul>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="mv-svg" viewBox="0 0 420 420" role="img" aria-label="A cloud of points from a two-dimensional Gaussian and its 95 percent ellipse"></svg>
+          <p class="legendline"><span class="s-data">●</span> 200 draws from N(<b>0</b>, <b>Σ</b>) · <span class="s-param">━</span> the ellipse that holds 95% of the probability</p></div>
+      </div>
+      <div>
+        <div id="mv-s1"></div>
+        <div id="mv-s2"></div>
+        <div id="mv-rho"></div>
+        <div class="btn-row"><button id="mv-tilt">correlation 0.7 (Figure 4.5, right)</button><button id="mv-reset">↺ Reset</button></div>
+        <div class="formula sm"><span class="eq"><span class="s-param"><b>Σ</b></span> = <span id="mv-mat"></span></span></div>
+        <p class="status" id="mv-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="formula sm" id="mvn-formula">
+    <span class="eq"><span class="s-param">f(<span class="s-data"><b>x</b></span>)</span> = <span class="frac"><span>1</span><span>(2π)<sup>p/2</sup> |<span class="s-param"><b>Σ</b></span>|<sup>1/2</sup></span></span></span>
+    <span class="eq cont">· exp( − <span class="frac"><span>1</span><span>2</span></span> (<span class="s-data"><b>x</b></span> − <span class="s-param"><b>μ</b></span>)<sup>T</sup> <span class="s-param"><b>Σ</b></span><sup>−1</sup> (<span class="s-data"><b>x</b></span> − <span class="s-param"><b>μ</b></span>) )</span>
+  </div>
+  <dl class="legend wide-dt">
+    <dt>(<b>x</b> − <b>μ</b>)<sup>T</sup> <b>Σ</b><sup>−1</sup> (<b>x</b> − <b>μ</b>)</dt><dd>the squared distance from x to the center, <b>measured in spreads</b> (the Mahalanobis distance, squared). In 1-D it is (x − μ)²/σ²: the same thing as in the bell above. <b>Σ</b><sup>−1</sup> is the inverse matrix: "divide by the covariance". Every point on one ellipse has the same value.</dd>
+    <dt>|<b>Σ</b>|</dt><dd>the <b>determinant</b>: one number for how much room the cloud takes (the ellipse's area, squared, up to a constant). In 1-D it is σ². The front factor again only makes the total volume 1.</dd>
+    <dt><sup>T</sup></dt><dd>transpose: a column vector laid down as a row, so row × matrix × column gives one number (<a href="../01-math-toolkit/01-03-matrices.html">01-03</a>).</dd>
+  </dl>
+  <p class="small muted">ISLP eq. 4.23. Cut the hill along any straight line and the cross-section is a 1-D bell.</p>
+
+  <p><b>LDA's assumption for p &gt; 1:</b> class k is N(<span class="s-param"><b>μ</b><sub>k</sub></span>, <span class="s-param"><b>Σ</b></span>). Every class has its own center, and <b>all classes share one covariance matrix</b>: same-shaped clouds, shifted. The same algebra as before gives the score:</p>
+  <div class="formula wrap" id="ldap-formula">
+    <span class="eq"><span class="s-pred" data-sym="delta">δ<sub>k</sub>(<span class="s-data"><b>x</b></span>)</span> = <span data-sym="lin"><span class="s-data" data-sym="x"><b>x</b></span><sup>T</sup> <span class="s-param" data-sym="sinv"><b>Σ</b><sup>−1</sup></span> <span class="s-param" data-sym="mu"><b>μ</b><sub>k</sub></span></span></span>
+    <span class="eq cont">− <span data-sym="half"><span class="frac"><span>1</span><span>2</span></span> <span class="s-param" data-sym="mu"><b>μ</b><sub>k</sub></span><sup>T</sup> <span class="s-param" data-sym="sinv"><b>Σ</b><sup>−1</sup></span> <span class="s-param" data-sym="mu"><b>μ</b><sub>k</sub></span></span> + <span data-sym="lp">log <span class="s-param" data-sym="prior">π<sub>k</sub></span></span></span>
+    <span class="eq"><span class="live" id="l3-live"></span></span>
+  </div>
+  <p class="small muted">ISLP eq. 4.24: "the vector/matrix version of (4.18)". The same three pieces. x appears once and not squared, so each border between two classes (where δ<sub>k</sub> = δ<sub>l</sub>, eq. 4.25) is a <b>straight line</b> (a plane for p = 3). K classes have K(K − 1)/2 pairs: 3 classes, 3 border lines.
+    The estimates are the vector versions of section 3: class mean vectors, the pooled covariance matrix (÷ (n − K)), class shares.</p>
+
+  <div class="card">
+    <p><b>ISLP Figure 4.6, live.</b> Three classes with one shared <b>Σ</b>. Drag a class <b>center</b>. The colored regions are what LDA predicts after seeing only the sample; the thin white lines are the <span class="s-neutral">Bayes borders</span> (they know the truth), the <span class="s-pred">green</span> lines LDA's. Drag <span class="s-pred">◯ x</span> to read the three scores.</p>
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg class="drag-svg" id="l3-svg" viewBox="0 0 480 480" role="img" aria-label="Three Gaussian classes, the LDA regions and the Bayes borders"></svg>
+          <p class="legendline">● training points · tinted: LDA's regions · <span class="s-pred">━</span> LDA's borders · ┅ 95% ellipses of the truth · ─ thin white: Bayes borders · <span class="s-pred">◯</span> the point x</p></div>
+      </div>
+      <div>
+        <div id="l3-rho"></div>
+        <div id="l3-n"></div>
+        <div class="btn-row">
+          <button class="primary" id="l3-new">🎲 New sample</button>
+          <button id="l3-reset">↺ Reset</button>
+        </div>
+        <table class="nums">
+          <tr><th>class</th><th class="r">π̂</th><th class="r">δ(x)</th><th class="r">posterior</th></tr>
+          <tr><td class="s-k1">1</td><td class="r" id="l3-pi0"></td><td class="r" id="l3-d0"></td><td class="r s-pred" id="l3-p0"></td></tr>
+          <tr><td class="s-k2">2</td><td class="r" id="l3-pi1"></td><td class="r" id="l3-d1"></td><td class="r s-pred" id="l3-p1"></td></tr>
+          <tr><td class="s-k3">3</td><td class="r" id="l3-pi2"></td><td class="r" id="l3-d2"></td><td class="r s-pred" id="l3-p2"></td></tr>
+        </table>
+        <div class="readout tight">
+          <span>Bayes error <b class="s-neutral" id="l3-bayes"></b></span>
+          <span>LDA test error <b class="s-loss" id="l3-err"></b></span>
+        </div>
+        <p class="status" id="l3-status"></p>
+      </div>
+    </div>
+    <p class="small muted">Errors are measured on 3,000 fresh test points. ISLP's own run of this setup: Bayes 7.46%, LDA 7.70%.</p>
+  </div>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="judge">5. Judging the classifier: ISLP's confusion table</h2>
+  <p>ISLP fits LDA to the <b>Default</b> data: 10,000 credit-card customers, predictors <code>balance</code> and <code>student</code>, response "did they default?". 333 did (3.33%).
+    The training error rate is <b>2.75%</b>. Two warnings from the book before you cheer:</p>
+  <ul>
+    <li><b>Training error is optimistic</b> (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#flexibility">02-05 §1</a>). Here it hardly matters: 2 predictors, 10,000 rows. The more parameters per row, the bigger the gap.</li>
+    <li><b>The “null” classifier.</b> "Nobody ever defaults" is wrong only 3.33% of the time. 2.75% is barely better (the accuracy trap of <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#trap-svg">02-06 §6</a>).</li>
+  </ul>
+
+  <div class="callout warn" id="x14">
+    <strong>⚠ ISLP's confusion table is transposed. Read the labels before the numbers.</strong>
+    <ul>
+      <li><b>ISLP</b> (Tables 4.4–4.9, and its function <code>confusion_table(predicted, truth)</code>): <b>rows = predicted</b>, columns = truth.</li>
+      <li><b>This course and scikit-learn</b> (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#cm">02-06 §4</a>, <code>confusion_matrix(truth, predicted)</code>): <b>rows = actual</b>, columns = predicted.</li>
+    </ul>
+    The same four counts, mirrored across the diagonal: <b>false positives and false negatives swap places</b>. The argument order is swapped too. Mix them up and you report recall as precision. Flip the layout below and watch the two red cells trade places.
+  </div>
+
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="btn-row pick" id="cm-layout">
+          <button data-layout="islp" aria-pressed="true">ISLP layout (rows = predicted)</button>
+          <button data-layout="sk" aria-pressed="false">sklearn / 02-06 layout (rows = actual)</button>
+        </div>
+        <div class="table-scroll" id="cm-table"></div>
+        <div id="cm-thr"></div>
+        <div class="btn-row">
+          <button id="cm-50">threshold 0.5 (Table 4.4)</button>
+          <button id="cm-20">threshold 0.2 (Table 4.5)</button>
+          <button id="cm-reset">↺ Reset</button>
+        </div>
+        <div class="readout tight">
+          <span>error rate <b class="s-loss" id="cm-err"></b></span>
+          <span>sensitivity <b id="cm-sens"></b></span>
+          <span>specificity <b id="cm-spec"></b></span>
+          <span>precision <b id="cm-ppv"></b></span>
+        </div>
+        <p class="status" id="cm-status"></p>
+      </div>
+      <div>
+        <div class="stage"><svg id="cm-svg" viewBox="0 0 560 360" role="img" aria-label="Error rates against the threshold"></svg>
+          <p class="legendline">━ overall error · <span class="s-loss">╍</span> share of true defaulters missed · <span class="s-neutral">┅</span> share of non-defaulters flagged</p></div>
+        <p class="small muted">ISLP Figure 4.7, recomputed from the Default data (LDA on <code>balance</code> + <code>student</code>, pooled covariance ÷ (n − K), all 10,000 training rows).</p>
+      </div>
+    </div>
+  </div>
+  <ul>
+    <li><b>At 0.5</b> LDA flags 104 people. 81 really default, 23 do not. But of the 333 real defaulters it <b>misses 252 = 75.7%</b>.</li>
+    <li><b>Sensitivity</b> = share of real positives found = 81 / 333 = 24.3%. This is <b>recall</b> (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#cm">02-06 §4</a>). <b>Specificity</b> = share of real negatives left alone = 9,644 / 9,667 = 99.8%.</li>
+    <li><b>Why so few found?</b> LDA copies the Bayes classifier, which minimizes the <b>total</b> number of mistakes, whichever class they come from. With 3% positives, saying "no" is nearly always right. A card company cares much more about a missed defaulter than about a false alarm.</li>
+    <li><b>The fix is the threshold</b> (<a href="../02-classic-ml/02-04-logistic-regression.html#threshold">02-04 §4</a>). Flag when <span class="mexpr">Pr(default = Yes | x) &gt; 0.2</span> (eq. 4.27) instead of 0.5 (eq. 4.26): 430 flagged, misses fall to 138 = 41.4%, false alarms rise to 235, total error rises a little to 3.73%. Which trade is right depends on the <b>costs</b>, which is domain knowledge.</li>
+    <li><b>All thresholds at once:</b> the ROC curve; its area (AUC) is <b>0.95</b> for this model. ISLP notes that logistic regression's ROC curve on these data is almost identical. Taught in <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#roc-svg">02-06 §5</a>. "ROC" = receiver operating characteristics, a name from communications theory.</li>
+  </ul>
+  <h3>One table of names (ISLP Tables 4.6–4.7)</h3>
+  <p>N = real negatives, P = real positives; N* = predicted negatives, P* = predicted positives. "+" is the thing you look for: the disease, the default, the alternative hypothesis (“−” is the null hypothesis) of <a href="10-05-hypothesis-tests-for-regression.html">10-05</a>.</p>
+  <div class="table-scroll"><table>
+    <tr><th>ISLP's name</th><th>Formula</th><th>Also called</th><th>In this course</th></tr>
+    <tr><td>False positive rate</td><td>FP / N</td><td>Type I error · 1 − specificity</td><td>FPR (02-06 §5)</td></tr>
+    <tr><td>True positive rate</td><td>TP / P</td><td>1 − Type II error · power · <b>sensitivity</b> · recall</td><td>recall, TPR (02-06 §4–5)</td></tr>
+    <tr><td>Positive predictive value</td><td>TP / P*</td><td>precision · 1 − false discovery proportion</td><td>precision (02-06 §4)</td></tr>
+    <tr><td>Negative predictive value</td><td>TN / N*</td><td></td><td>not used so far</td></tr>
+    <tr><td><b>Specificity</b></td><td>TN / N</td><td>1 − false positive rate</td><td>1 − FPR</td></tr>
+  </table></div>
+  <p class="small muted">The two rates divide by the <b>real</b> class sizes (N, P). The two predictive values divide by the <b>predicted</b> class sizes (N*, P*).</p>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="qda">6. QDA: every class gets its own shape</h2>
+  <p><b>Quadratic discriminant analysis</b> keeps the Gaussian assumption and drops the shared matrix: class k is N(<span class="s-param"><b>μ</b><sub>k</sub></span>, <span class="s-param"><b>Σ</b><sub>k</sub></span>). One class may be a round blob, the next a tilted cigar.</p>
+  <div class="formula wrap" id="qda-formula">
+    <span class="eq"><span class="s-pred" data-sym="delta">δ<sub>k</sub>(<span class="s-data"><b>x</b></span>)</span> = <span data-sym="maha">− <span class="frac"><span>1</span><span>2</span></span> (<span class="s-data" data-sym="x"><b>x</b></span> − <span class="s-param" data-sym="mu"><b>μ</b><sub>k</sub></span>)<sup>T</sup> <span class="s-param" data-sym="sk"><b>Σ</b><sub>k</sub><sup>−1</sup></span> (<span class="s-data" data-sym="x"><b>x</b></span> − <span class="s-param" data-sym="mu"><b>μ</b><sub>k</sub></span>)</span></span>
+    <span class="eq cont"><span data-sym="ld">− <span class="frac"><span>1</span><span>2</span></span> log |<span class="s-param" data-sym="sk"><b>Σ</b><sub>k</sub></span>|</span> + <span data-sym="lp">log <span class="s-param" data-sym="prior">π<sub>k</sub></span></span></span>
+    <span class="eq"><span class="live" id="pa-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt>first piece</dt><dd>minus half the squared distance from x to the class center, measured in <b>that class's own</b> spreads. Multiply it out and x meets x: x<sup>T</sup><b>Σ</b><sub>k</sub><sup>−1</sup>x. A <b>quadratic</b> in x, so the borders are <b>curves</b>.</dd>
+    <dt>− ½ log |<b>Σ</b><sub>k</sub>|</dt><dd>a penalty for wide classes. A widely spread class has a low density everywhere, so it needs to be closer to win.</dd>
+    <dt>log π<sub>k</sub></dt><dd>the head start for common classes, as in LDA.</dd>
+  </dl>
+  <p class="small muted">ISLP eq. 4.28. With one shared <b>Σ</b>, the x<sup>T</sup><b>Σ</b><sup>−1</sup>x part and the log |<b>Σ</b>| part are the same for every class and cancel: what is left is LDA's linear score (4.24).</p>
+
+  <div class="card">
+    <p><b>ISLP Figure 4.9, live.</b> Two classes. Pick the truth, pick the method, and compare the <span class="s-pred">fitted border</span> with the thin white <span class="s-neutral">Bayes border</span>. Drag the class centers.</p>
+    <div class="two-col">
+      <div>
+        <div class="btn-row pick" id="pa-truth">
+          <button data-truth="same" aria-pressed="true">truth: same Σ (ρ = 0.7 both)</button>
+          <button data-truth="diff" aria-pressed="false">truth: different Σ (ρ = 0.7 and −0.7)</button>
+        </div>
+        <div class="stage"><svg class="drag-svg" id="pa-svg" viewBox="0 0 480 480" role="img" aria-label="Two Gaussian classes with the fitted border and the Bayes border"></svg>
+          <p class="legendline">● training points · tinted: the method's regions · <span class="s-pred">━</span> fitted border · ─ thin white: Bayes border · ┅ 95% ellipses of the truth · <span class="s-pred">◯</span> the point x</p></div>
+      </div>
+      <div>
+        <div class="btn-row pick" id="pa-method" style="--pick: var(--pred)">
+          <button data-method="lda" aria-pressed="true">LDA</button>
+          <button data-method="qda" aria-pressed="false">QDA</button>
+          <button data-method="nb" aria-pressed="false">naive Bayes</button>
+        </div>
+        <div id="pa-n"></div>
+        <div class="btn-row">
+          <button class="primary" id="pa-new">🎲 New sample</button>
+          <button id="pa-avg">▶ Average 100 samples</button>
+          <button id="pa-reset">↺ Reset</button>
+        </div>
+        <table class="nums">
+          <tr><th>method</th><th class="r">test error, this sample</th><th class="r">mean of 100 samples</th></tr>
+          <tr><td>Bayes (the floor)</td><td class="r s-neutral" id="pa-e-bayes"></td><td class="r"></td></tr>
+          <tr><td>LDA</td><td class="r" id="pa-e-lda"></td><td class="r" id="pa-a-lda"></td></tr>
+          <tr><td>QDA</td><td class="r" id="pa-e-qda"></td><td class="r" id="pa-a-qda"></td></tr>
+          <tr><td>naive Bayes</td><td class="r" id="pa-e-nb"></td><td class="r" id="pa-a-nb"></td></tr>
+        </table>
+        <p class="status" id="pa-status"></p>
+        <p class="small muted">Errors are measured on 8,000 test points. That is still a sample: a method can land a hair below the Bayes floor by chance.</p>
+      </div>
+    </div>
+  </div>
+
+  <h3>LDA or QDA? A bias–variance trade</h3>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="pc-svg" viewBox="0 0 560 250" role="img" aria-label="Number of covariance parameters for LDA and QDA"></svg></div>
+        <div id="pc-p"></div>
+        <div id="pc-k"></div>
+        <div class="btn-row"><button id="pc-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <p>A covariance matrix for p predictors has <span class="mexpr">p(p + 1)/2</span> different numbers (it is symmetric).</p>
+        <ul>
+          <li><b>LDA</b>: one shared matrix: <b class="s-param" id="pc-lda"></b> numbers.</li>
+          <li><b>QDA</b>: one matrix per class: K·p(p + 1)/2 = <b class="s-param" id="pc-qda"></b> numbers.</li>
+        </ul>
+        <p class="small muted">ISLP's example: p = 50 gives "some multiple of 1,275". LDA's border needs only K·p linear coefficients (<span id="pc-lin"></span>).</p>
+      </div>
+    </div>
+  </div>
+  <ul>
+    <li><b>LDA</b> is less flexible: <b>lower variance</b>. If the classes truly have different shapes, its straight border is wrong however much data you add: <b>bias</b> (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#bias-variance">02-05 §2</a>).</li>
+    <li><b>QDA</b> can bend: lower bias. It pays with many more numbers to estimate: <b>higher variance</b>.</li>
+    <li><b>Rule of thumb (ISLP):</b> few training rows → LDA. A very large training set, or clearly different class shapes → QDA.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 7 -->
+  <h2 id="nb">7. Naive Bayes: pretend the predictors are independent</h2>
+  <p>Estimating a p-dimensional density is hard because of the <b>joint</b> behavior: how every predictor moves with every other one. LDA and QDA tame it by assuming a Gaussian. Naive Bayes makes one different assumption instead:</p>
+  <p style="text-align:center"><b>Within class k, the p predictors are independent.</b></p>
+  <div class="formula sm">
+    <span class="eq"><span class="s-param">f<sub>k</sub>(<span class="s-data"><b>x</b></span>)</span> = <span class="s-param">f<sub>k1</sub>(<span class="s-data">x<sub>1</sub></span>)</span> × <span class="s-param">f<sub>k2</sub>(<span class="s-data">x<sub>2</sub></span>)</span> × … × <span class="s-param">f<sub>kp</sub>(<span class="s-data">x<sub>p</sub></span>)</span></span>
+  </div>
+  <p class="small muted">ISLP eq. 4.29. f<sub>kj</sub> is the 1-D density of predictor j inside class k: its <b>marginal</b> distribution (the predictor on its own). Independent events multiply (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-probability">01-06 §1</a>). One hard p-dimensional problem becomes p easy 1-D problems per class.</p>
+  <p>Put that product into Bayes' theorem:</p>
+  <div class="formula" id="nb-formula">
+    <span class="eq"><span class="s-pred" data-sym="post">Pr(Y = k | X = <span class="s-data"><b>x</b></span>)</span></span>
+    <span class="eq cont">= <span class="frac"><span data-sym="joint"><span class="s-param" data-sym="prior">π<sub>k</sub></span> × <span data-sym="prod"><span class="s-param">f<sub>k1</sub>(<span class="s-data">x<sub>1</sub></span>)</span> × … × <span class="s-param">f<sub>kp</sub>(<span class="s-data">x<sub>p</sub></span>)</span></span></span><span data-sym="total"><span class="big s-neutral">Σ</span><sub>l=1…K</sub> <span class="s-param">π<sub>l</sub></span> × <span class="s-param">f<sub>l1</sub>(<span class="s-data">x<sub>1</sub></span>)</span> × … × <span class="s-param">f<sub>lp</sub>(<span class="s-data">x<sub>p</sub></span>)</span></span></span></span>
+  </div>
+  <p class="small muted">ISLP eq. 4.30.</p>
+
+  <div class="card">
+    <p><b>ISLP's toy example</b> (Figure 4.10). Two classes, equal priors, three predictors: x<sub>1</sub> and x<sub>2</sub> are numbers, x<sub>3</sub> is a category with levels 1, 2, 3. Classify <span class="mexpr"><span class="s-data">x*</span> = (0.4, 1.5, 1)</span>.</p>
+    <div class="stage"><svg id="toy-svg" viewBox="0 0 720 308" role="img" aria-label="Six one-dimensional density estimates, two classes times three predictors"></svg>
+      <p class="legendline">Each panel: one f̂<sub>kj</sub>. ▼ marks the value of x*; the number is the density read off there (ISLP's values). The curve shapes are schematic.</p></div>
+    <div class="readout tight">
+      <span><span class="s-k1">class 1</span>: 0.5 × 0.368 × 0.484 × 0.226 = <b id="toy-j1"></b></span>
+      <span><span class="s-k2">class 2</span>: 0.5 × 0.030 × 0.130 × 0.616 = <b id="toy-j2"></b></span>
+      <span>posterior of class 1 = <b class="s-pred" id="toy-p1"></b></span>
+    </div>
+  </div>
+
+  <h3>Three ways to estimate one f<sub>kj</sub></h3>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="de-svg" viewBox="0 0 560 320" role="img" aria-label="One predictor inside one class, and an estimate of its density"></svg>
+          <p class="legendline"><span class="s-k1">|</span> the training values of one predictor in one class · <span class="s-param">━</span> the estimated f̂<sub>kj</sub> · ┅ the truth (two bumps)</p></div>
+      </div>
+      <div>
+        <div class="btn-row pick" id="de-kind" style="--pick: var(--param)">
+          <button data-kind="gauss" aria-pressed="true">Gaussian</button>
+          <button data-kind="hist" aria-pressed="false">histogram</button>
+          <button data-kind="kde" aria-pressed="false">kernel density</button>
+        </div>
+        <div id="de-n"></div>
+        <div class="btn-row"><button id="de-new">🎲 New sample</button><button id="de-reset">↺ Reset</button></div>
+        <p class="status" id="de-status"></p>
+      </div>
+    </div>
+    <ul>
+      <li><b>Quantitative x<sub>j</sub>, Gaussian:</b> assume x<sub>j</sub> | Y = k is N(μ<sub>jk</sub>, σ<sub>jk</sub>²). Two numbers per predictor and class. This is QDA with every <b>Σ</b><sub>k</sub> forced to be <b>diagonal</b> (no covariances).</li>
+      <li><b>Quantitative x<sub>j</sub>, non-parametric:</b> a <b>histogram</b> (f̂ = the share of class-k training points in x<sub>j</sub>'s bin), or a <b>kernel density estimator</b>, a smoothed histogram: put a small bell on every training point and add them up.</li>
+      <li><b>Qualitative x<sub>j</sub>:</b> count. ISLP's example: of 100 class-k rows, the levels 1, 2, 3 appear 32, 55, 13 times, so f̂<sub>kj</sub> = 0.32, 0.55, 0.13.</li>
+    </ul>
+  </div>
+  <div class="callout why">
+    <strong>Do we believe the predictors are independent? Mostly not. Why does it work anyway?</strong>
+    Estimating a joint distribution needs a huge amount of data. Skipping it adds some <b>bias</b> (the model ignores real correlations) and removes a lot of <b>variance</b> (far fewer numbers to estimate).
+    When p is large or n is small, that trade usually pays. In the widget of section 6, pick "naive Bayes" with correlated classes: its border ignores the tilt of the clouds.
+  </div>
+  <h3>Naive Bayes on the Default data</h3>
+  <div class="cm-pair">
+    <div><h4>Threshold 0.5 (Table 4.8)</h4><table class="cmt">
+      <tr><th></th><th></th><th class="axis" colspan="2">True default status</th><th></th></tr>
+      <tr><th></th><th></th><th>No</th><th>Yes</th><th>Total</th></tr>
+      <tr><th class="axis" rowspan="2">Predicted</th><th class="side">No</th><td class="ok">9,621</td><td class="bad">244</td><td class="tot">9,865</td></tr>
+      <tr><th class="side">Yes</th><td class="bad">46</td><td class="ok">89</td><td class="tot">135</td></tr>
+      <tr><th></th><th class="side">Total</th><td class="tot">9,667</td><td class="tot">333</td><td class="tot">10,000</td></tr></table></div>
+    <div><h4>Threshold 0.2 (Table 4.9)</h4><table class="cmt">
+      <tr><th></th><th></th><th class="axis" colspan="2">True default status</th><th></th></tr>
+      <tr><th></th><th></th><th>No</th><th>Yes</th><th>Total</th></tr>
+      <tr><th class="axis" rowspan="2">Predicted</th><th class="side">No</th><td class="ok">9,339</td><td class="bad">130</td><td class="tot">9,469</td></tr>
+      <tr><th class="side">Yes</th><td class="bad">328</td><td class="ok">203</td><td class="tot">531</td></tr>
+      <tr><th></th><th class="side">Total</th><td class="tot">9,667</td><td class="tot">333</td><td class="tot">10,000</td></tr></table></div>
+  </div>
+  <ul>
+    <li><b>ISLP layout</b> again: rows = predicted (<a href="#x14">the warning in section 5</a>).</li>
+    <li>At 0.5: error (244 + 46) / 10,000 = 2.90%, a bit worse than LDA's 2.75%. But it finds 89 of the 333 defaulters (26.7%); LDA found 81.</li>
+    <li>At 0.2: error 4.58% (LDA: 3.73%), and it finds 203 of 333 = 61%: "almost two-thirds".</li>
+    <li><b>No clear winner</b>, and ISLP says why: n = 10,000 and p = 2. There is plenty of data to estimate one covariance, so cutting variance buys little. Naive Bayes pays off when <b>p is large or n is small</b>.</li>
+  </ul>
+  <p class="small muted">Recomputed for this page: these two tables come out exactly when <code>balance</code> is a Gaussian per class and <code>student</code> is counted as a category. scikit-learn's <code>GaussianNB</code> on both columns (student as 0/1) gives slightly different counts (9,618 / 238 / 49 / 95 at 0.5). The lab does both.</p>
+
+  <!-- ─────────────────────────────── 8 -->
+  <h2 id="compare">8. Which one, when?</h2>
+  <h3>On paper: compare the log-odds</h3>
+  <p>Take class K as the baseline and look at <span class="mexpr">log( Pr(Y = k | x) / Pr(Y = K | x) )</span>, the log-odds of <a href="../02-classic-ml/02-04-logistic-regression.html#log-odds">02-04 §6</a>. Each method gives it a different <b>shape</b>:</p>
+  <div class="formula sm">
+    <span class="eq"><b>LDA</b>: &nbsp; <span class="s-param">a<sub>k</sub></span> + <span class="big s-neutral">Σ</span><sub>j</sub> <span class="s-param">b<sub>kj</sub></span> <span class="s-data">x<sub>j</sub></span></span>
+    <span class="eq"><b>QDA</b>: &nbsp; <span class="s-param">a<sub>k</sub></span> + <span class="big s-neutral">Σ</span><sub>j</sub> <span class="s-param">b<sub>kj</sub></span> <span class="s-data">x<sub>j</sub></span> + <span class="big s-neutral">Σ</span><sub>j</sub><span class="big s-neutral">Σ</span><sub>l</sub> <span class="s-param">c<sub>kjl</sub></span> <span class="s-data">x<sub>j</sub> x<sub>l</sub></span></span>
+    <span class="eq"><b>naive Bayes</b>: &nbsp; <span class="s-param">a<sub>k</sub></span> + <span class="big s-neutral">Σ</span><sub>j</sub> <span class="s-param">g<sub>kj</sub></span>(<span class="s-data">x<sub>j</sub></span>)</span>
+  </div>
+  <p class="small muted">ISLP eq. 4.32–4.34. For LDA, b<sub>kj</sub> is the j-th component of <b>Σ</b><sup>−1</sup>(<b>μ</b><sub>k</sub> − <b>μ</b><sub>K</sub>). For naive Bayes, g<sub>kj</sub>(x<sub>j</sub>) = log( f<sub>kj</sub>(x<sub>j</sub>) / f<sub>Kj</sub>(x<sub>j</sub>) ): any curve of one predictor at a time, added up. That shape is a <b>generalized additive model</b> (ISLP ch 7, <a href="../11-model-selection-and-nonlinear/11-05-smoothing-splines-and-gams.html#gam">11-05 §5</a>).</p>
+  <div class="nest">
+    <div class="box c-pred"><b>LDA ⊂ QDA</b><small>LDA is QDA with every c<sub>kjl</sub> = 0 (all <b>Σ</b><sub>k</sub> equal).</small></div>
+    <div class="box c-pred"><b>linear border ⊂ naive Bayes</b><small>Any linear border is naive Bayes with g<sub>kj</sub>(x<sub>j</sub>) = b<sub>kj</sub>x<sub>j</sub>. So LDA is a special case of naive Bayes too. Not obvious: their assumptions look nothing alike.</small></div>
+    <div class="box c-param"><b>Gaussian naive Bayes with shared σ<sub>j</sub>² ⊂ LDA</b><small>Model f<sub>kj</sub> as N(μ<sub>kj</sub>, σ<sub>j</sub>²): then g<sub>kj</sub> is linear with b<sub>kj</sub> = (μ<sub>kj</sub> − μ<sub>Kj</sub>)/σ<sub>j</sub>². That is LDA with a <b>diagonal</b> <b>Σ</b>.</small></div>
+    <div class="box c-neutral"><b>QDA ⊄ naive Bayes, naive Bayes ⊄ QDA</b><small>Naive Bayes can use any curve g, but only <b>adds</b> them. QDA has products x<sub>j</sub>x<sub>l</sub>: it can model <b>interactions</b> between predictors (<a href="10-06-regression-in-practice.html">10-06</a>).</small></div>
+  </div>
+  <ul>
+    <li><b>Logistic regression</b> has the same linear log-odds as LDA: β<sub>k0</sub> + Σ β<sub>kj</sub>x<sub>j</sub>. The difference is <b>how the numbers are found</b>. LDA: from the estimated means, shared covariance and priors, assuming Gaussian classes. Logistic regression: by maximizing the likelihood (<a href="10-08-likelihood-and-glms.html">10-08</a>), with no assumption about how x is distributed. So: Gaussian classes → expect LDA to win; otherwise → logistic regression.</li>
+    <li><b>k-NN</b> (<a href="10-03-k-nearest-neighbors.html">10-03</a>) assumes no shape at all: look at the K nearest training points, take the majority class. It wins when the border is very non-linear <b>and</b> n is large and p small. It needs n ≫ p (low bias, high variance). With modest n and a curved border, QDA's fixed shape needs less data. And k-NN gives no table of coefficients: it cannot say which predictors matter.</li>
+  </ul>
+
+  <h3>In practice: ISLP's six scenarios</h3>
+  <p>Two classes, two predictors. For each scenario ISLP draws 100 training sets, fits every method to each, and measures the error on a large test set. Here you run it.
+    <b>KNN-1</b> uses 1 neighbor; <b>KNN-CV</b> picks the number of neighbors by cross-validation (<a href="10-09-cross-validation-and-bootstrap.html">10-09</a>).</p>
+  <div class="card">
+    <div class="btn-row pick" id="pb-scen"></div>
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="pb-svg" viewBox="0 0 480 480" role="img" aria-label="One training set of the scenario, the chosen method's regions and the Bayes border"></svg>
+          <p class="legendline">● one training set · tinted: the chosen method's regions · <span class="s-pred">━</span> its border · ─ thin white: Bayes border</p></div>
+        <div class="btn-row pick" id="pb-method" style="--pick: var(--pred)"></div>
+      </div>
+      <div>
+        <div class="stage"><svg class="boxp" id="pb-box" viewBox="0 0 560 330" role="img" aria-label="Box plots of the test error of six methods over 100 training sets"></svg>
+          <p class="legendline">Box = the middle half of the 100 test errors, bar = median, whiskers = lowest and highest. ┅ Bayes error (the floor).</p></div>
+        <div class="btn-row">
+          <button class="primary" id="pb-run">▶ Run 100 new training sets</button>
+          <button id="pb-new">🎲 New training set</button>
+          <button id="pb-reset">↺ Reset</button>
+        </div>
+        <p class="status" id="pb-status"></p>
+        <p class="small" id="pb-book"></p>
+      </div>
+    </div>
+    <p class="small muted">The book describes the scenarios in words. The exact class centers, the sample size of scenarios 4 and 5, the 3 degrees of freedom of the t-distribution and the wavy function of scenario 5 are this page's choices, so the error levels differ from ISLP's Figures 4.11–4.12. The pattern is the point.</p>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>The true border is…</th><th>Good bets</th><th>Why</th></tr>
+    <tr><td><b>linear</b></td><td>LDA, logistic regression</td><td>the right shape with the fewest numbers to estimate</td></tr>
+    <tr><td><b>moderately non-linear</b></td><td>QDA, naive Bayes</td><td>some bend, still a fixed form</td></tr>
+    <tr><td><b>complicated</b></td><td>k-NN, with K chosen carefully</td><td>no shape assumed; with the wrong smoothness (K = 1) it can be the worst of all</td></tr>
+  </table></div>
+  <p><b>No method wins everywhere.</b> One more tool from the book: give logistic regression or LDA the extra features x², x³, or all squares and cross-products x<sub>j</sub>x<sub>l</sub> (the polynomial trick of <a href="../02-classic-ml/02-05-overfitting-and-regularization.html#flexibility">02-05 §1</a>). LDA with all quadratic terms has the same <b>form</b> as QDA (the estimates differ). That lets you sit anywhere between the two, if the lower bias is worth the extra variance.</p>
+
+  <!-- ─────────────────────────────── 9 -->
+  <h2 id="code">9. The book's code: LDA, QDA and naive Bayes in scikit-learn</h2>
+  <p>ISLP's lab (4.7.3–4.7.5) uses the <b>Smarket</b> data: 1,250 trading days of the S&amp;P 500, 2001–2005. Predict <code>Direction</code> ("Up" / "Down") from the two previous days' returns <code>Lag1</code>, <code>Lag2</code>. Train on 2001–2004 (998 days), test on 2005 (252 days): a time split, as in <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#leakage">02-06 §2</a>.
+    The setup lines come from the logistic-regression part of the lab (<a href="10-08-likelihood-and-glms.html">10-08</a>).</p>
+<pre><code>from ISLP import load_data, confusion_table
+from ISLP.models import ModelSpec as MS
+from sklearn.discriminant_analysis import \
+     (LinearDiscriminantAnalysis as LDA,
+      QuadraticDiscriminantAnalysis as QDA)
+from sklearn.naive_bayes import GaussianNB
+
+Smarket = load_data('Smarket')
+model = MS(['Lag1', 'Lag2']).fit(Smarket)       <span class="cm"># design matrix: intercept, Lag1, Lag2 (10-01)</span>
+X = model.transform(Smarket)
+train = (Smarket.Year &lt; 2005)                   <span class="cm"># Boolean mask: True for 2001–2004</span>
+X_train, X_test = X.loc[train], X.loc[~train]
+L_train, L_test = Smarket.Direction[train], Smarket.Direction[~train]   <span class="cm"># the labels 'Up' / 'Down'</span></code></pre>
+  <h3>LDA</h3>
+<pre><code>lda = LDA(store_covariance=True)                <span class="cm"># 1. create: no data yet</span>
+X_train, X_test = [M.drop(columns=['intercept'])
+                   for M in [X_train, X_test]]  <span class="cm"># LDA adds its own intercept: drop ours</span>
+lda.fit(X_train, L_train)                       <span class="cm"># 2. fit: string labels are fine</span>
+
+lda.means_      <span class="out"># array([[ 0.04,  0.03],     μ̂ of class 'Down'  (Lag1, Lag2)
+                #        [-0.04, -0.03]])    μ̂ of class 'Up'</span>
+lda.classes_    <span class="out"># array(['Down', 'Up'])      the order of the rows above</span>
+lda.priors_     <span class="out"># array([0.492, 0.508])      π̂ = class shares</span>
+lda.scalings_   <span class="out"># array([[-0.642], [-0.513]])</span>
+
+lda_pred = lda.predict(X_test)                  <span class="cm"># 3. predict</span>
+confusion_table(lda_pred, L_test)               <span class="cm"># ISLP: (predicted, truth) → rows = predicted</span>
+<span class="out"># Truth      Down   Up
+# Predicted
+# Down         35   35
+# Up           76  106</span></code></pre>
+  <ul>
+    <li><code>store_covariance=True</code> keeps the pooled matrix in <code>lda.covariance_</code>.</li>
+    <li><b>Trailing underscore</b> (<code>means_</code>, <code>priors_</code>): scikit-learn's mark for "estimated during <code>fit()</code>".</li>
+    <li><code>means_</code>: the two days before an <b>Up</b> day tend to be slightly negative, before a <b>Down</b> day slightly positive.</li>
+    <li><code>scalings_</code>: the multipliers of x in the LDA rule. Per the book: if −0.64 × Lag1 − 0.51 × Lag2 is large, LDA predicts Up; if it is small, Down.</li>
+    <li>The list comprehension <code>[M.drop(...) for M in [X_train, X_test]]</code> makes a list of two frames; the left side unpacks it.</li>
+    <li>Accuracy: (35 + 106) / 252 = <b>56.0%</b>. The same table as logistic regression on these two predictors: same linear form, nearly the same numbers.</li>
+  </ul>
+<pre><code>lda_prob = lda.predict_proba(X_test)            <span class="cm"># posteriors: one column per class, in classes_ order</span>
+np.all(np.where(lda_prob[:,1] &gt;= 0.5, 'Up', 'Down') == lda_pred)        <span class="out"># True</span>
+np.all([lda.classes_[i] for i in np.argmax(lda_prob, 1)] == lda_pred)   <span class="out"># True</span>
+np.sum(lda_prob[:,0] &gt; 0.9)                                             <span class="out"># 0</span></code></pre>
+  <ul>
+    <li><code>np.where(condition, a, b)</code>: <code>a</code> where the condition holds, else <code>b</code>. Thresholding column 1 (Up) at 0.5 rebuilds <code>predict</code>.</li>
+    <li>For more than two classes: <code>np.argmax(lda_prob, 1)</code> picks the column with the largest posterior in each row.</li>
+    <li>Another threshold is one line. "Predict Down only when 90% sure": no day in 2005 qualifies. The largest posterior of Down that year is 52.02%.</li>
+  </ul>
+  <div class="callout why">
+    <strong>Why scikit-learn always goes create → <code>fit()</code> → <code>predict()</code></strong>
+    The classifier object is created <b>without data</b>. That makes it easy to <b>copy</b> an unfitted classifier and fit the copies on different training sets, which is exactly what cross-validation does (<a href="10-09-cross-validation-and-bootstrap.html">10-09</a>). Every scikit-learn model follows the same three steps, so they can be swapped and chained.
+  </div>
+  <h3>QDA</h3>
+<pre><code>qda = QDA(store_covariance=True)
+qda.fit(X_train, L_train)
+qda.means_, qda.priors_          <span class="out"># the same means and priors as LDA</span>
+qda.covariance_[0]               <span class="out"># array([[ 1.50662277, -0.03924806],     Σ̂ of class 'Down': the book's print
+                                 #        [-0.03924806,  1.53559498]])    (today: 1.5036 …, see the box below)</span>
+qda_pred = qda.predict(X_test)
+confusion_table(qda_pred, L_test)
+<span class="out"># Truth      Down   Up
+# Predicted
+# Down         30   20
+# Up           81  121</span>
+np.mean(qda_pred == L_test)      <span class="out"># 0.599</span></code></pre>
+  <ul>
+    <li>No <code>scalings_</code>-style linear coefficients: the rule is quadratic in the predictors.</li>
+    <li><b>59.9%</b> on a year the model never saw. The book calls it impressive for stock data, and adds: test on a larger set before betting on it.</li>
+  </ul>
+  <h3>Naive Bayes</h3>
+<pre><code>NB = GaussianNB()                <span class="cm"># each feature: one Gaussian per class</span>
+NB.fit(X_train, L_train)
+NB.classes_                      <span class="out"># array(['Down', 'Up'])</span>
+NB.class_prior_                  <span class="out"># array([0.49, 0.51])</span>
+NB.theta_                        <span class="out"># array([[ 0.043,  0.034],      means: rows = classes, columns = features
+                                 #        [-0.040, -0.031]])</span>
+NB.var_                          <span class="out"># array([[1.503, 1.532],        variances, same layout
+                                 #        [1.514, 1.487]])</span>
+X_train[L_train == 'Down'].mean()         <span class="out"># Lag1 0.042790, Lag2 0.033894   → theta_[0]</span>
+X_train[L_train == 'Down'].var(ddof=0)    <span class="out"># Lag1 1.503554, Lag2 1.532467   → var_[0]</span>
+
+nb_labels = NB.predict(X_test)
+confusion_table(nb_labels, L_test)
+<span class="out"># Truth      Down   Up
+# Predicted
+# Down         29   20
+# Up           82  121</span>
+NB.predict_proba(X_test)[:5]     <span class="out"># [[0.4873, 0.5127], [0.4762, 0.5238], …]</span></code></pre>
+  <ul>
+    <li>The prior is called <code>class_prior_</code> here, the means <code>theta_</code>, the variances <code>var_</code>. To find such names: <code>NB?</code> in a notebook.</li>
+    <li><b><code>ddof=0</code></b>: <code>GaussianNB</code> uses the 1/n variance. pandas' <code>.var()</code> defaults to 1/(n − 1), so the check passes <code>ddof=0</code> (<a href="10-01-python-data-stack.html">10-01</a>).</li>
+    <li>(29 + 121) / 252 = <b>59.5%</b>: slightly below QDA, well above LDA.</li>
+    <li>The book mentions that a kernel density estimate can replace the Gaussian; <code>GaussianNB</code> itself only does Gaussians.</li>
+  </ul>
+  <div class="callout warn">
+    <strong>The book …; today … (checked on scikit-learn 1.9, ISLP 0.6)</strong>
+    <ul>
+      <li>Every call above runs unchanged and prints the book's numbers. <code>MS([...])</code> prints a FutureWarning on each <code>fit</code> ("ModelSpec will move to its own package in ISLP 0.7"); <code>MS([...], intercept=True)</code> states the choice but the warning stays.</li>
+      <li><b>Which divisor?</b> ISLP's formula for the pooled covariance divides by n − K. <code>lda.covariance_</code> divides by n: Lag1's variance prints 1.5089, the n − K formula gives 1.5119. The predictions on Smarket are the same. On Default, at threshold 0.2, one customer moves cell: 235 false alarms with ISLP's formula (Table 4.5), 236 with scikit-learn's.</li>
+      <li><b><code>qda.covariance_[0]</code> prints other digits today.</b> The book: 1.50662277, −0.03924806, 1.53559498 (÷ (n<sub>k</sub> − 1), as <code>np.cov</code>). scikit-learn 1.9: 1.50355429, −0.03916813, 1.53246749 (÷ n<sub>k</sub>). The QDA predictions and the 59.9% are unchanged.</li>
+      <li><code>NB.var_</code> divides by n<sub>k</sub> too (1.5036). Same data, up to three divisors: n − K, n<sub>k</sub> − 1, n or n<sub>k</sub>.</li>
+      <li><code>confusion_table(predicted, truth)</code> (ISLP) vs <code>sklearn.metrics.confusion_matrix(truth, predicted)</code>: on the LDA predictions the first prints rows 35 35 / 76 106, the second 35 76 / 35 106. <a href="#x14">Section 5</a>.</li>
+    </ul>
+  </div>
+
+  <div class="callout book">
+    <strong>Where this is in ISLP</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i>, <b>chapter 4, "Classification"</b>:
+    4.4 Generative models for classification (4.4.1 LDA for p = 1 · 4.4.2 LDA for p &gt; 1 · 4.4.3 QDA · 4.4.4 naive Bayes), 4.5 A comparison of classification methods (4.5.1 analytical · 4.5.2 empirical), and the lab sections 4.7.3–4.7.5.
+    <ul>
+      <li><b>Same examples:</b> the two bells of Figure 4.4, the three classes of Figure 4.6, Figure 4.9, the Default tables 4.4–4.9 (recomputed from the data), the toy naive Bayes example, the Smarket code.</li>
+      <li><b>Different:</b> the alert-triage framing (healthy / failing hosts) is ours. The six scenarios are re-simulated in your browser with our own constants (stated under the widget). ISLP's ROC curve and threshold discussion are summarized here and taught in 02-06.</li>
+      <li><b>Deeper than the book:</b> what Σ<sup>−1</sup> and |Σ| do (the book states the formulas), the three variance divisors, and how to reproduce Tables 4.8–4.9.</li>
+      <li><b>Elsewhere:</b> logistic regression (4.3) is 02-04 + <a href="10-08-likelihood-and-glms.html">10-08</a>; k-NN and the lab's Caravan part (4.7.6) are <a href="10-03-k-nearest-neighbors.html">10-03</a>; Poisson regression and GLMs (4.6, 4.7.7) are 10-08.</li>
+    </ul>
+    <b>Sources the book cites:</b> none in these sections. (The name ROC is credited to communications theory; the proof that the log of (4.17) gives (4.18) is left as the chapter's exercise 2. The explainer in section 3 walks through it.)
+    <b>Next in the book:</b> 4.6 generalized linear models (<a href="10-08-likelihood-and-glms.html">10-08</a>), then chapter 5, resampling (<a href="10-09-cross-validation-and-bootstrap.html">10-09</a>).
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Generative</b> = model each class (<span class="s-param">prior π<sub>k</sub></span> × <span class="s-param">density f<sub>k</sub>(x)</span>), then flip with <b>Bayes' theorem</b> into the <span class="s-pred">posterior</span>. Largest posterior wins.</li>
+      <li><b>LDA</b>: Gaussian classes, <b>one shared</b> spread (σ², or the matrix <b>Σ</b>). Score δ<sub>k</sub> is linear in x → straight borders. Estimates: class means, pooled variance, class shares.</li>
+      <li><b>QDA</b>: each class has its own <b>Σ</b><sub>k</sub> → curved borders. Lower bias, many more numbers to estimate, higher variance.</li>
+      <li><b>Naive Bayes</b>: predictors independent inside each class, so f<sub>k</sub> is a product of 1-D densities (Gaussian, histogram / kernel, or counts). Biased, low variance: good for large p or small n.</li>
+      <li>The <b>Bayes classifier</b> (true π and f) sets the floor, the Bayes error rate. All three approximate it.</li>
+      <li><b>Low total error can hide a useless classifier</b> on rare classes. Look at sensitivity (recall) and specificity, and move the <span class="s-neutral">threshold</span>.</li>
+      <li><b>ISLP's confusion table has rows = predicted.</b> scikit-learn and 02-06: rows = actual.</li>
+      <li>Linear truth → LDA / logistic. Moderately curved → QDA / naive Bayes. Complicated and lots of data → k-NN with a tuned K. <b>No method wins everywhere.</b></li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/10-07_generative_classifiers.py</code></strong><br>
+    You code Bayes' theorem, the Gaussian density, the LDA estimates and scores, QDA and Gaussian naive Bayes in NumPy, and ISLP's confusion table next to scikit-learn's.
+    Then the book's own code runs on Smarket and Default and must agree with yours.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="10-06-regression-in-practice.html"><small>◀ Previous</small>10-06 · Regression in practice</a>
+    <a class="next" href="10-08-likelihood-and-glms.html"><small>Next ▶</small>10-08 · Likelihood and GLMs</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+/* Pure math for this lesson: Gaussian densities, the three generative classifiers (LDA, QDA, naive Bayes),
+   logistic regression and k-NN for the comparison. No DOM, so it can be tested from node
+   (there: globalThis.AiLab = require("assets/lab.js") first). 2-D only: a point is [x1, x2],
+   a covariance matrix is [a, b, c] = [[a, b], [b, c]]. */
+const GC = (() => {
+  const SQRT2PI = Math.sqrt(2 * Math.PI);
+  const normPdf = (x, mu, sd) => Math.exp(-0.5 * ((x - mu) / sd) ** 2) / (SQRT2PI * sd);
+  /* Φ(z): the share of a standard normal below z (Abramowitz–Stegun 7.1.26, error < 1.5e−7). */
+  function normCdf(z) {
+    const t = 1 / (1 + 0.3275911 * Math.abs(z) / Math.SQRT2);
+    const poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    const erf = 1 - poly * Math.exp(-z * z / 2);
+    return z >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
+  }
+  const det2 = (S) => S[0] * S[2] - S[1] * S[1];
+  const inv2 = (S) => { const d = det2(S); return [S[2] / d, -S[1] / d, S[0] / d]; };
+  const quad2 = (A, u, v = u) => u[0] * (A[0] * v[0] + A[1] * v[1]) + u[1] * (A[1] * v[0] + A[2] * v[1]);
+  const covOf = (s1, s2, rho) => [s1 * s1, rho * s1 * s2, s2 * s2];
+  /* A point with covariance S from two independent standard normals z: x = μ + L z (L = Cholesky factor of S). */
+  function place(mu, S, z) {
+    const l11 = Math.sqrt(S[0]), l21 = S[1] / l11, l22 = Math.sqrt(Math.max(S[2] - l21 * l21, 1e-12));
+    return [mu[0] + l11 * z[0], mu[1] + l21 * z[0] + l22 * z[1]];
+  }
+  /* log of the 2-D Gaussian density (4.23) */
+  const mvnLog = (x, mu, S) => { const d = [x[0] - mu[0], x[1] - mu[1]]; return -Math.log(2 * Math.PI) - 0.5 * Math.log(det2(S)) - 0.5 * quad2(inv2(S), d); };
+
+  /* ── Estimates from training data: points [[x1, x2], …], labels [0 … K−1] ── */
+  function estimate(points, labels, K) {
+    const n = points.length, count = Array(K).fill(0), mean = Array.from({ length: K }, () => [0, 0]);
+    points.forEach((p, i) => { const k = labels[i]; count[k] += 1; mean[k][0] += p[0]; mean[k][1] += p[1]; });
+    mean.forEach((m, k) => { m[0] /= count[k] || 1; m[1] /= count[k] || 1; });
+    const scatter = Array.from({ length: K }, () => [0, 0, 0]);
+    points.forEach((p, i) => { const k = labels[i], a = p[0] - mean[k][0], b = p[1] - mean[k][1]; scatter[k][0] += a * a; scatter[k][1] += a * b; scatter[k][2] += b * b; });
+    const pooled = [0, 0, 0];
+    scatter.forEach((s) => { pooled[0] += s[0]; pooled[1] += s[1]; pooled[2] += s[2]; });
+    const tiny = 1e-6;       // keeps a matrix invertible when a class has 1–2 points
+    return { n, K, count, prior: count.map((c) => c / n), mean,
+      pooled: [pooled[0] / (n - K) + tiny, pooled[1] / (n - K), pooled[2] / (n - K) + tiny],                    // (4.20): ÷ (n − K)
+      cov: scatter.map((s, k) => { const d = Math.max(count[k] - 1, 1); return [s[0] / d + tiny, s[1] / d, s[2] / d + tiny]; }),
+      variance: scatter.map((s, k) => [s[0] / (count[k] || 1) + tiny, s[2] / (count[k] || 1) + tiny]) };       // per feature, ÷ n_k (as GaussianNB)
+  }
+  /* A model = { prior, mean, cov: [one matrix per class] }. Its discriminant scores at x (4.28; with one shared matrix it ranks like 4.24). */
+  const model = (prior, mean, cov) => ({ prior, mean, cov, inv: cov.map(inv2), logdet: cov.map((S) => Math.log(det2(S))) });
+  function scores(m, x) {
+    return m.prior.map((pi, k) => { const d = [x[0] - m.mean[k][0], x[1] - m.mean[k][1]]; return -0.5 * quad2(m.inv[k], d) - 0.5 * m.logdet[k] + Math.log(Math.max(pi, 1e-300)); });
+  }
+  const lda = (e) => model(e.prior, e.mean, e.mean.map(() => e.pooled));
+  const qda = (e) => model(e.prior, e.mean, e.cov);
+  const nb = (e) => model(e.prior, e.mean, e.variance.map((v) => [v[0], 0, v[1]]));
+  const argmax = (list) => { let best = 0; for (let i = 1; i < list.length; i += 1) if (list[i] > list[best]) best = i; return best; };
+  function posterior(scoreList) {
+    const top = Math.max(...scoreList), e = scoreList.map((s) => Math.exp(s - top)), total = e.reduce((a, b) => a + b, 0);
+    return e.map((v) => v / total);
+  }
+  /* The three pieces of the LDA score (4.24) and of the QDA score (4.28) for one class, for the explainers. */
+  function ldaPieces(m, k, x) {
+    const A = m.inv[k], mu = m.mean[k];
+    return { lin: quad2(A, x, mu), half: -0.5 * quad2(A, mu), logPrior: Math.log(m.prior[k]) };
+  }
+  function qdaPieces(m, k, x) {
+    const d = [x[0] - m.mean[k][0], x[1] - m.mean[k][1]];
+    return { maha: -0.5 * quad2(m.inv[k], d), logdet: -0.5 * m.logdet[k], logPrior: Math.log(m.prior[k]) };
+  }
+
+  /* ── Logistic regression on features φ(x) by Newton's method (10-08) ── */
+  function logistic(points, labels, feats = (p) => [1, p[0], p[1]]) {
+    const rows = points.map(feats), d = rows[0].length;
+    let beta = Array(d).fill(0);
+    for (let iter = 0; iter < 25; iter += 1) {
+      const g = Array(d).fill(0), H = Array.from({ length: d }, (_, i) => Array.from({ length: d }, (_, j) => (i === j ? 1e-4 : 0)));
+      rows.forEach((r, i) => {
+        const z = r.reduce((s, v, j) => s + v * beta[j], 0), p = 1 / (1 + Math.exp(-z)), w = Math.max(p * (1 - p), 1e-9);
+        for (let a = 0; a < d; a += 1) { g[a] += (labels[i] - p) * r[a]; for (let b = 0; b < d; b += 1) H[a][b] += w * r[a] * r[b]; }
+      });
+      for (let a = 0; a < d; a += 1) g[a] -= 1e-4 * beta[a];
+      const step = solve(H, g);
+      beta = beta.map((v, j) => v + step[j]);
+      if (Math.max(...step.map(Math.abs)) < 1e-8) break;
+    }
+    return { beta, feats, score: (x) => feats(x).reduce((s, v, j) => s + v * beta[j], 0) };
+  }
+  function solve(A, b) {                 // Gaussian elimination with pivoting
+    const n = b.length, M = A.map((row, i) => [...row, b[i]]);
+    for (let c = 0; c < n; c += 1) {
+      let piv = c;
+      for (let r = c + 1; r < n; r += 1) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+      [M[c], M[piv]] = [M[piv], M[c]];
+      for (let r = c + 1; r < n; r += 1) { const f = M[r][c] / M[c][c]; for (let k = c; k <= n; k += 1) M[r][k] -= f * M[c][k]; }
+    }
+    const x = Array(n).fill(0);
+    for (let r = n - 1; r >= 0; r -= 1) { let s = M[r][n]; for (let k = r + 1; k < n; k += 1) s -= M[r][k] * x[k]; x[r] = s / M[r][r]; }
+    return x;
+  }
+
+  /* ── k-nearest neighbors, two classes ── */
+  /* The labels of the training points, nearest first (skipFold: leave out the points of one fold). */
+  function nearestLabels(points, labels, x, fold = null, skipFold = -1) {
+    const dist = [];
+    for (let i = 0; i < points.length; i += 1) if (!fold || fold[i] !== skipFold) dist.push([(points[i][0] - x[0]) ** 2 + (points[i][1] - x[1]) ** 2, labels[i]]);
+    dist.sort((a, b) => a[0] - b[0]);
+    return dist.map((d) => d[1]);
+  }
+  /* The vote: class 1 when more than half of the k nearest are class 1. */
+  const vote = (near, k) => { const kk = Math.min(k, near.length); let ones = 0; for (let i = 0; i < kk; i += 1) ones += near[i]; return ones / kk > 0.5 ? 1 : 0; };
+  const knnPredict = (points, labels, k, x) => vote(nearestLabels(points, labels, x), k);
+  /* Pick k by 5-fold cross-validation (10-09): the k with the fewest held-out mistakes. Ties go to the bigger k (smoother). */
+  function knnPickK(points, labels, candidates = [1, 3, 5, 7, 9, 13, 17, 25], folds = 5) {
+    const n = points.length, fold = points.map((_, i) => i % folds), usable = candidates.filter((k) => k <= n - Math.ceil(n / folds));
+    const wrong = usable.map(() => 0);
+    for (let i = 0; i < n; i += 1) {
+      const near = nearestLabels(points, labels, points[i], fold, fold[i]);
+      usable.forEach((k, j) => { if (vote(near, k) !== labels[i]) wrong[j] += 1; });
+    }
+    let best = 0;
+    usable.forEach((k, j) => { if (wrong[j] <= wrong[best]) best = j; });
+    return usable[best] || 1;
+  }
+  /* One classifier by name → predict(x) → class 0 / 1 (or 0 … K−1 for the three generative ones). */
+  function fit(name, points, labels, K = 2) {
+    if (name === "lda" || name === "qda" || name === "nb") {
+      const e = estimate(points, labels, K), m = name === "lda" ? lda(e) : name === "qda" ? qda(e) : nb(e);
+      return { name, model: m, est: e, predict: (x) => argmax(scores(m, x)), scores: (x) => scores(m, x) };
+    }
+    if (name === "logistic") { const lr = logistic(points, labels); return { name, lr, predict: (x) => (lr.score(x) > 0 ? 1 : 0) }; }
+    const k = name === "knn1" ? 1 : knnPickK(points, labels);
+    if (k === 1) return { name, k, predict: (x) => {            // the one nearest point: no sort needed
+      let best = 0, bestD = Infinity;
+      for (let i = 0; i < points.length; i += 1) { const d = (points[i][0] - x[0]) ** 2 + (points[i][1] - x[1]) ** 2; if (d < bestD) { bestD = d; best = i; } }
+      return labels[best]; } };
+    return { name, k, predict: (x) => knnPredict(points, labels, k, x) };
+  }
+  const errorRate = (predict, points, labels) => { let wrong = 0; for (let i = 0; i < points.length; i += 1) if (predict(points[i]) !== labels[i]) wrong += 1; return wrong / points.length; };
+
+  return { normPdf, normCdf, det2, inv2, quad2, covOf, place, mvnLog, estimate, model, scores, lda, qda, nb, argmax, posterior,
+    ldaPieces, qdaPieces, logistic, solve, nearestLabels, vote, knnPredict, knnPickK, fit, errorRate };
+})();
+/* The six scenarios of ISLP 4.5.2 (two classes, two predictors). The book gives the recipe in words;
+   the exact means, sizes and the non-linear function of scenario 5 are this page's choices. */
+const SCEN = (() => {
+  const cov = GC.covOf;
+  const gauss = (n, classes, df = 0) => ({ kind: "gauss", n, classes, df });
+  const f5 = (x) => 3 * Math.tanh(1.5 * (x[0] + x[1])) + 2 * Math.sin(2.5 * x[0]) * Math.cos(1.5 * x[1]) + 0.8 * (x[0] * x[0] - 1);
+  const list = [
+    { id: 1, name: "1 · independent normals", n: 20, truth: "linear", ...gauss(20, [{ mean: [0, 0], cov: cov(1, 1, 0) }, { mean: [1, 1], cov: cov(1, 1, 0) }]) },
+    { id: 2, name: "2 · correlated (−0.5)", n: 20, truth: "linear", ...gauss(20, [{ mean: [0, 0], cov: cov(1, 1, -0.5) }, { mean: [1, 1], cov: cov(1, 1, -0.5) }]) },
+    { id: 3, name: "3 · heavy tails (t)", n: 50, truth: "linear", ...gauss(50, [{ mean: [0, 0], cov: cov(1, 1, -0.5) }, { mean: [1, 1], cov: cov(1, 1, -0.5) }], 3) },
+    { id: 4, name: "4 · two different Σ", n: 50, truth: "quadratic", ...gauss(50, [{ mean: [0, 0], cov: cov(1, 1, 0.5) }, { mean: [1, 1], cov: cov(1, 1, -0.5) }]) },
+    { id: 5, name: "5 · wavy truth", n: 50, truth: "wavy", kind: "logit", f: f5 },
+    { id: 6, name: "6 · tiny sample", n: 6, truth: "quadratic", ...gauss(6, [{ mean: [0, 0], cov: cov(1, 1, 0) }, { mean: [0.5, 0.5], cov: cov(2.6, 0.45, 0) }]) },
+  ];
+  /* Draw nPer points per class (scenario 5: 2·nPer points, the class comes from the logistic of f). */
+  function draw(sc, nPer, rng) {
+    const points = [], labels = [];
+    if (sc.kind === "logit") {
+      for (let i = 0; i < 2 * nPer; i += 1) { const x = [rng.normal(), rng.normal()]; points.push(x); labels.push(rng() < 1 / (1 + Math.exp(-sc.f(x))) ? 1 : 0); }
+      return { points, labels };
+    }
+    sc.classes.forEach((c, k) => {
+      for (let i = 0; i < nPer; i += 1) {
+        let z = [rng.normal(), rng.normal()];
+        if (sc.df) { let chi = 0; for (let j = 0; j < sc.df; j += 1) chi += rng.normal() ** 2; const s = Math.sqrt(sc.df / chi); z = [z[0] * s, z[1] * s]; }
+        points.push(GC.place(c.mean, c.cov, z)); labels.push(k);
+      }
+    });
+    return { points, labels };
+  }
+  /* The Bayes classifier: it knows the recipe. */
+  function bayes(sc) {
+    if (sc.kind === "logit") return (x) => (sc.f(x) > 0 ? 1 : 0);
+    const m = GC.model([0.5, 0.5], sc.classes.map((c) => c.mean), sc.classes.map((c) => c.cov));
+    if (sc.df) return (x) => { const d = sc.classes.map((c, k) => GC.quad2(m.inv[k], [x[0] - c.mean[0], x[1] - c.mean[1]])); return d[1] < d[0] ? 1 : 0; };
+    return (x) => GC.argmax(GC.scores(m, x));
+  }
+  const METHODS = ["knn1", "knncv", "lda", "logistic", "nb", "qda"];
+  /* reps training sets → test error of every method on one big test set */
+  function run(sc, reps, rng, testPer = 400) {
+    const test = draw(sc, testPer, rng), out = Object.fromEntries(METHODS.map((m) => [m, []]));
+    for (let r = 0; r < reps; r += 1) {
+      const tr = draw(sc, sc.n, rng);
+      if (tr.labels.every((v) => v === tr.labels[0])) { r -= 1; continue; }
+      for (const m of METHODS) out[m].push(GC.errorRate(GC.fit(m, tr.points, tr.labels).predict, test.points, test.labels));
+    }
+    return { errors: out, bayes: GC.errorRate(bayes(sc), test.points, test.labels) };
+  }
+  return { list, draw, bayes, run, METHODS };
+})();
+</script>
+<script>
+  AiLab.markCurrentNav();
+  AiLab.wireAnimations(document);
+  const { $, setText, setHtml, clamp, fmt, num, svg } = AiLab;
+  const EX = {};          // the formula explainers (end of this script); each widget refreshes its own
+  const refresh = (name) => { if (EX[name]) EX[name].refresh(); };
+  const pct = (v, d = 1) => `${(100 * v).toFixed(d)}%`;
+  const KCLS = ["k1", "k2", "k3"], KRGB = [[88, 166, 255], [210, 153, 34], [20, 184, 166]];
+  const pathOf = (p, fn, lo = p.xMin, hi = p.xMax, steps = 180) => {
+    let d = "";
+    for (let i = 0; i <= steps; i += 1) { const x = lo + (hi - lo) * i / steps; d += `${i ? "L" : "M"}${p.x(x).toFixed(1)},${p.y(fn(x)).toFixed(1)}`; }
+    return d;
+  };
+  /* n pairs of standard normals from one seed */
+  const zPairs = (n, seed) => { const r = AiLab.rng(seed); return Array.from({ length: n }, () => [r.normal(), r.normal()]); };
+
+  /* ── 2. Bayes' theorem in one dimension ── */
+  const M1 = -1.25, M2 = 1.25;
+  let bayesNow = () => ({ x: 0.6, pi1: 0.5, pi2: 0.5 });
+  {
+    const top = AiLab.plot($("by-svg"), { xMin: -4.5, xMax: 4.5, yMin: 0, yMax: 0.42, xTicks: [-4, -2, 0, 2, 4], yTicks: [0, 0.2, 0.4], yLabel: "prior × density" });
+    const low = AiLab.plot($("by-post"), { xMin: -4.5, xMax: 4.5, yMin: 0, yMax: 1, xTicks: [-4, -2, 0, 2, 4], yTicks: [0, 0.5, 1], xLabel: "x (the metric)", yLabel: "Pr(failing | x)", pad: { top: 14 } });
+    const thin = [svg("path", { class: "curve k1 thin", d: pathOf(top, (x) => GC.normPdf(x, M1, 1)) }, top.layer), svg("path", { class: "curve k2 thin", d: pathOf(top, (x) => GC.normPdf(x, M2, 1)) }, top.layer)];
+    const solid = [svg("path", { class: "curve k1" }, top.layer), svg("path", { class: "curve k2" }, top.layer)];
+    const cutTop = svg("line", { class: "cut-bayes" }, top.layer), cutLow = svg("line", { class: "cut-bayes" }, low.layer);
+    const xTop = svg("line", { class: "xline" }, top.layer), xLow = svg("line", { class: "xline" }, low.layer);
+    const sticks = [svg("line", { class: "stick k1" }, top.layer), svg("line", { class: "stick k2" }, top.layer)];
+    const post = svg("path", { class: "curve post" }, low.layer), dot = svg("circle", { class: "pt", r: 6, style: "fill: var(--pred)" }, low.layer);
+    svg("line", { class: "gridline", x1: low.x(-4.5), x2: low.x(4.5), y1: low.y(0.5), y2: low.y(0.5) }, low.layer);
+    const START = { x: 0.6, prior: 0.5 };
+    function render() {
+      const x = xs.value, pi2 = prior.value, pi1 = 1 - pi2;
+      const f1 = GC.normPdf(x, M1, 1), f2 = GC.normPdf(x, M2, 1), j1 = pi1 * f1, j2 = pi2 * f2, total = j1 + j2, p2 = j2 / total;
+      solid[0].setAttribute("d", pathOf(top, (v) => pi1 * GC.normPdf(v, M1, 1)));
+      solid[1].setAttribute("d", pathOf(top, (v) => pi2 * GC.normPdf(v, M2, 1)));
+      const p2At = (v) => { const a = pi1 * GC.normPdf(v, M1, 1), b = pi2 * GC.normPdf(v, M2, 1); return b / (a + b); };
+      post.setAttribute("d", pathOf(low, p2At));
+      const border = Math.log(pi1 / pi2) / (M2 - M1);                  // π₁f₁ = π₂f₂ with σ = 1
+      [[cutTop, top], [cutLow, low]].forEach(([line, p]) => { const at = p.x(clamp(border, -4.5, 4.5)); line.setAttribute("x1", at); line.setAttribute("x2", at); line.setAttribute("y1", p.y(p.yMin)); line.setAttribute("y2", p.y(p.yMax)); line.style.display = Math.abs(border) > 4.5 ? "none" : ""; });
+      [[xTop, top], [xLow, low]].forEach(([line, p]) => { line.setAttribute("x1", p.x(x)); line.setAttribute("x2", p.x(x)); line.setAttribute("y1", p.y(p.yMin)); line.setAttribute("y2", p.y(p.yMax)); });
+      [[sticks[0], j1, -4], [sticks[1], j2, 4]].forEach(([line, value, dx]) => { line.setAttribute("x1", top.x(x) + dx); line.setAttribute("x2", top.x(x) + dx); line.setAttribute("y1", top.y(0)); line.setAttribute("y2", top.y(value)); });
+      dot.setAttribute("cx", low.x(x)); dot.setAttribute("cy", low.y(p2));
+      setText("by-pi1", pct(pi1, 0)); setText("by-pi2", pct(pi2, 0)); setText("by-f1", fmt(f1, 3)); setText("by-f2", fmt(f2, 3));
+      setText("by-j1", fmt(j1, 4)); setText("by-j2", fmt(j2, 4)); setText("by-p1", pct(1 - p2)); setText("by-p2", pct(p2));
+      setHtml("by-live", `failing: = ${fmt(pi2, 2)} · ${fmt(f2, 3)} / (${fmt(pi1, 2)} · ${fmt(f1, 3)} + ${fmt(pi2, 2)} · ${fmt(f2, 3)}) = <b class="s-pred">${fmt(p2, 3)}</b>`);
+      const status = $("by-status");
+      status.className = "status muted";
+      status.textContent = Math.abs(p2 - 0.5) < 0.005 ? "A tie: x sits on the Bayes border. Both stories explain it equally well."
+        : `${p2 > 0.5 ? "Failing" : "Healthy"} wins: its prior × density is ${fmt(Math.max(j1, j2) / Math.max(Math.min(j1, j2), 1e-12), 1)}× the other one. Bayes border at x = ${fmt(border, 2)}${pi2 < 0.5 ? ": a rare class needs stronger evidence, so the border moves toward it." : pi2 > 0.5 ? ": a common class wins earlier." : ", halfway between the centers."}`;
+      refresh("bayes"); refresh("gauss");
+    }
+    const xs = AiLab.slider($("by-x"), { symbol: "x", label: "the metric of this host", kind: "data", min: -4, max: 4, step: 0.05, value: START.x, onInput: render });
+    const prior = AiLab.slider($("by-prior"), { symbol: "π₂", label: "prior: share of failing hosts", kind: "param", min: 0.01, max: 0.99, step: 0.01, value: START.prior, format: (v) => pct(v, 0), onInput: render });
+    $("by-rare").addEventListener("click", () => { prior.set(0.03); render(); });
+    $("by-reset").addEventListener("click", () => { xs.reset(); prior.reset(); render(); });
+    bayesNow = () => ({ x: xs.value, pi1: 1 - prior.value, pi2: prior.value });
+    render();
+  }
+
+  /* ── 3. LDA with one predictor: a sample, its border, the Bayes border ── */
+  const BAYES_1D = GC.normCdf(M1);          // both tails beyond 0: Φ(−1.25)
+  let lda1Now = () => ({ m1: M1, m2: M2, s2: 1 });
+  {
+    const p = AiLab.plot($("l1-svg"), { xMin: -4.5, xMax: 4.5, yMin: -0.13, yMax: 0.44, xTicks: [-4, -2, 0, 2, 4], yTicks: [0, 0.2, 0.4], xLabel: "x", yLabel: "density" });
+    const extra = svg("path", { class: "area err" }, p.layer);
+    svg("path", { class: "curve k1 thin", d: pathOf(p, (x) => GC.normPdf(x, M1, 1)) }, p.layer);
+    svg("path", { class: "curve k2 thin", d: pathOf(p, (x) => GC.normPdf(x, M2, 1)) }, p.layer);
+    svg("line", { class: "axis", x1: p.x(-4.5), x2: p.x(4.5), y1: p.y(0), y2: p.y(0) }, p.layer);
+    const ghosts = svg("g", {}, p.layer);
+    svg("line", { class: "cut-bayes", x1: p.x(0), x2: p.x(0), y1: p.y(-0.13), y2: p.y(0.44) }, p.layer);
+    const cut = svg("line", { class: "cut-fit", y1: p.y(-0.13), y2: p.y(0.44) }, p.layer);
+    const dots = svg("g", {}, p.layer), ticks = [svg("line", { class: "mean-tick k1" }, p.layer), svg("line", { class: "mean-tick k2" }, p.layer)];
+    const note = svg("text", { class: "plot-note pred", y: p.y(0.415) }, p.layer);
+    const ROWS = [-0.045, -0.095];
+    let seed = 1, fit = null, run = null;
+    /* LDA on a sample of n per class. Equal class sizes → the border is halfway between the two sample means. */
+    function sample(n, s) {
+      const r = AiLab.rng(1000 + s), xs = [[], []];
+      for (let i = 0; i < n; i += 1) { xs[0].push(M1 + r.normal()); xs[1].push(M2 + r.normal()); }
+      const mean = xs.map((list) => list.reduce((a, b) => a + b, 0) / n);
+      const ss = xs.reduce((sum, list, k) => sum + list.reduce((a, v) => a + (v - mean[k]) ** 2, 0), 0);
+      const border = (mean[0] + mean[1]) / 2, flip = mean[0] > mean[1];
+      let err = 0.5 * (1 - GC.normCdf(border - M1)) + 0.5 * GC.normCdf(border - M2);        // class 1 right of the border + class 2 left of it
+      if (flip) err = 1 - err;
+      return { xs, m1: mean[0], m2: mean[1], s2: ss / (2 * n - 2), border, err };
+    }
+    function render() {
+      const n = nSlider.value;
+      fit = sample(n, seed);
+      const r = n <= 40 ? 4.6 : n <= 100 ? 3.4 : 2.6, jit = AiLab.rng(5);
+      dots.replaceChildren();
+      fit.xs.forEach((list, k) => list.forEach((x) => svg("circle", { class: `dotk ${KCLS[k]}`, cx: p.x(clamp(x, -4.5, 4.5)).toFixed(1), cy: (p.y(ROWS[k]) + (jit() - 0.5) * 16).toFixed(1), r }, dots)));
+      [fit.m1, fit.m2].forEach((m, k) => { const t = ticks[k]; t.setAttribute("x1", p.x(m)); t.setAttribute("x2", p.x(m)); t.setAttribute("y1", p.y(ROWS[k]) - 13); t.setAttribute("y2", p.y(ROWS[k]) + 13); });
+      cut.setAttribute("x1", p.x(fit.border)); cut.setAttribute("x2", p.x(fit.border));
+      const lo = Math.min(0, fit.border), hi = Math.max(0, fit.border);
+      let d = "";
+      for (let i = 0; i <= 30; i += 1) { const x = lo + (hi - lo) * i / 30; d += `${i ? "L" : "M"}${p.x(x).toFixed(1)},${p.y(GC.normPdf(x, M1, 1)).toFixed(1)}`; }
+      for (let i = 30; i >= 0; i -= 1) { const x = lo + (hi - lo) * i / 30; d += `L${p.x(x).toFixed(1)},${p.y(GC.normPdf(x, M2, 1)).toFixed(1)}`; }
+      extra.setAttribute("d", d + "Z");
+      note.setAttribute("x", p.x(fit.border) + (fit.border >= 0 ? 8 : -8)); note.setAttribute("text-anchor", fit.border >= 0 ? "start" : "end"); note.textContent = "LDA";
+      setText("l1-m1", fmt(fit.m1, 2)); setText("l1-m2", fmt(fit.m2, 2)); setText("l1-s", fmt(Math.sqrt(fit.s2), 2));
+      setText("l1-cut", fmt(fit.border, 2)); setText("l1-bayes", pct(BAYES_1D)); setText("l1-err", pct(fit.err));
+      setHtml("l1-live", `δ̂₁ = δ̂₂ at x = (${AiLab.signed(fit.m1, 2)} + ${fmt(fit.m2, 2)}) / 2 = <b class="s-pred">${fmt(fit.border, 2)}</b>`);
+      refresh("delta");
+    }
+    function say(text, cls = "muted") { const s = $("l1-status"); s.className = `status ${cls}`; s.textContent = text; }
+    function one() {
+      render();
+      say(`This sample: border at ${fmt(fit.border, 2)} instead of 0. That costs ${fmt(100 * (fit.err - BAYES_1D), 2)} points of test error on top of the Bayes ${pct(BAYES_1D)}.`);
+    }
+    function many() {
+      if (run) run.stop();
+      ghosts.replaceChildren();
+      const n = nSlider.value, all = [];
+      let k = 0;
+      run = AiLab.ticker(() => {
+        for (let i = 0; i < 10; i += 1) {
+          k += 1;
+          const s = sample(n, 5000 + k);
+          all.push(s);
+          svg("line", { class: "cut-ghost", x1: p.x(s.border), x2: p.x(s.border), y1: p.y(0), y2: p.y(0.44) }, ghosts);
+        }
+        const mean = all.reduce((a, s) => a + s.err, 0) / all.length, borders = all.map((s) => s.border);
+        say(`${all.length} samples of ${n} + ${n}: borders from ${fmt(Math.min(...borders), 2)} to ${fmt(Math.max(...borders), 2)}. Mean LDA test error ${pct(mean, 2)} (Bayes ${pct(BAYES_1D, 2)}).`, "good");
+        return k < 200;
+      }, 40);
+      run.start();
+    }
+    const nSlider = AiLab.slider($("l1-n"), { symbol: "n", label: "training points per class", kind: "neutral", min: 5, max: 200, step: 5, value: 20, format: (v) => String(v),
+      onInput: () => { if (run) run.stop(); ghosts.replaceChildren(); one(); } });
+    $("l1-new").addEventListener("click", () => { if (run) run.stop(); ghosts.replaceChildren(); seed += 1; one(); });
+    $("l1-many").addEventListener("click", many);
+    $("l1-reset").addEventListener("click", () => { if (run) run.stop(); ghosts.replaceChildren(); seed = 1; nSlider.reset(); one(); });
+    setText("l1-floor", pct(BAYES_1D));
+    lda1Now = () => ({ m1: fit.m1, m2: fit.m2, s2: fit.s2 });
+    one();
+  }
+
+  /* ── 4a. What a covariance matrix does to a cloud ── */
+  {
+    const node = $("mv-svg"), p = AiLab.plot(node, { xMin: -5, xMax: 5, yMin: -5, yMax: 5, xTicks: [-4, -2, 0, 2, 4], yTicks: [-4, -2, 0, 2, 4], xLabel: "x₁", yLabel: "x₂" });
+    const Z = zPairs(200, 11), dots = svg("g", {}, p.layer), ring = svg("path", { class: "ellipse one" }, p.layer);
+    Z.forEach(() => svg("circle", { class: "pt", r: 3.2 }, dots));
+    function render() {
+      const S = GC.covOf(s1.value, s2.value, rho.value);
+      [...dots.children].forEach((dot, i) => { const at = GC.place([0, 0], S, Z[i]); dot.setAttribute("cx", p.x(clamp(at[0], -5, 5)).toFixed(1)); dot.setAttribute("cy", p.y(clamp(at[1], -5, 5)).toFixed(1)); });
+      ring.setAttribute("d", ellipsePath(p, [0, 0], S));
+      setHtml("mv-mat", `<span class="mat"><span>${fmt(S[0], 2)}</span><span>${fmt(S[1], 2)}</span><span>${fmt(S[1], 2)}</span><span>${fmt(S[2], 2)}</span></span>`);
+      const status = $("mv-status");
+      status.className = "status muted";
+      status.textContent = Math.abs(rho.value) < 0.05 ? "Correlation 0: the off-diagonal entries are 0. The ellipse lines up with the axes; with equal spreads it is a circle."
+        : rho.value > 0 ? `Correlation ${fmt(rho.value, 2)}: when x₁ is high, x₂ tends to be high too. Covariance = ${fmt(rho.value, 2)} × ${fmt(s1.value, 1)} × ${fmt(s2.value, 1)} = ${fmt(S[1], 2)}.`
+        : `Correlation ${fmt(rho.value, 2)}: when x₁ is high, x₂ tends to be low. Covariance = ${fmt(rho.value, 2)} × ${fmt(s1.value, 1)} × ${fmt(s2.value, 1)} = ${fmt(S[1], 2)}.`;
+    }
+    const s1 = AiLab.slider($("mv-s1"), { symbol: "σ₁", label: "spread of x₁", kind: "param", min: 0.4, max: 2, step: 0.1, value: 1, format: (v) => fmt(v, 1), onInput: render });
+    const s2 = AiLab.slider($("mv-s2"), { symbol: "σ₂", label: "spread of x₂", kind: "param", min: 0.4, max: 2, step: 0.1, value: 1, format: (v) => fmt(v, 1), onInput: render });
+    const rho = AiLab.slider($("mv-rho"), { symbol: "ρ", label: "correlation of x₁ and x₂", kind: "param", min: -0.95, max: 0.95, step: 0.05, value: 0, onInput: render });
+    $("mv-tilt").addEventListener("click", () => { s1.reset(); s2.reset(); rho.set(0.7); render(); });
+    $("mv-reset").addEventListener("click", () => { s1.reset(); s2.reset(); rho.reset(); render(); });
+    render();
+  }
+  /* The ellipse that holds 95% of a 2-D Gaussian: squared Mahalanobis distance = 5.991 (χ² with 2 degrees of freedom). */
+  function ellipsePath(p, mean, S) {
+    const r = Math.sqrt(5.991);
+    let d = "";
+    for (let i = 0; i <= 72; i += 1) {
+      const t = 2 * Math.PI * i / 72, at = GC.place(mean, S, [r * Math.cos(t), r * Math.sin(t)]);
+      d += `${i ? "L" : "M"}${p.x(at[0]).toFixed(1)},${p.y(at[1]).toFixed(1)}`;
+    }
+    return d + "Z";
+  }
+
+  /* ── A 2-D picture shared by sections 4, 6 and 8: tinted regions, fitted border, Bayes border, ellipses, points, handles ── */
+  function plane(node, win, ticks) {
+    node.replaceChildren();
+    const p = AiLab.plot(node, { ...win, xTicks: ticks, yTicks: ticks, xLabel: "x₁", yLabel: "x₂" });
+    const image = svg("image", { x: p.x(win.xMin), y: p.y(win.yMax), width: p.x(win.xMax) - p.x(win.xMin), height: p.y(win.yMin) - p.y(win.yMax), preserveAspectRatio: "none" }, p.layer);
+    const rings = svg("g", {}, p.layer), fitted = svg("path", { class: "bd-fit" }, p.layer), truth = svg("path", { class: "bd-bayes" }, p.layer), dots = svg("g", {}, p.layer), handles = svg("g", {}, p.layer);
+    const canvas = document.createElement("canvas");
+    /* class at every cell center of a g × g grid */
+    function grid(predict, g) {
+      const cls = new Uint8Array(g * g);
+      for (let r = 0; r < g; r += 1) for (let c = 0; c < g; c += 1)
+        cls[r * g + c] = predict([win.xMin + (c + 0.5) / g * (win.xMax - win.xMin), win.yMax - (r + 0.5) / g * (win.yMax - win.yMin)]);
+      return cls;
+    }
+    /* one dot wherever two neighboring cells get different classes */
+    function border(cls, g) {
+      const w = (p.x(win.xMax) - p.x(win.xMin)) / g, h = (p.y(win.yMin) - p.y(win.yMax)) / g, x0 = p.x(win.xMin), y0 = p.y(win.yMax);
+      let d = "";
+      for (let r = 0; r < g; r += 1) for (let c = 0; c < g; c += 1) {
+        const me = cls[r * g + c];
+        if (c + 1 < g && cls[r * g + c + 1] !== me) d += `M${(x0 + (c + 1) * w).toFixed(1)},${(y0 + (r + 0.5) * h).toFixed(1)}h0`;
+        if (r + 1 < g && cls[(r + 1) * g + c] !== me) d += `M${(x0 + (c + 0.5) * w).toFixed(1)},${(y0 + (r + 1) * h).toFixed(1)}h0`;
+      }
+      return d || "M0,0";
+    }
+    return { p, handles,
+      regions(predict, line = true, g = 120) {
+        const cls = grid(predict, g);
+        canvas.width = g; canvas.height = g;
+        const ctx = canvas.getContext("2d"), img = ctx.createImageData(g, g);
+        for (let i = 0; i < g * g; i += 1) { const rgb = KRGB[cls[i]] || KRGB[0]; img.data[4 * i] = rgb[0]; img.data[4 * i + 1] = rgb[1]; img.data[4 * i + 2] = rgb[2]; img.data[4 * i + 3] = 46; }
+        ctx.putImageData(img, 0, 0);
+        image.setAttribute("href", canvas.toDataURL());
+        fitted.setAttribute("d", line ? border(cls, g) : "M0,0");
+      },
+      bayes(predict, g = 150) { truth.setAttribute("d", border(grid(predict, g), g)); },
+      ellipses(list) { rings.replaceChildren(); list.forEach((e) => svg("path", { class: `ellipse ${KCLS[e.k]}`, d: ellipsePath(p, e.mean, e.cov) }, rings)); },
+      points(points, labels, predict) {
+        dots.replaceChildren();
+        const r = points.length <= 80 ? 4.4 : points.length <= 240 ? 3.2 : 2.4;
+        points.forEach((at, i) => {
+          if (at[0] < win.xMin || at[0] > win.xMax || at[1] < win.yMin || at[1] > win.yMax) return;
+          svg("circle", { class: `dotk ${KCLS[labels[i]]}${predict && predict(at) !== labels[i] ? " wrong" : ""}`, cx: p.x(at[0]).toFixed(1), cy: p.y(at[1]).toFixed(1), r }, dots);
+        });
+      } };
+  }
+  /* Draggable circles on a plane. spec: [{ cls, label, get() → [x, y], set([x, y]) }]. Mouse, touch and arrow keys. */
+  function dragHandles(node, pl, spec, onMove) {
+    const p = pl.p, items = spec.map((s, i) => {
+      const g = svg("g", {}, pl.handles);
+      const c = svg("circle", { class: `handle ${s.cls}`, r: 10, tabindex: 0, role: "slider", "aria-label": s.aria, "data-i": i }, g);
+      const t = svg("text", { class: "handle-label", "text-anchor": "middle" }, g);
+      t.textContent = s.label;
+      return { c, t };
+    });
+    const lim = (v, lo, hi) => clamp(v, lo + 0.25, hi - 0.25);
+    function place() {
+      spec.forEach((s, i) => { const at = s.get(); items[i].c.setAttribute("cx", p.x(at[0])); items[i].c.setAttribute("cy", p.y(at[1])); items[i].t.setAttribute("x", p.x(at[0])); items[i].t.setAttribute("y", p.y(at[1]) - 15); });
+    }
+    let active = -1;
+    node.addEventListener("pointerdown", (event) => {
+      const i = event.target.getAttribute && event.target.getAttribute("data-i");
+      if (i === null || i === undefined) return;
+      active = Number(i);
+      try { event.target.setPointerCapture(event.pointerId); } catch (error) { /* synthetic events have no capture */ }
+      event.preventDefault();
+    });
+    node.addEventListener("pointermove", (event) => {
+      if (active < 0) return;
+      const at = AiLab.pointerToData(node, p, event);
+      spec[active].set([lim(at[0], p.xMin, p.xMax), lim(at[1], p.yMin, p.yMax)]); place(); onMove();
+    });
+    ["pointerup", "pointercancel"].forEach((name) => node.addEventListener(name, () => { active = -1; }));
+    items.forEach((item, i) => item.c.addEventListener("keydown", (event) => {
+      const step = { ArrowLeft: [-0.1, 0], ArrowRight: [0.1, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] }[event.key];
+      if (!step) return;
+      const at = spec[i].get();
+      spec[i].set([lim(at[0] + step[0], p.xMin, p.xMax), lim(at[1] + step[1], p.yMin, p.yMax)]); place(); onMove(); event.preventDefault();
+    }));
+    place();
+    return { place };
+  }
+
+  /* ── 4b. LDA with three classes ── */
+  let lda3Now = () => null;
+  {
+    const WIN = { xMin: -4.5, xMax: 4.5, yMin: -4.5, yMax: 4.5 }, node = $("l3-svg"), pl = plane(node, WIN, [-4, -2, 0, 2, 4]);
+    const START = { means: [[-1.6, -1], [1.6, -1], [0, 1.7]], probe: [0.4, -0.3] };
+    const ZTRAIN = [0, 1, 2].map((k) => zPairs(100, 300 + k)), ZTEST = [0, 1, 2].map((k) => zPairs(1000, 400 + k));
+    let means, probe, seed = 0, state = null;
+    function compute() {
+      const S = GC.covOf(1, 1, rho.value), n = nSlider.value, points = [], labels = [], test = [], testLabels = [];
+      means.forEach((mu, k) => {
+        for (let i = 0; i < n; i += 1) { points.push(GC.place(mu, S, ZTRAIN[k][(i + seed * 37) % 100])); labels.push(k); }
+        ZTEST[k].forEach((z) => { test.push(GC.place(mu, S, z)); testLabels.push(k); });
+      });
+      const truth = GC.model([1 / 3, 1 / 3, 1 / 3], means, means.map(() => S)), bayes = (x) => GC.argmax(GC.scores(truth, x));
+      const fit = GC.fit("lda", points, labels, 3);
+      return { S, n, points, labels, fit, bayes, errBayes: GC.errorRate(bayes, test, testLabels), errFit: GC.errorRate(fit.predict, test, testLabels) };
+    }
+    function readProbe() {
+      const m = state.fit.model, d = [0, 1, 2].map((k) => { const q = GC.ldaPieces(m, k, probe); return q.lin + q.half + q.logPrior; }), post = GC.posterior(d), win = GC.argmax(d);
+      [0, 1, 2].forEach((k) => { setText(`l3-pi${k}`, fmt(m.prior[k], 2)); setText(`l3-d${k}`, fmt(d[k], 2)); setText(`l3-p${k}`, pct(post[k])); });
+      setHtml("l3-live", `at x = (${fmt(probe[0], 1)}, ${fmt(probe[1], 1)}): the largest δ̂ is class ${win + 1}'s, <b class="s-pred">${fmt(d[win], 2)}</b>`);
+      refresh("ldap");
+    }
+    function render(full = true) {
+      if (full) {
+        state = compute();
+        pl.regions(state.fit.predict); pl.bayes(state.bayes);
+        pl.ellipses(means.map((mean, k) => ({ k, mean, cov: state.S })));
+        pl.points(state.points, state.labels, state.fit.predict);
+        setText("l3-bayes", pct(state.errBayes)); setText("l3-err", pct(state.errFit));
+        const status = $("l3-status"), gap = state.errFit - state.errBayes;
+        status.className = "status muted";
+        status.textContent = `Three straight borders meet in one point. LDA is ${fmt(100 * Math.max(gap, 0), 1)} points above the floor with ${state.n} points per class. ${state.errBayes > 0.25 ? "The centers are close: the clouds overlap, so even Bayes errs often." : ""}`;
+      }
+      readProbe();
+    }
+    const rho = AiLab.slider($("l3-rho"), { symbol: "ρ", label: "correlation inside every class (shared Σ)", kind: "neutral", min: -0.8, max: 0.8, step: 0.05, value: 0.4, onInput: () => render() });
+    const nSlider = AiLab.slider($("l3-n"), { symbol: "n", label: "training points per class", kind: "neutral", min: 5, max: 100, step: 5, value: 20, format: (v) => String(v), onInput: () => render() });
+    function reset() { means = START.means.map((m) => [...m]); probe = [...START.probe]; seed = 0; rho.reset(); nSlider.reset(); if (handles) handles.place(); render(); }
+    let handles = null;
+    means = START.means.map((m) => [...m]); probe = [...START.probe];
+    handles = dragHandles(node, pl, [
+      { cls: "k1", label: "μ₁", aria: "center of class 1", get: () => means[0], set: (at) => { means[0] = at; } },
+      { cls: "k2", label: "μ₂", aria: "center of class 2", get: () => means[1], set: (at) => { means[1] = at; } },
+      { cls: "k3", label: "μ₃", aria: "center of class 3", get: () => means[2], set: (at) => { means[2] = at; } },
+      { cls: "probe", label: "x", aria: "the point x", get: () => probe, set: (at) => { probe = at; } },
+    ], () => render(true));
+    $("l3-new").addEventListener("click", () => { seed += 1; render(); });
+    $("l3-reset").addEventListener("click", reset);
+    lda3Now = () => ({ x1: probe[0], x2: probe[1], m: state.fit.model });
+    render();
+  }
+
+  /* ── 5. The Default data: LDA's confusion table at any threshold ── */
+  /* Counts [TN, FN, FP, TP] for thresholds 0.01 … 0.60, computed in Python from ISLP's Default data:
+     LDA on balance + student (pooled covariance ÷ (n − K)), predict "Yes" when the posterior > threshold. */
+  const DEF = [[6472,7,3195,326],[7491,18,2176,315],[8014,27,1653,306],[8324,33,1343,300],[8543,44,1124,289],[8718,53,949,280],[8858,65,809,268],[8944,72,723,261],[9019,80,648,253],[9091,83,576,250],[9148,91,519,242],[9194,95,473,238],[9225,101,442,232],[9266,108,401,225],[9299,113,368,220],[9333,118,334,215],[9365,124,302,209],[9385,129,282,204],[9407,133,260,200],[9432,138,235,195],[9453,145,214,188],[9472,148,195,185],[9485,153,182,180],[9502,159,165,174],[9519,161,148,172],[9534,165,133,168],[9550,168,117,165],[9556,172,111,161],[9564,178,103,155],[9570,182,97,151],[9575,188,92,145],[9581,192,86,141],[9586,196,81,137],[9591,201,76,132],[9603,206,64,127],[9613,211,54,122],[9618,214,49,119],[9619,219,48,114],[9622,223,45,110],[9627,225,40,108],[9628,227,39,106],[9630,228,37,105],[9632,232,35,101],[9633,237,34,96],[9637,239,30,94],[9640,242,27,91],[9642,248,25,85],[9642,250,25,83],[9644,251,23,82],[9644,252,23,81],[9645,253,22,80],[9647,256,20,77],[9648,261,19,72],[9649,262,18,71],[9651,264,16,69],[9651,268,16,65],[9652,273,15,60],[9655,274,12,59],[9655,278,12,55],[9658,283,9,50]];
+  {
+    const big = (v) => v.toLocaleString("en-US");
+    const p = AiLab.plot($("cm-svg"), { xMin: 0, xMax: 0.6, yMin: 0, yMax: 0.9, xTicks: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6], yTicks: [0, 0.2, 0.4, 0.6, 0.8], xLabel: "threshold on Pr(default = Yes | x)", yLabel: "error rate" });
+    const line = (cls, f) => svg("path", { class: `ln2 ${cls}`, d: DEF.map((row, i) => `${i ? "L" : "M"}${p.x((i + 1) / 100).toFixed(1)},${p.y(f(row)).toFixed(1)}`).join("") }, p.layer);
+    line("alarm", (r) => r[2] / (r[0] + r[2])); line("miss", (r) => r[1] / (r[1] + r[3])); line("all", (r) => (r[1] + r[2]) / 10000);
+    const cursor = svg("line", { class: "cursor", y1: p.y(0), y2: p.y(0.9) }, p.layer);
+    let layout = "islp";
+    function render() {
+      const t = thr.value, [tn, fn, fp, tp] = DEF[Math.round(t * 100) - 1];
+      const cell = (value, cls, tag) => `<td class="${cls}">${big(value)}<small>${tag}</small></td>`, tot = (value) => `<td class="tot">${big(value)}</td>`;
+      const TN = cell(tn, "ok", "true negative"), FN = cell(fn, "bad", "false negative (miss)"), FP = cell(fp, "bad", "false positive (alarm)"), TP = cell(tp, "ok", "true positive");
+      const [rows, cols] = layout === "islp" ? ["Predicted", "True default status"] : ["Actual (true)", "Predicted"];
+      const body = layout === "islp"
+        ? `<tr><th class="axis rows" rowspan="2">${rows}</th><th class="side">No</th>${TN}${FN}${tot(tn + fn)}</tr><tr><th class="side">Yes</th>${FP}${TP}${tot(fp + tp)}</tr><tr><th></th><th class="side">Total</th>${tot(tn + fp)}${tot(fn + tp)}${tot(10000)}</tr>`
+        : `<tr><th class="axis rows" rowspan="2">${rows}</th><th class="side">No</th>${TN}${FP}${tot(tn + fp)}</tr><tr><th class="side">Yes</th>${FN}${TP}${tot(fn + tp)}</tr><tr><th></th><th class="side">Total</th>${tot(tn + fn)}${tot(fp + tp)}${tot(10000)}</tr>`;
+      setHtml("cm-table", `<table class="cmt"><tr><th></th><th></th><th class="axis" colspan="2">${cols}</th><th></th></tr><tr><th></th><th></th><th>No</th><th>Yes</th><th>Total</th></tr>${body}</table>`);
+      setText("cm-err", pct((fn + fp) / 10000, 2)); setText("cm-sens", pct(tp / (tp + fn))); setText("cm-spec", pct(tn / (tn + fp))); setText("cm-ppv", pct(tp / (tp + fp)));
+      cursor.setAttribute("x1", p.x(t)); cursor.setAttribute("x2", p.x(t));
+      const status = $("cm-status");
+      status.className = "status muted";
+      status.textContent = `Threshold ${fmt(t, 2)}: ${big(tp + fp)} people flagged, ${tp} of them real defaulters. ${fn} of the 333 real defaulters are missed (${pct(fn / 333)}). The null classifier ("nobody defaults") has error 3.33%.`;
+    }
+    const thr = AiLab.slider($("cm-thr"), { symbol: "t", label: "threshold: say “Yes” above this posterior", kind: "neutral", min: 0.01, max: 0.6, step: 0.01, value: 0.5, onInput: render });
+    $("cm-layout").addEventListener("click", (event) => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      layout = button.dataset.layout; AiLab.pressOne($("cm-layout"), "data-layout", layout); render();
+    });
+    $("cm-50").addEventListener("click", () => { thr.set(0.5); render(); });
+    $("cm-20").addEventListener("click", () => { thr.set(0.2); render(); });
+    $("cm-reset").addEventListener("click", () => { thr.reset(); layout = "islp"; AiLab.pressOne($("cm-layout"), "data-layout", layout); render(); });
+    render();
+  }
+
+  /* ── 6. LDA vs QDA vs naive Bayes on two classes ── */
+  let qdaNow = () => null;
+  {
+    const WIN = { xMin: -4, xMax: 4, yMin: -4, yMax: 4 }, node = $("pa-svg"), pl = plane(node, WIN, [-4, -2, 0, 2, 4]);
+    const START = { means: [[-0.9, -0.3], [0.9, 0.3]], probe: [0.2, 1.4] }, RHO = { same: [0.7, 0.7], diff: [0.7, -0.7] };
+    const ZTRAIN = [0, 1].map((k) => zPairs(300, 600 + k)), ZTEST = [0, 1].map((k) => zPairs(4000, 700 + k));
+    const NAMES = { lda: "LDA", qda: "QDA", nb: "naive Bayes" };
+    let means, probe, truthKind = "same", method = "lda", seed = 0, state = null, handles = null;
+    const covs = () => RHO[truthKind].map((r) => GC.covOf(1, 1, r));
+    function draw(n, offset, C) {
+      const points = [], labels = [];
+      means.forEach((mu, k) => { for (let i = 0; i < n; i += 1) { points.push(GC.place(mu, C[k], offset < 0 ? ZTRAIN[k][(i + seed * 53) % 300] : offset[k][i])); labels.push(k); } });
+      return { points, labels };
+    }
+    function compute() {
+      const C = covs(), n = nSlider.value, train = draw(n, -1, C), test = [], testLabels = [];
+      means.forEach((mu, k) => ZTEST[k].forEach((z) => { test.push(GC.place(mu, C[k], z)); testLabels.push(k); }));
+      const truth = GC.model([0.5, 0.5], means, C), bayes = (x) => GC.argmax(GC.scores(truth, x));
+      const fits = Object.fromEntries(["lda", "qda", "nb"].map((m) => [m, GC.fit(m, train.points, train.labels)]));
+      const err = Object.fromEntries(["lda", "qda", "nb"].map((m) => [m, GC.errorRate(fits[m].predict, test, testLabels)]));
+      return { C, n, ...train, test, testLabels, fits, err, bayes, errBayes: GC.errorRate(bayes, test, testLabels) };
+    }
+    function readProbe() {
+      const q = state.fits.qda.model, d = [0, 1].map((k) => { const s = GC.qdaPieces(q, k, probe); return s.maha + s.logdet + s.logPrior; });
+      setHtml("pa-live", `QDA at x = (${fmt(probe[0], 1)}, ${fmt(probe[1], 1)}): δ̂₁ = ${fmt(d[0], 2)}, δ̂₂ = ${fmt(d[1], 2)} → <b class="s-pred">class ${d[1] > d[0] ? 2 : 1}</b>`);
+      refresh("qda");
+    }
+    function render(full = true) {
+      if (full) {
+        state = compute();
+        ["lda", "qda", "nb"].forEach((m) => { setText(`pa-e-${m}`, pct(state.err[m])); $(`pa-e-${m}`).className = `r${m === method ? " s-pred" : ""}`; setText(`pa-a-${m}`, "–"); });
+        setText("pa-e-bayes", pct(state.errBayes));
+        pl.regions(state.fits[method].predict); pl.bayes(state.bayes);
+        pl.ellipses(means.map((mean, k) => ({ k, mean, cov: state.C[k] })));
+        pl.points(state.points, state.labels, state.fits[method].predict);
+        const status = $("pa-status");
+        status.className = "status muted";
+        status.textContent = truthKind === "same"
+          ? (method === "lda" ? "The truth has one shared Σ: the Bayes border is a straight line, and LDA's assumption is exactly right."
+            : method === "qda" ? "QDA bends a border that should be straight. It estimates two matrices where one would do: extra variance, no bias to remove."
+            : "Naive Bayes ignores the correlation (it sees round, axis-aligned clouds). Its border has the wrong tilt.")
+          : (method === "lda" ? "The two classes are tilted in opposite directions: the Bayes border is curved. No straight line can follow it: bias."
+            : method === "qda" ? "The truth has two different Σ: exactly QDA's assumption. Its curve follows the Bayes border."
+            : "Naive Bayes sees both clouds as round and alike, so it cannot tell that they are tilted in opposite directions.");
+      }
+      readProbe();
+    }
+    function average() {
+      const C = covs(), n = nSlider.value, sum = { lda: 0, qda: 0, nb: 0 }, r = AiLab.rng(99);
+      for (let rep = 0; rep < 100; rep += 1) {
+        const off = [0, 1].map(() => Array.from({ length: n }, () => [r.normal(), r.normal()])), train = draw(n, off, C);
+        for (const m of ["lda", "qda", "nb"]) sum[m] += GC.errorRate(GC.fit(m, train.points, train.labels).predict, state.test, state.testLabels) / 100;
+      }
+      ["lda", "qda", "nb"].forEach((m) => setText(`pa-a-${m}`, pct(sum[m])));
+      const best = ["lda", "qda", "nb"].sort((a, b) => sum[a] - sum[b])[0], status = $("pa-status");
+      status.className = "status good";
+      status.textContent = `Over 100 training sets of ${n} + ${n}: ${NAMES[best]} is best on average (${pct(sum[best])}; Bayes ${pct(state.errBayes)}).`;
+    }
+    const nSlider = AiLab.slider($("pa-n"), { symbol: "n", label: "training points per class", kind: "neutral", min: 10, max: 300, step: 10, value: 30, format: (v) => String(v), onInput: () => render() });
+    means = START.means.map((m) => [...m]); probe = [...START.probe];
+    handles = dragHandles(node, pl, [
+      { cls: "k1", label: "μ₁", aria: "center of class 1", get: () => means[0], set: (at) => { means[0] = at; } },
+      { cls: "k2", label: "μ₂", aria: "center of class 2", get: () => means[1], set: (at) => { means[1] = at; } },
+      { cls: "probe", label: "x", aria: "the point x", get: () => probe, set: (at) => { probe = at; } },
+    ], () => render(true));
+    const pick = (id, attr, apply) => $(id).addEventListener("click", (event) => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      apply(button.getAttribute(attr)); AiLab.pressOne($(id), attr, button.getAttribute(attr)); render();
+    });
+    pick("pa-truth", "data-truth", (v) => { truthKind = v; });
+    pick("pa-method", "data-method", (v) => { method = v; });
+    $("pa-new").addEventListener("click", () => { seed += 1; render(); });
+    $("pa-avg").addEventListener("click", average);
+    $("pa-reset").addEventListener("click", () => {
+      means = START.means.map((m) => [...m]); probe = [...START.probe]; truthKind = "same"; method = "lda"; seed = 0; nSlider.reset();
+      AiLab.pressOne($("pa-truth"), "data-truth", truthKind); AiLab.pressOne($("pa-method"), "data-method", method); handles.place(); render();
+    });
+    qdaNow = () => ({ x1: probe[0], x2: probe[1], m: state.fits.qda.model, pooled: state.fits.lda.model });
+    render();
+  }
+
+  /* ── 6b. How many covariance numbers? ── */
+  {
+    const node = $("pc-svg"), W = 560, rows = [["LDA: one shared Σ", "shared"], ["QDA: one Σ per class", ""]];
+    const bars = rows.map(([label, cls], i) => {
+      svg("text", { class: "plot-note", x: 12, y: 46 + i * 96 }, node).textContent = label;
+      return { bar: svg("rect", { class: `pbar ${cls}`, x: 12, y: 58 + i * 96, height: 34, rx: 4 }, node), text: svg("text", { class: "toy-v", y: 81 + i * 96 }, node) };
+    });
+    function render() {
+      const p = pSlider.value, K = kSlider.value, one = p * (p + 1) / 2, all = K * one, scale = (W - 110) / all;
+      [[one, bars[0]], [all, bars[1]]].forEach(([value, b]) => { const w = Math.max(value * scale, 2); b.bar.setAttribute("width", w.toFixed(1)); b.text.setAttribute("x", (20 + w).toFixed(1)); b.text.textContent = value.toLocaleString("en-US"); });
+      setText("pc-lda", one.toLocaleString("en-US")); setText("pc-qda", all.toLocaleString("en-US")); setText("pc-lin", `here K·p = ${K * p}`);
+    }
+    const pSlider = AiLab.slider($("pc-p"), { symbol: "p", label: "predictors", kind: "neutral", min: 1, max: 50, step: 1, value: 50, format: (v) => String(v), onInput: render });
+    const kSlider = AiLab.slider($("pc-k"), { symbol: "K", label: "classes", kind: "neutral", min: 2, max: 6, step: 1, value: 2, format: (v) => String(v), onInput: render });
+    $("pc-reset").addEventListener("click", () => { pSlider.reset(); kSlider.reset(); render(); });
+    render();
+  }
+
+  /* ── 7a. ISLP's toy example: six 1-D density estimates and the point x* = (0.4, 1.5, 1) ── */
+  const TOY = { pi: [0.5, 0.5], f: [[0.368, 0.484, 0.226], [0.030, 0.130, 0.616]] };       // ISLP's values at x*
+  {
+    const node = $("toy-svg"), W = 720, cw = 226, ch = 128, XS = [0.4, 1.5, 1];
+    /* Schematic shapes that pass through the book's values at x*. */
+    const curves = [[[0, 1], [1.3, 0.8]], [[-1.87, 1], [0, 1]]], bars = [[0.226, 0.54, 0.234], [0.616, 0.25, 0.134]];
+    for (let k = 0; k < 2; k += 1) for (let j = 0; j < 3; j += 1) {
+      const x0 = 14 + j * (cw + 14), y0 = 26 + k * (ch + 20), g = svg("g", {}, node), base = y0 + ch - 20;
+      svg("rect", { class: "toy-box", x: x0, y: y0, width: cw, height: ch, rx: 6 }, g);
+      svg("text", { class: `plot-note ${KCLS[k]}`, x: x0 + 8, y: y0 + 17 }, g).innerHTML = `f̂${"₁₂"[k]}${"₁₂₃"[j]}<tspan class="toy-long"> · class ${k + 1}, x${"₁₂₃"[j]}</tspan>`;
+      const value = TOY.f[k][j];
+      if (j < 2) {
+        const [mu, sd] = curves[k][j], X = (v) => x0 + 10 + (v + 4.5) / 9 * (cw - 20), Y = (v) => base - v / 0.55 * (ch - 50);
+        let d = "";
+        for (let i = 0; i <= 80; i += 1) { const v = -4.5 + 9 * i / 80; d += `${i ? "L" : "M"}${X(v).toFixed(1)},${Y(GC.normPdf(v, mu, sd)).toFixed(1)}`; }
+        svg("path", { class: `curve ${KCLS[k]}`, d }, g);
+        svg("line", { class: "axis", x1: x0 + 10, x2: x0 + cw - 10, y1: base, y2: base }, g);
+        svg("line", { class: "xline", x1: X(XS[j]), x2: X(XS[j]), y1: base, y2: Y(value) }, g);
+        svg("circle", { class: `dotk ${KCLS[k]}`, cx: X(XS[j]), cy: Y(value), r: 4.5 }, g);
+        svg("text", { class: "star-x", x: X(XS[j]), y: base + 16, "text-anchor": "middle" }, g).textContent = `▼ ${XS[j]}`;
+        svg("text", { class: "toy-v", x: x0 + cw - 8, y: y0 + 17, "text-anchor": "end" }, g).textContent = value.toFixed(3);
+      } else {
+        bars[k].forEach((h, level) => {
+          const bx = x0 + 34 + level * 60, bh = h / 0.7 * (ch - 50);
+          svg("rect", { class: `toy-bar ${KCLS[k]}${level === 0 ? " hit" : ""}`, x: bx, y: base - bh, width: 40, height: bh }, g);
+          svg("text", { class: level === 0 ? "star-x" : "toy-t", x: bx + 20, y: base + 16, "text-anchor": "middle" }, g).textContent = level === 0 ? "▼ 1" : String(level + 1);
+        });
+        svg("text", { class: "toy-v", x: x0 + cw - 8, y: y0 + 17, "text-anchor": "end" }, g).textContent = value.toFixed(3);
+      }
+    }
+    const j = TOY.f.map((row, k) => TOY.pi[k] * row[0] * row[1] * row[2]);
+    setText("toy-j1", fmt(j[0], 5)); setText("toy-j2", fmt(j[1], 5)); setText("toy-p1", `${fmt(j[0], 5)} / (${fmt(j[0], 5)} + ${fmt(j[1], 5)}) = ${fmt(j[0] / (j[0] + j[1]), 3)}`);
+  }
+
+  /* ── 7b. Three estimates of one 1-D density ── */
+  {
+    const p = AiLab.plot($("de-svg"), { xMin: -3.5, xMax: 3.5, yMin: -0.05, yMax: 0.62, xTicks: [-3, -2, -1, 0, 1, 2, 3], yTicks: [0, 0.2, 0.4, 0.6], xLabel: "xⱼ inside class k", yLabel: "density" });
+    const truth = (x) => 0.6 * GC.normPdf(x, -1, 0.6) + 0.4 * GC.normPdf(x, 1.4, 0.5);
+    const histG = svg("g", {}, p.layer);
+    svg("path", { class: "curve thin", style: "stroke: var(--neutral)", d: pathOf(p, truth) }, p.layer);
+    const est = svg("path", { class: "est" }, p.layer), rug = svg("g", {}, p.layer);
+    let kind = "gauss", seed = 0;
+    function render() {
+      const n = nSlider.value, r = AiLab.rng(800 + seed), xs = Array.from({ length: n }, () => (r() < 0.6 ? -1 + 0.6 * r.normal() : 1.4 + 0.5 * r.normal()));
+      const mean = xs.reduce((a, b) => a + b, 0) / n, sd = Math.sqrt(xs.reduce((a, v) => a + (v - mean) ** 2, 0) / n);
+      rug.replaceChildren(); histG.replaceChildren();
+      xs.forEach((x) => { if (Math.abs(x) < 3.5) svg("line", { class: "rug", x1: p.x(x), x2: p.x(x), y1: p.y(-0.012), y2: p.y(-0.045) }, rug); });
+      const status = $("de-status");
+      status.className = "status muted";
+      if (kind === "gauss") {
+        est.setAttribute("d", pathOf(p, (x) => GC.normPdf(x, mean, sd)));
+        status.textContent = `Two numbers: μ̂ = ${fmt(mean, 2)}, σ̂ = ${fmt(sd, 2)}. Stable even with few points, but it cannot show the two bumps: bias.`;
+      } else if (kind === "hist") {
+        const w = 0.5, counts = Array(14).fill(0);
+        xs.forEach((x) => { const b = Math.floor((x + 3.5) / w); if (b >= 0 && b < 14) counts[b] += 1; });
+        counts.forEach((c, b) => { const h = Math.min(c / (n * w), 0.62); svg("rect", { class: "hist cat", x: p.x(-3.5 + b * w), y: p.y(h), width: p.x(w) - p.x(0), height: p.y(0) - p.y(h) }, histG); });
+        est.setAttribute("d", "M0,0");
+        status.textContent = `14 bins of width 0.5: f̂ = (share of the ${n} points in the bin) ÷ 0.5. It finds both bumps, but it is blocky and jumps around when n is small: variance.`;
+      } else {
+        const h = 1.06 * sd * n ** -0.2 * 0.6;
+        est.setAttribute("d", pathOf(p, (x) => xs.reduce((a, v) => a + GC.normPdf(x, v, h), 0) / n));
+        status.textContent = `A small bell (width ${fmt(h, 2)}) on each of the ${n} points, averaged: a smoothed histogram. The width is a setting: too wide blurs the bumps, too narrow gives spikes.`;
+      }
+    }
+    const nSlider = AiLab.slider($("de-n"), { symbol: "n", label: "training points of this class", kind: "neutral", min: 20, max: 400, step: 20, value: 60, format: (v) => String(v), onInput: render });
+    $("de-kind").addEventListener("click", (event) => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      kind = button.dataset.kind; AiLab.pressOne($("de-kind"), "data-kind", kind); render();
+    });
+    $("de-new").addEventListener("click", () => { seed += 1; render(); });
+    $("de-reset").addEventListener("click", () => { seed = 0; kind = "gauss"; nSlider.reset(); AiLab.pressOne($("de-kind"), "data-kind", kind); render(); });
+    render();
+  }
+
+  /* ── 8. ISLP's six scenarios ── */
+  {
+    const LABEL = { knn1: "KNN-1", knncv: "KNN-CV", lda: "LDA", logistic: "Logistic", nb: "NBayes", qda: "QDA" };
+    const WINS = { 1: [-3.5, 4.5], 2: [-3.5, 4.5], 3: [-4.5, 5.5], 4: [-3.5, 4.5], 5: [-3.5, 3.5], 6: [-6, 7] };
+    const BOOK = {
+      1: "<b>Book:</b> 20 points per class, uncorrelated normal predictors, different class means. LDA did well (this is its model); logistic regression too. KNN-1 paid in variance. QDA was more flexible than needed; naive Bayes was slightly better than QDA, because its assumption is true here.",
+      2: "<b>Book:</b> as scenario 1, but the two predictors correlate at −0.5 inside each class. Most methods as before. The exception: naive Bayes does very poorly, because its independence assumption is violated.",
+      3: "<b>Book:</b> negative correlation again, 50 points per class, drawn from a <b>t-distribution</b>: bell-like, but with more extreme points. The border is still linear, so logistic regression fits; LDA's normality is violated. Logistic regression beat LDA, both beat the rest; QDA got considerably worse, naive Bayes was very poor.",
+      4: "<b>Book:</b> normal data, correlation 0.5 in class 1 and −0.5 in class 2: QDA's assumption, a quadratic border. QDA beat everything. Naive Bayes did poorly (dependent predictors).",
+      5: "<b>Book:</b> uncorrelated normal predictors; the class is drawn from the logistic function of a complicated non-linear function of them. QDA and naive Bayes were slightly better than the linear methods, the flexible KNN-CV was best, and KNN-1 was the worst of all: a non-parametric method with the wrong smoothness can still lose.",
+      6: "<b>Book:</b> normal data with a different <b>diagonal</b> covariance per class, and only 6 points per class. Naive Bayes did very well (its assumptions hold). LDA and logistic regression did poorly (the border is not linear). QDA was a bit worse than naive Bayes (too much variance at this n). KNN suffered from the tiny sample too.",
+    };
+    const scenBox = $("pb-scen"), methodBox = $("pb-method"), boxNode = $("pb-box"), node = $("pb-svg");
+    scenBox.innerHTML = SCEN.list.map((s) => `<button data-scen="${s.id}" aria-pressed="${s.id === 1}">${s.name}</button>`).join("");
+    methodBox.innerHTML = SCEN.METHODS.map((m) => `<button data-method="${m}" aria-pressed="${m === "lda"}">${LABEL[m]}</button>`).join("");
+    let sc = SCEN.list[0], method = "lda", drawSeed = 0, runSeed = 0, job = 0, result = null;
+    function picture() {
+      const [lo, hi] = WINS[sc.id], ticks = [];
+      for (let t = Math.ceil(lo / 2) * 2; t <= hi; t += 2) ticks.push(t);
+      const pl = plane(node, { xMin: lo, xMax: hi, yMin: lo, yMax: hi }, ticks), train = SCEN.draw(sc, sc.n, AiLab.rng(900 + 10 * sc.id + drawSeed));
+      const fit = GC.fit(method, train.points, train.labels);
+      pl.regions(fit.predict, true, method.startsWith("knn") ? 72 : 110); pl.bayes(SCEN.bayes(sc));
+      pl.points(train.points, train.labels, null);
+      return fit;
+    }
+    const quantile = (sorted, q) => { const at = (sorted.length - 1) * q, lo = Math.floor(at), hi = Math.ceil(at); return sorted[lo] + (sorted[hi] - sorted[lo]) * (at - lo); };
+    function boxes() {
+      boxNode.replaceChildren();
+      const done = result ? result.errors.lda.length : 0;
+      if (!done) { svg("text", { class: "plot-note", x: 280, y: 160, "text-anchor": "middle" }, boxNode).textContent = "running…"; return; }
+      const stats = SCEN.METHODS.map((m) => { const s = [...result.errors[m]].sort((a, b) => a - b); return { m, min: s[0], q1: quantile(s, 0.25), med: quantile(s, 0.5), q3: quantile(s, 0.75), max: s[s.length - 1] }; });
+      const top = Math.min(Math.ceil(Math.max(...stats.map((s) => s.max)) * 20 + 0.2) / 20, 0.6), low = Math.max(Math.floor(result.bayes * 20 - 0.2) / 20, 0);
+      const yt = []; for (let t = low; t <= top + 1e-9; t += 0.05) yt.push({ at: t, label: `${Math.round(t * 100)}%` });
+      const p = AiLab.plot(boxNode, { xMin: 0, xMax: 6, yMin: low, yMax: top, xTicks: SCEN.METHODS.map((m, i) => ({ at: i + 0.5, label: LABEL[m] })), yTicks: yt.filter((_, i) => yt.length < 8 || i % 2 === 0), yLabel: "test error rate", pad: { left: 68 } });
+      svg("line", { class: "floor", x1: p.x(0), x2: p.x(6), y1: p.y(result.bayes), y2: p.y(result.bayes) }, p.layer);
+      const best = [...stats].sort((a, b) => a.med - b.med)[0].m, Y = (v) => p.y(clamp(v, low, top));
+      stats.forEach((s, i) => {
+        const g = svg("g", { class: s.m === best ? "best" : "" }, p.layer), cx = p.x(i + 0.5), w = 26;
+        svg("line", { class: "whisk", x1: cx, x2: cx, y1: Y(s.min), y2: Y(s.max) }, g);
+        svg("rect", { class: "body", x: cx - w, y: Y(s.q3), width: 2 * w, height: Math.max(Y(s.q1) - Y(s.q3), 1) }, g);
+        svg("line", { class: "med", x1: cx - w, x2: cx + w, y1: Y(s.med), y2: Y(s.med) }, g);
+      });
+      const order = [...stats].sort((a, b) => a.med - b.med), status = $("pb-status");
+      status.className = done < 100 ? "status slow" : "status good";
+      status.textContent = `${done < 100 ? `${done} of 100 training sets… ` : ""}Median test error: ${order.map((s) => `${LABEL[s.m]} ${pct(s.med)}`).join(" · ")}. Bayes floor ${pct(result.bayes)}.`;
+    }
+    /* 100 training sets, 10 at a time, so the page stays responsive. A newer run cancels an older one. */
+    function run() {
+      const mine = ++job, rng = AiLab.rng(40 + sc.id + 1000 * runSeed), test = SCEN.draw(sc, 400, rng), scenario = sc;
+      result = { errors: Object.fromEntries(SCEN.METHODS.map((m) => [m, []])), bayes: GC.errorRate(SCEN.bayes(sc), test.points, test.labels) };
+      const mineResult = result;
+      boxes();
+      (function chunk() {
+        if (mine !== job) return;
+        let made = 0;
+        while (made < 10) {
+          const tr = SCEN.draw(scenario, scenario.n, rng);
+          if (tr.labels.every((v) => v === tr.labels[0])) continue;
+          for (const m of SCEN.METHODS) mineResult.errors[m].push(GC.errorRate(GC.fit(m, tr.points, tr.labels).predict, test.points, test.labels));
+          made += 1;
+        }
+        boxes();
+        if (mineResult.errors.lda.length < 100) setTimeout(chunk, 0);
+      })();
+    }
+    function showScenario() { setHtml("pb-book", BOOK[sc.id]); picture(); }
+    scenBox.addEventListener("click", (event) => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      sc = SCEN.list.find((s) => s.id === Number(button.dataset.scen)); drawSeed = 0; runSeed = 0;
+      AiLab.pressOne(scenBox, "data-scen", String(sc.id)); showScenario(); run();
+    });
+    methodBox.addEventListener("click", (event) => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      method = button.dataset.method; AiLab.pressOne(methodBox, "data-method", method); picture();
+    });
+    $("pb-new").addEventListener("click", () => { drawSeed += 1; picture(); });
+    $("pb-run").addEventListener("click", () => { runSeed += 1; run(); });
+    $("pb-reset").addEventListener("click", () => {
+      sc = SCEN.list[0]; method = "lda"; drawSeed = 0; runSeed = 0;
+      AiLab.pressOne(scenBox, "data-scen", "1"); AiLab.pressOne(methodBox, "data-method", method); showScenario(); run();
+    });
+    showScenario(); run();
+  }
+
+  /* ══ Formula explainers ══ */
+  {
+    const frac = (a, b) => `<span class="frac"><span>${a}</span><span>${b}</span></span>`;
+    const X = `<span class="s-data">x</span>`, XB = `<span class="s-data"><b>x</b></span>`;
+    const PI = (k) => `<span class="s-param">π<sub>${k}</sub></span>`, F = (k) => `<span class="s-param">f<sub>${k}</sub>(${X})</span>`;
+    const MU = (k) => `<span class="s-param">μ<sub>${k}</sub></span>`, MUB = (k) => `<span class="s-param"><b>μ</b><sub>${k}</sub></span>`;
+    const S2 = `<span class="s-param">σ²</span>`, SIG = `<span class="s-param"><b>Σ</b></span>`, SIGK = `<span class="s-param"><b>Σ</b><sub>k</sub></span>`;
+    const POST = `<span class="s-pred">p<sub>k</sub>(${X})</span>`, DELTA = `<span class="s-pred">δ<sub>k</sub>(${X})</span>`;
+    const SUM = `<span class="s-neutral">Σ</span>`;
+    const DICT = {
+      prior: { symbol: PI("k"), name: "prior", say: "pi k", key: "prior", means: "The share of all observations that belong to class k. Known before you look at x.", example: "3.33% of the Default customers default: π = 0.0333." },
+      mu: { symbol: MU("k"), name: "mean of class k", say: "mu k", key: "mu", means: "The center of class k: the average x of its members.", example: "<code>x[y == k].mean()</code>" },
+      log: { symbol: "log", name: "natural logarithm", say: "log", key: "lp", means: "Turns products into sums and keeps the order: a bigger number has a bigger log.", example: `log(0.5) = −0.69, log(0.03) = −3.51 (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-exp-log">01-06 §3</a>).` },
+      delta: { symbol: `<span class="s-pred">δ<sub>k</sub></span>`, name: "discriminant score", say: "delta k", key: "delta", means: "One score per class. The class with the largest score is the prediction.", example: "Like a logit: only differences between classes matter." },
+    };
+
+    /* 1. Bayes' theorem (4.15), on the healthy / failing widget */
+    EX.bayes = AiLab.explain($("bayes-formula"), {
+      says: `The probability of class k after seeing ${X} = (how common k is) × (how typical ${X} is for k), divided by the same product added up over all classes.`,
+      readAloud: [{ say: "the probability of class k, given x", key: "post" }, "equals", { say: "pi k", key: "prior" }, "times", { say: "f k of x", key: "dens" }, "divided by", { say: "the sum, over all classes l, of pi l times f l of x", key: "total" }],
+      symbols: [
+        { symbol: "Pr(A | B)", name: "conditional probability", say: "probability of A given B", key: "post", means: "How likely A is, among the cases where B is true.", example: "Pr(failing | latency is high): only look at the hosts with high latency." },
+        DICT.prior,
+        { symbol: F("k"), name: "density of class k", say: "f k of x", key: "dens", means: "How typical the value x is for class k. High where class-k points are common.", example: "For a bell-shaped class: the height of its bell at x." },
+        { symbol: `${SUM}<sub>l=1…K</sub>`, name: "sum over the classes", say: "sum over l from 1 to K", key: "total", means: "Compute the term for every class l and add them all.", example: "K = 2: healthy + failing." },
+        { symbol: POST, name: "posterior", say: "p k of x", key: "post", means: "The probability of class k after seeing x. The K posteriors add up to 1.", example: "This is what logistic regression models directly." },
+      ],
+      symbolsRule: `<b>The rule:</b> posterior ∝ prior × density. "∝" = "equal up to a factor that is the same for every class". Dividing by the sum is that factor.`,
+      parts: [
+        { key: "prior", fig: "j1 j2", means: "The base rate of the class.", depends: "how many training rows each class has" },
+        { key: "dens", fig: "f1 f2", means: "How well this class explains x.", depends: "x and the shape assumed for the class" },
+        { key: "joint", fig: "j1 j2", means: "How much this class “claims” x.", depends: "both of the above" },
+        { key: "total", fig: "total", means: "All claims together = how common x is overall.", depends: "every class" },
+        { key: "post", fig: "post", means: "This class's share of all claims.", depends: "its claim ÷ all claims" },
+      ],
+      buildSteps: [
+        { math: `Pr(Y = k and X = ${X}) = ${PI("k")} · ${F("k")}`, caption: "First pick the class (probability π<sub>k</sub>), then draw x from that class (density f<sub>k</sub>). Multiply: the chance of both.", step: 2, key: "joint" },
+        { math: `Pr(Y = k and X = ${X}) = Pr(X = ${X}) · ${POST}`, caption: "The same event, cut the other way: first x happens, then the class given x." },
+        { math: `${POST} = ${frac(`${PI("k")} ${F("k")}`, `Pr(X = ${X})`)}`, caption: "Both lines describe the same number. Set them equal and divide by Pr(X = x).", key: "post" },
+        { math: `Pr(X = ${X}) = ${SUM}<sub>l</sub> ${PI("l")} ${F("l")}`, caption: "x must come from some class, so its total chance is the sum of every class's claim.", step: 5, key: "total" },
+        { math: `${POST} = ${frac(`${PI("k")} ${F("k")}`, `${SUM}<sub>l</sub> ${PI("l")} ${F("l")}`)}`, caption: "Bayes' theorem. It flips Pr(X | Y), which is easy to model per class, into Pr(Y | X), which you need.", step: 6, key: "post" },
+      ],
+      figure: { kind: "ladder", label: "Bayes' theorem as a recipe: density, times prior, add up, divide", digits: 3, data: () => bayesNow(),
+        rows: [
+          { key: "f1", label: "f₁(x) healthy", kind: "k1", unit: "d", digits: 3, calc: (d) => GC.normPdf(d.x, M1, 1), how: (d) => `the healthy bell (center ${fmt(M1, 2)}) at x = ${fmt(d.x, 2)}` },
+          { key: "j1", label: "π₁ · f₁(x)", kind: "k1", unit: "d", digits: 4, calc: (d, v) => d.pi1 * v.f1, how: (d, v, t) => `${t(d.pi1, 2)} × ${t(v.f1, 3)}` },
+          { key: "f2", label: "f₂(x) failing", kind: "k2", unit: "d", digits: 3, calc: (d) => GC.normPdf(d.x, M2, 1), how: (d) => `the failing bell (center ${fmt(M2, 2)}) at x = ${fmt(d.x, 2)}` },
+          { key: "j2", label: "π₂ · f₂(x)", kind: "k2", unit: "d", digits: 4, calc: (d, v) => d.pi2 * v.f2, how: (d, v, t) => `${t(d.pi2, 2)} × ${t(v.f2, 3)}` },
+          { key: "total", label: "sum of both", kind: "neutral", unit: "d", digits: 4, total: true, calc: (d, v) => v.j1 + v.j2, how: (d, v, t) => `${t(v.j1, 4)} + ${t(v.j2, 4)}` },
+          { key: "post", label: "p₂(x) failing", kind: "pred", digits: 3, calc: (d, v) => v.j2 / v.total, full: () => 1, how: (d, v, t) => `${t(v.j2, 4)} / ${t(v.total, 4)}` },
+        ],
+        results: [{ token: "post", label: "Pr(failing | x)", kind: "pred", digits: 3 }] },
+      steps: [
+        { stage: "start", title: "One host, two stories", html: `The widget above: x = {x}, prior of failing {pi2}. Which story explains this x better: healthy or failing?` },
+        { stage: "f1", title: "How typical is x for a healthy host?", html: `The healthy bell at x = {x} has height <b>{f1}</b>.` },
+        { stage: "j1", title: "Times the prior", html: `{pi1} × {f1} = <b>{j1}</b>. That is the healthy story's claim on this x.` },
+        { stage: "f2", title: "The same for a failing host", html: `The failing bell at x = {x} has height <b>{f2}</b>.` },
+        { stage: "j2", title: "Times its prior", html: `{pi2} × {f2} = <b>{j2}</b>: the failing story's claim.` },
+        { stage: "total", title: "Add all claims", html: `{j1} + {j2} = <b>{total}</b>. This is how common such an x is at all.` },
+        { stage: "post", title: "The failing story's share: {post}", html: `{j2} / {total} = <b class="s-pred">{post}</b>. The healthy story gets the rest. The two posteriors add up to 1.` },
+      ],
+      whatIf: [
+        { label: "Failing is rare (π₂ = 3%)", set: { pi1: 0.97, pi2: 0.03 }, step: 6, html: `Same x, same bells. Only the prior changed. The failing claim shrinks: {j2.before} → <b>{j2}</b>. Posterior of failing: {post.before} → <b class="s-pred">{post}</b>. A rare class needs much stronger evidence.` },
+        { label: "No evidence (x = 0)", set: { x: 0 }, step: 6, html: `At x = 0 both bells have the same height ({f1} and {f2}): this x says nothing. The posterior <b class="s-pred">{post}</b> is just the prior {pi2}.` },
+        { label: "Strong evidence (x = 3)", set: { x: 3 }, step: 6, html: `The healthy bell is almost flat out here: f₁ = {f1|5}, against f₂ = {f2}. Posterior of failing: <b class="s-pred">{post}</b>.` },
+        { label: "Rare and strong evidence", set: { x: 3, pi1: 0.97, pi2: 0.03 }, step: 6, html: `Prior 3%, but x = 3 is far more typical for failing (f₂ = {f2}) than for healthy (f₁ = {f1|5}). The evidence beats the prior: <b class="s-pred">{post}</b>.` },
+      ],
+      whatIfReset: "Back to the sliders",
+      why: [
+        `<b>Why go the long way round?</b> “What does a failing host look like?” is often easier to model than “given this value, is it failing?”. Bayes' theorem converts one into the other.`,
+        `<b>Why divide by the sum?</b> So the posteriors of all classes add up to 1. For picking the winner you can skip it: the largest π<sub>k</sub> f<sub>k</sub>(x) has the largest posterior.`,
+        `<b>Why does the prior matter so much?</b> With a 3% base rate, most hosts with a slightly odd x are still healthy: there are so many more healthy hosts.`,
+      ],
+      again: [
+        { href: "10-02-what-is-statistical-learning.html", label: "10-02 · What is statistical learning", note: "the Bayes classifier and the Bayes error rate." },
+        { href: "../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-softmax", label: "01-06 · Softmax", note: "the same “divide by the sum” move. The posterior is the softmax of log(π<sub>k</sub> f<sub>k</sub>(x))." },
+        { href: "#nb", label: "Section 7 · Naive Bayes", note: "the same formula, with f<sub>k</sub> as a product of 1-D densities." },
+      ],
+    });
+
+    /* 2. The Gaussian density (4.16) */
+    EX.gauss = AiLab.explain($("gauss-formula"), {
+      says: `A bell curve centered at ${MU("k")}: the further ${X} is from the center, counted in spreads <span class="s-param">σ<sub>k</sub></span>, the lower the density.`,
+      readAloud: [{ say: "f k of x", key: "f" }, "equals", { say: "one over, the square root of two pi, times sigma k", key: "norm" }, "times", { say: "e to the power of", key: "bell" }, { say: "minus, x minus mu k, squared", key: "dist" }, { say: "over two sigma k squared", key: "sigma" }],
+      symbols: [
+        DICT.mu,
+        { symbol: `<span class="s-param">σ<sub>k</sub></span>`, name: "standard deviation", say: "sigma k", key: "sigma", means: "The typical distance of a class-k point from its mean. About 68% of the points are within one σ.", example: "<code>x[y == k].std()</code>" },
+        { symbol: `<span class="s-param">σ<sub>k</sub>²</span>`, name: "variance", say: "sigma k squared", key: "sigma", means: "The standard deviation squared: the average squared distance from the mean.", example: `<a href="10-04-sampling-and-standard-errors.html">10-04</a>` },
+        { symbol: "exp( )", name: "exponential", say: "e to the power of", key: "bell", means: "e (2.718…) raised to what is in the brackets. Of a negative number: between 0 and 1.", example: `exp(0) = 1, exp(−2) = 0.135 (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-exp-log">01-06 §3</a>).` },
+        { symbol: "π", name: "the number pi", say: "pi", key: "norm", means: "3.14159… Only here. Everywhere else on this page π<sub>k</sub> is a prior.", example: "√(2π) = 2.507." },
+      ],
+      symbolsRule: `<b>The rule:</b> a density is not a probability. The <b>area</b> under it between two x values is. So a density may be larger than 1 (a very narrow bell).`,
+      parts: [
+        { key: "dist", fig: "point x", means: "How far x is from the center, squared (so left and right count the same).", depends: "x and μ" },
+        { key: "sigma", fig: "curve", means: "The unit of distance: one spread.", depends: "how scattered the class is" },
+        { key: "bell", fig: "curve point", means: "1 at the center, falling fast with distance: the bell shape.", depends: "the distance in spreads" },
+        { key: "norm", fig: "curve", means: "Scales the bell so its total area is 1. A wide bell must be low.", depends: "σ only" },
+        { key: "f", fig: "point y", means: "The height of the bell at x.", depends: "x, μ and σ" },
+      ],
+      buildSteps: [
+        { math: `z = ${frac(`${X} − ${MU("k")}`, `<span class="s-param">σ<sub>k</sub></span>`)}`, caption: `The distance from the center, in spreads (the z-score of <a href="../02-classic-ml/02-01-linear-regression.html#scaling">02-01 §5</a>).`, key: "dist" },
+        { math: `− ${frac("1", "2")} z² = − ${frac(`(${X} − ${MU("k")})²`, `2 <span class="s-param">σ<sub>k</sub></span>²`)}`, caption: "Square it: both sides count the same, and far points are punished much more. The minus makes it a penalty.", key: "dist" },
+        { math: `exp( − ${frac("1", "2")} z² )`, caption: "exp turns the penalty into a number between 0 and 1: 1 at the center, 0.61 one spread away, 0.14 two spreads away.", step: 1, key: "bell" },
+        { math: `${frac("1", `√(2π) <span class="s-param">σ<sub>k</sub></span>`)} · exp( − ${frac("1", "2")} z² )`, caption: "Divide by the bell's area, √(2π)·σ, so the total area is exactly 1.", step: 2, key: "norm" },
+      ],
+      figure: { kind: "curve", label: "The bell curve of one class and its height at x", digits: 3,
+        fns: [{ key: "f", f: (x, d) => GC.normPdf(x, d.mu, d.sigma), label: "f(x)", kind: "param" }],
+        data: () => ({ x: bayesNow().x, mu: M2, sigma: 1, h: 0.5 }),
+        plot: { xMin: -4.5, xMax: 4.5, yMin: 0, yMax: 0.85, xTicks: [-4, -2, 0, 2, 4], yTicks: [0, 0.2, 0.4, 0.6, 0.8], xLabel: "x", yLabel: "density f(x)" },
+        results: [{ token: "y", label: "f(x)", kind: "param" }] },
+      steps: [
+        { stage: "curve", title: "The bell of the failing class", html: `Center μ = {mu}, spread σ = {sigma}. Its highest point is above μ; its area is 1.` },
+        { stage: "point", title: "Read the height at x = {x}", html: `x is {x} and the center is {mu}. The density there is <b class="s-param">{y}</b>. This is the f<sub>k</sub>(x) that goes into Bayes' theorem.` },
+      ],
+      whatIf: [
+        { label: "x at the center", set: { fn: (d) => ({ x: d.mu }) }, step: 1, html: `The distance is 0, so exp(0) = 1. The density is the front factor alone: 1 / (√(2π) · {sigma}) = <b class="s-param">{y}</b>. The highest point of the bell.` },
+        { label: "Twice the spread (σ = 2)", set: { sigma: 2 }, step: 1, html: `The bell is twice as wide, so it must be half as high to keep area 1. At x = {x}: {y.before} → <b class="s-param">{y}</b>.` },
+        { label: "Half the spread (σ = 0.5)", set: { sigma: 0.5 }, step: 1, html: `A narrow, tall bell: almost all class members are close to μ. At x = {x}: {y.before} → <b class="s-param">{y}</b>.` },
+        { label: "The healthy class (μ = −1.25)", set: { mu: M1 }, step: 1, html: `The same shape, moved to the left. At x = {x}: {y.before} → <b class="s-param">{y}</b>. LDA's classes differ only like this: by their centers.` },
+      ],
+      whatIfReset: "Back to the failing class",
+      why: [
+        `<b>Why a bell?</b> Many measurements are sums of many small independent effects, and such sums come out bell-shaped. And it needs only two numbers per class.`,
+        `<b>Why squared distance?</b> It makes the log of the density a simple quadratic in x. That is what makes the LDA score linear in the next formula.`,
+      ],
+      again: [
+        { href: "10-04-sampling-and-standard-errors.html", label: "10-04 · Sampling and standard errors", note: "the normal distribution, mean and variance." },
+        { href: "#ldap", label: "Section 4", note: "the same bell in several dimensions: (x − μ)²/σ² becomes (x − μ)ᵀ Σ⁻¹ (x − μ)." },
+      ],
+    });
+
+    /* 3. The LDA score for one predictor (4.18), on the estimates of the section-3 sample */
+    const k12 = (k) => (k === 1 ? "k1" : "k2");
+    const scoreRows = (k) => [
+      { key: `a${k}`, label: `x·μ̂${"₁₂"[k - 1]}/σ̂²`, kind: k12(k), unit: "s", calc: (d) => d.x * d[`m${k}`] / d.s2, how: (d, v, t) => `${t(d.x)} × ${t(d[`m${k}`])} / ${t(d.s2)}` },
+      { key: `b${k}`, label: `−μ̂${"₁₂"[k - 1]}²/2σ̂²`, kind: k12(k), unit: "s", calc: (d) => -(d[`m${k}`] ** 2) / (2 * d.s2), how: (d, v, t) => `−${t(d[`m${k}`])}² / (2 × ${t(d.s2)})` },
+      { key: `c${k}`, label: `log π̂${"₁₂"[k - 1]}`, kind: k12(k), unit: "s", calc: (d) => Math.log(d[`pi${k}`]), how: (d, v, t) => `log(${t(d[`pi${k}`])})` },
+      { key: `d${k}`, label: `δ̂${"₁₂"[k - 1]}(x)`, kind: k12(k), unit: "s", total: true, calc: (d, v) => v[`a${k}`] + v[`b${k}`] + v[`c${k}`], how: (d, v, t) => `${t(v[`a${k}`])} + ${t(v[`b${k}`])} + ${t(v[`c${k}`])}` },
+    ];
+    EX.delta = AiLab.explain($("delta-formula"), {
+      says: `One score per class: a part that grows with ${X} (steeper for classes centered further out), minus a handicap for far-out centers, plus a head start for common classes. The largest score wins.`,
+      readAloud: [{ say: "delta k of x", key: "delta" }, "equals", { say: "x times mu k over sigma squared", key: "lin" }, "minus", { say: "mu k squared over two sigma squared", key: "half" }, "plus", { say: "the log of pi k", key: "lp" }],
+      symbols: [DICT.delta, DICT.mu,
+        { symbol: S2, name: "shared variance", say: "sigma squared", key: "s2", means: "One variance for all classes: LDA's key assumption. Estimated as the pooled variance.", example: "No subscript k: the same number in every class's score." },
+        DICT.prior, DICT.log,
+        { symbol: `<span class="s-param">μ̂</span>, <span class="s-param">σ̂²</span>, <span class="s-param">π̂</span>`, name: "hat", say: "mu hat", key: "mu", means: "Estimated from the training data. With hats the score is written δ̂<sub>k</sub> (ISLP eq. 4.22).", example: "The picture below uses the estimates of the sample in the widget." }],
+      symbolsRule: `<b>The rule:</b> a score that is “number × x + number” is linear in x. Two such scores cross at exactly one x: the decision boundary.`,
+      parts: [
+        { key: "lin", fig: "a1 a2", means: "The only piece that sees x. Its slope is μ<sub>k</sub>/σ².", depends: "x, the class center, the shared spread" },
+        { key: "half", fig: "b1 b2", means: "A fixed handicap. Without it, the class with the largest μ would win for every positive x.", depends: "the class center and the spread" },
+        { key: "lp", fig: "c1 c2", means: "A head start for common classes; a big minus for rare ones.", depends: "the class shares" },
+        { key: "delta", fig: "d1 d2 gap", means: "The score. Compare across classes.", depends: "the three pieces" },
+      ],
+      buildSteps: [
+        { math: `log( ${PI("k")} ${F("k")} ) = log ${PI("k")} − log(√(2π) σ) − ${frac(`(${X} − ${MU("k")})²`, `2${S2}`)}`, caption: "Start from the top of Bayes' theorem (the bottom is the same for every class) and take the log. The largest log belongs to the largest posterior." },
+        { math: `− ${frac(`(${X} − ${MU("k")})²`, `2${S2}`)} = − ${frac(`${X}²`, `2${S2}`)} + ${frac(`${X} ${MU("k")}`, S2)} − ${frac(`${MU("k")}²`, `2${S2}`)}`, caption: "Multiply out the square: (x − μ)² = x² − 2xμ + μ²." },
+        { math: `drop &nbsp; − log(√(2π) σ) &nbsp; and &nbsp; − ${frac(`${X}²`, `2${S2}`)}`, caption: "Neither contains k: with a <b>shared</b> σ they are the same for every class, so they cannot change the winner. This is where the x² disappears." },
+        { math: `${DELTA} = ${X} · ${frac(MU("k"), S2)} − ${frac(`${MU("k")}²`, `2${S2}`)} + log ${PI("k")}`, caption: "What is left. ISLP leaves this as an exercise (ch 4, exercise 2).", step: 4, key: "delta" },
+        { math: `δ<sub>1</sub> = δ<sub>2</sub> &nbsp;⇔&nbsp; ${X} = ${frac(`${MU(1)} + ${MU(2)}`, "2")} &nbsp; (equal priors)`, caption: "Set two scores equal and solve for x: the border is halfway between the centers (eq. 4.19).", step: 8 },
+      ],
+      figure: { kind: "ladder", label: "The LDA scores of class 1 and class 2 at one x, piece by piece", digits: 2,
+        data: () => ({ x: 0.6, ...lda1Now(), pi1: 0.5, pi2: 0.5 }),
+        rows: [...scoreRows(1), ...scoreRows(2),
+          { key: "gap", label: "δ̂₂ − δ̂₁", kind: "pred", unit: "s", total: true, calc: (d, v) => v.d2 - v.d1, how: (d, v, t) => `${t(v.d2)} − ${t(v.d1)}` }],
+        results: [{ token: "gap", label: "δ̂₂ − δ̂₁", kind: "pred" }] },
+      steps: [
+        { stage: "start", title: "Score x = {x} for both classes", html: `The sample in the widget gave μ̂₁ = {m1}, μ̂₂ = {m2}, σ̂² = {s2}, and equal priors.` },
+        { stage: "a1", title: "Class 1: the part with x", html: `{x} × {m1|s} / {s2} = <b>{a1}</b>. Class 1 is centered on the negative side, so a positive x counts against it.` },
+        { stage: "b1", title: "Class 1: the handicap", html: `−{m1|s}² / (2 × {s2}) = <b>{b1}</b>.` },
+        { stage: "c1", title: "Class 1: the head start", html: `log(0.5) = <b>{c1}</b>.` },
+        { stage: "d1", title: "δ̂₁(x) = {d1}", html: `{a1} + {b1} + {c1} = <b>{d1}</b>.` },
+        { stage: "d2", title: "The same three pieces for class 2", html: `{a2} + {b2} + {c2} = <b>{d2}</b>.` },
+        { stage: "gap", title: "Compare: δ̂₂ − δ̂₁ = {gap}", html: `Positive → class 2 wins; negative → class 1. The gap is also the <b>log-odds</b> of class 2: posterior of class 2 = σ(gap), the sigmoid of 02-04.` },
+      ],
+      whatIf: [
+        { label: "x on the border", set: { fn: (d) => ({ x: (d.m1 + d.m2) / 2 }) }, step: 6, html: `x = (μ̂₁ + μ̂₂) / 2 = {x}. The two scores are equal: gap <b class="s-pred">{gap}</b>. A coin flip.` },
+        { label: "x = −2", set: { x: -2 }, step: 6, html: `Deep in class 1's territory. Its x-part is now positive ({a1}), class 2's negative ({a2}). Gap {gap.before} → <b class="s-pred">{gap}</b>: class 1.` },
+        { label: "Class 2 is rare (π̂₂ = 3%)", set: { pi1: 0.97, pi2: 0.03 }, step: 6, html: `Only the head starts move: log π̂₂ = {c2}, log π̂₁ = {c1}. Gap {gap.before} → <b class="s-pred">{gap}</b>. At the same x, the rare class now loses.` },
+        { label: "Twice the spread (σ̂² × 4)", set: { scale: { s2: 4 } }, step: 6, html: `Every piece with σ̂² is divided by 4. Gap {gap.before} → <b class="s-pred">{gap}</b>: closer to 0. With wide, overlapping classes the same x is weaker evidence.` },
+      ],
+      whatIfReset: "Back to the sample",
+      why: [
+        `<b>Why the log?</b> Products become sums, exp disappears, and the winner stays the same because log keeps the order.`,
+        `<b>Why throw terms away?</b> Only the comparison between classes matters. Anything identical for all classes is dead weight.`,
+        `<b>Why does “shared σ” give a straight border?</b> Because then the x² term is identical for all classes and drops out. Give each class its own σ and it stays: that is QDA (section 6).`,
+      ],
+      again: [
+        { href: "../02-classic-ml/02-04-logistic-regression.html", label: "02-04 · Logistic regression", note: "δ₂ − δ₁ has the form w·x + b, exactly logistic regression's z. Same shape, different way to find w and b." },
+        { href: "#ldap", label: "Section 4", note: "the same three pieces with vectors and a matrix (eq. 4.24)." },
+        { href: "10-08-likelihood-and-glms.html", label: "10-08 · Likelihood and GLMs", note: "how logistic regression finds its numbers instead." },
+      ],
+    });
+
+    /* 4. The LDA score for p predictors (4.24), on the three-class widget */
+    const SUBS = "₁₂₃", piecesOf = (d, k) => GC.ldaPieces(d.m, k, [d.x1, d.x2]), total3 = (q) => q.lin + q.half + q.logPrior;
+    EX.ldap = AiLab.explain($("ldap-formula"), {
+      says: `The same score as with one predictor, in vector form: a part that is linear in ${XB}, a handicap for far-out centers, a head start for common classes.`,
+      readAloud: [{ say: "delta k of x", key: "delta" }, "equals", { say: "x transposed, times sigma inverse, times mu k", key: "lin" }, "minus", { say: "one half, mu k transposed, sigma inverse, mu k", key: "half" }, "plus", { say: "the log of pi k", key: "lp" }],
+      symbols: [DICT.delta,
+        { symbol: XB, name: "the point", say: "x", key: "x", means: "A vector with one number per predictor.", example: "The white circle in the widget: (x₁, x₂)." },
+        { symbol: MUB("k"), name: "mean vector of class k", say: "mu k", key: "mu", means: "The center of class k: one mean per predictor.", example: "<code>lda.means_[k]</code>" },
+        { symbol: `${SIG}<sup>−1</sup>`, name: "inverse covariance matrix", say: "sigma inverse", key: "sinv", means: "“Divide by the covariance”: it rescales and un-tilts the space so every class cloud becomes a round ball.", example: "For one predictor it is 1/σ²." },
+        { symbol: "<sup>T</sup>", name: "transpose", say: "transposed", key: "lin", means: "Lay the column vector down as a row, so that row × matrix × column gives one number.", example: `a<sup>T</sup>b is the dot product (<a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>).` },
+        DICT.prior],
+      symbolsRule: `<b>The rule:</b> x<sup>T</sup>(something without x) is a weighted sum of x₁ … x<sub>p</sub>: linear. x<sup>T</sup>(matrix)x would be quadratic.`,
+      parts: [
+        { key: "lin", fig: "lin1", means: "A dot product of x with the weight vector Σ⁻¹μ<sub>k</sub>.", depends: "x, the class center, the shared covariance" },
+        { key: "half", fig: "half1", means: "The handicap: half the squared distance of the center from the origin, in spreads.", depends: "the class center and Σ" },
+        { key: "lp", fig: "lp1", means: "The head start of a common class.", depends: "the class shares" },
+        { key: "delta", fig: "d1 d2 d3", means: "The score. The largest of the K wins.", depends: "the three pieces" },
+      ],
+      buildSteps: [
+        { math: `log( ${PI("k")} f<sub>k</sub>(${XB}) ) = log ${PI("k")} − ${frac("1", "2")} (${XB} − ${MUB("k")})<sup>T</sup> ${SIG}<sup>−1</sup> (${XB} − ${MUB("k")}) + const`, caption: "The log of prior × the multivariate bell (4.23). “const” holds everything without k." },
+        { math: `= log ${PI("k")} − ${frac("1", "2")} ${XB}<sup>T</sup>${SIG}<sup>−1</sup>${XB} + ${XB}<sup>T</sup>${SIG}<sup>−1</sup>${MUB("k")} − ${frac("1", "2")} ${MUB("k")}<sup>T</sup>${SIG}<sup>−1</sup>${MUB("k")} + const`, caption: "Multiply out, exactly as (x − μ)² = x² − 2xμ + μ²." },
+        { math: `drop &nbsp; − ${frac("1", "2")} ${XB}<sup>T</sup>${SIG}<sup>−1</sup>${XB}`, caption: "The quadratic part has no k in it, because Σ is shared. It cannot change the winner." },
+        { math: `δ<sub>k</sub>(${XB}) = ${XB}<sup>T</sup>${SIG}<sup>−1</sup>${MUB("k")} − ${frac("1", "2")} ${MUB("k")}<sup>T</sup>${SIG}<sup>−1</sup>${MUB("k")} + log ${PI("k")}`, caption: "ISLP eq. 4.24.", step: 4, key: "delta" },
+      ],
+      figure: { kind: "ladder", label: "The three LDA scores at the point x, class 1 piece by piece", digits: 2, data: () => lda3Now(),
+        rows: [
+          { key: "lin1", label: "xᵀΣ̂⁻¹μ̂₁", kind: "k1", unit: "s", calc: (d) => piecesOf(d, 0).lin, how: () => "x dotted with the weight vector Σ̂⁻¹μ̂₁" },
+          { key: "half1", label: "−½ μ̂₁ᵀΣ̂⁻¹μ̂₁", kind: "k1", unit: "s", calc: (d) => piecesOf(d, 0).half, how: () => "minus half the squared distance of center 1 from the origin, in spreads" },
+          { key: "lp1", label: "log π̂₁", kind: "k1", unit: "s", calc: (d) => piecesOf(d, 0).logPrior, how: (d, v, t) => `log(${t(d.m.prior[0])})` },
+          { key: "d1", label: "δ̂₁(x)", kind: "k1", unit: "s", total: true, calc: (d, v) => v.lin1 + v.half1 + v.lp1, how: (d, v, t) => `${t(v.lin1)} + ${t(v.half1)} + ${t(v.lp1)}` },
+          ...[1, 2].map((k) => ({ key: `d${k + 1}`, label: `δ̂${SUBS[k]}(x)`, kind: KCLS[k], unit: "s", calc: (d) => total3(piecesOf(d, k)),
+            how: (d, v, t) => { const q = piecesOf(d, k); return `${t(q.lin)} + ${t(q.half)} + ${t(q.logPrior)}`; } })),
+        ],
+        results: [{ token: "d1", label: "δ̂₁", kind: "k1" }, { token: "d2", label: "δ̂₂", kind: "k2" }, { token: "d3", label: "δ̂₃", kind: "k3" }] },
+      steps: [
+        { stage: "start", title: "Three scores for the point x", html: `The white circle in the widget is at ({x1|1}, {x2|1}). LDA has estimated three centers, one shared Σ̂ and three priors from the sample.` },
+        { stage: "lin1", title: "Class 1: the part with x", html: `x<sup>T</sup>Σ̂⁻¹μ̂₁ = <b>{lin1}</b>. Big when x points the same way as center 1 (after un-tilting by Σ̂⁻¹).` },
+        { stage: "half1", title: "Class 1: the handicap", html: `−½ μ̂₁<sup>T</sup>Σ̂⁻¹μ̂₁ = <b>{half1}</b>. The same for every x.` },
+        { stage: "lp1", title: "Class 1: the head start", html: `log π̂₁ = <b>{lp1}</b>.` },
+        { stage: "d1", title: "δ̂₁(x) = {d1}", html: `{lin1} + {half1} + {lp1} = <b>{d1}</b>.` },
+        { stage: "all", title: "And the other two classes", html: `δ̂₂ = <b>{d2}</b>, δ̂₃ = <b>{d3}</b>. The largest of the three is the prediction. Where two are equal, you stand on a border line.` },
+      ],
+      whatIf: [
+        { label: "x at center 2", set: { fn: (d) => ({ x1: d.m.mean[1][0], x2: d.m.mean[1][1] }) }, step: 5, html: `x = μ̂₂. Now δ̂₂ = <b>{d2}</b> is the largest (δ̂₁ = {d1}, δ̂₃ = {d3}): with equal priors, the nearest center always wins.` },
+        { label: "x halfway between centers 1 and 2", set: { fn: (d) => ({ x1: (d.m.mean[0][0] + d.m.mean[1][0]) / 2, x2: (d.m.mean[0][1] + d.m.mean[1][1]) / 2 }) }, step: 5, html: `δ̂₁ = {d1} and δ̂₂ = {d2}: a tie (the classes have equal priors here). This point is on the border between regions 1 and 2.` },
+        { label: "Class 1 is 8× as common", set: { fn: (d) => ({ m: { ...d.m, prior: [0.8, 0.1, 0.1] } }) }, step: 5, html: `Only the head starts change: log π̂₁ {lp1.before} → {lp1}. δ̂₁: {d1.before} → <b>{d1}</b>, the other two fall. Class 1's region grows on all sides.` },
+        { label: "Twice the spread (Σ̂ × 4)", set: { fn: (d) => ({ m: { ...d.m, inv: d.m.inv.map((A) => A.map((v) => v / 4)) } }) }, step: 5, html: `Σ̂⁻¹ is divided by 4, and with it both pieces that contain it. The three scores move closer together: {d1}, {d2}, {d3}. Wider clouds overlap more, so the evidence is weaker.` },
+      ],
+      whatIfReset: "Back to the widget",
+      why: [
+        `<b>Why Σ⁻¹?</b> Distance must be measured in spreads, and a tilted cloud has a different spread in every direction. Σ⁻¹ does the dividing in all directions at once.`,
+        `<b>Why is the border straight?</b> δ<sub>k</sub> − δ<sub>l</sub> is “weights · x + constant”. Setting that to 0 describes a line (<a href="../02-classic-ml/02-04-logistic-regression.html#boundary">02-04 §3</a>).`,
+      ],
+      again: [
+        { href: "#lda1", label: "Section 3", note: "the one-predictor version (4.18): Σ⁻¹ is 1/σ²." },
+        { href: "#qda", label: "Section 6 · QDA", note: "one Σ per class: the quadratic part stays." },
+        { href: "../01-math-toolkit/01-03-matrices.html", label: "01-03 · Matrices", note: "matrix × vector, transpose." },
+      ],
+    });
+
+    /* 5. The QDA score (4.28), on the two-class widget */
+    const qPieces = (d, k) => GC.qdaPieces(d.m, k, [d.x1, d.x2]);
+    const qRows = (k) => [
+      { key: `ma${k + 1}`, label: `−½ dist² to ${k + 1}`, kind: KCLS[k], unit: "s", calc: (d) => qPieces(d, k).maha, how: () => `minus half the squared distance from x to center ${k + 1}, in class ${k + 1}'s own spreads` },
+      { key: `ld${k + 1}`, label: `−½ log|Σ̂${SUBS[k]}|`, kind: KCLS[k], unit: "s", calc: (d) => qPieces(d, k).logdet, how: (d, v, t) => `−½ × log(${t(Math.exp(d.m.logdet[k]), 3)})` },
+      { key: `lp${k + 1}`, label: `log π̂${SUBS[k]}`, kind: KCLS[k], unit: "s", calc: (d) => qPieces(d, k).logPrior, how: (d, v, t) => `log(${t(d.m.prior[k])})` },
+      { key: `d${k + 1}`, label: `δ̂${SUBS[k]}(x)`, kind: KCLS[k], unit: "s", total: true, calc: (d, v) => v[`ma${k + 1}`] + v[`ld${k + 1}`] + v[`lp${k + 1}`], how: (d, v, t) => `${t(v[`ma${k + 1}`])} + ${t(v[`ld${k + 1}`])} + ${t(v[`lp${k + 1}`])}` },
+    ];
+    EX.qda = AiLab.explain($("qda-formula"), {
+      says: `The log of prior × this class's own bell: a penalty for being far from the class center (in that class's spreads), a penalty for a widely spread class, and the head start of a common class.`,
+      readAloud: [{ say: "delta k of x", key: "delta" }, "equals", { say: "minus one half, x minus mu k, transposed, sigma k inverse, x minus mu k", key: "maha" }, { say: "minus one half the log of the determinant of sigma k", key: "ld" }, "plus", { say: "the log of pi k", key: "lp" }],
+      symbols: [DICT.delta,
+        { symbol: `${SIGK}`, name: "covariance matrix of class k", say: "sigma k", key: "sk", means: "The shape of class k's cloud: spreads on the diagonal, covariances off it. One per class.", example: "<code>qda.covariance_[k]</code>" },
+        { symbol: `(…)<sup>T</sup> ${SIGK}<sup>−1</sup> (…)`, name: "squared Mahalanobis distance", say: "the distance from x to mu k, squared, in spreads", key: "maha", means: `Each (…) is (${XB} − ${MUB("k")}). How many spreads x is from the center of class k, squared. Every point on one ellipse of the class has the same value.`, example: "On the 95% ellipse it is 5.99." },
+        { symbol: `|${SIGK}|`, name: "determinant", say: "determinant of sigma k", key: "ld", means: "One number for the size of the cloud (its area, squared, up to a constant).", example: "For one predictor: σ<sub>k</sub>²." },
+        DICT.prior, DICT.log],
+      symbolsRule: `<b>The rule:</b> x appears on both sides of Σ<sub>k</sub>⁻¹, so the score contains x₁², x₂² and x₁x₂: a quadratic. Two quadratics cross on a curve (an ellipse, a parabola or a hyperbola).`,
+      parts: [
+        { key: "maha", symbol: `− ½ (…)<sup>T</sup> ${SIGK}<sup>−1</sup> (…)`, fig: "ma1 ma2", means: `The first term; each (…) is (${XB} − ${MUB("k")}). 0 at the center, more negative the further x is.`, depends: "x, the class center, the class's own shape" },
+        { key: "ld", fig: "ld1 ld2", means: "A wide class has a low bell everywhere: a constant penalty.", depends: "the class's own shape" },
+        { key: "lp", fig: "lp1 lp2", means: "The head start of a common class.", depends: "the class shares" },
+        { key: "delta", fig: "d1 d2", means: "The score: log of (prior × density), up to a shared constant.", depends: "the three pieces" },
+      ],
+      buildSteps: [
+        { math: `log f<sub>k</sub>(${XB}) = − ${frac("p", "2")} log(2π) − ${frac("1", "2")} log |${SIGK}| − ${frac("1", "2")} (${XB} − ${MUB("k")})<sup>T</sup>${SIGK}<sup>−1</sup>(${XB} − ${MUB("k")})`, caption: "The log of the multivariate bell (4.23), now with the class's own Σ<sub>k</sub>." },
+        { math: `+ log ${PI("k")}, &nbsp; drop − ${frac("p", "2")} log(2π)`, caption: "Add the log prior. Only the 2π term is the same for every class now.", key: "lp" },
+        { math: `δ<sub>k</sub>(${XB}) = − ${frac("1", "2")} (${XB} − ${MUB("k")})<sup>T</sup>${SIGK}<sup>−1</sup>(${XB} − ${MUB("k")}) − ${frac("1", "2")} log |${SIGK}| + log ${PI("k")}`, caption: "ISLP eq. 4.28, first line. Nothing else cancels: the x<sup>T</sup>Σ<sub>k</sub>⁻¹x part differs per class.", step: 4, key: "delta" },
+        { math: `= − ${frac("1", "2")} ${XB}<sup>T</sup>${SIGK}<sup>−1</sup>${XB} + ${XB}<sup>T</sup>${SIGK}<sup>−1</sup>${MUB("k")} − ${frac("1", "2")} ${MUB("k")}<sup>T</sup>${SIGK}<sup>−1</sup>${MUB("k")} − ${frac("1", "2")} log |${SIGK}| + log ${PI("k")}`, caption: "Multiplied out (4.28, second line): LDA's two pieces in the middle, plus a quadratic piece in front and the determinant piece." },
+      ],
+      figure: { kind: "ladder", label: "The QDA scores of class 1 and class 2 at the point x", digits: 2, data: () => qdaNow(),
+        rows: [...qRows(0), ...qRows(1)],
+        results: [{ token: "d1", label: "δ̂₁", kind: "k1" }, { token: "d2", label: "δ̂₂", kind: "k2" }] },
+      steps: [
+        { stage: "start", title: "Two scores for the point x", html: `The white circle in the widget is at ({x1|1}, {x2|1}). QDA estimated a center and <b>its own</b> covariance matrix for each class.` },
+        { stage: "ma1", title: "Class 1: how far is x?", html: `−½ × (squared distance to center 1, in class 1's spreads) = <b>{ma1}</b>.` },
+        { stage: "ld1", title: "Class 1: how wide is the class?", html: `−½ log |Σ̂₁| = <b>{ld1}</b>.` },
+        { stage: "lp1", title: "Class 1: the head start", html: `log π̂₁ = <b>{lp1}</b>.` },
+        { stage: "d1", title: "δ̂₁(x) = {d1}", html: `{ma1} + {ld1} + {lp1} = <b>{d1}</b>.` },
+        { stage: "all", title: "Class 2, and the winner", html: `δ̂₂(x) = {ma2} + {ld2} + {lp2} = <b>{d2}</b>. The larger score wins. The two distances are measured with <b>different rulers</b>: that is what bends the border.` },
+      ],
+      whatIf: [
+        { label: "x at center 1", set: { fn: (d) => ({ x1: d.m.mean[0][0], x2: d.m.mean[0][1] }) }, step: 5, html: `The distance piece of class 1 is <b>{ma1}</b>: it cannot get better than 0. δ̂₁ = {d1}, δ̂₂ = {d2}.` },
+        { label: "Class 2 is four times as wide", set: { fn: (d) => ({ m: GC.model(d.m.prior, d.m.mean, [d.m.cov[0], d.m.cov[1].map((v) => v * 16)]) }) }, step: 5,
+          html: `Σ̂₂ × 16. Its distance piece shrinks ({ma2.before} → {ma2}: the same x is now fewer spreads away), but the width penalty grows ({ld2.before} → {ld2}). δ̂₂: {d2.before} → <b>{d2}</b>. A wide class wins far away and loses near the other center.` },
+        { label: "One shared Σ (LDA)", set: { fn: (d) => ({ m: d.pooled }) }, step: 5, html: `Both classes get the pooled matrix. The two width penalties are now equal ({ld1} and {ld2}) and cancel in the comparison, and so does the x<sup>T</sup>Σ⁻¹x part of the distances. What is left is LDA.` },
+        { label: "Class 1 is rare (5%)", set: { fn: (d) => ({ m: { ...d.m, prior: [0.05, 0.95] } }) }, step: 5, html: `Head starts: log π̂₁ = {lp1}, log π̂₂ = {lp2}. δ̂₁: {d1.before} → <b>{d1}</b>. The rare class needs x to be much closer to its center.` },
+      ],
+      whatIfReset: "Back to the widget",
+      why: [
+        `<b>Why keep log |Σ<sub>k</sub>|?</b> A bell that is spread over a large area is low everywhere. Without this piece, a wide class would look as plausible as a tight one at the same number of spreads.`,
+        `<b>Why not always QDA?</b> Each Σ<sub>k</sub> has p(p + 1)/2 numbers to estimate from one class's rows only. With little data they are noisy and the curve wobbles: variance.`,
+      ],
+      again: [
+        { href: "#ldap", label: "Section 4 · LDA", note: "the special case with one shared Σ." },
+        { href: "../02-classic-ml/02-05-overfitting-and-regularization.html", label: "02-05 · Overfitting", note: "bias and variance: the trade behind LDA vs QDA." },
+        { href: "10-06-regression-in-practice.html", label: "10-06 · Regression in practice", note: "the x₁x₂ term is an interaction." },
+      ],
+    });
+
+    /* 6. The naive Bayes posterior (4.30), on ISLP's toy example */
+    EX.nb = AiLab.explain($("nb-formula"), {
+      says: `Bayes' theorem, with each class's density written as a product of one small density per predictor.`,
+      readAloud: [{ say: "the probability of class k, given x", key: "post" }, "equals", { say: "pi k", key: "prior" }, "times", { say: "f k 1 of x 1, times … times f k p of x p", key: "prod" }, "divided by", { say: "the same product, added up over all classes l", key: "total" }],
+      symbols: [
+        DICT.prior,
+        { symbol: `<span class="s-param">f<sub>kj</sub>(<span class="s-data">x<sub>j</sub></span>)</span>`, name: "density of predictor j in class k", say: "f k j of x j", key: "prod", means: "How typical the value of predictor j alone is for class k. A 1-D curve, or a table of shares for a category.", example: "f̂₁₃(1) = 0.226: in class 1, 22.6% of the rows have x₃ = 1." },
+        { symbol: "×", name: "product", say: "times", key: "prod", means: "Independent things multiply. This is the naive assumption written as arithmetic.", example: "Two fair coins both heads: 0.5 × 0.5." },
+        { symbol: `${SUM}<sub>l=1…K</sub>`, name: "sum over the classes", say: "sum over l", key: "total", means: "The same product for every class, added up.", example: "K = 2 here." },
+      ],
+      symbolsRule: `<b>The rule:</b> two subscripts, class first: f<sub>kj</sub> = class k, predictor j. ISLP writes the Gaussian's parameters the other way round (μ<sub>jk</sub>).`,
+      parts: [
+        { key: "prior", fig: "j1 j2", means: "The base rate of the class.", depends: "the class shares" },
+        { key: "prod", fig: "e1 e2", means: "How well the class explains all p values of x, one predictor at a time.", depends: "p separate 1-D estimates" },
+        { key: "joint", fig: "j1 j2", means: "The class's claim on x.", depends: "prior × product" },
+        { key: "total", symbol: `${SUM}<sub>l</sub> ${PI("l")} × <span class="s-param">f<sub>l</sub>(${XB})</span>`, fig: "total", means: `All claims together. Each f<sub>l</sub>(${XB}) is that class's product f<sub>l1</sub>(x<sub>1</sub>) × … × f<sub>lp</sub>(x<sub>p</sub>).`, depends: "every class" },
+        { key: "post", fig: "p1", means: "The class's share of all claims.", depends: "its claim ÷ all claims" },
+      ],
+      buildSteps: [
+        { math: `Pr(Y = k | X = ${XB}) = ${frac(`${PI("k")} f<sub>k</sub>(${XB})`, `${SUM}<sub>l</sub> ${PI("l")} f<sub>l</sub>(${XB})`)}`, caption: "Bayes' theorem (4.15). The hard part is f<sub>k</sub>: a density in p dimensions." },
+        { math: `f<sub>k</sub>(${XB}) = f<sub>k1</sub>(x<sub>1</sub>) × f<sub>k2</sub>(x<sub>2</sub>) × … × f<sub>kp</sub>(x<sub>p</sub>)`, caption: "The naive assumption (4.29): inside a class, the predictors are independent, so their densities multiply.", step: 1, key: "prod" },
+        { math: `Pr(Y = k | X = ${XB}) = ${frac(`${PI("k")} × f<sub>k1</sub>(x<sub>1</sub>) × … × f<sub>kp</sub>(x<sub>p</sub>)`, `${SUM}<sub>l</sub> ${PI("l")} × f<sub>l1</sub>(x<sub>1</sub>) × … × f<sub>lp</sub>(x<sub>p</sub>)`)}`, caption: "Plug the product in, top and bottom (4.30).", step: 5, key: "post" },
+      ],
+      figure: { kind: "ladder", label: "ISLP's toy example: three densities per class, multiplied, then normalized", digits: 4,
+        data: () => ({ pi1: TOY.pi[0], pi2: TOY.pi[1], f11: TOY.f[0][0], f12: TOY.f[0][1], f13: TOY.f[0][2], f21: TOY.f[1][0], f22: TOY.f[1][1], f23: TOY.f[1][2] }),
+        rows: [
+          { key: "e1", label: "f̂₁₁·f̂₁₂·f̂₁₃", kind: "k1", unit: "e", calc: (d) => d.f11 * d.f12 * d.f13, how: (d, v, t) => `${t(d.f11, 3)} × ${t(d.f12, 3)} × ${t(d.f13, 3)}` },
+          { key: "j1", label: "× π̂₁", kind: "k1", unit: "j", digits: 5, calc: (d, v) => d.pi1 * v.e1, how: (d, v, t) => `${t(d.pi1, 3)} × ${t(v.e1, 4)}` },
+          { key: "e2", label: "f̂₂₁·f̂₂₂·f̂₂₃", kind: "k2", unit: "e", calc: (d) => d.f21 * d.f22 * d.f23, how: (d, v, t) => `${t(d.f21, 3)} × ${t(d.f22, 3)} × ${t(d.f23, 3)}` },
+          { key: "j2", label: "× π̂₂", kind: "k2", unit: "j", digits: 5, calc: (d, v) => d.pi2 * v.e2, how: (d, v, t) => `${t(d.pi2, 3)} × ${t(v.e2, 4)}` },
+          { key: "total", label: "sum of both", kind: "neutral", unit: "j", digits: 5, total: true, calc: (d, v) => v.j1 + v.j2, how: (d, v, t) => `${t(v.j1, 5)} + ${t(v.j2, 5)}` },
+          { key: "p1", label: "Pr(class 1 | x*)", kind: "pred", digits: 3, calc: (d, v) => (v.total > 0 ? v.j1 / v.total : 0), full: () => 1, how: (d, v, t) => `${t(v.j1, 5)} / ${t(v.total, 5)}` },
+        ],
+        results: [{ token: "p1", label: "Pr(class 1 | x*)", kind: "pred", digits: 3 }] },
+      steps: [
+        { stage: "start", title: "Classify x* = (0.4, 1.5, 1)", html: `Six small density estimates, read off at the three values of x* (the ▼ marks in the figure above).` },
+        { stage: "e1", title: "Class 1: multiply its three densities", html: `{f11|3} × {f12|3} × {f13|3} = <b>{e1}</b>. Each predictor is judged alone; the product combines them.` },
+        { stage: "j1", title: "Times the prior", html: `{pi1|1} × {e1} = <b>{j1}</b>.` },
+        { stage: "e2", title: "Class 2: the same", html: `{f21|3} × {f22|3} × {f23|3} = <b>{e2}</b>. x₁ = 0.4 is very untypical for class 2 ({f21|3}); x₃ = 1 is typical ({f23|3}).` },
+        { stage: "j2", title: "Times its prior", html: `{pi2|1} × {e2} = <b>{j2}</b>.` },
+        { stage: "p1", title: "Class 1's share: {p1}", html: `{j1} / ({j1} + {j2}) = <b class="s-pred">{p1}</b>. ISLP: 0.944 for class 1, 0.056 for class 2.` },
+      ],
+      whatIf: [
+        { label: "Without x₁", set: { f11: 1, f21: 1 }, step: 5, html: `Leave the first predictor out (its factor becomes 1 in both classes). x₁ was the strongest evidence for class 1; without it the posterior drops from {p1.before} to <b class="s-pred">{p1}</b>.` },
+        { label: "Class 2 is 20× as common", set: { pi1: 1 / 21, pi2: 20 / 21 }, step: 5, html: `Same densities, new priors. Claims: {j1} against {j2}. Posterior of class 1: {p1.before} → <b class="s-pred">{p1}</b>.` },
+        { label: "One zero kills the class (f̂₁₂ = 0)", set: { f12: 0 }, step: 5, html: `Suppose no class-1 training row ever had a value like x₂ (an empty histogram bin). The whole product is 0, so Pr(class 1 | x*) = <b class="s-pred">{p1}</b>, whatever the other predictors say. This is why counts are smoothed in practice (add a small number to every bin).` },
+        { label: "x₃ agrees with class 1 too (swap f̂₁₃ and f̂₂₃)", set: { f13: 0.616, f23: 0.226 }, step: 5, html: `Now all three predictors favor class 1. Posterior {p1.before} → <b class="s-pred">{p1}</b>.` },
+      ],
+      whatIfReset: "Back to ISLP's numbers",
+      why: [
+        `<b>Why multiply?</b> Independence means exactly that: Pr(A and B) = Pr(A) · Pr(B). The assumption is rarely true, but it replaces one impossible estimate (a p-dimensional density) with p easy ones.`,
+        `<b>Why does a wrong assumption still classify well?</b> To pick the right class, the posteriors need the right <b>order</b>, not the right values. Correlated predictors make naive Bayes over-confident (it counts the same evidence twice), but the winner is often still right.`,
+        `<b>In code</b> the product is computed as a sum of logs: hundreds of small numbers multiplied would underflow to 0.`,
+      ],
+      again: [
+        { href: "#bayes", label: "Section 2 · Bayes' theorem", note: "the same formula before the naive assumption." },
+        { href: "../04-tokens-and-embeddings/04-03-from-bag-of-words-to-contextual-embeddings.html", label: "04-03 · Bag-of-words", note: "word counts as predictors + naive Bayes is the classic spam-filter baseline." },
+        { href: "../01-math-toolkit/01-06-probability-softmax-cross-entropy.html", label: "01-06 · Probability", note: "independent events multiply; logs turn products into sums." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

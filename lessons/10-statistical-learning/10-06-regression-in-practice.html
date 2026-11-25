@@ -1,0 +1,1429 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>10-06 · Regression in practice</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page-local colors, both listed in the colorkey: inference numbers (teal) and a second group of points (gold). */
+    .s-unc { color: var(--vec2); font-weight: 700; }
+    .c-unc { --c: var(--vec2); }
+    .s-grp { color: var(--neg); font-weight: 700; }
+    .c-grp { --c: var(--neg); }
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .readout.tight { gap: 4px 18px; }
+
+    .truth-line, .mu-line { stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 6 5; fill: none; }
+    .plot-text { font: 700 13px var(--sans); fill: var(--text-dim); }
+    .plot-text.unc { fill: var(--vec2); } .plot-text.est { fill: var(--param); } .plot-text.err { fill: var(--loss); } .plot-text.pred { fill: var(--pred); } .plot-text.grp { fill: var(--neg); }
+    .pt-grp { fill: var(--neg); stroke: var(--bg-sunken); stroke-width: 1.2; }
+    .pt-sm { fill: var(--data); opacity: .75; }
+    .pt-sm.grp { fill: var(--neg); opacity: .95; }
+    .grp-mean { stroke: var(--param); stroke-width: 4; stroke-linecap: round; }
+    .fit-curve { stroke: var(--pred); stroke-width: 3; fill: none; stroke-linecap: round; }
+    .fit-curve.thin { stroke-width: 1.4; opacity: .35; }
+    .fit-curve.dash { stroke-dasharray: 9 6; }
+    .fit-without { stroke: var(--neutral); stroke-width: 2.2; stroke-dasharray: 7 6; fill: none; }
+    .resid-dot { fill: var(--loss); opacity: .8; }
+    .trend { stroke: var(--text); stroke-width: 2.2; fill: none; opacity: .85; }
+    .zero-line { stroke: var(--text-dim); stroke-width: 1.5; stroke-dasharray: 5 5; }
+    .limit-line { stroke: var(--loss); stroke-width: 1.3; stroke-dasharray: 3 5; opacity: .8; }
+    .handle { fill: var(--loss); stroke: var(--text); stroke-width: 2.5; cursor: grab; touch-action: none; }
+    .handle:focus { outline: none; stroke-width: 4; }
+    .lev-svg { touch-action: none; user-select: none; }
+    .whisk { stroke: var(--vec2); stroke-width: 4; stroke-linecap: round; }
+    .bar-a { fill: color-mix(in srgb, var(--pred) 55%, transparent); stroke: var(--pred); }
+    .bar-b { fill: color-mix(in srgb, var(--neutral) 45%, transparent); stroke: var(--neutral); }
+    .bar-c { fill: color-mix(in srgb, var(--neutral) 22%, transparent); stroke: var(--neutral); }
+    @media (max-width: 640px) { .plot-text { font-size: 17px; } }
+
+    .three { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin: 14px 0; }
+    .three .card { margin: 0; } .three h4 { margin: 0 0 4px; font-size: 15px; } .three p { margin: 0; font-size: 14.5px; }
+    .six { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); margin: 12px 0; padding: 0; list-style: none; counter-reset: q; }
+    .six li { counter-increment: q; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 9px 12px 9px 40px; position: relative; font-size: 14.5px; }
+    .six li::before { content: counter(q); position: absolute; left: 12px; top: 8px; font: 700 15px var(--mono); color: var(--loss); }
+    .six small { display: block; color: var(--text-dim); }
+    table.coef td, table.coef th { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; padding: 7px 5px; }
+    table.coef th { font-size: 11px; letter-spacing: 0; }
+    table.coef td.r, table.coef th.r { text-align: right; }
+    @media (max-width: 480px) {
+      table.coef td, table.coef th { padding: 7px 3px; font-size: 12px; }
+    }
+    table.coef .c1 { color: var(--param); } table.coef .c2 { color: var(--vec2); }
+    table.mm td, table.mm th { font-family: var(--mono); font-size: 13px; padding: 4px 8px; text-align: right; white-space: nowrap; }
+    table.mm td:first-child, table.mm th:first-child { text-align: left; }
+    table.mm .on { color: var(--param); font-weight: 700; }
+    pre { white-space: pre; overflow-x: auto; }
+    pre .c { color: var(--text-dim); } pre .o { color: var(--vec2); }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="10-01-python-data-stack.html">10-01 Python data stack</a>
+  <a href="10-02-what-is-statistical-learning.html">10-02 Statistical learning</a>
+  <a href="10-03-k-nearest-neighbors.html">10-03 k-NN</a>
+  <a href="10-04-sampling-and-standard-errors.html">10-04 Standard errors</a>
+  <a href="10-05-hypothesis-tests-for-regression.html">10-05 Hypothesis tests</a>
+  <a href="10-06-regression-in-practice.html">10-06 Regression in practice</a>
+  <a href="10-07-generative-classifiers.html">10-07 Generative classifiers</a>
+  <a href="10-08-likelihood-and-glms.html">10-08 Likelihood &amp; GLMs</a>
+  <a href="10-09-cross-validation-and-bootstrap.html">10-09 CV &amp; bootstrap</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 10 · Lesson 06 · ~60 min</span>
+  <h1>Regression in practice</h1>
+  <p class="lede">Real tables have text columns, effects that depend on each other, curves, and rows that do not behave.
+    This lesson stretches the linear model to handle the first three, then gives you a <b>six-point checklist</b> for when its numbers
+    (SE, p-values, intervals) can no longer be trusted. Most pictures use the book's real data.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: x, y</span>
+    <span class="chip c-param">estimates: β̂ (the knobs)</span>
+    <span class="chip c-pred">prediction / fitted line</span>
+    <span class="chip c-loss">residual / error / a problem point</span>
+    <span class="chip c-neutral">settings · hidden truth · a fit for comparison</span>
+    <span class="chip c-unc">this page: inference numbers (SE, t, p-value, VIF)</span>
+    <span class="chip c-grp">this page: a second group of points (students)</span>
+  </div>
+
+  <div class="callout why">
+    <strong>Same model, real inputs</strong>
+    <a href="../02-classic-ml/02-01-linear-regression.html">02-01</a> fitted <span class="mexpr">ŷ = w·x + b</span> on clean numeric columns.
+    Here the same least squares gets a <code>region</code> column, a product of two columns and a squared column. It stays "linear": linear in the <b>coefficients</b>, which is all least squares needs.
+    Notation: ISLP's <span class="mexpr">β<sub>0</sub></span> = our <i>b</i>, <span class="mexpr">β<sub>j</sub></span> = our <i>w<sub>j</sub></i>, "p predictors" = our d features. SE, t and p-values: <a href="10-04-sampling-and-standard-errors.html">10-04</a>, <a href="10-05-hypothesis-tests-for-regression.html">10-05</a>.
+  </div>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="dummies">1. Qualitative predictors: dummy variables</h2>
+  <p>ISLP's <code>Credit</code> data: 400 card holders, response <code>balance</code> (average card debt, $). Some predictors are numbers (<code>income</code>, <code>limit</code>, <code>rating</code>, <code>age</code>, <code>cards</code>, <code>education</code>).
+    Others are <b>qualitative</b>, also called <b>factors</b>: <code>own</code> (owns a house: Yes / No), <code>student</code>, <code>status</code> (married), <code>region</code> (East, South, West). Their possible values are called <b>levels</b>. ISLP first looks at the numeric columns in a <b>scatterplot matrix</b>: one small scatterplot for every pair of columns (pandas: <code>pd.plotting.scatter_matrix(df)</code>).</p>
+  <p>A model multiplies numbers. So turn a two-level factor into a <b>dummy variable</b> (indicator):</p>
+  <div class="formula sm wrap">
+    <span class="eq"><span class="s-data">x<sub>i</sub></span> = 1 if person i owns a house, 0 if not</span>
+    <span class="eq"><span class="s-data">y<sub>i</sub></span> = <span class="s-param">β<sub>0</sub></span> + <span class="s-param">β<sub>1</sub></span>·<span class="s-data">x<sub>i</sub></span> + ε<sub>i</sub> &nbsp;=&nbsp; <span class="s-param">β<sub>0</sub></span> + <span class="s-param">β<sub>1</sub></span> + ε<sub>i</sub> (owner) &nbsp;or&nbsp; <span class="s-param">β<sub>0</sub></span> + ε<sub>i</sub> (not)</span>
+  </div>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="dm-svg" viewBox="0 0 560 380" role="img" aria-label="Card balance of non-owners and owners with the two group means"></svg>
+          <p class="legendline"><span class="s-data">●</span> one person · <span class="s-param">▬</span> the group's mean balance = what the model predicts</p></div>
+        <div class="btn-row pick" id="dm-coding">
+          <span class="muted small">Coding of x:</span>
+          <button data-code="yes" aria-pressed="true">owner = 1, not = 0</button>
+          <button data-code="no">owner = 0, not = 1</button>
+          <button data-code="pm">owner = +1, not = −1</button>
+          <button id="dm-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="table-scroll"><table class="coef">
+          <thead><tr><th></th><th class="r c1">coef</th><th class="r c2">std err</th><th class="r c2">t</th><th class="r c2">p-value</th></tr></thead>
+          <tbody id="dm-table"></tbody>
+        </table></div>
+        <div class="readout tight">
+          <span>predicted, not an owner <b class="s-pred" id="dm-p0"></b></span>
+          <span>predicted, owner <b class="s-pred" id="dm-p1"></b></span>
+        </div>
+        <p class="status" id="dm-status"></p>
+      </div>
+    </div>
+  </div>
+  <dl class="legend">
+    <dt class="s-param">β<sub>0</sub></dt><dd>with 0/1 coding: the mean of the group coded 0, the <b>baseline</b>. Here $509.80 for non-owners.</dd>
+    <dt class="s-param">β<sub>1</sub></dt><dd>the <b>difference</b> between the two group means: owners carry $19.73 more. Its p-value is 0.669: no evidence of a real difference (ISLP Table 3.7).</dd>
+  </dl>
+  <div class="tryit">
+    <strong>The coding is your choice</strong>
+    <ol>
+      <li>Swap 0 and 1. The baseline is now the owners: β<sub>0</sub> = 529.53, β<sub>1</sub> = −19.73.</li>
+      <li>Use +1 / −1. β<sub>0</sub> = 519.67 is halfway between the two means, β<sub>1</sub> = 9.87 is half the difference (the book, from rounded numbers: 519.665 and 9.865).</li>
+      <li>In all three: <b>the same two predictions</b>, the same t and p-value (up to its sign). Only the meaning of the coefficients changes. Read the coding before you read a coefficient.</li>
+    </ol>
+  </div>
+
+  <h3 id="k-levels">More than two levels: K − 1 dummies</h3>
+  <p><code>region</code> has three levels. One 0/1/2 column would claim "West = 2 × South", an order and a distance that do not exist. Use <b>one dummy per level, minus one</b>:</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="btn-row pick" id="rg-base">
+          <span class="muted small">Baseline (no dummy):</span>
+          <button data-base="0" aria-pressed="true">East</button>
+          <button data-base="2">South</button>
+          <button data-base="1">West</button>
+        </div>
+        <div class="table-scroll"><table class="mm">
+          <thead id="rg-head"></thead>
+          <tbody id="rg-rows"></tbody>
+        </table></div>
+        <p class="legendline">the model matrix for three example people</p>
+      </div>
+      <div>
+        <div class="table-scroll"><table class="coef">
+          <thead><tr><th></th><th class="r c1">coef</th><th class="r c2">std err</th><th class="r c2">t</th><th class="r c2">p-value</th></tr></thead>
+          <tbody id="rg-table"></tbody>
+        </table></div>
+        <div class="readout tight">
+          <span>F-test of "no region differs" <b class="s-unc" id="rg-f"></b></span>
+          <span>p-value <b class="s-unc" id="rg-pf"></b></span>
+        </div>
+        <p class="status" id="rg-status"></p>
+      </div>
+    </div>
+  </div>
+  <dl class="legend">
+    <dt>baseline</dt><dd>the level with no dummy. The intercept is its mean; every other coefficient is "this level minus the baseline". East: $531.00; South −12.50; West −18.69 (ISLP Table 3.8).</dd>
+    <dt class="s-unc">F-test</dt><dd>the individual p-values depend on which level is the baseline. To ask "does <code>region</code> matter at all?" test both dummies together (H<sub>0</sub>: β<sub>1</sub> = β<sub>2</sub> = 0, <a href="10-05-hypothesis-tests-for-regression.html#partial-f">10-05 §6</a>). That p-value, 0.96, is the same for every coding.</dd>
+  </dl>
+  <div class="callout warn">
+    <strong>K − 1 dummies here, one-hot with all K slots elsewhere</strong>
+    <a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a> and <a href="../04-tokens-and-embeddings/04-02-word-embeddings.html">04-02</a> used <b>one-hot</b> vectors with one slot per class. For a regression <b>with an intercept</b> you must drop one:
+    the K dummy columns add up to the column of ones, so the model could shift any amount between the intercept and the dummies. Infinitely many equally good answers, <span class="mexpr">XᵀX</span> cannot be inverted (the "dummy variable trap").
+    One-hot with all K is right for <b>labels</b> and for inputs of a regularized model or a neural net. ISLP's lab calls the K − 1 version "a one-hot encoding … the first column is dropped".
+  </div>
+  <div class="callout">
+    <strong>The book …; today …</strong>
+    The book's Credit data has columns <code>own</code> and <code>region</code>. <code>load_data('Credit')</code> in ISLP 0.6.0 returns the older column names <code>Gender</code> and <code>Ethnicity</code> with <b>exactly the same numbers</b>
+    (Male → own = No, Female → Yes; African American → East, Caucasian → South, Asian → West). This page shows the book's names; both tables above are recomputed from the package's 400 rows. The lab renames the columns.
+    You can mix dummies with numeric predictors freely (next section). ISLP also notes other codings exist ("contrasts"); they answer other comparisons with the same fit.
+  </div>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="interactions">2. Interactions: when one effect depends on another</h2>
+  <p>The plain linear model makes two strong assumptions (ISLP 3.3.2). <b>Additive</b>: the effect of X<sub>1</sub> on Y does not depend on the other predictors. <b>Linear</b>: one more unit of X<sub>1</sub> always changes Y by the same amount.
+    This section relaxes the first, the next one the second.</p>
+  <p>ISLP's factory example: more production lines raise output, but only if there are workers to run them. Lines × workers. In marketing it is called <b>synergy</b>, in statistics an <b>interaction</b>. Add the product of the two predictors as a third one (3.31), then regroup (3.32):</p>
+  <div class="formula wrap" id="int-formula">
+    <span class="eq"><span class="s-data">Y</span> = <span class="s-param">β<sub>0</sub></span> + <span class="s-param">β<sub>1</sub></span><span class="s-data">X<sub>1</sub></span> + <span class="s-param">β<sub>2</sub></span><span class="s-data">X<sub>2</sub></span> + <span class="s-param">β<sub>3</sub></span><span class="s-data">X<sub>1</sub>X<sub>2</sub></span> + ε</span>
+    <span class="eq cont">= <span class="s-param">β<sub>0</sub></span> + <span data-sym="slope">( <span class="s-param" data-sym="b1">β<sub>1</sub></span> + <span data-sym="extra"><span class="s-param" data-sym="b3">β<sub>3</sub></span><span class="s-data" data-sym="x2">X<sub>2</sub></span></span> )</span> <span class="s-data" data-sym="x1">X<sub>1</sub></span> + <span class="s-param">β<sub>2</sub></span><span class="s-data">X<sub>2</sub></span> + ε</span>
+    <span class="eq"><span class="live" id="int-live"></span></span>
+  </div>
+  <p>The slope of X<sub>1</sub> is no longer one number. It is <span class="mexpr">β<sub>1</sub> + β<sub>3</sub>X<sub>2</sub></span>: it <b>moves with X<sub>2</sub></b>. Drag the radio budget:</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="int-svg" viewBox="0 0 560 380" role="img" aria-label="Predicted sales against TV budget for several radio budgets"></svg>
+          <p class="legendline"><span class="s-pred">━</span> predicted sales at your radio budget · thin lines: radio = 0, 10, 20, 30, 40, 50</p></div>
+        <div id="int-radio"></div>
+        <div class="btn-row pick" id="int-model">
+          <button data-model="int" aria-pressed="true">with TV × radio</button>
+          <button data-model="add">additive (no interaction)</button>
+          <button id="int-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="readout tight">
+          <span>slope of TV <b class="s-param" id="int-slope"></b></span>
+          <span>+$1,000 TV → <b class="s-pred" id="int-units"></b></span>
+        </div>
+        <p class="status" id="int-status"></p>
+        <div class="table-scroll"><table class="coef">
+          <thead><tr><th>ISLP Table 3.9</th><th class="r c1">coef</th><th class="r c2">std err</th><th class="r c2">t</th><th class="r c2">p-value</th></tr></thead>
+          <tbody>
+            <tr><td>Intercept</td><td class="r c1">6.7502</td><td class="r c2">0.248</td><td class="r c2">27.23</td><td class="r c2">&lt; 0.0001</td></tr>
+            <tr><td>TV</td><td class="r c1">0.0191</td><td class="r c2">0.002</td><td class="r c2">12.70</td><td class="r c2">&lt; 0.0001</td></tr>
+            <tr><td>radio</td><td class="r c1">0.0289</td><td class="r c2">0.009</td><td class="r c2">3.24</td><td class="r c2">0.0014</td></tr>
+            <tr><td>TV×radio</td><td class="r c1">0.0011</td><td class="r c2">0.000</td><td class="r c2">20.73</td><td class="r c2">&lt; 0.0001</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Parallel or fanning out?</strong>
+    <ol>
+      <li><b>Additive</b>: the lines for different radio budgets are parallel. TV is worth the same everywhere.</li>
+      <li><b>With TV × radio</b>: the lines fan out. At radio = 0, $1,000 of TV buys 19 units. At radio = 50 it buys 74.</li>
+    </ol>
+  </div>
+  <div class="callout book">
+    <strong>ISLP's numbers (Advertising)</strong>
+    The interaction's p-value is tiny: the true relationship is not additive. R² rises from 89.7% to <b>96.8%</b>: (96.8 − 89.7) / (100 − 89.7) = <b>69%</b> of the variance the additive model left unexplained is explained by this one term.
+    +$1,000 TV ↔ (β̂<sub>1</sub> + β̂<sub>3</sub> × radio) × 1,000 = 19 + 1.1 × radio units. +$1,000 radio ↔ 29 + 1.1 × TV units.
+    The widget's additive lines use Table 3.4 (2.939 + 0.046 TV + 0.189 radio); the Advertising rows themselves are not in the <code>ISLP</code> package, so no points are drawn.
+  </div>
+  <div class="callout warn">
+    <strong>The hierarchical principle</strong>
+    If you include an interaction, <b>keep both main effects</b> (X<sub>1</sub> and X<sub>2</sub> on their own), even when their p-values are large.
+    Why: once X<sub>1</sub>X<sub>2</sub> matters, whether β<sub>1</sub> is exactly 0 is of little interest; and X<sub>1</sub>X<sub>2</sub> is usually correlated with X<sub>1</sub> and X<sub>2</sub>, so leaving them out changes what the interaction means.
+  </div>
+
+  <h3 id="dummy-interaction">A dummy times a number: two lines</h3>
+  <p>Predict <code>balance</code> from <code>income</code> (in $1,000) and <code>student</code>. Without an interaction (ISLP 3.34) students get their own <b>intercept</b>: two parallel lines.
+    Add <span class="mexpr">income × student</span> (3.35) and they also get their own <b>slope</b>.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="st-svg" viewBox="0 0 560 380" role="img" aria-label="Balance against income for students and non-students with one fitted line per group"></svg>
+          <p class="legendline"><span class="s-data">●</span> non-student (360) · <span class="s-grp">●</span> student (40) · <span class="s-pred">━</span> fit for non-students · <span class="s-pred">┅</span> fit for students</p></div>
+        <div class="btn-row pick" id="st-model">
+          <button data-model="par" aria-pressed="true">no interaction</button>
+          <button data-model="int">with income × student</button>
+          <button id="st-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="table-scroll"><table class="coef">
+          <thead><tr><th></th><th class="r c1">coef</th><th class="r c2">std err</th><th class="r c2">t</th><th class="r c2">p-value</th></tr></thead>
+          <tbody id="st-table"></tbody>
+        </table></div>
+        <div class="readout tight">
+          <span>non-students <b class="s-pred" id="st-l0"></b></span>
+        </div>
+        <div class="readout tight">
+          <span>students <b class="s-pred" id="st-l1"></b></span>
+        </div>
+        <p class="status" id="st-status"></p>
+      </div>
+    </div>
+  </div>
+  <p class="small muted">ISLP shows these two fits as Figure 3.7 and stops at the picture. The table here is recomputed from the package's Credit rows, and it adds a fact the figure hides: the slope difference (−2.0) has a p-value of 0.25. On this data the flatter student line is a suggestion, not a finding.</p>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="nonlinear">3. Non-linear relationships: polynomial terms</h2>
+  <p>ISLP's <code>Auto</code> data (392 cars): <code>mpg</code> against <code>horsepower</code> is clearly curved. Add <span class="mexpr">horsepower²</span> as a second predictor (3.36):</p>
+  <div class="formula sm wrap">
+    <span class="eq"><span class="s-data">mpg</span> = <span class="s-param">β<sub>0</sub></span> + <span class="s-param">β<sub>1</sub></span>·<span class="s-data">horsepower</span> + <span class="s-param">β<sub>2</sub></span>·<span class="s-data">horsepower²</span> + ε</span>
+  </div>
+  <p>A curve in horsepower, but still a <b>linear model</b>: X<sub>1</sub> = horsepower, X<sub>2</sub> = horsepower², and ordinary least squares. The idea and its dangers (degree too high) are in <a href="../02-classic-ml/02-05-overfitting-and-regularization.html#flexibility">02-05 §1</a>.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="au-svg" viewBox="0 0 560 380" role="img" aria-label="Miles per gallon against horsepower with a polynomial fit"></svg>
+          <p class="legendline"><span class="s-data">●</span> one car · <span class="s-pred">━</span> the fit</p></div>
+        <div class="btn-row pick" id="au-degree">
+          <span class="muted small">Degree:</span>
+          <button data-deg="1" aria-pressed="true">1 (line)</button>
+          <button data-deg="2">2</button>
+          <button data-deg="5">5</button>
+          <button id="au-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="stage"><svg id="au-res" viewBox="0 0 560 300" role="img" aria-label="Residuals against fitted values"></svg>
+          <p class="legendline"><span class="s-loss">●</span> residual vs fitted value · <b>━</b> white = smoothed trend · ┅ zero</p></div>
+        <div class="readout tight">
+          <span>R² <b id="au-r2"></b></span>
+          <span><span class="s-loss">RSE</span> <b class="s-loss" id="au-rse"></b></span>
+          <span>t of the highest term <b class="s-unc" id="au-t"></b></span>
+        </div>
+        <p class="status" id="au-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="callout book">
+    <strong>ISLP's numbers (Auto, Table 3.10)</strong>
+    <span class="mexpr">mpg = 56.9001 − 0.4662·horsepower</span> <span class="mexpr">+ 0.0012·horsepower²</span>; the squared term has t = 10.1. R² rises from <b>0.606</b> (line) to <b>0.688</b>.
+    Degree 5 reaches only 0.697 and the curve gets "unnecessarily wiggly": no clear gain. Other transforms of a predictor work the same way: <span class="mexpr">log X</span>, <span class="mexpr">√X</span>.
+    Smarter ways to bend a fit: <a href="../11-model-selection-and-nonlinear/11-04-polynomials-and-splines.html">11-04</a>.
+  </div>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="checklist">4. Six things that go wrong</h2>
+  <p>Least squares always returns coefficients. Whether the SEs, p-values and intervals around them mean anything depends on the model's assumptions. ISLP's list (3.3.3):</p>
+  <ol class="six">
+    <li><b>Non-linearity</b> of the response–predictor relationship <small>see it: residual plot · fix: transform X (this section)</small></li>
+    <li><b>Correlation of the error terms</b> <small>see it: residuals vs time · effect: SEs too small (this section)</small></li>
+    <li><b>Non-constant variance</b> of the errors <small>see it: a funnel · fix: transform Y, weights (this section)</small></li>
+    <li><b>Outliers</b>: unusual y <small>see it: studentized residuals (<a href="#leverage">Section 5</a>)</small></li>
+    <li><b>High-leverage points</b>: unusual x <small>see it: the leverage statistic (<a href="#leverage">Section 5</a>)</small></li>
+    <li><b>Collinearity</b>: predictors that move together <small>see it: VIF (<a href="#collinearity">Section 6</a>)</small></li>
+  </ol>
+  <p>The first three show up in one picture: the <b>residual plot</b> of <a href="../02-classic-ml/02-01-linear-regression.html#residuals">02-01 §7</a>. With several predictors, plot the residuals <span class="mexpr">e<sub>i</sub> = y<sub>i</sub> − ŷ<sub>i</sub></span> against the <b>fitted values</b> ŷ<sub>i</sub>. A healthy plot is a shapeless band around 0.</p>
+  <div class="card">
+    <div class="btn-row pick" id="cl-case">
+      <span class="muted small">Patient:</span>
+      <button data-case="ok" aria-pressed="true">healthy</button>
+      <button data-case="curve">1 · non-linear</button>
+      <button data-case="track">2 · correlated errors</button>
+      <button data-case="funnel">3 · funnel</button>
+    </div>
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="cl-data" viewBox="0 0 560 340" role="img" aria-label="The data and the fitted model"></svg>
+          <p class="legendline"><span class="s-data">●</span> data · <span class="s-pred">━</span> the fit</p></div>
+        <div class="btn-row">
+          <button class="primary" id="cl-fix" aria-pressed="false">💊 Apply the fix</button>
+          <button id="cl-reset">↺ Reset</button>
+        </div>
+        <div id="cl-rho"></div>
+      </div>
+      <div>
+        <div class="stage"><svg id="cl-res" viewBox="0 0 560 340" role="img" aria-label="The residual plot"></svg>
+          <p class="legendline" id="cl-legend"></p></div>
+        <p class="status" id="cl-status"></p>
+        <p id="cl-text"></p>
+      </div>
+    </div>
+  </div>
+  <div class="three" id="correlated">
+    <div class="card"><h4>1 · Non-linearity</h4><p>A U-shape (or any trend) in the residuals: the model misses a curve. Fix: add transformed predictors, <span class="mexpr">X², log X, √X</span>. ISLP's example is the Auto fit of Section 3: U-shape with the line, almost none with the squared term.</p></div>
+    <div class="card"><h4>2 · Correlated errors</h4><p>Typical for <b>time series</b>: neighbors in time have similar errors, and the residuals "track" each other. The coefficients stay fine. The <b>SEs are too small</b>, intervals too narrow, p-values too low: unwarranted confidence. Also outside time: members of one family, hosts in one rack.</p></div>
+    <div class="card"><h4>3 · Heteroscedasticity</h4><p>The long word for non-constant error variance: the residuals fan out as ŷ grows. The SE formulas assume one common σ². Fix: shrink large responses with a concave transform, <span class="mexpr">log Y</span> or <span class="mexpr">√Y</span>.</p></div>
+  </div>
+  <div class="callout math">
+    <strong>Two details ISLP adds</strong>
+    <b>Doubled data.</b> Copy every row once. The coefficients do not change, but the software thinks it has 2n independent rows and prints intervals narrower by a factor of √2. Nothing was learned. Correlated errors do the same thing, less visibly.
+    Good experimental design is how you avoid it.<br>
+    <b>Weighted least squares.</b> If you know each response's variance, weight by its inverse. Example: y<sub>i</sub> is an average of n<sub>i</sub> raw measurements, so its variance is σ²/n<sub>i</sub>; use weights w<sub>i</sub> = n<sub>i</sub>
+    (statsmodels: <code>sm.WLS(y, X, weights=w)</code>). Devops: a row that is the mean latency over 10,000 requests deserves more weight than one over 12.
+  </div>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="leverage">5. Outliers and high-leverage points</h2>
+  <p>Two ways for one row to be unusual. <a href="../02-classic-ml/02-02-loss-functions.html#outlier">02-02 §5</a> let you drag a point up and down. Here you can also drag it <b>sideways</b>, and that is the dangerous direction.</p>
+  <dl class="legend">
+    <dt class="s-loss">outlier</dt><dd>unusual <b>y</b>: far from what the model predicts. Usually moves the line little, but inflates RSE, so every SE, interval and p-value gets worse, and R² drops.</dd>
+    <dt class="s-loss">high leverage</dt><dd>unusual <b>x</b>: far from the other x values. It can pull the whole line toward itself.</dd>
+    <dt>studentized residual</dt><dd>a residual divided by its own estimated standard error. Comparable across datasets: beyond ±3 is a possible outlier.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg class="lev-svg" id="lv-svg" viewBox="0 0 560 400" role="img" aria-label="Twenty points and one draggable point; the fit with and without it"></svg>
+          <p class="legendline"><span class="s-loss">●</span> drag me (or focus it and use the arrow keys) · <span class="s-pred">━</span> fit with the red point · <span class="s-neutral">┅</span> fit without it</p></div>
+        <div class="btn-row">
+          <button class="primary" data-lv="out">outlier</button>
+          <button data-lv="lev">high leverage, on the line</button>
+          <button data-lv="both">both</button>
+          <button id="lv-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="stage"><svg id="lv-plot" viewBox="0 0 560 300" role="img" aria-label="Studentized residual against leverage for every point"></svg>
+          <p class="legendline">every point: studentized residual vs leverage · <span class="s-loss">┅</span> ±3 · <span class="s-neutral">┅</span> average leverage (p + 1)/n</p></div>
+        <div class="readout tight">
+          <span>leverage h <b class="s-unc" id="lv-h"></b></span>
+          <span>studentized residual <b class="s-unc" id="lv-sr"></b></span>
+        </div>
+        <div class="readout tight">
+          <span>slope <b class="s-param" id="lv-slope"></b></span>
+          <span><span class="s-loss">RSE</span> <b class="s-loss" id="lv-rse"></b></span>
+          <span>R² <b id="lv-r2"></b></span>
+        </div>
+        <p class="status" id="lv-status"></p>
+      </div>
+    </div>
+  </div>
+  <p>How much pull a point has depends only on its x. For one predictor (ISLP 3.37):</p>
+  <div class="formula wrap" id="lev-formula">
+    <span class="eq"><span class="s-unc" data-sym="h">h<sub>i</sub></span> = <span class="frac" data-sym="base"><span>1</span><span class="s-neutral" data-sym="n">n</span></span> + <span class="frac" data-sym="ratio"><span data-sym="dist">( <span class="s-data">x<sub>i</sub></span> − <span class="s-data">x̄</span> )²</span><span data-sym="sxx"><span class="s-neutral">Σ</span> ( <span class="s-data">x<sub>i′</sub></span> − <span class="s-data">x̄</span> )²</span></span></span>
+    <span class="eq"><span class="live" id="lev-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-unc">h<sub>i</sub></dt><dd>the <b>leverage statistic</b>. Always between 1/n and 1. The average over all points is always (p + 1)/n. A value far above that average = a high-leverage point.</dd>
+  </dl>
+  <div class="tryit">
+    <strong>Three unusual points</strong>
+    <ol>
+      <li><b>Outlier</b>: in the middle of the x range, far above. The two lines almost coincide, yet RSE jumps and R² falls. Studentized residual beyond 3.</li>
+      <li><b>High leverage, on the line</b>: far right, but where the line would be anyway. Harmless, even helpful (more spread in x).</li>
+      <li><b>Both</b>: far right <b>and</b> off the line. Now the fit tilts toward it. "A particularly dangerous combination" (ISLP).</li>
+    </ol>
+  </div>
+  <div class="callout book">
+    <strong>ISLP's numbers (Figures 3.12–3.13)</strong>
+    Its outlier (observation 20) barely moves the line, but RSE goes from 0.77 to 1.09 and R² from 0.892 to 0.805; its studentized residual is above 6 while all others are between −2 and 2.
+    Observation 41 has high leverage and a high studentized residual. Removing it changes the fit much more.
+    With many predictors a point can be ordinary in every single column and still unusual in their combination (Figure 3.13, center): look at h<sub>i</sub>, not at one column at a time.
+    <b>Remove a point only when you know it is an error</b> in recording. An outlier can also be telling you the model lacks a predictor.
+  </div>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="collinearity">6. Collinearity: predictors that say the same thing</h2>
+  <p>In Credit, <code>limit</code> (credit limit) and <code>rating</code> (credit rating) rise and fall together almost perfectly. <code>age</code> and <code>limit</code> do not.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="co-svg" viewBox="0 0 560 360" role="img" aria-label="Two predictors of the Credit data plotted against each other"></svg></div>
+        <div class="btn-row pick" id="co-pair">
+          <button data-pair="age" aria-pressed="true">age vs limit</button>
+          <button data-pair="rating">rating vs limit</button>
+          <button id="co-reset">↺ Reset</button>
+        </div>
+        <div class="readout tight"><span>correlation r <b id="co-r"></b></span></div>
+      </div>
+      <div>
+        <div class="table-scroll"><table class="coef">
+          <thead><tr><th id="co-title"></th><th class="r c1">coef</th><th class="r c2">std err</th><th class="r c2">t</th><th class="r c2">p-value</th></tr></thead>
+          <tbody id="co-table"></tbody>
+        </table></div>
+        <p class="status" id="co-status"></p>
+      </div>
+    </div>
+  </div>
+  <p>Same response, same <code>limit</code> column. Next to <code>age</code> its coefficient is rock solid (t = 34.5). Next to <code>rating</code> its standard error is <b>about 12 times larger</b> and it looks useless (p-value 0.70) (ISLP Table 3.11).
+    The data cannot tell which of the twins deserves the credit. In <a href="../02-classic-ml/02-01-linear-regression.html#scaling">02-01 §5</a> the loss bowl became a narrow valley when features had different scales. Correlated features make a valley too, and scaling cannot fix this one:</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="va-svg" viewBox="0 0 560 420" role="img" aria-label="Contours of the residual sum of squares over two coefficients"></svg>
+          <p class="legendline">RSS over the two coefficients (both features standardized) · ★ least squares · <span class="s-unc">▬</span> ± 2 SE of β̂<sub>1</sub></p></div>
+        <div id="va-rho"></div>
+        <div class="btn-row"><button id="va-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="formula wrap" id="vif-formula">
+          <span class="eq"><span class="s-unc" data-sym="vif">VIF(β̂<sub>j</sub>)</span> = <span class="frac"><span>1</span><span data-sym="left">1 − <span data-sym="r2">R²<sub>X<sub>j</sub>|X<sub>−j</sub></sub></span></span></span></span>
+          <span class="eq"><span class="live" id="vif-live"></span></span>
+        </div>
+        <div class="readout tight">
+          <span>VIF <b class="s-unc" id="va-vif"></b></span>
+          <span>SE inflated × <b class="s-unc" id="va-se"></b></span>
+        </div>
+        <p class="status" id="va-status"></p>
+        <dl class="legend">
+          <dt>R²<sub>X<sub>j</sub>|X<sub>−j</sub></sub></dt><dd>the R² of a regression of predictor j <b>on all the other predictors</b>. Close to 1 = the others can rebuild X<sub>j</sub>.</dd>
+          <dt class="s-unc">VIF</dt><dd><b>variance inflation factor</b>: Var(β̂<sub>j</sub>) in the full model ÷ its variance if X<sub>j</sub> were fit on its own. Smallest value 1. Rule of thumb: above 5 or 10 is a problem.</dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Squeeze the valley</strong>
+    <ol>
+      <li><b>r = 0</b>: round bowl, one clear best point.</li>
+      <li><b>r = 0.9</b>: a long diagonal valley. Many very different pairs (β<sub>1</sub>, β<sub>2</sub>) have almost the same RSS: raise one, lower the other. VIF = 5.3.</li>
+      <li><b>r = 0.99</b>: the teal bar (the uncertainty of β̂<sub>1</sub>) runs off the picture. A small change in the data moves ★ far along the valley.</li>
+    </ol>
+  </div>
+  <div class="three">
+    <div class="card"><h4>What it costs</h4><p>SE up → t down → you may fail to reject H<sub>0</sub>: β<sub>j</sub> = 0 for a predictor that matters. The <b>power</b> of the test (the chance to detect a real effect) drops. Predictions are hurt much less than coefficients.</p></div>
+    <div class="card"><h4>Why VIF, not the correlation matrix</h4><p>A pairwise correlation catches twins. Three or more predictors can be collinear together while no pair is highly correlated: <b>multicollinearity</b>. The VIF regresses X<sub>j</sub> on <b>all</b> others, so it catches both.</p></div>
+    <div class="card"><h4>Two fixes</h4><p><b>Drop</b> one of the redundant predictors: little is lost. Or <b>combine</b> them, e.g. the average of standardized limit and rating as one "credit worthiness" column. (Ridge regression is a third: <a href="../02-classic-ml/02-05-overfitting-and-regularization.html#regularization">02-05 §4</a>.)</p></div>
+  </div>
+  <div class="callout book">
+    <strong>ISLP's numbers (Credit: balance on age, rating and limit)</strong>
+    VIFs: <b id="co-vifs"></b> (recomputed here from the package's data; the book prints 1.01, 160.67, 160.59).
+    Dropping <code>rating</code>: the VIFs fall to about 1 and R² only moves from 0.754 to 0.75.
+    For Advertising the VIFs are 1.005, 1.145, 1.145: no collinearity there.
+  </div>
+
+  <!-- ─────────────────────────────── 7 -->
+  <h2 id="code">7. The book's lab: all of this in statsmodels</h2>
+  <p>ISLP lab 3.6 on <code>Boston</code> (506 neighborhoods, response <code>medv</code>) and <code>Carseats</code> (400 stores, response <code>Sales</code>). The first fit and the pipeline <code>ModelSpec → sm.OLS → summarize</code> are in <a href="10-01-python-data-stack.html">10-01</a> and <a href="10-04-sampling-and-standard-errors.html#code">10-04 §7</a>. Here: the calls for this lesson's topics. Outputs were re-run on ISLP 0.6.0 and statsmodels 0.15; they equal the book's.</p>
+<pre><code><span class="c"># 3.6.1 imports</span>
+import numpy as np, pandas as pd
+from matplotlib.pyplot import subplots
+import statsmodels.api as sm
+from statsmodels.stats.outliers_influence import variance_inflation_factor as VIF
+from statsmodels.stats.anova import anova_lm
+from ISLP import load_data
+from ISLP.models import (ModelSpec as MS, summarize, poly)
+
+<span class="c"># 3.6.3 multiple regression: a list of column names</span>
+Boston = load_data("Boston");  y = Boston['medv']
+X = MS(['lstat', 'age']).fit_transform(Boston)
+results1 = sm.OLS(y, X).fit()
+summarize(results1)
+<span class="o">              coef  std err       t  P>|t|
+intercept  33.2228    0.731  45.458  0.000
+lstat      -1.0321    0.048 -21.416  0.000
+age         0.0345    0.012   2.826  0.005</span>
+
+terms = Boston.columns.drop('medv')                 <span class="c"># all predictors without typing them</span>
+X = MS(terms).fit_transform(Boston)
+results = sm.OLS(y, X).fit()                        <span class="c"># summarize(results): 12 rows; age p = 0.787, indus p = 0.829</span>
+minus_age = Boston.columns.drop(['medv', 'age'])    <span class="c"># all but one</span>
+
+<span class="c"># 3.6.4 goodness of fit and VIF</span>
+results.rsquared, np.sqrt(results.scale)            <span class="c"># R² = 0.734, RSE = 4.798</span>
+vals = [VIF(X, i) for i in range(1, X.shape[1])]    <span class="c"># a list comprehension; column 0 (the intercept) is skipped</span>
+vif = pd.DataFrame({'vif': vals}, index=X.columns[1:])
+<span class="o">crim 1.767 · zn 2.298 · indus 3.987 · chas 1.071 · nox 4.369 · rm 1.913
+age 3.088 · dis 3.954 · rad 7.445 · tax 9.002 · ptratio 1.797 · lstat 2.871</span>
+
+<span class="c"># 3.6.5 interaction: a TUPLE of names inside the list</span>
+X = MS(['lstat', 'age', ('lstat', 'age')]).fit_transform(Boston)
+summarize(sm.OLS(y, X).fit())
+<span class="o">              coef  std err       t  P>|t|
+intercept  36.0885    1.470  24.553  0.000
+lstat      -1.3921    0.167  -8.313  0.000
+age        -0.0007    0.020  -0.036  0.971
+lstat:age   0.0042    0.002   2.244  0.025</span>
+
+<span class="c"># 3.6.6 non-linear terms: poly()</span>
+X = MS([poly('lstat', degree=2), 'age']).fit_transform(Boston)
+results3 = sm.OLS(y, X).fit()
+summarize(results3)
+<span class="o">                              coef  std err       t  P>|t|
+intercept                  17.7151    0.781  22.681    0.0
+poly(lstat, degree=2)[0] -179.2279    6.733 -26.620    0.0
+poly(lstat, degree=2)[1]   72.9908    5.482  13.315    0.0
+age                         0.0703    0.011   6.471    0.0</span>
+anova_lm(results1, results3)                        <span class="c"># F = 177.28: the squared term helps (10-05 §6)</span>
+
+<span class="c"># 3.6.2 diagnostics</span>
+ax = subplots(figsize=(8, 8))[1]
+ax.scatter(results3.fittedvalues, results3.resid)   <span class="c"># the residual plot of Section 4</span>
+ax.set_xlabel('Fitted value'); ax.set_ylabel('Residual')
+ax.axhline(0, c='k', ls='--')                       <span class="c"># black dashed line at 0</span>
+infl = results.get_influence()
+infl.hat_matrix_diag                                <span class="c"># the leverage h_i of every row, any number of predictors</span>
+np.argmax(infl.hat_matrix_diag)                     <span class="c"># 374 for medv ~ lstat: h = 0.027, average 2/506 = 0.004</span>
+
+<span class="c"># 3.6.7 qualitative predictors: nothing to do</span>
+Carseats = load_data('Carseats')
+allvars = list(Carseats.columns.drop('Sales'))
+final = allvars + [('Income', 'Advertising'), ('Price', 'Age')]
+X = MS(final).fit_transform(Carseats)               <span class="c"># ShelveLoc (Bad / Good / Medium) → 2 dummy columns</span>
+summarize(sm.OLS(Carseats['Sales'], X).fit())
+<span class="o">                      coef  std err       t  P>|t|
+intercept           6.5756    1.009   6.519  0.000
+CompPrice           0.0929    0.004  22.567  0.000
+Income              0.0109    0.003   4.183  0.000
+Advertising         0.0702    0.023   3.107  0.002
+Population          0.0002    0.000   0.433  0.665
+Price              -0.1008    0.007 -13.549  0.000
+ShelveLoc[Good]     4.8487    0.153  31.724  0.000
+ShelveLoc[Medium]   1.9533    0.126  15.531  0.000
+Age                -0.0579    0.016  -3.633  0.000
+Education          -0.0209    0.020  -1.063  0.288
+Urban[Yes]          0.1402    0.112   1.247  0.213
+US[Yes]            -0.1576    0.149  -1.058  0.291
+Income:Advertising  0.0008    0.000   2.698  0.007
+Price:Age           0.0001    0.000   0.801  0.424</span></code></pre>
+  <div class="table-scroll"><table>
+    <thead><tr><th>Call</th><th>What it does</th><th>This lesson</th></tr></thead>
+    <tbody>
+      <tr><td><code>MS([...])</code>, <code>.fit_transform(df)</code></td><td>A <b>transform</b> in scikit-learn's sense: <code>fit</code> learns what it needs from the data (which columns, their levels, the polynomial basis), <code>transform</code> builds the model matrix. It adds the <code>intercept</code> column of ones.</td><td>all sections</td></tr>
+      <tr><td>a categorical column in the list</td><td>becomes K − 1 dummy columns named <code>ShelveLoc[Good]</code> …; the first level (<code>Bad</code>) is dropped as baseline.</td><td>§1. Good &gt; Medium &gt; Bad: 4.85 and 1.95 more sales than a bad shelf.</td></tr>
+      <tr><td><code>('lstat', 'age')</code></td><td>the product column <code>lstat:age</code>.</td><td>§2. Here age's main effect has p = 0.97: kept anyway (hierarchy).</td></tr>
+      <tr><td><code>poly('lstat', degree=2)</code></td><td>two columns for a quadratic in lstat.</td><td>§3</td></tr>
+      <tr><td><code>results.fittedvalues</code>, <code>results.resid</code></td><td>ŷ<sub>i</sub> and e<sub>i</sub> = y<sub>i</sub> − ŷ<sub>i</sub>.</td><td>§4</td></tr>
+      <tr><td><code>results.get_influence().hat_matrix_diag</code></td><td>the leverage statistics h<sub>i</sub>. (<code>.resid_studentized_internal</code> gives the studentized residuals; the book does not use it.)</td><td>§5</td></tr>
+      <tr><td><code>VIF(X, i)</code></td><td>the VIF of column i of the model matrix.</td><td>§6. rad 7.4 and tax 9.0 are the only large ones: "not that exciting". The list comprehension <code>[VIF(X, i) for i in range(1, X.shape[1])]</code> is the short form of a <code>for</code> loop that appends each value to a list; the book shows both.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="callout">
+    <strong>The book …; today …</strong>
+    <b><code>MS([...])</code></b>: works on ISLP 0.6.0 but prints a FutureWarning on every <code>fit</code> ("ModelSpec will move to its own package in ISLP 0.7"; there the intercept will be off by default). Write <code>MS([...], intercept=True)</code>, and silence the notice with <code>warnings.filterwarnings('ignore', message='ModelSpec will move')</code>.<br>
+    <b><code>poly()</code></b> builds <b>orthogonal</b> polynomial columns by default: uncorrelated with each other, good for stable arithmetic. That is why the coefficients above are −179 and 73. With <code>poly('lstat', degree=2, raw=True)</code> the columns are plain lstat and lstat² and the same fit prints −2.6883 and 0.0495.
+    Same fitted values, same t for the highest term (13.315), different coefficients (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#early-stopping">02-05 §5</a> used Chebyshev polynomials for the same reason).<br>
+    <b>Boston</b>: the book says "13 predictors"; the package's table has 12 predictors plus <code>medv</code>.<br>
+    <b>Plot helpers</b>: the lab also defines <code>def abline(ax, b, m, *args, **kwargs)</code> to draw a line with intercept b and slope m; <code>*args</code> / <code>**kwargs</code> pass extra options such as <code>'r--'</code> or <code>linewidth=3</code> on to <code>ax.plot</code>.
+    Matplotlib has it built in: <code>ax.axline((0, b), slope=m)</code>. <code>dir()</code> lists the names in the current namespace, <code>dir(results)</code> the attributes of a fit.
+  </div>
+
+  <!-- ─────────────────────────────── 8 -->
+  <h2 id="knn">8. Linear regression or k-nearest neighbors?</h2>
+  <p>Linear regression is <b>parametric</b>: it assumes a form for f and estimates a few coefficients. Easy to fit, easy to read, tests come for free. The price: if the assumed form is far from the truth, it fits badly.
+    <b>KNN regression</b> (<a href="10-03-k-nearest-neighbors.html">10-03</a>) is <b>non-parametric</b>: predict the average y of the K nearest training points. No assumed form. (ISLP uses the letter K for the number of neighbors here and for the number of levels of a factor in Section 1. Read the context.) ISLP (3.5) asks when each wins. Try its three experiments in one widget (50 training points, as in the book):</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="kn-svg" viewBox="0 0 560 360" role="img" aria-label="A one-dimensional truth, the linear fit and the nearest-neighbor fit"></svg>
+          <p class="legendline"><span class="s-neutral">┅</span> truth f(x<sub>1</sub>) · <span class="s-data">●</span> 50 training points · <span class="s-pred">━</span> linear regression · <span class="s-grp">━</span> KNN, K = 9 (using only x<sub>1</sub>)</p></div>
+        <div id="kn-curve"></div>
+        <div id="kn-p"></div>
+        <div class="btn-row"><button id="kn-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="stage"><svg id="kn-bars" viewBox="0 0 560 250" role="img" aria-label="Test error of linear regression and of nearest neighbors"></svg>
+          <p class="legendline">test MSE on 300 fresh points, averaged over 8 training sets · <span class="s-neutral">┅</span> the noise floor Var(ε)</p></div>
+        <p class="status" id="kn-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>ISLP's Figures 3.17–3.20</strong>
+    <ol>
+      <li><b>Straight truth</b>, 1 predictor. Linear regression sits on the noise floor; KNN is worse for every K, K = 1 by far: "the parametric approach wins when its form is close to the truth".</li>
+      <li>Raise the <b>curvature</b>. The line's error climbs; KNN's barely moves. Past a point, KNN wins.</li>
+      <li>Keep the curve and add <b>noise predictors</b> that have nothing to do with y. Linear regression degrades slowly. KNN collapses: with 50 points in 20 dimensions no point has a near neighbor. This is the <b>curse of dimensionality</b>.</li>
+    </ol>
+  </div>
+  <p class="small muted">ISLP's rule of thumb: parametric methods tend to win when there are few observations per predictor. And even when KNN is slightly better in low dimensions, you may still prefer the linear model: a few coefficients with p-values are easier to explain than "the average of nine neighbors".
+    Choosing K is a bias–variance trade-off (<a href="10-03-k-nearest-neighbors.html">10-03</a>), settled by cross-validation (<a href="10-09-cross-validation-and-bootstrap.html">10-09</a>). The book's truth functions differ from this widget's; the pattern is the same.</p>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Dummy variable</b>: a 0/1 column for a two-level factor. β<sub>0</sub> = baseline mean, β<sub>1</sub> = difference. K levels → <b>K − 1</b> dummies (with an intercept, never K). Coding changes coefficients, not predictions.</li>
+      <li>Test a whole factor with an <b>F-test</b> on all its dummies, not dummy by dummy.</li>
+      <li><b>Interaction</b> <span class="mexpr">β<sub>3</sub>X<sub>1</sub>X<sub>2</sub></span>: the slope of X<sub>1</sub> becomes <span class="mexpr">β<sub>1</sub> + β<sub>3</sub>X<sub>2</sub></span>. Keep the main effects (hierarchical principle). Dummy × number = a separate slope per group.</li>
+      <li><b>Polynomial terms</b> (X², log X, √X) bend the fit. Still linear regression.</li>
+      <li>Residual plot (residual vs fitted): U-shape → non-linear; tracking over time → correlated errors, SEs too small; funnel → heteroscedastic, try log Y.</li>
+      <li><b>Outlier</b> = unusual y (studentized residual beyond ±3). <b>Leverage</b> <span class="mexpr">h<sub>i</sub> = 1/n + (x<sub>i</sub> − x̄)²/Σ(x<sub>i′</sub> − x̄)²</span> = unusual x; average (p + 1)/n. Both together bend the fit.</li>
+      <li><b>Collinearity</b> inflates SEs. <span class="mexpr"><span class="s-unc">VIF</span> = 1 / (1 − R²<sub>X<sub>j</sub>|X<sub>−j</sub></sub>)</span>; above 5–10 → drop or combine.</li>
+      <li>Code: <code>MS([...])</code> makes dummies; a tuple makes an interaction; <code>poly()</code> a polynomial; <code>get_influence().hat_matrix_diag</code>; <code>VIF(X, i)</code>.</li>
+      <li>Linear regression wins when f is near linear or p is large for n. KNN wins on strongly curved f in few dimensions.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/10-06_regression_in_practice.py</code></strong><br>
+    You code dummy columns (K − 1), an interaction column, polynomial columns, leverage, studentized residuals and the VIF in NumPy, and watch the SE of a coefficient blow up as two predictors become collinear.
+    Then the book's data: you reproduce Tables 3.7, 3.8, 3.10 and 3.11 and the Credit VIFs with your own functions, check them against <code>ModelSpec</code>, <code>hat_matrix_diag</code> and statsmodels' <code>VIF</code>, run the Carseats fit, and compare KNN with linear regression.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Book</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i>, <b>chapter 3</b>: 3.3 "Other Considerations in the Regression Model" (3.3.1 qualitative predictors, 3.3.2 extensions, 3.3.3 potential problems), 3.5 "Comparison of Linear Regression with K-Nearest Neighbors", and lab 3.6.3–3.6.7 with the diagnostics of 3.6.2.
+    KNN itself (the method, K, scaling) is taught in <a href="10-03-k-nearest-neighbors.html">10-03</a>; Section 8 here keeps only the comparison.
+    <b>The book …; here …</b> Credit and Auto pictures and tables are recomputed from the package's data (Credit under the column names noted in Section 1). Advertising is not in the package: Table 3.9 is quoted. The residual clinic, the draggable leverage point, the RSS valley and the KNN experiment use simulated data in place of the book's Figures 3.9–3.13, 3.15 and 3.17–3.20. The p-value of the income × student slope and the studentized-residual attribute are additions.
+    <br><b>Sources the book cites:</b> none in these sections. It points forward to its chapters 5 (choosing K by cross-validation), 6 (selection, ridge) and 7 (non-linear methods).
+  </div>
+
+  <div class="next-prev">
+    <a href="10-05-hypothesis-tests-for-regression.html"><small>◀ Previous</small>10-05 · Hypothesis tests for regression</a>
+    <a class="next" href="10-07-generative-classifiers.html"><small>Next ▶</small>10-07 · Generative classifiers</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+/* Pure math for this lesson. No DOM, so it can be tested from node against SciPy / statsmodels. */
+const Stat = (() => {
+  const LG = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059,
+    12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+  function lgamma(z) {
+    if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - lgamma(1 - z);
+    z -= 1;
+    let x = LG[0];
+    for (let i = 1; i < 9; i += 1) x += LG[i] / (z + i);
+    const t = z + 7.5;
+    return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x);
+  }
+  function betacf(a, b, x) {
+    const TINY = 1e-300;
+    let c = 1, d = 1 - ((a + b) * x) / (a + 1);
+    if (Math.abs(d) < TINY) d = TINY;
+    d = 1 / d;
+    let h = d;
+    for (let m = 1; m <= 400; m += 1) {
+      const m2 = 2 * m;
+      let aa = (m * (b - m) * x) / ((a + m2 - 1) * (a + m2));
+      d = 1 + aa * d; if (Math.abs(d) < TINY) d = TINY;
+      c = 1 + aa / c; if (Math.abs(c) < TINY) c = TINY;
+      d = 1 / d; h *= d * c;
+      aa = (-(a + m) * (a + b + m) * x) / ((a + m2) * (a + m2 + 1));
+      d = 1 + aa * d; if (Math.abs(d) < TINY) d = TINY;
+      c = 1 + aa / c; if (Math.abs(c) < TINY) c = TINY;
+      d = 1 / d;
+      const del = d * c;
+      h *= del;
+      if (Math.abs(del - 1) < 1e-13) break;
+    }
+    return h;
+  }
+  /* Regularized incomplete beta I_x(a, b), with its log so that tiny tail areas (1e-90) do not underflow early. */
+  function ibeta(a, b, x) {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    const bt = Math.exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+    return x < (a + 1) / (a + b + 2) ? (bt * betacf(a, b, x)) / a : 1 - (bt * betacf(b, a, 1 - x)) / b;
+  }
+  const normPdf = (z) => Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI);
+  const tPdf = (t, df) => Math.exp(lgamma((df + 1) / 2) - lgamma(df / 2)) / Math.sqrt(df * Math.PI) * (1 + (t * t) / df) ** (-(df + 1) / 2);
+  const tTwoSided = (t, df) => ibeta(df / 2, 0.5, df / (df + t * t));                 // P(|T| > |t|)
+  function tStar(level, df) {
+    let lo = 0, hi = 1000;
+    for (let i = 0; i < 80; i += 1) { const mid = (lo + hi) / 2; if (1 - tTwoSided(mid, df) < level) lo = mid; else hi = mid; }
+    return (lo + hi) / 2;
+  }
+  const fPdf = (x, d1, d2) => (x <= 0 ? 0 : Math.exp(lgamma((d1 + d2) / 2) - lgamma(d1 / 2) - lgamma(d2 / 2) + (d1 / 2) * Math.log(d1 / d2)
+    + (d1 / 2 - 1) * Math.log(x) - ((d1 + d2) / 2) * Math.log(1 + (d1 * x) / d2)));
+  const fUpper = (f, d1, d2) => (f <= 0 ? 1 : ibeta(d2 / 2, d1 / 2, d2 / (d2 + d1 * f)));    // P(F > f)
+  function fCrit(alpha, d1, d2) {
+    let lo = 0, hi = 1e4;
+    for (let i = 0; i < 80; i += 1) { const mid = (lo + hi) / 2; if (fUpper(mid, d1, d2) > alpha) lo = mid; else hi = mid; }
+    return (lo + hi) / 2;
+  }
+  const mean = (v) => v.reduce((s, a) => s + a, 0) / v.length;
+  function sd(v) { const m = mean(v); return Math.sqrt(v.reduce((s, a) => s + (a - m) ** 2, 0) / (v.length - 1)); }
+  /* Inverse of a small symmetric matrix (Gauss–Jordan with pivoting). */
+  function inverse(A) {
+    const n = A.length, M = A.map((row, i) => [...row, ...Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))]);
+    for (let c = 0; c < n; c += 1) {
+      let piv = c;
+      for (let r = c + 1; r < n; r += 1) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+      [M[c], M[piv]] = [M[piv], M[c]];
+      const d = M[c][c];
+      for (let j = 0; j < 2 * n; j += 1) M[c][j] /= d;
+      for (let r = 0; r < n; r += 1) {
+        if (r === c) continue;
+        const f = M[r][c];
+        if (f !== 0) for (let j = 0; j < 2 * n; j += 1) M[r][j] -= f * M[c][j];
+      }
+    }
+    return M.map((row) => row.slice(n));
+  }
+  /* Least squares with everything a coefficient table shows. rows: [[1, x1, x2, …], …] (put the 1 in yourself). */
+  function ols(rows, y) {
+    const n = rows.length, k = rows[0].length;
+    const XtX = Array.from({ length: k }, (_, i) => Array.from({ length: k }, (_, j) => rows.reduce((s, r) => s + r[i] * r[j], 0)));
+    const Xty = Array.from({ length: k }, (_, i) => rows.reduce((s, r, m) => s + r[i] * y[m], 0));
+    const inv = inverse(XtX);
+    const beta = inv.map((row) => row.reduce((s, v, j) => s + v * Xty[j], 0));
+    const fitted = rows.map((r) => r.reduce((s, v, j) => s + v * beta[j], 0));
+    const ybar = mean(y);
+    let rss = 0, tss = 0;
+    for (let i = 0; i < n; i += 1) { rss += (y[i] - fitted[i]) ** 2; tss += (y[i] - ybar) ** 2; }
+    const df = n - k, p = k - 1, s2 = rss / df;
+    const se = inv.map((row, j) => Math.sqrt(s2 * row[j]));
+    const t = beta.map((b, j) => b / se[j]);
+    const pv = t.map((v) => tTwoSided(v, df));
+    const F = p > 0 ? ((tss - rss) / p) / s2 : 0;
+    return { n, p, df, beta, se, t, pv, fitted, rss, tss, r2: 1 - rss / tss, rse: Math.sqrt(s2), F, pF: p > 0 ? fUpper(F, p, df) : 1, inv };
+  }
+  const grid = (n, half) => Array.from({ length: n }, (_, i) => -half + (2 * half * (i + 0.5)) / n);
+  return { lgamma, ibeta, normPdf, tPdf, tTwoSided, tStar, fPdf, fUpper, fCrit, mean, sd, inverse, ols, grid };
+})();
+</script>
+<script id="data">
+/* The book's data, from the ISLP package (ISLP 0.6.0): Credit (400 rows) and Auto (392 rows). */
+const CREDIT = { income: [14.891,106.025,104.593,148.924,55.882,80.18,20.996,71.408,15.125,71.061,63.095,15.045,80.616,43.682,19.144,20.089,53.598,36.496,49.57,42.079,17.7,37.348,20.103,64.027,10.742,14.09,42.471,32.793,186.634,26.813,34.142,28.941,134.181,31.367,20.15,23.35,62.413,30.007,11.795,13.647,34.95,113.659,44.158,36.929,31.861,77.38,19.531,44.646,44.522,43.479,36.362,39.705,44.205,16.304,15.333,32.916,57.1,76.273,10.354,51.872,35.51,21.238,30.682,14.132,32.164,12.0,113.829,11.187,27.847,49.502,24.889,58.781,22.939,23.989,16.103,33.017,30.622,20.936,110.968,15.354,27.369,53.48,23.672,19.225,43.54,152.298,55.367,11.741,15.56,59.53,20.191,48.498,30.733,16.479,38.009,14.084,14.312,26.067,36.295,83.851,21.153,17.976,68.713,146.183,15.846,12.031,16.819,39.11,107.986,13.561,34.537,28.575,46.007,69.251,16.482,40.442,35.177,91.362,27.039,23.012,27.241,148.08,62.602,11.808,29.564,27.578,26.427,57.202,123.299,18.145,23.793,10.726,23.283,21.455,34.664,44.473,54.663,36.355,21.374,107.841,39.831,91.876,103.893,19.636,17.392,19.529,17.055,23.857,15.184,13.444,63.931,35.864,41.419,92.112,55.056,19.537,31.811,56.256,42.357,53.319,12.238,31.353,63.809,13.676,76.782,25.383,35.691,29.403,27.47,27.33,34.772,36.934,76.348,14.887,121.834,30.132,24.05,22.379,28.316,58.026,10.635,46.102,58.929,80.861,158.889,30.42,36.472,23.365,83.869,58.351,55.187,124.29,28.508,130.209,30.406,23.883,93.039,50.699,27.349,10.403,23.949,73.914,21.038,68.206,57.337,10.793,23.45,10.842,51.345,151.947,24.543,29.567,39.145,39.422,34.909,41.025,15.476,12.456,10.627,38.954,44.847,98.515,33.437,27.512,121.709,15.079,59.879,66.989,69.165,69.943,33.214,25.124,15.741,11.603,69.656,10.503,42.529,60.579,26.532,27.952,29.705,15.602,20.918,58.165,22.561,34.509,19.588,36.364,15.717,22.574,10.363,28.474,72.945,85.425,36.508,58.063,25.936,15.629,41.4,33.657,67.937,180.379,10.588,29.725,27.999,40.885,88.83,29.638,25.988,39.055,15.866,44.978,30.413,16.751,30.55,163.329,23.106,41.532,128.04,54.319,53.401,36.142,63.534,49.927,14.711,18.967,18.036,60.449,16.711,10.852,26.37,24.088,51.532,140.672,42.915,27.272,65.896,55.054,20.791,24.919,21.786,31.335,59.855,44.061,82.706,24.46,45.12,75.406,14.956,75.257,33.694,23.375,27.825,92.386,115.52,14.479,52.179,68.462,18.951,27.59,16.279,25.078,27.229,182.728,31.029,17.765,125.48,49.166,41.192,94.193,20.405,12.581,62.328,21.011,24.23,24.314,32.856,12.414,41.365,149.316,27.794,13.234,14.595,10.735,48.218,30.012,21.551,160.231,13.433,48.577,30.002,61.62,104.483,41.868,12.068,180.682,34.48,39.609,30.111,12.335,53.566,53.217,26.162,64.173,128.669,113.772,61.069,23.793,89.0,71.682,35.61,39.116,19.782,55.412,29.4,20.974,87.625,28.144,19.349,53.308,115.123,101.788,24.824,14.292,20.088,26.4,19.253,16.529,37.878,83.948,135.118,73.327,25.974,17.316,49.794,12.096,13.364,57.872,37.728,18.701],
+  limit: [3606,6645,7075,9504,4897,8047,3388,7114,3300,6819,8117,1311,5308,6922,3291,2525,3714,4378,6384,6626,2860,6378,2631,5179,1757,4323,3625,4534,13414,5611,5666,2733,7838,1829,2646,2558,6457,6481,3899,3461,3327,7659,4763,6257,6375,7569,5043,4431,2252,4569,5183,3969,5441,5466,1499,1786,4742,4779,3480,5294,5198,3089,1671,2998,2937,4160,9704,5099,5619,6819,3954,7402,4923,4523,5390,3180,3293,3254,6662,2101,3449,4263,4433,1433,2906,12066,6340,2271,4307,7518,5767,6040,2832,5435,3075,855,5382,3388,2963,8494,3736,2433,7582,9540,4768,3182,1337,3189,6033,3261,3271,2959,6637,6386,3326,4828,2117,9113,2161,1410,1402,8157,7056,1300,2529,2531,5533,3411,8376,3461,3821,1568,5443,5829,5835,3500,4116,3613,2073,10384,6045,6754,7416,4896,2748,4673,5110,1501,2420,886,5728,4831,2120,4612,3155,1362,4284,5521,5550,3000,4865,1705,7530,2330,5977,4527,2880,2327,2820,6179,2021,4270,4697,4745,10673,2168,2607,3965,4391,7499,3584,5180,6420,4090,11589,4442,3806,2179,7667,4411,5352,9560,3933,10088,2120,5384,7398,3977,2000,4159,5343,7333,1448,6784,5310,3878,2450,4391,4327,9156,3206,5309,4351,5245,5289,4229,2762,5395,1647,5222,5765,8760,6207,4613,7818,5673,6906,5614,4668,7555,5137,4776,4788,2278,8244,2923,4986,5149,2910,3557,3351,906,1233,6617,1787,2001,3211,2220,905,1551,2430,3202,8603,5182,6386,4221,1774,2493,2561,6196,5184,9310,4049,3536,5107,5013,4952,5833,1349,5565,3085,4866,3690,4706,5869,8732,3476,5000,6982,3063,5319,1852,8100,6396,2047,1626,1552,3098,5274,3907,3235,3665,5096,11200,2532,1389,5140,4381,2672,5051,4632,3526,4964,4970,7506,1924,3762,3874,4640,7010,4891,5429,5227,7685,9272,3907,7306,4712,1485,2586,1160,3096,3484,13913,2863,5072,10230,6662,3673,7576,4543,3976,5228,3402,4756,3409,5884,855,5303,10278,3807,3922,2955,3746,5199,1511,5380,10748,1134,5145,1561,5140,7140,4716,3873,11966,6090,2539,4336,4471,5891,4943,5101,6127,9824,6442,7871,3615,5759,8028,6135,2150,3782,5354,4840,5673,7167,1567,4941,2860,7760,8029,5495,3274,1870,5640,3683,1357,6827,7100,10578,6555,2308,1335,5758,4100,3838,4171,2525,5524],
+  rating: [283,483,514,681,357,569,259,512,266,491,589,138,394,511,269,200,286,339,448,479,235,458,213,398,156,326,289,333,949,411,413,210,563,162,199,220,455,462,300,264,253,538,351,445,469,564,376,320,205,354,376,301,394,413,138,154,372,367,281,390,364,254,160,251,223,320,694,380,418,505,318,538,355,338,418,224,251,253,468,171,288,317,344,122,232,828,448,182,352,543,431,456,249,388,245,120,367,266,241,607,256,190,531,682,365,259,115,263,449,279,250,231,491,474,268,369,186,626,173,137,128,599,481,117,192,195,433,259,610,279,281,162,407,427,452,257,314,278,175,728,459,483,549,387,228,341,371,150,192,121,435,353,184,344,235,143,338,406,406,235,381,160,515,203,429,367,214,178,219,459,167,299,344,339,750,206,221,292,316,560,294,382,459,335,805,316,309,167,554,326,385,701,287,730,181,398,517,304,169,310,383,529,145,499,392,321,180,358,320,642,243,397,323,383,410,337,215,392,149,370,437,633,451,344,584,411,527,430,341,547,387,378,360,187,579,232,369,388,236,263,262,103,128,460,147,189,265,188,93,134,191,267,621,402,469,304,135,186,215,450,383,665,296,270,380,379,360,433,142,410,217,347,299,353,439,636,257,353,518,248,377,183,581,485,167,156,142,272,387,296,268,287,380,817,205,149,370,321,204,372,355,289,365,352,536,165,287,298,332,494,369,396,386,534,656,296,522,340,129,229,126,236,282,982,223,364,721,508,297,527,329,291,377,261,351,270,438,119,377,707,301,299,260,280,401,137,420,754,112,389,155,374,507,342,292,832,442,188,339,344,434,362,382,433,685,489,564,263,440,599,466,173,293,383,368,413,515,142,366,214,538,574,409,282,180,398,287,126,482,503,747,472,196,138,410,307,296,321,192,415],
+  age: [34,82,71,36,68,77,37,87,66,41,30,64,57,49,75,57,73,69,28,44,63,72,61,48,57,25,44,44,41,55,47,43,48,30,25,49,71,69,25,47,54,66,66,24,25,50,64,49,72,49,49,27,32,66,47,60,79,65,70,81,35,59,77,75,79,28,38,69,78,55,75,81,47,31,45,28,68,30,45,65,40,83,63,38,69,41,33,59,57,52,42,47,51,26,45,46,59,74,68,47,41,70,56,66,53,58,74,72,64,37,57,60,42,30,41,81,62,47,40,81,67,83,84,77,30,34,50,72,89,56,56,46,49,80,77,81,70,35,74,87,32,33,84,64,32,51,55,56,69,44,28,66,24,32,31,34,75,72,83,53,67,81,56,80,44,46,35,37,32,36,57,63,60,58,54,52,32,34,29,67,69,81,66,29,62,30,52,75,83,85,50,52,56,39,79,73,67,84,51,43,40,67,58,40,45,29,78,37,46,91,62,25,66,44,62,79,60,65,71,76,53,78,44,72,50,28,78,47,34,76,59,29,39,71,41,25,37,38,58,35,71,36,47,56,66,80,59,50,38,43,47,66,64,60,79,50,71,60,36,55,63,67,66,52,55,46,86,29,82,48,39,30,25,48,81,50,50,50,78,59,35,33,50,75,67,41,48,69,42,30,78,56,31,46,42,67,49,74,70,76,50,38,46,79,64,50,80,41,33,34,52,57,63,75,69,43,57,71,82,54,78,27,51,98,66,66,82,68,54,44,72,48,83,68,64,23,68,32,45,80,35,77,37,44,39,33,51,69,70,71,70,71,41,47,44,58,36,40,81,79,82,46,62,80,67,69,56,70,37,57,40,75,46,37,76,44,46,51,33,84,83,84,33,64,76,58,57,62,80,44,81,43,24,65,40,32,65,67,44,64],
+  balance: [333,903,580,964,331,1151,203,872,279,1350,1407,0,204,1081,148,0,0,368,891,1048,89,968,0,411,0,671,654,467,1809,915,863,0,526,0,0,419,762,1093,531,344,50,1155,385,976,1120,997,1241,797,0,902,654,211,607,957,0,0,379,133,333,531,631,108,0,133,0,602,1388,889,822,1084,357,1103,663,601,945,29,532,145,391,0,162,99,503,0,0,1779,815,0,579,1176,1023,812,0,937,0,0,1380,155,375,1311,298,431,1587,1050,745,210,0,0,227,297,47,0,1046,768,271,510,0,1341,0,0,0,454,904,0,0,0,1404,0,1259,255,868,0,912,1018,835,8,75,187,0,1597,1425,605,669,710,68,642,805,0,0,0,581,534,156,0,0,0,429,1020,653,0,836,0,1086,0,548,570,0,0,0,1099,0,283,108,724,1573,0,0,384,453,1237,423,516,789,0,1448,450,188,0,930,126,538,1687,336,1426,0,802,749,69,0,571,829,1048,0,1411,456,638,0,1216,230,732,95,799,308,637,681,246,52,955,195,653,1246,1230,1549,573,701,1075,1032,482,156,1058,661,657,689,0,1329,191,489,443,52,163,148,0,16,856,0,0,199,0,0,98,0,132,1355,218,1048,118,0,0,0,1092,345,1050,465,133,651,549,15,942,0,772,136,436,728,1255,967,529,209,531,250,269,541,0,1298,890,0,0,0,0,863,485,159,309,481,1677,0,0,293,188,0,711,580,172,295,414,905,0,70,0,681,885,1036,844,823,843,1140,463,1142,136,0,0,5,81,265,1999,415,732,1361,984,121,846,1054,474,380,182,594,194,926,0,606,1107,320,426,204,410,633,0,907,1192,0,503,0,302,583,425,413,1405,962,0,347,611,712,382,710,578,1243,790,1264,216,345,1208,992,0,840,1003,588,1000,767,0,717,0,661,849,1352,382,0,905,371,0,1129,806,1393,721,0,0,734,560,480,138,0,966],
+  student: "0100000001000000000000000010000000010000010000110100000000000000000000000000100000000000000000001010011000000000000000000000001010100000000010000000000010000100000000000000000000000000000000010000000000010001000000000010101000000000000000000010000011000000000001000000000011000001000000000000000000000000000000100000000010001000001000000000000000000000000000000000010000001100000000100000000000000000",
+  female: "0101001011001011111011001110111010111110101111100000001111011110111110011010011010010101010000110110010011000011010110101011111100100111101010010010101110011110100100011101000001110011110001110101011001111001011000110011110001111000000100111011111001101010100101110111010110101011111101101001000110110110110101010100001001000101110000110000110100000110001100001110000010001111100010000100101100000101",
+  ethnicity: "2111220120221200011112002020022122122222001122121000211112221222021022211220212122222121000220001002222222112110212021221220221200010000012002102122210222012211222012021212100221221001200102211200000102202222002220221212102121220102120011211012201222122020112211202021222211022222002221221212201221002220112112022102122002221221221220222020020212122122021021202102122022222222022202220101221210220221" };
+const AUTO = { hp: [130,165,150,150,140,198,220,215,225,190,170,160,150,225,95,95,97,85,88,46,87,90,95,113,90,215,200,210,193,88,90,95,100,105,100,88,100,165,175,153,150,180,170,175,110,72,100,88,86,90,70,76,65,69,60,70,95,80,54,90,86,165,175,150,153,150,208,155,160,190,97,150,130,140,150,112,76,87,69,86,92,97,80,88,175,150,145,137,150,198,150,158,150,215,225,175,105,100,100,88,95,46,150,167,170,180,100,88,72,94,90,85,107,90,145,230,49,75,91,112,150,110,122,180,95,100,100,67,80,65,75,100,110,105,140,150,150,140,150,83,67,78,52,61,75,75,75,97,93,67,95,105,72,72,170,145,150,148,110,105,110,95,110,110,129,75,83,100,78,96,71,97,97,70,90,95,88,98,115,53,86,81,92,79,83,140,150,120,152,100,105,81,90,52,60,70,53,100,78,110,95,71,70,75,72,102,150,88,108,120,180,145,130,150,68,80,58,96,70,145,110,145,130,110,105,100,98,180,170,190,149,78,88,75,89,63,83,67,78,97,110,110,48,66,52,70,60,110,140,139,105,95,85,88,100,90,105,85,110,120,145,165,139,140,68,95,97,75,95,105,85,97,103,125,115,133,71,68,115,85,88,90,110,130,129,138,135,155,142,125,150,71,65,80,80,77,125,71,90,70,70,65,69,90,115,115,90,76,60,70,65,90,88,90,90,78,90,75,92,75,65,105,65,48,48,67,67,67,67,62,132,100,88,72,84,84,92,110,84,58,64,60,67,65,62,68,63,65,65,74,75,75,100,74,80,76,116,120,110,105,88,85,88,88,88,85,84,90,92,74,68,68,63,70,88,75,70,67,67,67,110,85,92,112,96,84,90,86,52,84,79,82],
+  mpg: [18.0,15.0,18.0,16.0,17.0,15.0,14.0,14.0,14.0,15.0,15.0,14.0,15.0,14.0,24.0,22.0,18.0,21.0,27.0,26.0,25.0,24.0,25.0,26.0,21.0,10.0,10.0,11.0,9.0,27.0,28.0,25.0,19.0,16.0,17.0,19.0,18.0,14.0,14.0,14.0,14.0,12.0,13.0,13.0,18.0,22.0,19.0,18.0,23.0,28.0,30.0,30.0,31.0,35.0,27.0,26.0,24.0,25.0,23.0,20.0,21.0,13.0,14.0,15.0,14.0,17.0,11.0,13.0,12.0,13.0,19.0,15.0,13.0,13.0,14.0,18.0,22.0,21.0,26.0,22.0,28.0,23.0,28.0,27.0,13.0,14.0,13.0,14.0,15.0,12.0,13.0,13.0,14.0,13.0,12.0,13.0,18.0,16.0,18.0,18.0,23.0,26.0,11.0,12.0,13.0,12.0,18.0,20.0,21.0,22.0,18.0,19.0,21.0,26.0,15.0,16.0,29.0,24.0,20.0,19.0,15.0,24.0,20.0,11.0,20.0,19.0,15.0,31.0,26.0,32.0,25.0,16.0,16.0,18.0,16.0,13.0,14.0,14.0,14.0,29.0,26.0,26.0,31.0,32.0,28.0,24.0,26.0,24.0,26.0,31.0,19.0,18.0,15.0,15.0,16.0,15.0,16.0,14.0,17.0,16.0,15.0,18.0,21.0,20.0,13.0,29.0,23.0,20.0,23.0,24.0,25.0,24.0,18.0,29.0,19.0,23.0,23.0,22.0,25.0,33.0,28.0,25.0,25.0,26.0,27.0,17.5,16.0,15.5,14.5,22.0,22.0,24.0,22.5,29.0,24.5,29.0,33.0,20.0,18.0,18.5,17.5,29.5,32.0,28.0,26.5,20.0,13.0,19.0,19.0,16.5,16.5,13.0,13.0,13.0,31.5,30.0,36.0,25.5,33.5,17.5,17.0,15.5,15.0,17.5,20.5,19.0,18.5,16.0,15.5,15.5,16.0,29.0,24.5,26.0,25.5,30.5,33.5,30.0,30.5,22.0,21.5,21.5,43.1,36.1,32.8,39.4,36.1,19.9,19.4,20.2,19.2,20.5,20.2,25.1,20.5,19.4,20.6,20.8,18.6,18.1,19.2,17.7,18.1,17.5,30.0,27.5,27.2,30.9,21.1,23.2,23.8,23.9,20.3,17.0,21.6,16.2,31.5,29.5,21.5,19.8,22.3,20.2,20.6,17.0,17.6,16.5,18.2,16.9,15.5,19.2,18.5,31.9,34.1,35.7,27.4,25.4,23.0,27.2,23.9,34.2,34.5,31.8,37.3,28.4,28.8,26.8,33.5,41.5,38.1,32.1,37.2,28.0,26.4,24.3,19.1,34.3,29.8,31.3,37.0,32.2,46.6,27.9,40.8,44.3,43.4,36.4,30.0,44.6,33.8,29.8,32.7,23.7,35.0,32.4,27.2,26.6,25.8,23.5,30.0,39.1,39.0,35.1,32.3,37.0,37.7,34.1,34.7,34.4,29.9,33.0,33.7,32.4,32.9,31.6,28.1,30.7,25.4,24.2,22.4,26.6,20.2,17.6,28.0,27.0,34.0,31.0,29.0,27.0,24.0,36.0,37.0,31.0,38.0,36.0,36.0,36.0,34.0,38.0,32.0,38.0,25.0,38.0,26.0,22.0,32.0,36.0,27.0,27.0,44.0,32.0,28.0,31.0] };
+</script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, clamp, fmt, svg } = AiLab;
+  const EX = {};
+  const pct = (v, digits = 0) => `${fmt(100 * v, digits)}%`;
+  function pText(p) {
+    if (p >= 0.1) return fmt(p, 3);
+    if (p >= 0.0001) return fmt(p, 4);
+    return "< 0.0001";
+  }
+  const setLine = (node, x1, y1, x2, y2) => { node.setAttribute("x1", x1); node.setAttribute("y1", y1); node.setAttribute("x2", x2); node.setAttribute("y2", y2); };
+  function pathOf(p, f, lo, hi, steps = 120) {
+    let d = "";
+    for (let i = 0; i <= steps; i += 1) {
+      const x = lo + ((hi - lo) * i) / steps;
+      d += `${i ? "L" : "M"}${p.x(x).toFixed(1)},${p.y(clamp(f(x), p.yMin, p.yMax)).toFixed(1)}`;
+    }
+    return d;
+  }
+  /* One coefficient-table body from a fit. digits: decimals of coef / SE. */
+  function coefRows(names, f, digits = 2) {
+    return names.map((name, j) => `<tr><td>${name}</td><td class="r c1">${fmt(f.beta[j], digits)}</td><td class="r c2">${fmt(f.se[j], digits)}</td><td class="r c2">${fmt(f.t[j], 3)}</td><td class="r c2">${pText(f.pv[j])}</td></tr>`).join("");
+  }
+  /* Leverage of every row and (internally) studentized residuals, from a Stat.ols fit and its rows. */
+  function influence(rows, y, f) {
+    const h = rows.map((r) => r.reduce((s, v, i) => s + v * r.reduce((q, w, j) => q + f.inv[i][j] * w, 0), 0));
+    const stud = y.map((v, i) => (v - f.fitted[i]) / (f.rse * Math.sqrt(Math.max(1e-9, 1 - h[i]))));
+    return { h, stud };
+  }
+  /* A centered moving average of ys in the order of xs: the "smooth fit" ISLP draws through its residual plots. */
+  function smooth(xs, ys, span) {
+    const order = xs.map((x, i) => i).sort((a, b) => xs[a] - xs[b]);
+    return order.map((_, k) => {
+      const lo = Math.max(0, k - span), hi = Math.min(order.length - 1, k + span);
+      let s = 0;
+      for (let j = lo; j <= hi; j += 1) s += ys[order[j]];
+      return [xs[order[k]], s / (hi - lo + 1)];
+    });
+  }
+  const N_CREDIT = CREDIT.balance.length;
+  const ONES = (n) => Array.from({ length: n }, () => 1);
+
+  /* ── 1a. A two-level factor (the book's `own` = the package's Gender column) ── */
+  (() => {
+    const own = [...CREDIT.female].map(Number), y = CREDIT.balance;
+    const p = AiLab.plot($("dm-svg"), { xMin: 0, xMax: 2, yMin: 0, yMax: 2100, yTicks: [0, 500, 1000, 1500, 2000],
+      xTicks: [{ at: 0.5, label: "not an owner (193)" }, { at: 1.5, label: "owner (207)" }], yLabel: "balance ($)" });
+    const r = AiLab.rng(3);
+    y.forEach((v, i) => svg("circle", { class: "pt-sm", cx: p.x(0.5 + own[i] + (r() - 0.5) * 0.62).toFixed(1), cy: p.y(v).toFixed(1), r: 2.6 }, p.layer));
+    const means = [0, 1].map((g) => Stat.mean(y.filter((_, i) => own[i] === g)));
+    means.forEach((m, g) => {
+      setLine(svg("line", { class: "grp-mean" }, p.layer), p.x(g + 0.12), p.y(m), p.x(g + 0.88), p.y(m));
+      svg("text", { class: "plot-text est", x: p.x(g + 0.5), y: p.y(m) - 9, "text-anchor": "middle" }, p.layer).textContent = `mean ${fmt(m, 2)}`;
+    });
+    const CODES = { yes: (o) => o, no: (o) => 1 - o, pm: (o) => (o ? 1 : -1) };
+    const NAMES = { yes: "own[Yes]", no: "own[No]", pm: "own (±1)" };
+    let code = "yes";
+    function render() {
+      const x = own.map(CODES[code]), f = Stat.ols(x.map((v) => [1, v]), y);
+      setHtml("dm-table", coefRows(["Intercept", NAMES[code]], f));
+      const pred = (o) => f.beta[0] + f.beta[1] * CODES[code](o);
+      setText("dm-p0", `$${fmt(pred(0), 2)}`); setText("dm-p1", `$${fmt(pred(1), 2)}`);
+      const st = $("dm-status");
+      st.className = "status";
+      st.textContent = code === "yes" ? `Intercept = mean of the non-owners. own[Yes] = owners minus non-owners = ${fmt(f.beta[1], 2)}.`
+        : code === "no" ? `Now the owners are the baseline: intercept ${fmt(f.beta[0], 2)}, and the dummy is ${fmt(f.beta[1], 2)}. Predictions unchanged.`
+          : `Intercept ${fmt(f.beta[0], 3)} = halfway between the two means; the coefficient ${fmt(f.beta[1], 3)} = half their difference. Predictions unchanged.`;
+    }
+    $("dm-coding").addEventListener("click", (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      code = b.dataset.code || "yes"; AiLab.pressOne($("dm-coding"), "data-code", code); render();
+    });
+    render();
+  })();
+
+  /* ── 1b. A three-level factor (the book's `region` = the package's Ethnicity column) ── */
+  (() => {
+    const LEVELS = ["East", "West", "South"];       // package codes 0, 1, 2 = African American, Asian, Caucasian
+    const reg = [...CREDIT.ethnicity].map(Number), y = CREDIT.balance;
+    const sample = [0, 1, 2].map((g) => reg.indexOf(g));
+    let base = 0;
+    function render() {
+      const others = [2, 1, 0].filter((g) => g !== base).sort((a, b) => LEVELS[a].localeCompare(LEVELS[b]));
+      const row = (g) => [1, ...others.map((o) => (g === o ? 1 : 0))];
+      const f = Stat.ols(reg.map(row), y);
+      const names = ["Intercept", ...others.map((o) => `region[${LEVELS[o]}]`)];
+      setHtml("rg-table", coefRows(names, f));
+      setHtml("rg-head", `<tr><th>person</th><th>region</th><th>intercept</th>${others.map((o) => `<th>region[${LEVELS[o]}]</th>`).join("")}</tr>`);
+      setHtml("rg-rows", sample.map((i) => `<tr><td>#${i + 1}</td><td>${LEVELS[reg[i]]}</td>${row(reg[i]).map((v, j) => `<td class="${v && j ? "on" : ""}">${v}</td>`).join("")}</tr>`).join(""));
+      setText("rg-f", `F = ${fmt(f.F, 3)}`); setText("rg-pf", fmt(f.pF, 2));
+      $("rg-status").textContent = `Baseline ${LEVELS[base]}: intercept ${fmt(f.beta[0], 2)} = its mean balance. The two dummies are the other regions' means minus that. F and its p-value do not depend on the baseline.`;
+    }
+    $("rg-base").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-base]"); if (!b) return;
+      base = Number(b.dataset.base); AiLab.pressOne($("rg-base"), "data-base", b.dataset.base); render();
+    });
+    render();
+  })();
+
+  /* ── 2a. TV × radio (ISLP Table 3.9; the additive lines use Table 3.4) ── */
+  const INT = { b0: 6.7502, b1: 0.0191, b2: 0.0289, b3: 0.0011, a0: 2.939, a1: 0.046, a2: 0.189, model: "int" };
+  (() => {
+    const p = AiLab.plot($("int-svg"), { xMin: 0, xMax: 300, yMin: 0, yMax: 36, xTicks: [0, 100, 200, 300], yTicks: [0, 10, 20, 30], xLabel: "TV budget ($1,000)", yLabel: "predicted sales (1,000 units)" });
+    const thin = [0, 10, 20, 30, 40, 50].map((r) => ({ r, line: svg("line", { class: "fit-curve thin" }, p.layer), text: svg("text", { class: "plot-text", "text-anchor": "end" }, p.layer) }));
+    const main = svg("line", { class: "fit-curve" }, p.layer);
+    const sales = (tv, radio) => (INT.model === "int" ? INT.b0 + INT.b1 * tv + INT.b2 * radio + INT.b3 * tv * radio : INT.a0 + INT.a1 * tv + INT.a2 * radio);
+    INT.radio = () => rS.value;
+    INT.slope = () => (INT.model === "int" ? INT.b1 + INT.b3 * rS.value : INT.a1);
+    function render() {
+      const radio = rS.value;
+      thin.forEach((t) => {
+        setLine(t.line, p.x(0), p.y(sales(0, t.r)), p.x(300), p.y(Math.min(36, sales(300, t.r))));
+        if (sales(300, t.r) > 36) { const tvTop = (36 - sales(0, t.r)) / ((sales(300, t.r) - sales(0, t.r)) / 300); setLine(t.line, p.x(0), p.y(sales(0, t.r)), p.x(tvTop), p.y(36)); }
+        t.text.setAttribute("x", p.x(296)); t.text.setAttribute("y", p.y(Math.min(34.6, sales(296, t.r))) - 4); t.text.textContent = t.r % 20 === 0 ? `radio ${t.r}` : "";
+      });
+      const top = sales(300, radio);
+      if (top > 36) { const tvTop = (36 - sales(0, radio)) / ((top - sales(0, radio)) / 300); setLine(main, p.x(0), p.y(sales(0, radio)), p.x(tvTop), p.y(36)); }
+      else setLine(main, p.x(0), p.y(sales(0, radio)), p.x(300), p.y(top));
+      const slope = INT.slope();
+      setText("int-slope", fmt(slope, 4)); setText("int-units", `+${fmt(slope * 1000, 0)} units`);
+      setHtml("int-live", INT.model === "int" ? `slope of TV at radio = ${radio}: &nbsp; ${INT.b1} + ${INT.b3} × ${radio} = ${fmt(slope, 4)}` : `additive model: the slope of TV is ${INT.a1} at every radio budget`);
+      const st = $("int-status");
+      st.className = INT.model === "int" ? "status good" : "status slow";
+      st.textContent = INT.model === "int" ? `With $${radio},000 on radio, each extra $1,000 of TV goes with ${fmt(slope * 1000, 0)} more units. Radio makes TV more effective.`
+        : `No interaction: each extra $1,000 of TV goes with ${fmt(slope * 1000, 0)} more units, whatever the radio budget. The data says otherwise (R² 89.7% vs 96.8%).`;
+      if (EX.int) EX.int.refresh();
+    }
+    const rS = AiLab.slider($("int-radio"), { symbol: "X₂", label: "radio budget ($1,000)", kind: "data", min: 0, max: 50, step: 1, value: 20, format: (v) => String(v), onInput: render });
+    $("int-model").addEventListener("click", (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      if (b.id === "int-reset") rS.reset();
+      INT.model = b.dataset.model || "int"; AiLab.pressOne($("int-model"), "data-model", INT.model); render();
+    });
+    render();
+  })();
+
+  /* ── 2b. income × student (Credit, ISLP Figure 3.7) ── */
+  (() => {
+    const inc = CREDIT.income, y = CREDIT.balance, stu = [...CREDIT.student].map(Number);
+    const p = AiLab.plot($("st-svg"), { xMin: 0, xMax: 190, yMin: 0, yMax: 2100, xTicks: [0, 50, 100, 150], yTicks: [0, 500, 1000, 1500, 2000], xLabel: "income ($1,000)", yLabel: "balance ($)" });
+    inc.forEach((x, i) => { if (!stu[i]) svg("circle", { class: "pt-sm", cx: p.x(x).toFixed(1), cy: p.y(y[i]).toFixed(1), r: 2.6 }, p.layer); });
+    inc.forEach((x, i) => { if (stu[i]) svg("circle", { class: "pt-sm grp", cx: p.x(x).toFixed(1), cy: p.y(y[i]).toFixed(1), r: 3.6 }, p.layer); });
+    const l0 = svg("line", { class: "fit-curve" }, p.layer), l1 = svg("line", { class: "fit-curve dash" }, p.layer);
+    const fits = { par: Stat.ols(inc.map((x, i) => [1, x, stu[i]]), y), int: Stat.ols(inc.map((x, i) => [1, x, stu[i], x * stu[i]]), y) };
+    let model = "par";
+    function render() {
+      const f = fits[model], b = f.beta, a0 = b[0], s0 = b[1], a1 = b[0] + b[2], s1 = b[1] + (b[3] || 0);
+      setLine(l0, p.x(0), p.y(a0), p.x(190), p.y(a0 + 190 * s0)); setLine(l1, p.x(0), p.y(a1), p.x(190), p.y(Math.min(2100, a1 + 190 * s1)));
+      setHtml("st-table", coefRows(model === "par" ? ["Intercept", "income", "student[Yes]"] : ["Intercept", "income", "student[Yes]", "income:student"], f, 2));
+      setText("st-l0", `${fmt(a0, 1)} + ${fmt(s0, 2)} · income`); setText("st-l1", `${fmt(a1, 1)} + ${fmt(s1, 2)} · income`);
+      const st = $("st-status");
+      st.className = "status";
+      st.textContent = model === "par" ? `Same slope (${fmt(s0, 2)}), different intercepts: a student carries $${fmt(b[2], 0)} more debt at every income.`
+        : `Students start $${fmt(b[2], 0)} higher but their line is flatter: ${fmt(s1, 2)} against ${fmt(s0, 2)} per $1,000 of income. The p-value of that slope difference is ${pText(f.pv[3])}.`;
+    }
+    $("st-model").addEventListener("click", (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      model = b.dataset.model || "par"; AiLab.pressOne($("st-model"), "data-model", model); render();
+    });
+    render();
+  })();
+
+  /* ── 3. Auto: polynomial terms + the residual plot ── */
+  (() => {
+    const hp = AUTO.hp, y = AUTO.mpg, m = Stat.mean(hp), s = Stat.sd(hp), z = hp.map((v) => (v - m) / s);
+    const p = AiLab.plot($("au-svg"), { xMin: 40, xMax: 235, yMin: 5, yMax: 50, xTicks: [50, 100, 150, 200], yTicks: [10, 20, 30, 40, 50], xLabel: "horsepower", yLabel: "mpg" });
+    hp.forEach((x, i) => svg("circle", { class: "pt-sm", cx: p.x(x).toFixed(1), cy: p.y(y[i]).toFixed(1), r: 2.8 }, p.layer));
+    const curve = svg("path", { class: "fit-curve" }, p.layer);
+    const rp = AiLab.plot($("au-res"), { xMin: 5, xMax: 40, yMin: -17, yMax: 19, xTicks: [10, 20, 30, 40], yTicks: [-15, -10, -5, 0, 5, 10, 15], xLabel: "fitted value", yLabel: "residual" });
+    setLine(svg("line", { class: "zero-line" }, rp.layer), rp.x(5), rp.y(0), rp.x(40), rp.y(0));
+    const dots = svg("g", {}, rp.layer), trend = svg("path", { class: "trend" }, rp.layer);
+    let degree = 1;
+    function render() {
+      /* powers of the standardized horsepower: the same fitted values as raw powers, without huge numbers */
+      const f = Stat.ols(z.map((v) => Array.from({ length: degree + 1 }, (_, j) => v ** j)), y);
+      const at = (x) => { const v = (x - m) / s; return f.beta.reduce((t, b, j) => t + b * v ** j, 0); };
+      curve.setAttribute("d", pathOf(p, at, 46, 230));
+      dots.replaceChildren();
+      const res = y.map((v, i) => v - f.fitted[i]);
+      f.fitted.forEach((v, i) => svg("circle", { class: "resid-dot", cx: rp.x(clamp(v, 5, 40)).toFixed(1), cy: rp.y(clamp(res[i], -17, 19)).toFixed(1), r: 2.6 }, dots));
+      trend.setAttribute("d", smooth(f.fitted, res, 28).map(([x, v], i) => `${i ? "L" : "M"}${rp.x(clamp(x, 5, 40)).toFixed(1)},${rp.y(v).toFixed(1)}`).join(""));
+      setText("au-r2", fmt(f.r2, 3)); setText("au-rse", fmt(f.rse, 2)); setText("au-t", fmt(f.t[degree], 2));
+      const st = $("au-status");
+      if (degree === 1) { st.className = "status bad"; st.textContent = "A clear U in the residuals: the line is too high in the middle and too low at both ends. The model misses a curve."; }
+      else if (degree === 2) { st.className = "status good"; st.textContent = "The U is almost gone and R² rose from 0.606 to 0.688. The squared term earns its place."; }
+      else { st.className = "status slow"; st.textContent = `Degree 5: R² only ${fmt(f.r2, 3)}. Three more coefficients for almost nothing, and a curve that wiggles at the edges.`; }
+    }
+    $("au-degree").addEventListener("click", (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      degree = Number(b.dataset.deg || 1); AiLab.pressOne($("au-degree"), "data-deg", String(degree)); render();
+    });
+    render();
+  })();
+
+  /* ── 4. The residual clinic ── */
+  (() => {
+    const N = 100, r = AiLab.rng(17), u = Array.from({ length: N }, () => r()), e = Array.from({ length: N }, () => r.normal());
+    const dp = AiLab.plot($("cl-data"), { xMin: 0, xMax: 4, yMin: 0, yMax: 1, xTicks: [0, 1, 2, 3, 4], xLabel: "x", pad: { left: 16 } });
+    const rp = AiLab.plot($("cl-res"), { xMin: 0, xMax: 1, yMin: -1, yMax: 1, xTicks: [], pad: { left: 16 } });
+    const dDots = svg("g", {}, dp.layer), dFit = svg("path", { class: "fit-curve" }, dp.layer);
+    setLine(svg("line", { class: "zero-line" }, rp.layer), rp.x(0), rp.y(0), rp.x(1), rp.y(0));
+    const rDots = svg("g", {}, rp.layer), rTrend = svg("path", { class: "trend" }, rp.layer);
+    let kase = "ok", fixed = false;
+    const coverCache = {};
+    /* Real coverage of the "95%" interval for the slope when the errors follow an AR(1) process with correlation rho. */
+    function coverage(rho) {
+      const key = rho.toFixed(1);
+      if (coverCache[key] !== undefined) return coverCache[key];
+      const rr = AiLab.rng(4000 + Math.round(rho * 10)), n = 60, xs = Array.from({ length: n }, (_, i) => (4 * i) / (n - 1)), rows = xs.map((x) => [1, x]);
+      const ts = Stat.tStar(0.95, n - 2);
+      let hit = 0;
+      for (let k = 0; k < 600; k += 1) {
+        let prev = rr.normal();
+        const y = xs.map((x) => { prev = rho * prev + Math.sqrt(1 - rho * rho) * rr.normal(); return 2 + 3 * x + 2 * prev; });
+        const f = Stat.ols(rows, y);
+        hit += Math.abs(f.beta[1] - 3) <= ts * f.se[1] ? 1 : 0;
+      }
+      coverCache[key] = hit / 600;
+      return coverCache[key];
+    }
+    function build() {
+      const rho = rhoS.value;
+      let xs = u.map((v) => 0.1 + 3.8 * v), ys, rows, label = "fitted value", byTime = false;
+      if (kase === "ok") { ys = xs.map((x, i) => 2 + 3 * x + 1.6 * e[i]); rows = xs.map((x) => [1, x]); }
+      else if (kase === "curve") { ys = xs.map((x, i) => 4 - 3 * x + 1.5 * x * x + 1.2 * e[i]); rows = xs.map((x) => (fixed ? [1, x, x * x] : [1, x])); }
+      else if (kase === "funnel") { ys = xs.map((x, i) => Math.exp(0.4 + 0.6 * x + 0.4 * e[i])); if (fixed) ys = ys.map(Math.log); rows = xs.map((x) => [1, x]); }
+      else {
+        xs = Array.from({ length: N }, (_, i) => 0.1 + (3.8 * i) / (N - 1));
+        let prev = e[0];
+        ys = xs.map((x, i) => { prev = i ? rho * prev + Math.sqrt(1 - rho * rho) * e[i] : e[0]; return 2 + 3 * x + 2 * prev; });
+        rows = xs.map((x) => [1, x]); label = "observation number (time)"; byTime = true;
+      }
+      const f = Stat.ols(rows, ys);
+      return { xs, ys, f, res: ys.map((v, i) => v - f.fitted[i]), label, byTime, rho };
+    }
+    function render() {
+      const d = build(), yLo = Math.min(...d.ys), yHi = Math.max(...d.ys), yr = yHi - yLo || 1;
+      const Y = (v) => dp.y((v - yLo) / yr * 0.9 + 0.05);
+      dDots.replaceChildren();
+      d.xs.forEach((x, i) => svg("circle", { class: "pt-sm", cx: dp.x(x).toFixed(1), cy: Y(d.ys[i]).toFixed(1), r: 3 }, dDots));
+      const order = d.xs.map((_, i) => i).sort((a, b) => d.xs[a] - d.xs[b]);
+      dFit.setAttribute("d", order.map((i, k) => `${k ? "L" : "M"}${dp.x(d.xs[i]).toFixed(1)},${Y(d.f.fitted[i]).toFixed(1)}`).join(""));
+      const rx = d.byTime ? d.xs.map((_, i) => i) : d.f.fitted, xLo = Math.min(...rx), xHi = Math.max(...rx), rMax = Math.max(...d.res.map(Math.abs)) || 1;
+      const RX = (v) => rp.x((v - xLo) / (xHi - xLo || 1) * 0.94 + 0.03), RY = (v) => rp.y((v / rMax) * 0.9);
+      rDots.replaceChildren();
+      rx.forEach((x, i) => svg("circle", { class: "resid-dot", cx: RX(x).toFixed(1), cy: RY(d.res[i]).toFixed(1), r: 3 }, rDots));
+      rTrend.setAttribute("d", smooth(rx, d.res, d.byTime ? 3 : 12).map(([x, v], i) => `${i ? "L" : "M"}${RX(x).toFixed(1)},${RY(v).toFixed(1)}`).join(""));
+      setHtml("cl-legend", `<span class="s-loss">●</span> residual vs ${d.label} · <b>━</b> white = smoothed trend · ┅ zero`);
+      $("cl-fix").disabled = kase === "ok" || kase === "track";
+      $("cl-fix").setAttribute("aria-pressed", String(fixed));
+      $("cl-fix").textContent = fixed ? "💊 Fix applied (click to undo)" : "💊 Apply the fix";
+      $("cl-rho").style.display = kase === "track" ? "" : "none";
+      const st = $("cl-status"), text = $("cl-text");
+      if (kase === "ok") { st.className = "status good"; st.textContent = "Healthy: a shapeless band around 0, about the same height everywhere."; text.textContent = "This is what the SE formulas assume. Nothing to fix."; }
+      else if (kase === "curve") {
+        st.className = fixed ? "status good" : "status bad";
+        st.textContent = fixed ? "With x² in the model the trend is flat." : "The white trend is a U: positive at both ends, negative in the middle.";
+        text.textContent = fixed ? `Fix: add x² as a predictor. RSE = ${fmt(d.f.rse, 2)}.` : `A straight line through a curve. RSE = ${fmt(d.f.rse, 2)}; every SE built on it is misleading.`;
+      } else if (kase === "funnel") {
+        st.className = fixed ? "status good" : "status bad";
+        st.textContent = fixed ? "After log Y the band has the same height everywhere." : "A funnel: small residuals on the left, large ones on the right.";
+        text.textContent = fixed ? "Fix: fit log Y in place of Y. The noise was multiplicative (±40%), and the log turns that into a constant spread." : "The noise grows with the response. One common σ² does not exist here, so the SEs are wrong: too large where the data is quiet, too small where it is loud.";
+      } else {
+        const cov = coverage(d.rho);
+        st.className = d.rho >= 0.3 ? "status bad" : "status good";
+        st.textContent = d.rho >= 0.3 ? `Correlation ${fmt(d.rho, 1)} between neighbors: the residuals drift in long runs above and below 0.` : "Uncorrelated errors: the sign of one residual tells you nothing about the next.";
+        text.innerHTML = `Simulated check: with this correlation, a nominal <b>95%</b> interval for the slope contains the truth <b>${pct(cov)}</b> of the time (600 series of 60 points). The plot is against <b>time</b>, where the pattern shows.`;
+      }
+    }
+    const rhoS = AiLab.slider($("cl-rho"), { symbol: "ρ", label: "correlation between neighboring errors", kind: "neutral", min: 0, max: 0.9, step: 0.1, value: 0.9, format: (v) => fmt(v, 1), onInput: render });
+    $("cl-case").addEventListener("click", (ev) => {
+      const b = ev.target.closest("button[data-case]"); if (!b) return;
+      kase = b.dataset.case; fixed = false; AiLab.pressOne($("cl-case"), "data-case", kase); render();
+    });
+    $("cl-fix").addEventListener("click", () => { fixed = !fixed; render(); });
+    $("cl-reset").addEventListener("click", () => { kase = "ok"; fixed = false; rhoS.reset(); AiLab.pressOne($("cl-case"), "data-case", "ok"); render(); });
+    render();
+  })();
+
+  /* ── 5. Outlier and leverage: one draggable point ── */
+  const LV = {};
+  (() => {
+    const r = AiLab.rng(41), N0 = 20;
+    const bx = Array.from({ length: N0 }, () => -2 + 4 * r()), by = bx.map((x) => 1 + 1.2 * x + 0.75 * r.normal());
+    const START = { x: 0.3, y: 6.5 }, PRESET = { out: [0.3, 6.5], lev: [4.6, 1 + 1.2 * 4.6], both: [4.6, 0.2] };
+    let pt = { ...START };
+    const svgNode = $("lv-svg");
+    const p = AiLab.plot(svgNode, { xMin: -3, xMax: 6, yMin: -4, yMax: 10, xTicks: [-2, 0, 2, 4, 6], yTicks: [-4, 0, 4, 8], xLabel: "x", yLabel: "y" });
+    const without = svg("line", { class: "fit-without" }, p.layer), withL = svg("line", { class: "fit-line" }, p.layer);
+    bx.forEach((x, i) => svg("circle", { class: "pt", cx: p.x(x).toFixed(1), cy: p.y(by[i]).toFixed(1), r: 4.5 }, p.layer));
+    const handle = svg("circle", { class: "handle", r: 9, tabindex: 0, role: "slider", "aria-label": "The unusual point. Arrow keys move it." }, svgNode);
+    const q = AiLab.plot($("lv-plot"), { xMin: 0, xMax: 0.8, yMin: -6, yMax: 9, xTicks: [0, 0.2, 0.4, 0.6, 0.8], yTicks: [-6, -3, 0, 3, 6, 9], xLabel: "leverage h", yLabel: "studentized residual" });
+    [3, -3].forEach((v) => setLine(svg("line", { class: "limit-line" }, q.layer), q.x(0), q.y(v), q.x(0.8), q.y(v)));
+    setLine(svg("line", { class: "mu-line" }, q.layer), q.x(2 / (N0 + 1)), q.y(-6), q.x(2 / (N0 + 1)), q.y(9));
+    const qDots = svg("g", {}, q.layer);
+    const f0 = Stat.ols(bx.map((x) => [1, x]), by);
+    setLine(without, p.x(-3), p.y(f0.beta[0] - 3 * f0.beta[1]), p.x(6), p.y(f0.beta[0] + 6 * f0.beta[1]));
+    LV.m0 = Stat.mean(bx); LV.s0 = bx.reduce((s, x) => s + (x - LV.m0) ** 2, 0); LV.n0 = N0; LV.x = () => pt.x;
+    function render() {
+      const xs = [...bx, pt.x], ys = [...by, pt.y], rows = xs.map((x) => [1, x]), f = Stat.ols(rows, ys), inf = influence(rows, ys, f);
+      setLine(withL, p.x(-3), p.y(clamp(f.beta[0] - 3 * f.beta[1], -40, 40)), p.x(6), p.y(clamp(f.beta[0] + 6 * f.beta[1], -40, 40)));
+      handle.setAttribute("cx", p.x(pt.x)); handle.setAttribute("cy", p.y(pt.y));
+      qDots.replaceChildren();
+      xs.forEach((_, i) => svg("circle", { class: i === N0 ? "handle" : "pt", style: i === N0 ? "cursor:default" : "", cx: q.x(clamp(inf.h[i], 0, 0.8)).toFixed(1), cy: q.y(clamp(inf.stud[i], -6, 9)).toFixed(1), r: i === N0 ? 7 : 4 }, qDots));
+      const h = inf.h[N0], sr = inf.stud[N0], avg = 2 / (N0 + 1);
+      setText("lv-h", `${fmt(h, 3)} (average ${fmt(avg, 3)})`); setText("lv-sr", fmt(sr, 2));
+      setText("lv-slope", `${fmt(f0.beta[1], 2)} → ${fmt(f.beta[1], 2)}`); setText("lv-rse", `${fmt(f0.rse, 2)} → ${fmt(f.rse, 2)}`); setText("lv-r2", `${fmt(f0.r2, 3)} → ${fmt(f.r2, 3)}`);
+      const xbar = Stat.mean(xs), sxx = xs.reduce((s, x) => s + (x - xbar) ** 2, 0);
+      setHtml("lev-live", `the red point: 1/${N0 + 1} + ${fmt((pt.x - xbar) ** 2, 2)} / ${fmt(sxx, 2)} = ${fmt(h, 3)}`);
+      const st = $("lv-status"), hi = h > 3 * avg, out = Math.abs(sr) > 3, moved = Math.abs(f.beta[1] - f0.beta[1]) > 0.15;
+      st.className = hi && (out || moved) ? "status bad" : out ? "status slow" : hi ? "status slow" : "status good";
+      st.textContent = hi && (out || moved) ? `High leverage (${fmt(h / avg, 1)}× the average) and off the line: the slope moved from ${fmt(f0.beta[1], 2)} to ${fmt(f.beta[1], 2)}. Dangerous.`
+        : out ? `An outlier (studentized residual ${fmt(sr, 1)}) with ordinary leverage: the line hardly moves, but RSE grows ${fmt(f0.rse, 2)} → ${fmt(f.rse, 2)}.`
+          : hi ? `High leverage (${fmt(h / avg, 1)}× the average) but on the line: it agrees with the others, so nothing breaks.`
+            : "An ordinary point: ordinary x, ordinary residual.";
+      if (EX.lev) EX.lev.refresh();
+    }
+    function moveTo(x, y) { pt = { x: clamp(x, -2.9, 5.9), y: clamp(y, -3.8, 9.8) }; render(); }
+    let dragging = false;
+    handle.addEventListener("pointerdown", (ev) => { dragging = true; handle.setPointerCapture(ev.pointerId); ev.preventDefault(); });
+    handle.addEventListener("pointermove", (ev) => { if (!dragging) return; const [x, y] = AiLab.pointerToData(svgNode, p, ev); moveTo(x, y); });
+    const end = () => { dragging = false; };
+    handle.addEventListener("pointerup", end); handle.addEventListener("pointercancel", end);
+    handle.addEventListener("keydown", (ev) => {
+      const step = { ArrowLeft: [-0.2, 0], ArrowRight: [0.2, 0], ArrowUp: [0, 0.3], ArrowDown: [0, -0.3] }[ev.key];
+      if (!step) return;
+      ev.preventDefault(); moveTo(pt.x + step[0], pt.y + step[1]);
+    });
+    document.querySelectorAll("[data-lv]").forEach((b) => b.addEventListener("click", () => moveTo(...PRESET[b.dataset.lv])));
+    $("lv-reset").addEventListener("click", () => moveTo(START.x, START.y));
+    render();
+  })();
+
+  /* ── 6a. Credit: collinear or not ── */
+  (() => {
+    const y = CREDIT.balance, lim = CREDIT.limit;
+    const svgNode = $("co-svg");
+    const fitAge = Stat.ols(lim.map((l, i) => [1, CREDIT.age[i], l]), y), fitRat = Stat.ols(lim.map((l, i) => [1, CREDIT.rating[i], l]), y);
+    /* VIF of each predictor in balance ~ age + rating + limit: regress it on the other two */
+    const cols = { age: CREDIT.age, rating: CREDIT.rating, limit: lim };
+    const vif = Object.keys(cols).map((k) => { const others = Object.keys(cols).filter((o) => o !== k); return 1 / (1 - Stat.ols(y.map((_, i) => [1, ...others.map((o) => cols[o][i])]), cols[k]).r2); });
+    setText("co-vifs", `age ${fmt(vif[0], 2)} · rating ${fmt(vif[1], 2)} · limit ${fmt(vif[2], 2)}`);
+    let pair = "age";
+    function render() {
+      svgNode.replaceChildren();
+      const other = pair === "age" ? CREDIT.age : CREDIT.rating;
+      const p = AiLab.plot(svgNode, pair === "age" ? { xMin: 0, xMax: 14500, yMin: 15, yMax: 105, xTicks: [2000, 6000, 10000, 14000], yTicks: [20, 40, 60, 80, 100], xLabel: "limit ($)", yLabel: "age" }
+        : { xMin: 0, xMax: 14500, yMin: 50, yMax: 1020, xTicks: [2000, 6000, 10000, 14000], yTicks: [200, 400, 600, 800, 1000], xLabel: "limit ($)", yLabel: "rating" });
+      lim.forEach((l, i) => svg("circle", { class: "pt-sm", cx: p.x(l).toFixed(1), cy: p.y(other[i]).toFixed(1), r: 2.8 }, p.layer));
+      const r = Stat.ols(lim.map((l) => [1, l]), other), cor = Math.sqrt(r.r2) * Math.sign(r.beta[1]);
+      setText("co-r", fmt(cor, 3));
+      const f = pair === "age" ? fitAge : fitRat;
+      setText("co-title", pair === "age" ? "balance ~ age + limit" : "balance ~ rating + limit");
+      setHtml("co-table", coefRows(["Intercept", pair, "limit"], f, 3));
+      const st = $("co-status");
+      st.className = pair === "age" ? "status good" : "status bad";
+      st.textContent = pair === "age" ? `No collinearity: limit's SE is ${fmt(fitAge.se[2], 3)}, t = ${fmt(fitAge.t[2], 1)}.`
+        : `High collinearity: limit's SE is ${fmt(fitRat.se[2], 3)}, ${fmt(fitRat.se[2] / fitAge.se[2], 1)}× larger. Its t fell from ${fmt(fitAge.t[2], 1)} to ${fmt(fitRat.t[2], 2)}.`;
+    }
+    $("co-pair").addEventListener("click", (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      pair = b.dataset.pair || "age"; AiLab.pressOne($("co-pair"), "data-pair", pair); render();
+    });
+    render();
+  })();
+
+  /* ── 6b. The RSS valley and the VIF ── */
+  const VA = {};
+  (() => {
+    const svgNode = $("va-svg"), r = AiLab.rng(8), N = 60;
+    const center = (a) => { const m = Stat.mean(a); return a.map((z) => z - m); };
+    const dot = (a, b) => a.reduce((s, z, i) => s + z * b[i], 0);
+    let u = center(Array.from({ length: N }, () => r.normal())), v = center(Array.from({ length: N }, () => r.normal()));
+    v = v.map((z, i) => z - (dot(u, v) / dot(u, u)) * u[i]);
+    u = u.map((z) => z / Math.sqrt(dot(u, u) / N)); v = v.map((z) => z / Math.sqrt(dot(v, v) / N));
+    VA.r2 = () => rhoS.value ** 2;
+    function render() {
+      const rho = rhoS.value, vif = 1 / (1 - rho * rho);
+      svgNode.replaceChildren();
+      const bowl = AiLab.bowl(u.map((z, i) => [z, rho * z + Math.sqrt(1 - rho * rho) * v[i]]), [1, 1], 0);
+      const p = AiLab.contourMap(svgNode, bowl, { xMin: -1.5, xMax: 3.5, yMin: -1.5, yMax: 3.5, xTicks: [-1, 0, 1, 2, 3], yTicks: [-1, 0, 1, 2, 3], xLabel: "β₁", yLabel: "β₂", levels: [0.05, 0.2, 0.5, 1, 2] });
+      const half = 0.3 * Math.sqrt(vif);
+      setLine(svg("line", { class: "whisk" }, p.layer), p.x(1 - half), p.y(-1.2), p.x(1 + half), p.y(-1.2));
+      svg("text", { class: "plot-text unc", x: p.x(1), y: p.y(-1.2) - 10, "text-anchor": "middle" }, p.layer).textContent = "± 2 SE(β̂₁)";
+      setText("va-vif", fmt(vif, vif > 20 ? 1 : 2)); setText("va-se", fmt(Math.sqrt(vif), 2));
+      setHtml("vif-live", `two predictors with r = ${fmt(rho, 2)}: &nbsp; 1 / (1 − ${fmt(rho * rho, 4)}) = ${fmt(vif, vif > 20 ? 1 : 2)}`);
+      const st = $("va-status");
+      st.className = vif > 10 ? "status bad" : vif > 5 ? "status slow" : "status good";
+      st.textContent = vif > 10 ? `VIF ${fmt(vif, 1)}: the standard error of each coefficient is ${fmt(Math.sqrt(vif), 1)}× what it would be without the twin.`
+        : vif > 5 ? `VIF ${fmt(vif, 2)}: in the warning zone (5 to 10).` : `VIF ${fmt(vif, 2)}: no problem. The bowl is ${rho < 0.3 ? "round" : "a bit stretched"}.`;
+      if (EX.vif) EX.vif.refresh();
+    }
+    const rhoS = AiLab.slider($("va-rho"), { symbol: "r", label: "correlation of the two predictors", kind: "neutral", min: 0, max: 0.99, step: 0.01, value: 0.6, onInput: render });
+    $("va-reset").addEventListener("click", () => { rhoS.reset(); render(); });
+    render();
+  })();
+
+  /* ── 8. Linear regression vs KNN ── */
+  (() => {
+    const NTR = 50, NTE = 300, REPS = 8, SIG = 0.5, MAXP = 20;
+    const truth = (x, c) => (1 - c) * (2 + 2 * x) + c * (2 + 2 * x + 3 * Math.sin(2.2 * x));
+    const p = AiLab.plot($("kn-svg"), { xMin: -1, xMax: 1, yMin: -4, yMax: 8, xTicks: [-1, -0.5, 0, 0.5, 1], yTicks: [-4, 0, 4, 8], xLabel: "x₁", yLabel: "y" });
+    const tLine = svg("path", { class: "truth-line" }, p.layer), dots = svg("g", {}, p.layer), lin = svg("path", { class: "fit-curve" }, p.layer);
+    const knn = svg("path", { class: "fit-curve", style: "stroke: var(--neg); stroke-width: 2.4" }, p.layer);
+    const b = AiLab.plot($("kn-bars"), { xMin: 0, xMax: 3, yMin: 0, yMax: 2.4, yTicks: [0, 0.5, 1, 1.5, 2],
+      xTicks: [{ at: 0.5, label: "linear" }, { at: 1.5, label: "KNN, K = 9" }, { at: 2.5, label: "KNN, K = 1" }], yLabel: "test MSE" });
+    setLine(svg("line", { class: "mu-line" }, b.layer), b.x(0), b.y(SIG * SIG), b.x(3), b.y(SIG * SIG));
+    const rects = ["bar-a", "bar-b", "bar-c"].map((cls, i) => svg("rect", { class: cls, x: b.x(i + 0.2), width: b.x(0.6) - b.x(0) }, b.layer));
+    const labels = [0, 1, 2].map((i) => svg("text", { class: "plot-text", x: b.x(i + 0.5), "text-anchor": "middle" }, b.layer));
+    /* fixed random numbers: the sliders change the truth and the number of columns, not the draw */
+    const r = AiLab.rng(2024);
+    const sets = Array.from({ length: REPS }, () => ({ X: Array.from({ length: NTR }, () => Array.from({ length: MAXP }, () => -1 + 2 * r())), e: Array.from({ length: NTR }, () => r.normal()) }));
+    const test = { X: Array.from({ length: NTE }, () => Array.from({ length: MAXP }, () => -1 + 2 * r())), e: Array.from({ length: NTE }, () => r.normal()) };
+    function knnPredict(X, y, x0, dims, K) {
+      const d = X.map((row, i) => { let s = 0; for (let j = 0; j < dims; j += 1) s += (row[j] - x0[j]) ** 2; return [s, i]; }).sort((a, c) => a[0] - c[0]);
+      let t = 0;
+      for (let k = 0; k < K; k += 1) t += y[d[k][1]];
+      return t / K;
+    }
+    function render() {
+      const c = cS.value, dims = pS.value, yT = test.X.map((row, i) => truth(row[0], c) + SIG * test.e[i]);
+      const mse = [0, 0, 0];
+      sets.forEach((set) => {
+        const y = set.X.map((row, i) => truth(row[0], c) + SIG * set.e[i]);
+        const f = Stat.ols(set.X.map((row) => [1, ...row.slice(0, dims)]), y);
+        test.X.forEach((row, i) => {
+          const lp = f.beta[0] + f.beta.slice(1).reduce((s, w, j) => s + w * row[j], 0);
+          mse[0] += (lp - yT[i]) ** 2; mse[1] += (knnPredict(set.X, y, row, dims, 9) - yT[i]) ** 2; mse[2] += (knnPredict(set.X, y, row, dims, 1) - yT[i]) ** 2;
+        });
+      });
+      const vals = mse.map((m) => m / (REPS * NTE));
+      vals.forEach((v, i) => {
+        const h = Math.min(v, 2.4);
+        rects[i].setAttribute("y", b.y(h)); rects[i].setAttribute("height", Math.max(0, b.y(0) - b.y(h)));
+        labels[i].setAttribute("y", b.y(h) - 6 < 24 ? b.y(h) + 18 : b.y(h) - 6); labels[i].textContent = v > 2.4 ? `${fmt(v, 2)} ▲` : fmt(v, 2);
+      });
+      /* the picture: training set 1, seen along x₁ only */
+      const s0 = sets[0], y0 = s0.X.map((row, i) => truth(row[0], c) + SIG * s0.e[i]);
+      tLine.setAttribute("d", pathOf(p, (x) => truth(x, c), -1, 1));
+      dots.replaceChildren();
+      s0.X.forEach((row, i) => svg("circle", { class: "pt", cx: p.x(row[0]).toFixed(1), cy: p.y(clamp(y0[i], -4, 8)).toFixed(1), r: 4 }, dots));
+      const f1 = Stat.ols(s0.X.map((row) => [1, row[0]]), y0);
+      lin.setAttribute("d", pathOf(p, (x) => f1.beta[0] + f1.beta[1] * x, -1, 1, 2));
+      knn.setAttribute("d", pathOf(p, (x) => knnPredict(s0.X, y0, [x], 1, 9), -1, 1, 160));
+      const st = $("kn-status"), linWins = vals[0] <= vals[1];
+      st.className = "status";
+      st.textContent = `${dims} predictor${dims > 1 ? `s (1 real, ${dims - 1} noise)` : ""}: linear ${fmt(vals[0], 2)}, KNN (K = 9) ${fmt(vals[1], 2)}, KNN (K = 1) ${fmt(vals[2], 2)}. ${linWins ? "Linear regression wins." : "KNN with K = 9 wins."} Noise floor ${fmt(SIG * SIG, 2)}.`;
+    }
+    const cS = AiLab.slider($("kn-curve"), { label: "curvature of the truth (0 = a straight line)", kind: "neutral", min: 0, max: 1, step: 0.1, value: 0, format: (v) => fmt(v, 1), onInput: render });
+    const pS = AiLab.slider($("kn-p"), { symbol: "p", label: "predictors (only x₁ matters)", kind: "neutral", min: 1, max: MAXP, step: 1, value: 1, format: (v) => String(v), onInput: render });
+    $("kn-reset").addEventListener("click", () => { cS.reset(); pS.reset(); render(); });
+    render();
+  })();
+
+  /* ── Formula explainers ── */
+  (() => {
+    const S = (cls, t) => `<span class="${cls}">${t}</span>`;
+    const a05 = { href: "10-05-hypothesis-tests-for-regression.html#table", label: "10-05 · Reading a coefficient table", note: "every term added here gets its own row with SE, t and p-value." };
+
+    /* 1. The interaction slope */
+    EX.int = AiLab.explain($("int-formula"), {
+      says: `With a product term in the model, <b>the slope of X<sub>1</sub> is not one number: it is a base slope plus an amount that grows with X<sub>2</sub></b>.`,
+      readAloud: [{ say: "the slope of X one", key: "slope" }, "is", { say: "beta one", key: "b1" }, "plus", { say: "beta three", key: "b3" }, "times", { say: "X two", key: "x2" }],
+      symbols: [
+        { symbol: S("s-param", "β<sub>1</sub>"), name: "beta one", say: "beta one", key: "b1", means: "The slope of X<sub>1</sub> when X<sub>2</sub> = 0. A “main effect”.", example: "0.0191: TV's effect with no radio at all" },
+        { symbol: S("s-param", "β<sub>3</sub>"), name: "beta three", say: "beta three", key: "b3", means: "The interaction coefficient: how much the slope of X<sub>1</sub> changes per unit of X<sub>2</sub>.", example: "0.0011 per $1,000 of radio" },
+        { symbol: S("s-data", "X<sub>2</sub>"), name: "X two", say: "X two", key: "x2", means: "The other predictor.", example: "the radio budget" },
+        { symbol: S("s-data", "X<sub>1</sub>X<sub>2</sub>"), name: "the product", say: "X one times X two", key: "extra", means: "A new column: the two predictors multiplied row by row.", example: "<code>df['TV'] * df['radio']</code>" },
+      ],
+      symbolsRule: `<b>The rule:</b> it is symmetric. The slope of X<sub>2</sub> is β<sub>2</sub> + β<sub>3</sub>X<sub>1</sub>.`,
+      parts: [
+        { key: "b1", fig: "b1", means: "The base slope.", depends: "the fit" },
+        { key: "extra", fig: "b3 x2 extra", means: "The extra slope that X<sub>2</sub> switches on.", depends: "β<sub>3</sub> and the value of X<sub>2</sub>" },
+        { key: "slope", fig: "slope gain", means: "The slope of X<sub>1</sub> at this X<sub>2</sub>.", depends: "moves whenever X<sub>2</sub> moves" },
+      ],
+      buildSteps: [
+        { math: `Y = β<sub>0</sub> + β<sub>1</sub>X<sub>1</sub> + β<sub>2</sub>X<sub>2</sub> + ε`, caption: "The additive model: one fixed slope per predictor." },
+        { math: `Y = β<sub>0</sub> + β<sub>1</sub>X<sub>1</sub> + β<sub>2</sub>X<sub>2</sub> + β<sub>3</sub>X<sub>1</sub>X<sub>2</sub> + ε`, caption: "Add the product as a third predictor. Still linear in the β's. ISLP (3.31).", step: 1 },
+        { math: `= β<sub>0</sub> + (β<sub>1</sub> + β<sub>3</sub>X<sub>2</sub>)·X<sub>1</sub> + β<sub>2</sub>X<sub>2</sub> + ε`, caption: "Collect everything that multiplies X<sub>1</sub>. ISLP (3.32).", step: 3, key: "slope" },
+      ],
+      figure: { kind: "ladder", label: "The slope of TV at one radio budget", digits: 4,
+        data: () => ({ b1: INT.b1, b3: INT.b3, x2: INT.radio() }),
+        rows: [
+          { key: "b1", label: "β₁", kind: "param", unit: "s", calc: (d) => d.b1, how: () => "Table 3.9: TV" },
+          { key: "b3", label: "β₃", kind: "param", calc: (d) => d.b3, how: () => "Table 3.9: TV×radio" },
+          { key: "x2", label: "X₂ (radio)", kind: "data", digits: 0, calc: (d) => d.x2, how: () => "the radio slider, in $1,000" },
+          { key: "extra", label: "β₃ · X₂", kind: "param", unit: "s", calc: (d, v) => v.b3 * v.x2, how: (d, v, t) => `${t(v.b3)} × ${Math.round(v.x2)}` },
+          { key: "slope", label: "slope of X₁", kind: "param", unit: "s", total: true, calc: (d, v) => v.b1 + v.extra, how: (d, v, t) => `${t(v.b1)} + ${t(v.extra)}` },
+          { key: "gain", label: "units per $1k", kind: "pred", digits: 0, calc: (d, v) => v.slope * 1000, how: (d, v, t) => `${t(v.slope)} × 1,000 units` },
+        ],
+        results: [{ token: "slope", label: "slope of TV", kind: "param" }, { token: "gain", label: "units per +$1,000 TV", kind: "pred", digits: 0 }] },
+      steps: [
+        { stage: "b1", title: "The base slope", html: `With no radio advertising, $1,000 of TV goes with β<sub>1</sub> = {b1} thousand units.` },
+        { stage: "x2", title: "The interaction coefficient and X₂", html: `β<sub>3</sub> = {b3}, and the radio budget is {x2|0} (thousand dollars).` },
+        { stage: "extra", title: "The extra slope", html: `{b3} × {x2|0} = <b class="s-param">{extra}</b>.` },
+        { stage: "slope", title: "Add them", html: `{b1} + {extra} = <b class="s-param">{slope}</b>: the slope of TV at this radio budget.` },
+        { stage: "gain", title: "In units sold", html: `Sales are in thousands: {slope} × 1,000 = <b class="s-pred">{gain|0} units</b> per extra $1,000 of TV.` },
+      ],
+      whatIf: [
+        { label: "No radio", set: { x2: 0 }, step: 4, html: `X<sub>2</sub> = 0: the extra slope vanishes. TV is worth {gain|0} units per $1,000, its main effect alone.` },
+        { label: "Radio = 50", set: { x2: 50 }, step: 4, html: `Extra slope {extra}. TV is now worth <b class="s-pred">{gain|0} units</b> per $1,000 (was {gain.before|0}).` },
+        { label: "β₃ = 0 (additive)", set: { b3: 0 }, step: 4, html: `No interaction: the slope is {slope} whatever the radio budget. This is the model ISLP shows to be too simple here.` },
+        { label: "A negative β₃", set: { b3: -0.0003 }, step: 4, html: `Extra slope {extra}: the more radio, the <b>less</b> each TV dollar does ({gain|0} units). An interaction can also dampen.` },
+      ],
+      whatIfReset: "Back to Table 3.9 and the slider",
+      why: [
+        `<b>Why a product?</b> It is the simplest way to let one slope depend on another variable, and least squares can fit it like any other column.`,
+        `<b>Reading trap:</b> with an interaction in the model, β<sub>1</sub> is the effect of X<sub>1</sub> only where X<sub>2</sub> = 0. It is no longer “the effect of X<sub>1</sub>”.`,
+        `<b>Keep the main effects</b> (the hierarchical principle), or the product term has to do their job too.`,
+      ],
+      again: [a05, { href: "../03-neural-networks/03-01-the-neuron.html", label: "03-01 · The neuron", note: "a neural network learns such products by itself; here you add them by hand." },
+        { href: "../12-trees-and-svms/12-01-decision-trees.html", label: "12-01 · Decision trees", note: "a tree splits on one variable inside the region of another: interactions without a formula." }],
+    });
+
+    /* 2. Leverage */
+    EX.lev = AiLab.explain($("lev-formula"), {
+      says: `How much pull one point has on the fit: <b>a base share every point gets, plus its squared distance from the middle of the x values, as a share of everyone's</b>.`,
+      readAloud: [{ say: "h i", key: "h" }, "equals", { say: "one over n", key: "base" }, "plus", { say: "x i minus x-bar, squared", key: "dist" }, "over", { say: "the sum of all such squared distances", key: "sxx" }],
+      symbols: [
+        { symbol: S("s-unc", "h<sub>i</sub>"), name: "leverage of point i", say: "h i", key: "h", means: "Between 1/n and 1. How strongly point i's own y pulls its own fitted value.", example: "0.027 for the most unusual Boston neighborhood" },
+        { symbol: S("s-neutral", "n"), name: "n", say: "n", key: "n", means: "The number of points.", example: "21 in the widget" },
+        { symbol: `${S("s-data", "x<sub>i</sub>")} − ${S("s-data", "x̄")}`, name: "distance from the mean", say: "x i minus x bar", key: "dist", means: "How far this point's x is from the average x.", example: "4.6 − 0.3" },
+        { symbol: `${S("s-neutral", "Σ")} (${S("s-data", "x<sub>i′</sub>")} − ${S("s-data", "x̄")})²`, name: "S x x", say: "the sum of all squared distances", key: "sxx", means: "The same squared distance, added over all points (i′ runs over everyone, this point included).", example: "the S<sub>xx</sub> of 10-04" },
+      ],
+      symbolsRule: `<b>The rule:</b> y does not appear. Leverage is decided by x alone, before you see the response.`,
+      parts: [
+        { key: "base", fig: "n base", means: "The share of an average point.", depends: "only n" },
+        { key: "ratio", fig: "dist sxx ratio", means: "This point's share of the total spread in x.", depends: "how unusual its x is" },
+        { key: "h", fig: "h avg", means: "The leverage.", depends: "compare with the average (p + 1)/n" },
+      ],
+      buildSteps: [
+        { math: `ŷ<sub>i</sub> = h<sub>i</sub>·y<sub>i</sub> + (weights of the other points)`, caption: "A fitted value is a weighted sum of all y's. h<sub>i</sub> is the weight of the point's own y.", step: 5 },
+        { math: `1 / n`, caption: "A point at x̄ only helps to set the height of the line: weight 1/n, like one value in a mean.", step: 1, key: "base" },
+        { math: `(x<sub>i</sub> − x̄)² / Σ (x<sub>i′</sub> − x̄)²`, caption: "A point away from x̄ also helps to set the slope: the further out, the more.", step: 4, key: "ratio" },
+        { math: `h<sub>i</sub> = 1/n + (x<sub>i</sub> − x̄)² / Σ (x<sub>i′</sub> − x̄)²`, caption: "Together: ISLP (3.37).", step: 5, key: "h" },
+      ],
+      figure: { kind: "ladder", label: "The leverage of the red point", digits: 3,
+        data: () => ({ x: LV.x(), n0: LV.n0, m0: LV.m0, s0: LV.s0 }),
+        rows: [
+          { key: "n", label: "n", kind: "neutral", digits: 0, calc: (d) => d.n0 + 1, how: (d) => `${Math.round(d.n0)} blue points + the red one` },
+          { key: "base", label: "1 / n", kind: "neutral", unit: "h", calc: (d, v) => 1 / v.n, how: (d, v) => `1 / ${Math.round(v.n)}`, full: () => 1 },
+          { key: "xbar", label: "x̄", kind: "data", digits: 2, calc: (d, v) => (d.n0 * d.m0 + d.x) / v.n, how: () => "the mean of all x, the red point included" },
+          { key: "dist", label: "(x − x̄)²", kind: "data", unit: "ss", digits: 2, calc: (d, v) => (d.x - v.xbar) ** 2, how: (d, v, t) => `(${fmt(d.x, 2)} − ${fmt(v.xbar, 2)})²` },
+          { key: "sxx", label: "Σ(x − x̄)²", kind: "data", unit: "ss", digits: 2, calc: (d, v) => d.s0 + (d.n0 / v.n) * (d.x - d.m0) ** 2, how: () => "the same, added over all points" },
+          { key: "ratio", label: "share of spread", kind: "vec2", unit: "h", calc: (d, v) => v.dist / v.sxx, how: (d, v) => `${fmt(v.dist, 2)} / ${fmt(v.sxx, 2)}`, full: () => 1 },
+          { key: "h", label: "leverage h", kind: "vec2", unit: "h", total: true, calc: (d, v) => v.base + v.ratio, how: (d, v, t) => `${t(v.base)} + ${t(v.ratio)}`, full: () => 1 },
+          { key: "avg", label: "average h", kind: "neutral", unit: "h", calc: (d, v) => 2 / v.n, how: (d, v) => `(p + 1)/n = 2 / ${Math.round(v.n)}`, full: () => 1 },
+        ],
+        results: [{ token: "h", label: "h", kind: "vec2" }, { token: "avg", label: "average", kind: "neutral" }] },
+      steps: [
+        { stage: "n", title: "Count the points", html: `{n|0} points in the widget.` },
+        { stage: "base", title: "The base share", html: `1 / {n|0} = {base}. Every point has at least this.` },
+        { stage: "xbar", title: "The middle of the x values", html: `x̄ = {xbar|2}. The red point is at x = {x|2}.` },
+        { stage: "dist", title: "Its squared distance", html: `({x|2} − {xbar|2})² = {dist|2}.` },
+        { stage: "ratio", title: "As a share of all squared distances", html: `All points together: {sxx|2}. The red point's share: {dist|2} / {sxx|2} = <b class="s-unc">{ratio}</b>.` },
+        { stage: "avg", title: "Add, and compare with the average", html: `h = {base} + {ratio} = <b class="s-unc">{h}</b>. The average leverage is 2/{n|0} = {avg}.` },
+      ],
+      whatIf: [
+        { label: "At the mean of x", set: { fn: (d) => ({ ...d, x: d.m0 }) }, step: 5, html: `x = x̄: the distance is 0 and h = 1/n = <b class="s-unc">{h}</b>, the smallest possible value. Such a point cannot tilt the line, however odd its y.` },
+        { label: "Far out: x = 6", set: { x: 6 }, step: 5, html: `Distance² {dist|2} of a total {sxx|2}: this one point owns {ratio} of the spread in x. h = <b class="s-unc">{h}</b>, far above the average {avg}.` },
+        { label: "Absurdly far: x = 100", set: { x: 100 }, step: 5, html: `h = <b class="s-unc">{h}</b>, almost 1. The line must pass (nearly) through this point, wherever it is: its fitted value is its own y.` },
+        { label: "5× more ordinary points", set: { scale: { n0: 5, s0: 5 } }, step: 5, html: `n = {n|0}. The same x now has h = <b class="s-unc">{h}</b> (was {h.before}): in a crowd, one point pulls less.` },
+      ],
+      whatIfReset: "Back to the red point",
+      why: [
+        `<b>Why squared distance from x̄?</b> The line pivots around (x̄, ȳ). A point far from the pivot has a long lever arm: the same (x − x̄)² that steadies the slope in SE(β̂<sub>1</sub>).`,
+        `<b>Why it matters:</b> a high-leverage point with a wrong y bends the fit and hides itself: its own residual stays small.`,
+        `<b>Many predictors:</b> same idea, h<sub>i</sub> is the i-th diagonal entry of the “hat” matrix X(XᵀX)⁻¹Xᵀ; statsmodels' <code>hat_matrix_diag</code>.`,
+      ],
+      again: [{ href: "10-04-sampling-and-standard-errors.html#lines", label: "10-04 · SE of the slope", note: "the same Σ(x − x̄)²: spread in x is what pins a slope down." },
+        { href: "10-09-cross-validation-and-bootstrap.html", label: "10-09 · Cross-validation", note: "leave-one-out CV for least squares has a shortcut that divides each residual by 1 − h<sub>i</sub>." },
+        { href: "../02-classic-ml/02-02-loss-functions.html", label: "02-02 · Loss functions", note: "a loss that is calmer about outliers in y (MAE, Huber). It does not help against leverage." }],
+    });
+
+    /* 3. VIF */
+    EX.vif = AiLab.explain($("vif-formula"), {
+      says: `How many times the variance of a coefficient is blown up because its predictor can be predicted from the others: <b>one over the share of the predictor that is its own</b>.`,
+      readAloud: [{ say: "the V I F of beta-j-hat", key: "vif" }, "equals one over", { say: "one minus", key: "left" }, { say: "the R squared of X j regressed on all the other predictors", key: "r2" }],
+      symbols: [
+        { symbol: S("s-unc", "VIF"), name: "variance inflation factor", say: "V I F", key: "vif", means: "Var(β̂<sub>j</sub>) in the full model ÷ its variance with X<sub>j</sub> as the only predictor.", example: "160 for limit next to rating" },
+        { symbol: "R²<sub>X<sub>j</sub>|X<sub>−j</sub></sub>", name: "R squared of X j given the others", say: "the R squared of X j on the others", key: "r2", means: "Fit a regression with X<sub>j</sub> as the <b>response</b> and all other predictors as predictors. Take its R².", example: "limit ~ age + rating: 0.9938" },
+        { symbol: "X<sub>−j</sub>", name: "X minus j", say: "X minus j", key: "r2", means: "All predictors except number j.", example: "for limit: age and rating" },
+        { symbol: "1 − R²", name: "one minus R squared", say: "one minus R squared", key: "left", means: "The share of X<sub>j</sub>'s variation that the others cannot explain: the part that is new information.", example: "0.0062" },
+      ],
+      symbolsRule: `<b>The rule:</b> y does not appear. Collinearity is a property of the predictors alone.`,
+      parts: [
+        { key: "r2", fig: "r2", means: "How well the others rebuild X<sub>j</sub>.", depends: "the correlations among the predictors" },
+        { key: "left", fig: "left", means: "What is unique to X<sub>j</sub>.", depends: "→ 0 as the others explain it fully" },
+        { key: "vif", fig: "vif root", means: "The inflation of the variance; its root inflates the SE.", depends: "explodes as 1 − R² → 0" },
+      ],
+      buildSteps: [
+        { math: `SE(β̂<sub>1</sub>)² = σ² / Σ(x<sub>i</sub> − x̄)²`, caption: "One predictor (10-04): the slope is pinned down by the spread of x.", step: 0 },
+        { math: `SE(β̂<sub>j</sub>)² = σ² / [ Σ(x<sub>ij</sub> − x̄<sub>j</sub>)² · (1 − R²<sub>X<sub>j</sub>|X<sub>−j</sub></sub>) ]`, caption: "Several predictors: only the part of X<sub>j</sub>'s spread that the others do not explain counts.", step: 1 },
+        { math: `VIF = 1 / (1 − R²<sub>X<sub>j</sub>|X<sub>−j</sub></sub>)`, caption: "The ratio of the two: the factor by which the variance grew.", step: 2, key: "vif" },
+      ],
+      figure: { kind: "ladder", label: "From R squared to the VIF", digits: 3,
+        data: () => ({ r2: VA.r2() }),
+        rows: [
+          { key: "r2", label: "R² of Xj on rest", kind: "data", unit: "share", digits: 4, calc: (d) => d.r2, full: () => 1, how: () => "with two predictors: their correlation, squared" },
+          { key: "left", label: "1 − R²", kind: "data", unit: "share", digits: 4, calc: (d, v) => 1 - v.r2, full: () => 1, how: (d, v) => `1 − ${fmt(v.r2, 4)}` },
+          { key: "vif", label: "VIF", kind: "vec2", digits: 2, total: true, calc: (d, v) => 1 / v.left, full: () => 20, how: (d, v) => `1 / ${fmt(v.left, 4)}` },
+          { key: "root", label: "SE grows ×", kind: "vec2", digits: 2, calc: (d, v) => Math.sqrt(v.vif), full: () => 20, how: (d, v) => `√${fmt(v.vif, 2)}` },
+        ],
+        results: [{ token: "vif", label: "VIF", kind: "vec2", digits: 2 }, { token: "root", label: "SE ×", kind: "vec2", digits: 2 }] },
+      steps: [
+        { stage: "r2", title: "How predictable is Xj from the others?", html: `In the valley widget the two predictors have r² = {r2|4}. That is R²<sub>X<sub>j</sub>|X<sub>−j</sub></sub>.` },
+        { stage: "left", title: "What is left that is new", html: `1 − {r2|4} = {left|4} of X<sub>j</sub>'s variation is its own.` },
+        { stage: "vif", title: "Turn it over", html: `1 / {left|4} = <b class="s-unc">{vif|2}</b>. The variance of β̂<sub>j</sub> is this many times larger than without the other predictor.` },
+        { stage: "root", title: "For the standard error", html: `SE is the root of a variance: √{vif|2} = <b class="s-unc">{root|2}</b> times larger. The bars are drawn up to 20.` },
+      ],
+      whatIf: [
+        { label: "Unrelated predictors", set: { r2: 0 }, step: 3, html: `R² = 0: nothing shared. VIF = <b class="s-unc">{vif|2}</b>, the smallest possible value. No inflation.` },
+        { label: "R² = 0.8", set: { r2: 0.8 }, step: 3, html: `VIF = <b class="s-unc">{vif|2}</b>: the lower edge of the “problem” zone (5 to 10). SE × {root|2}.` },
+        { label: "R² = 0.9", set: { r2: 0.9 }, step: 3, html: `VIF = <b class="s-unc">{vif|2}</b>. SE × {root|2}.` },
+        { label: "Credit: limit next to rating", set: { r2: 0.993773 }, step: 3, html: `rating (with age) explains {r2|4} of limit. VIF = <b class="s-unc">{vif|2}</b>; SE × {root|2}. That is the 12-fold SE of ISLP's Table 3.11.` },
+      ],
+      whatIfReset: "Back to the widget's r",
+      why: [
+        `<b>Why 1/(1 − R²)?</b> A slope is learned from the variation of its predictor. If 99% of that variation is a copy of another column, 1% is left to learn from: 100× the variance.`,
+        `<b>Why not just read correlations?</b> R² on <b>all</b> others also catches a predictor that is a mix of three columns, none of which matches it alone.`,
+        `<b>What it does not hurt:</b> the predictions. The valley is flat along its length: every point in it predicts about equally well.`,
+      ],
+      again: [{ href: "10-05-hypothesis-tests-for-regression.html#r2", label: "10-05 · R²", note: "the R² in this formula is the ordinary one, with a predictor in the role of y." },
+        { href: "../11-model-selection-and-nonlinear/11-02-shrinkage-in-depth.html", label: "11-02 · Shrinkage", note: "ridge regression adds a penalty that rounds the valley." },
+        { href: "../11-model-selection-and-nonlinear/11-03-principal-components.html", label: "11-03 · PCA", note: "combining collinear predictors into one new column, systematically." }],
+    });
+  })();
+</script>
+</body>
+</html>

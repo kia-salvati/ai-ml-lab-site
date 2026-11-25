@@ -1,0 +1,1517 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>12-02 · Bagging and random forests: many trees, one answer</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Fits on the x–y pictures */
+    .truth-line { stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 7 6; fill: none; }
+    .ghost-fit { stroke: var(--pred); stroke-width: 1.3; fill: none; opacity: .3; }
+    .one-tree { stroke: var(--param); stroke-width: 1.6; fill: none; opacity: .85; }
+    .probe { stroke: var(--neutral); stroke-width: 1.2; stroke-dasharray: 2 5; }
+    .probe-label { font: 700 13px var(--mono); fill: var(--text-dim); }
+    .pt-small { fill: var(--data); stroke: var(--bg-sunken); stroke-width: 1.2; }
+
+    /* Error curves: which rows the error was measured on (shared train / val / test colors; OOB = val) */
+    .ln { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+    .ln.train { stroke: var(--train); } .ln.oob { stroke: var(--val); } .ln.test { stroke: var(--test); }
+    .ln.faint { opacity: .3; } .ln.thin { stroke-width: 1.6; stroke-dasharray: 5 4; }
+    .level { stroke: var(--neutral); stroke-width: 1.5; stroke-dasharray: 4 5; }
+    .level.single { stroke: var(--test); opacity: .6; }
+    .cursor { stroke: var(--text); stroke-width: 1.5; opacity: .55; }
+    .dot { stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .dot.train { fill: var(--train); } .dot.oob { fill: var(--val); } .dot.test { fill: var(--test); }
+    .note { font: 600 12.5px var(--sans); fill: var(--text-dim); }
+    .note.test { fill: var(--test); } .note.oob { fill: var(--val); } .note.train { fill: var(--train); }
+
+    /* Histogram of averages */
+    .hist-bar { fill: color-mix(in srgb, var(--data) 70%, transparent); }
+    .hist-ghost { fill: color-mix(in srgb, var(--neutral) 28%, transparent); }
+    .band { fill: color-mix(in srgb, var(--loss) 14%, transparent); stroke: var(--loss); stroke-width: 1.2; stroke-dasharray: 4 4; }
+
+    /* In-bag / out-of-bag grid */
+    .oob-svg { cursor: pointer; }
+    .cell-in { fill: color-mix(in srgb, var(--train) 80%, transparent); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .cell-oob { fill: none; stroke: var(--val); stroke-width: 2; }
+    .cell-n { font: 700 11px var(--mono); fill: var(--bg-sunken); text-anchor: middle; pointer-events: none; }
+    .grid-lab { font: 12px var(--mono); fill: var(--text-dim); }
+    .grid-lab.on { fill: var(--text); font-weight: 700; }
+    .row-band { fill: color-mix(in srgb, var(--val) 12%, transparent); stroke: var(--val); stroke-width: 1.2; }
+    .dim-row { opacity: .6; }
+
+    /* Horizontal bars (importance, top splits, error by m) */
+    .hbar { fill: var(--vec2); }
+    .hbar.strong { fill: var(--vec2); }
+    .hbar.count { fill: var(--param); }
+    .hbar.err { fill: color-mix(in srgb, var(--test) 45%, transparent); }
+    .hbar.err.on { fill: var(--test); }
+    .hbar-name { font: 12.5px var(--mono); fill: var(--text); }
+    .hbar-val { font: 700 12.5px var(--mono); fill: var(--text-dim); }
+    .hbar-track { fill: color-mix(in srgb, var(--neutral) 10%, transparent); }
+    @media (max-width: 640px) {
+      .note, .probe-label, .hbar-name, .hbar-val, .grid-lab { font-size: 16px; }
+      .cell-n { font-size: 14px; }
+    }
+
+    .readout.tight { gap: 4px 18px; }
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .s-imp { color: var(--vec2); font-weight: 700; }
+    .c-imp { --c: var(--vec2); }
+    .letters td:first-child { font-family: var(--math); font-size: 1.1rem; font-weight: 700; white-space: nowrap; }
+    pre.code { white-space: pre; overflow-x: auto; }
+    pre.code .cm { color: var(--text-dim); }
+    .then-now td:nth-child(n+2) { font-family: var(--mono); white-space: nowrap; }
+    /* Explainer dictionary on a phone: a slightly smaller symbol (the symbol column itself is sized by style.css). */
+    @media (max-width: 640px) { .ex-word .ex-sym { font-size: 1.15rem; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="12-01-decision-trees.html">12-01 Decision trees</a>
+  <a href="12-02-bagging-and-random-forests.html">12-02 Bagging &amp; forests</a>
+  <a href="12-03-boosting-and-bart.html">12-03 Boosting &amp; BART</a>
+  <a href="12-04-support-vector-classifiers.html">12-04 Support vector classifiers</a>
+  <a href="12-05-kernels-and-svms.html">12-05 Kernels &amp; SVMs</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 12 · Lesson 02 · ~40 min</span>
+  <h1>Bagging and random forests: many trees, one answer</h1>
+  <p class="lede">One decision tree is easy to read and <b>jumpy</b>: change the data a little and you get another tree.
+    Grow hundreds of trees on reshuffled copies of the data and <b>average</b> them. The jumps cancel out.
+    That is <b>bagging</b>. Stop the trees from all looking alike and you get a <b>random forest</b>.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data / true y</span>
+    <span class="chip c-param">what a tree learned: cut points, leaf values</span>
+    <span class="chip c-pred">prediction (one tree, the average)</span>
+    <span class="chip c-loss">error · variance</span>
+    <span class="chip c-neutral">settings and sizes: B, m, n, p · hidden truth</span>
+    <span class="chip c-train">this page: measured on training rows</span>
+    <span class="chip c-val">this page: out-of-bag (OOB)</span>
+    <span class="chip c-test">this page: on test rows</span>
+    <span class="chip c-imp">this page: variable importance</span>
+  </div>
+
+  <div class="callout warn">
+    <strong>Letters that mean something else here</strong>
+    ISLP reuses letters this course already gave away. On this page:
+    <div class="table-scroll"><table class="letters">
+      <tr><th>Letter</th><th>Here (ISLP ch 8)</th><th>Elsewhere in this course</th></tr>
+      <tr><td class="s-neutral">B</td><td>number of trees = number of bootstrap samples</td><td>batch size (<a href="../02-classic-ml/02-03-gradient-descent-deep-dive.html">02-03</a>)</td></tr>
+      <tr><td class="s-neutral">m</td><td>how many predictors one split may try</td><td>a momentum memory in Adam (02-03)</td></tr>
+      <tr><td class="s-neutral">p</td><td>number of predictors. Write "p predictors", never just p</td><td>d features (02-01); p = a probability (02-04)</td></tr>
+      <tr><td class="s-neutral">n</td><td>number of training rows</td><td>the same</td></tr>
+      <tr><td class="s-loss">σ²</td><td>variance of <b>one</b> tree's prediction (or of one value)</td><td>noise variance (02-05)</td></tr>
+    </table></div>
+    Words: ISLP's <b>predictor</b> = our <b>feature</b>; <b>observation</b> = one <b>row</b>; <b>response</b> = <span class="s-data">y</span>.
+    ISLP's coefficients β<sub>j</sub> are our weights <span class="s-param">w<sub>j</sub></span>. Trees have none: a tree's learned part is its cut points and leaf values.
+  </div>
+
+  <div class="callout why">
+    <strong>You already do this in production</strong>
+    One health probe flaps. So you take several and <b>average</b>, or let replicas <b>vote</b> (a quorum).
+    That only helps when the probes fail <b>independently</b>: five probes from the same rack fail together.
+    This lesson is those two ideas, applied to models: average many, and keep them from failing the same way.
+  </div>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="jumpy">1. One tree is jumpy</h2>
+  <p>A deep tree (<a href="12-01-decision-trees.html#regions">12-01</a>) cuts the data until every leaf holds one row. It follows the noise.
+    Give it a second training set from the same source, and it draws a different staircase. ISLP: split the data in two halves at random, fit a tree to each, and the two results "could be quite different".
+    That is <span class="s-loss">high variance</span> (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#bias-variance">02-05 §2</a>).</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="jp-svg" viewBox="0 0 560 380" role="img" aria-label="Fits from several training sets drawn over each other"></svg>
+          <p class="legendline"><span class="s-data">●</span> the newest training set (40 rows) · <span class="s-pred">━</span> the fits, one per training set ·
+            <span class="s-neutral">┅</span> hidden truth</p></div>
+        <div class="btn-row pick" id="jp-kind">
+          <button data-kind="tree" aria-pressed="true">deep tree</button>
+          <button data-kind="line" aria-pressed="false">straight line</button>
+        </div>
+        <div class="btn-row">
+          <button class="primary" id="jp-new">🎲 New training set</button>
+          <button id="jp-many">▶ Draw 20 sets</button>
+          <button id="jp-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="readout tight">
+          <span>training sets drawn <b id="jp-count"></b></span>
+        </div>
+        <div class="readout tight">
+          <span>prediction at load = 5: spread over the sets (standard deviation)</span>
+        </div>
+        <div class="readout tight">
+          <span>deep tree <b class="s-loss" id="jp-tree"></b></span>
+          <span>straight line <b class="s-loss" id="jp-line"></b></span>
+        </div>
+        <p class="status" id="jp-status"></p>
+        <p class="small muted">Made-up data: <span class="s-data">x</span> = load on a service (thousand requests / s), <span class="s-data">y</span> = p95 latency (ms).
+          The hidden curve plus noise with standard deviation 14 ms.</p>
+        <div class="callout math" style="margin-bottom:0">
+          <strong>Low bias, high variance</strong>
+          The staircases are right <b>on average</b>: they wander around the dashed curve (low bias). Each single one is far off in places (high variance).
+          The straight line hardly moves (low variance) but has the wrong shape (bias). ISLP: linear regression has low variance when n ÷ (p predictors) is moderately large.
+        </div>
+      </div>
+    </div>
+  </div>
+  <p>An <b>ensemble</b> combines many simple models (ISLP: "building blocks", also called <b>weak learners</b>, since each alone may be mediocre) into one strong model.
+    This lesson and <a href="12-03-boosting-and-bart.html">12-03</a> cover four ensembles of trees. First: why averaging helps at all.</p>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="averaging">2. Averaging cuts variance</h2>
+  <p>Take <span class="s-neutral">n</span> independent measurements Z<sub>1</sub> … Z<sub>n</sub>. Each has variance <span class="s-loss">σ²</span>. Their mean Z̄ has a smaller variance:</p>
+  <div class="formula" id="avg-formula">
+    <span class="eq"><span data-sym="var"><span class="s-loss">Var</span>(<span class="s-pred" data-sym="zbar">Z̄</span>)</span> =
+      <span class="frac"><span class="s-loss" data-sym="s2">σ²</span><span class="s-neutral" data-sym="n">n</span></span></span>
+    <span class="eq"><span class="live" id="avg-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-loss">σ²</dt><dd><b>sigma squared</b>: the variance of one measurement. How far a single value typically lands from the true value, squared.</dd>
+    <dt class="s-neutral">n</dt><dd>how many <b>independent</b> measurements you average.</dd>
+    <dt class="s-pred">Z̄</dt><dd><b>Z bar</b>: their mean. The number you report.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="avg-svg" viewBox="0 0 560 300" role="img" aria-label="Histogram of 3,000 averages"></svg>
+          <p class="legendline"><span class="s-data">▮</span> 3,000 averages of <span class="s-neutral">n</span> probes · <span class="s-neutral">▮</span> single probes (n = 1) ·
+            <span class="s-loss">┆</span> true value ± one standard deviation of the average</p></div>
+        <div id="avg-slider"></div>
+        <div class="btn-row"><button id="avg-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout tight">
+          <span>one probe: <span class="s-loss">σ²</span> = <b class="s-loss">400</b> (σ = 20 ms)</span>
+        </div>
+        <div class="readout tight">
+          <span>formula <span class="s-loss">σ²</span> ÷ <span class="s-neutral">n</span> = <b class="s-loss" id="avg-formula-val"></b></span>
+          <span>measured on the 3,000 averages <b class="s-loss" id="avg-measured"></b></span>
+        </div>
+        <p class="status" id="avg-status"></p>
+        <p class="small muted">A latency probe reads the true 100 ms plus noise. Average <span class="s-neutral">n</span> probes; repeat 3,000 times; draw the histogram.</p>
+      </div>
+    </div>
+  </div>
+  <div class="callout why">
+    <strong>From numbers to models</strong>
+    A model's prediction at a point is also a noisy number: it depends on which training set you happened to get.
+    So: train on <span class="s-neutral">B</span> separate training sets and average the <span class="s-neutral">B</span> predictions
+    <span class="mexpr"><span class="s-pred">f̂<sub>avg</sub>(x)</span> = (1 / <span class="s-neutral">B</span>) Σ <span class="s-pred">f̂<sup>b</sup>(x)</span></span>.
+    Lower variance, same bias. The catch: you have <b>one</b> training set, not <span class="s-neutral">B</span>.
+  </div>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="bagging">3. Bagging = bootstrap + aggregate</h2>
+  <p>No extra training sets? <b>Fake them.</b> The <b>bootstrap</b>
+    (<a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#bootstrap">10-09 §8</a>) draws <span class="s-neutral">n</span> rows from your <span class="s-neutral">n</span> rows
+    <b>with replacement</b>: some rows come twice, some not at all. Do that <span class="s-neutral">B</span> times, grow one tree per sample, average.</p>
+  <div class="formula" id="bag-formula">
+    <span class="eq"><span class="s-pred" data-sym="bag">f̂<sub>bag</sub>(<span class="s-data">x</span>)</span> =
+      <span class="frac" data-sym="over"><span>1</span><span class="s-neutral" data-sym="B">B</span></span>
+      <span data-sym="sum"><span class="big s-neutral">Σ</span><sub class="s-neutral">b = 1 … B</sub></span>
+      <span class="s-pred" data-sym="tree">f̂<sup>*b</sup>(<span class="s-data">x</span>)</span></span>
+    <span class="eq"><span class="live" id="bag-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">f̂<sup>*b</sup>(x)</dt><dd>the prediction of tree number b at x. The star says: trained on a <b>bootstrap</b> sample, not on the original rows.</dd>
+    <dt class="s-neutral">B</dt><dd>how many bootstrap samples = how many trees. You pick it.</dd>
+    <dt class="s-pred">f̂<sub>bag</sub>(x)</dt><dd>the bagged prediction: the plain average of the B trees.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="bg-svg" viewBox="0 0 560 380" role="img" aria-label="One bootstrap tree and the average of B trees"></svg>
+          <p class="legendline"><span class="s-data">●</span> 40 training rows · <span class="s-param">━</span> tree number B alone · <span class="s-pred">━</span> average of trees 1 … B ·
+            <span class="s-neutral">┅</span> hidden truth</p></div>
+        <div id="bg-slider"></div>
+        <div class="btn-row">
+          <button class="primary" id="bg-play">▶ Add trees 1 → 200</button>
+          <button id="bg-new">🎲 New bootstrap draws</button>
+          <button id="bg-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="stage"><svg id="bg-chart" viewBox="0 0 560 300" role="img" aria-label="Test error against the number of trees"></svg>
+          <p class="legendline"><span class="s-test">━</span> test MSE of the average · <span class="s-test">┅</span> one tree on all 40 rows · <span class="s-neutral">┅</span> noise floor (14² = 196)</p></div>
+        <div class="readout tight">
+          <span><span class="s-test">test</span> MSE, average of <b class="s-neutral" id="bg-b"></b> trees <b class="s-test" id="bg-test"></b></span>
+          <span>one tree, all rows <b class="s-test" id="bg-single"></b></span>
+        </div>
+        <p class="status" id="bg-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Watch the staircase smooth out</strong>
+    <ol>
+      <li>B = 1: one tree on one bootstrap sample. A rough staircase. It is <b>worse</b> than a tree on all the rows: it saw only about 63% of them.</li>
+      <li>Press <b>▶ Add trees</b>. The <span class="s-pred">average</span> gets many small steps instead of a few big ones. The <span class="s-test">test</span> error falls, then goes flat.</li>
+      <li>Drag B to 200. Nothing bad happens: more trees never overfit. They only stop helping.</li>
+      <li>Press <b>🎲 New bootstrap draws</b>: other trees, about the same average.</li>
+    </ol>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>Bagging, as ISLP states it</th><th>Why</th></tr>
+    <tr><td>Trees are grown <b>deep</b> and <b>not pruned</b></td><td>each tree: low bias, high variance. Averaging removes variance, it cannot remove bias. So start with low bias</td></tr>
+    <tr><td>Regression: <b>average</b> the B predictions</td><td>the formula above</td></tr>
+    <tr><td>Classification: <b>majority vote</b></td><td>each tree names a class; the most common class among the B answers wins (ISLP: "the simplest" of a few approaches)</td></tr>
+    <tr><td><span class="s-neutral">B</span> is <b>not critical</b></td><td>a very large B does not overfit. Use enough for the error to settle. The book: B = 100 is enough on its Heart data (Fig 8.8)</td></tr>
+    <tr><td>Works for many methods</td><td>"a general-purpose procedure for reducing the variance"; it pays most for jumpy models like trees</td></tr>
+  </table></div>
+  <div class="callout book">
+    <strong>The book's example; here</strong>
+    The book bags classification trees on its <b>Heart</b> data (303 patients, 13 predictors): the bagged test error is "slightly lower" than a single tree's (Fig 8.8).
+    Heart.csv is not shipped with the <code>ISLP</code> package, so this page uses made-up service data, computed live in your browser. The lab runs the book's own code on <b>Boston</b>.
+  </div>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="pipeline">4. The whole pipeline, step by step</h2>
+  <p>Now a data set with <span class="s-neutral">p</span> = 9 predictors: nine metrics of a service, and its p95 latency as <span class="s-data">y</span>.
+    100 training rows, 500 test rows. Follow the rows through bagging, break the scoring, fix it, then break the averaging and fix that too.</p>
+  <div class="card">
+    <div id="bag-scene"></div>
+  </div>
+  <p class="small muted">The data is made up: every metric is scaled to mean 0, they move together (correlation 0.6), <code>queue_len</code> is by far the strongest, and the noise has standard deviation 10 ms.
+    Every number in the scene is computed in this page from that data.</p>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="oob">5. Out-of-bag error: a test set for free</h2>
+  <p>A bootstrap sample leaves rows out. Those rows are that tree's <b>out-of-bag</b> (<span class="s-val">OOB</span>) rows: fresh data, for that tree.</p>
+  <div class="formula" id="oob-formula">
+    <span class="eq">Pr(<span data-sym="out">a row is <span class="s-val">out of the bag</span></span>) =
+      <span data-sym="pow"><span data-sym="miss">( 1 − <span class="frac"><span>1</span><span class="s-neutral" data-sym="n">n</span></span> )</span><sup class="s-neutral" data-sym="n">n</sup></span></span>
+    <span class="eq cont">≈ <span data-sym="lim">e<sup>−1</sup> ≈ 0.368</span></span>
+  </div>
+  <dl class="legend">
+    <dt>1 − 1/<span class="s-neutral">n</span></dt><dd>one draw picks one of the <span class="s-neutral">n</span> rows at random, so it <b>misses</b> a given row with this probability.</dd>
+    <dt>( … )<sup class="s-neutral">n</sup></dt><dd>a bootstrap sample is <span class="s-neutral">n</span> independent draws. All of them must miss.</dd>
+    <dt>e<sup>−1</sup></dt><dd>what it tends to for large n: 0.368. So a tree uses about <b>two-thirds</b> of the rows and leaves <b>one-third</b> out. (ISLP ch 5, exercise 2.)</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="oob-svg" class="oob-svg" viewBox="0 0 560 420" role="img" aria-label="Which of the first 12 trees saw which of the first 12 rows"></svg>
+          <p class="legendline"><span class="s-train">■</span> the tree trained on this row (a number = how many copies) · <span class="s-val">□</span> out-of-bag: the tree never saw it. Click a row.</p></div>
+        <div id="oob-slider"></div>
+        <div class="btn-row"><button id="oob-reset">↺ Reset</button></div>
+        <p class="status" id="oob-status"></p>
+      </div>
+      <div>
+        <div class="stage"><svg id="oob-chart" viewBox="0 0 560 300" role="img" aria-label="Training, out-of-bag and test error against the number of trees"></svg>
+          <p class="legendline"><span class="s-train">━</span> scored on the training rows, all trees · <span class="s-val">━</span> OOB · <span class="s-test">━</span> test rows</p></div>
+        <div class="readout tight">
+          <span>B = 120 · <span class="s-train">train</span> MSE <b class="s-train" id="oob-train"></b></span>
+          <span><span class="s-val">OOB</span> MSE <b class="s-val" id="oob-oob"></b></span>
+          <span><span class="s-test">test</span> MSE <b class="s-test" id="oob-test"></b></span>
+        </div>
+        <div class="readout tight">
+          <span>rows left out per tree, measured <b class="s-val" id="oob-frac"></b></span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>The OOB recipe (ISLP 8.2.1)</th><th>On this page</th></tr>
+    <tr><td>For row i, take only the trees where row i was OOB: about B/3 of them</td><td id="oob-t1"></td></tr>
+    <tr><td>Average their predictions (classification: majority vote) → one OOB prediction per row</td><td id="oob-t2"></td></tr>
+    <tr><td>Do it for all n rows → OOB MSE (or OOB classification error)</td><td id="oob-t3"></td></tr>
+  </table></div>
+  <div class="callout why">
+    <strong>Why it is a valid test estimate</strong>
+    Each row is predicted only by trees that <b>were not fit with it</b>. Same rule as a held-out set (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html">02-06</a>), without holding anything out and without refitting.
+    ISLP: with B large enough, OOB error is "virtually equivalent" to leave-one-out cross-validation, and it is handy on large data where cross-validation would be slow.<br>
+    A small pessimism (not in ISLP): the OOB prediction averages only ~B/3 trees, so early in the curve it is worse than the full forest. Look at the left end of the amber line.
+  </div>
+  <div class="callout book">
+    <strong>The book's figure</strong>
+    Fig 8.8 (Heart): the OOB error of bagging and of the random forest, next to their test error. There the OOB lines are "by chance" considerably lower than the test lines.
+    OOB is an estimate from few rows: it has noise, like any validation score.
+  </div>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="importance">6. Which variables matter? Variable importance</h2>
+  <p>One tree is a picture you can read (<a href="12-01-decision-trees.html#pros-cons">12-01</a>). 120 trees are not. ISLP: bagging improves accuracy "at the expense of interpretability".
+    One summary survives: every split lowers the RSS (<a href="12-01-decision-trees.html#split">12-01 §split</a>). Add up the drops <b>per predictor</b>, average over the trees.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="imp-svg" viewBox="0 0 560 330" role="img" aria-label="Variable importance of the nine metrics"></svg>
+          <p class="legendline"><span class="s-imp">▮</span> mean decrease in RSS from splits on this predictor, as % of the largest (the way ISLP's Fig 8.9 is drawn)</p></div>
+        <div class="btn-row pick" id="imp-kind">
+          <button data-m="9" aria-pressed="true">bagging (m = 9)</button>
+          <button data-m="3" aria-pressed="false">random forest (m = 3)</button>
+        </div>
+      </div>
+      <div>
+        <p class="status" id="imp-status"></p>
+        <ul>
+          <li><b>Regression trees:</b> total decrease in <span class="s-loss">RSS</span> from splits on the predictor, averaged over all B trees.</li>
+          <li><b>Classification trees:</b> the same with the <span class="s-loss">Gini index</span> (<a href="12-01-decision-trees.html#gini">12-01</a>).</li>
+          <li>A large value = an important predictor. It is a <b>relative</b> measure: read the order, not the units.</li>
+        </ul>
+        <p class="small muted">The book's Fig 8.9 (Heart): <code>Thal</code>, <code>Ca</code> and <code>ChestPain</code> have the largest mean decrease in Gini index.<br>
+          Good to know (not in ISLP): correlated predictors <b>share</b> the credit, and importance says "the trees used it", not "it causes y".
+          The truth here: <code>queue_len</code> is strong, the other eight are equal. The bars for those eight differ by chance alone.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ─────────────────────────────── 7 -->
+  <h2 id="forest">7. Random forests: stop the trees from looking alike</h2>
+  <p>σ²/n needs <b>independent</b> values. Bagged trees are not: they are grown on overlapping copies of the same rows.
+    And if one predictor is very strong, ISLP notes, "most or all of the trees will use this strong predictor in the top split", so the trees look alike and their predictions are <b>highly correlated</b>.
+    Averaging correlated things helps less.</p>
+  <p>The random forest's tweak: <b>each time a split is considered, draw a fresh random sample of <span class="s-neutral">m</span> of the <span class="s-neutral">p</span> predictors. The split may use only one of those.</b>
+    Typically <span class="mexpr"><span class="s-neutral">m</span> ≈ √<span class="s-neutral">p</span></span> (the book: 4 of 13 on Heart; here 3 of 9).</p>
+  <div class="formula" id="rho-formula">
+    <span class="eq"><span data-sym="var"><span class="s-loss">Var</span>(average of <span class="s-neutral">B</span> trees)</span> =
+      <span data-sym="floor"><span class="s-neutral" data-sym="rho">ρ</span> <span class="s-loss" data-sym="s2">σ²</span></span></span>
+    <span class="eq cont">+ <span data-sym="rest"><span class="frac"><span>1 − <span class="s-neutral" data-sym="rho">ρ</span></span><span class="s-neutral" data-sym="B">B</span></span> <span class="s-loss" data-sym="s2">σ²</span></span></span>
+    <span class="eq"><span class="live" id="rho-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-loss">σ²</dt><dd>variance of <b>one</b> tree's prediction at a point (over training sets and bootstrap draws).</dd>
+    <dt class="s-neutral">ρ</dt><dd><b>rho</b>: the correlation between two trees' predictions. 0 = independent, 1 = identical.</dd>
+    <dt class="s-neutral">B</dt><dd>number of trees. It shrinks only the second part.</dd>
+  </dl>
+  <p class="small muted">➕ This formula is <b>not in ISLP</b>. ISLP says it in words ("averaging many highly correlated quantities does not lead to as large of a reduction in variance").
+    The formula is from the same authors' advanced book (<i>The Elements of Statistical Learning</i>, eq. 15.1). With ρ = 0 it is section 2's σ²/B.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div id="rf-m"></div>
+        <div class="stage"><svg id="rf-top" viewBox="0 0 560 300" role="img" aria-label="Which predictor the first split of each tree uses"></svg>
+          <p class="legendline"><span class="s-param">▮</span> number of trees (of 120) whose <b>top split</b> uses this predictor</p></div>
+        <div class="stage"><svg id="rf-bym" viewBox="0 0 560 190" role="img" aria-label="Test error for each m"></svg>
+          <p class="legendline"><span class="s-test">▮</span> test MSE with 120 trees, for each <span class="s-neutral">m</span>. m = 9 = p is bagging.</p></div>
+      </div>
+      <div>
+        <div class="stage"><svg id="rf-chart" viewBox="0 0 560 300" role="img" aria-label="Test error against the number of trees, bagging and the chosen m"></svg>
+          <p class="legendline"><span class="s-test">━</span> test MSE, the chosen <span class="s-neutral">m</span> · <span class="s-test">┅</span> bagging (m = 9) · <span class="s-val">━</span> OOB, the chosen m</p></div>
+        <div id="rf-b"></div>
+        <div class="readout tight">
+          <span>one tree <span class="s-loss">σ²</span> <b class="s-loss" id="rf-s2"></b></span>
+          <span>two trees <span class="s-neutral">ρ</span> <b class="s-neutral" id="rf-rho"></b></span>
+          <span>floor <span class="s-neutral">ρ</span><span class="s-loss">σ²</span> <b class="s-loss" id="rf-floor"></b></span>
+        </div>
+        <div class="readout tight">
+          <span><span class="s-test">test</span> MSE <b class="s-test" id="rf-test"></b></span>
+          <span><span class="s-val">OOB</span> MSE <b class="s-val" id="rf-oob"></b></span>
+        </div>
+        <div class="btn-row">
+          <button id="rf-sqrt">★ m = √p = 3</button>
+          <button id="rf-reset">↺ Reset</button>
+        </div>
+        <p class="status" id="rf-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Decorrelate</strong>
+    <ol>
+      <li>m = 9 (bagging): <b>every</b> tree splits first on <code>queue_len</code>. The trees agree on the big picture, so they make the same mistakes.</li>
+      <li>m = 3: a split sees <code>queue_len</code> only when it is among the 3 drawn: 3 times in 9. Other predictors get the top split. <span class="s-neutral">ρ</span> drops, the <span class="s-test">test</span> error drops.</li>
+      <li>m = 1: every split is on one random predictor. Trees are very different (low <span class="s-neutral">ρ</span>) but each is poor: <span class="s-loss">σ²</span> and bias go up. Too much of a good thing.</li>
+      <li>Drag B: both curves go flat. More trees never hurt, they just stop helping, at different heights.</li>
+    </ol>
+  </div>
+  <div class="callout math">
+    <strong>ISLP's count: (p − m) / p of the splits never see the strong predictor</strong>
+    With <span class="s-neutral">m</span> of <span class="s-neutral">p</span> drawn, a given predictor is missing from the draw with probability (p − m) / p.
+    Here: (9 − 3) / 9 = 67%. Measured above: the top split uses <code>queue_len</code> in <b id="rf-top0"></b> of 120 trees at m = 3.
+    "So other predictors will have more of a chance." ISLP calls this <b>decorrelating</b> the trees.
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th><span class="s-neutral keep-case">m</span></th><th>What you get</th></tr>
+    <tr><td>m = p</td><td><b>bagging</b>. A random forest with m = p "amounts simply to bagging"</td></tr>
+    <tr><td>m ≈ √p</td><td>the usual random forest for classification</td></tr>
+    <tr><td>small m</td><td>helps most "when we have a large number of correlated predictors"</td></tr>
+    <tr><td>any m</td><td>like bagging, a forest does <b>not overfit as B grows</b>: use enough trees for the error to settle</td></tr>
+  </table></div>
+  <div class="callout book">
+    <strong>The book's big example: 15 cancer classes from gene expression</strong>
+    349 patients, 4,718 genes measured; 15 classes (normal, or one of 14 cancer types). The forest uses the 500 genes with the largest variance in the training set, so p = 500.
+    <ul>
+      <li>A single classification tree: 45.7% test error. The <b>null rate</b>, always answering the most common class (normal): 75.4%. (Always compare with the dumbest baseline: <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#imbalance">02-06 §6</a>.)</li>
+      <li>Fig 8.10 compares m = p (bagging), m = p/2 and m = √p: all far below the single tree; m = √p gives "a small improvement" over bagging.</li>
+      <li>About 400 trees are enough; the curves stay flat after that. No overfitting in B.</li>
+      <li>On Heart (Fig 8.8), m = √p lowers both the test error and the OOB error compared with bagging.</li>
+    </ul>
+    Here: the same pattern on made-up data. Bagging <b id="bk-bag"></b>, m = 3 <b id="bk-rf"></b>, one tree on all rows <b id="bk-one"></b> (test MSE).
+  </div>
+
+  <!-- ─────────────────────────────── 8 -->
+  <h2 id="code">8. The book's code (lab 8.3.3)</h2>
+  <p>scikit-learn has one class for both. The book's key line: bagging "is simply a special case of a random forest with m = p".</p>
+<pre class="code"><code><span class="cm"># the lab's imports (8.3): sklearn's forest, under the book's short name RF</span>
+import numpy as np, pandas as pd
+import sklearn.model_selection as skm
+from ISLP import load_data
+from ISLP.models import ModelSpec as MS
+from sklearn.ensemble import RandomForestRegressor as RF
+
+Boston = load_data("Boston")                                   <span class="cm"># 506 suburbs, 12 predictors, y = medv (median home value, $1000s)</span>
+model = MS(Boston.columns.drop('medv'), intercept=False)       <span class="cm"># model matrix without an intercept column: trees need none</span>
+D = model.fit_transform(Boston)
+feature_names = list(D.columns)
+X = np.asarray(D)
+(X_train, X_test, y_train, y_test) = skm.train_test_split(X, Boston['medv'], test_size=0.3, random_state=0)
+
+<span class="cm"># Bagging: every split may try all p = 12 predictors</span>
+bag_boston = RF(max_features=X_train.shape[1], random_state=0)
+bag_boston.fit(X_train, y_train)
+y_hat_bag = bag_boston.predict(X_test)                         <span class="cm"># the average of the 100 trees</span>
+np.mean((y_test - y_hat_bag)**2)                               <span class="cm"># test MSE</span>
+
+<span class="cm"># More trees: n_estimators is the book's B (default 100)</span>
+bag_boston = RF(max_features=X_train.shape[1], n_estimators=500, random_state=0).fit(X_train, y_train)
+
+<span class="cm"># Random forest: m = 6 of 12</span>
+RF_boston = RF(max_features=6, random_state=0).fit(X_train, y_train)
+y_hat_RF = RF_boston.predict(X_test)
+np.mean((y_test - y_hat_RF)**2)
+
+<span class="cm"># Variable importance, largest first</span>
+feature_imp = pd.DataFrame({'importance': RF_boston.feature_importances_}, index=feature_names)
+feature_imp.sort_values(by='importance', ascending=False)</code></pre>
+  <div class="table-scroll"><table class="calls">
+    <tr><th>Argument / attribute</th><th>The book's name</th><th>What it does</th></tr>
+    <tr><td><code>n_estimators</code></td><td><span class="s-neutral">B</span></td><td>number of trees. Default 100</td></tr>
+    <tr><td><code>max_features</code></td><td><span class="s-neutral">m</span></td><td>predictors drawn per split. An int = that many; a float = that share; <code>"sqrt"</code> = √p</td></tr>
+    <tr><td><code>random_state</code></td><td>–</td><td>seed for the bootstrap draws and the per-split draws. Same seed = same forest</td></tr>
+    <tr><td><code>feature_importances_</code></td><td>variable importance</td><td>mean decrease in impurity (RSS for regression) per predictor, scaled so that all sum to 1</td></tr>
+    <tr><td><code>bootstrap=True</code> (default)</td><td>bootstrap samples</td><td><code>False</code> = every tree gets all the rows (then only <code>max_features</code> makes trees differ)</td></tr>
+    <tr><td><code>oob_score=True</code>, <code>oob_prediction_</code>, <code>oob_score_</code></td><td>OOB error (8.2.1)</td><td>not in the book's lab. See the box below</td></tr>
+    <tr><td><code>n_jobs=-1</code></td><td>–</td><td>grow the trees on all CPU cores. The trees are independent, so this is easy to run in parallel</td></tr>
+  </table></div>
+  <div class="table-scroll"><table class="then-now calls">
+    <tr><th>Test MSE on Boston (<span class="keep-case">medv</span> in $1000s)</th><th>the book prints</th><th>today (sklearn 1.9)</th></tr>
+    <tr><td>one pruned tree (lab 8.3.2, <a href="12-01-decision-trees.html#pruning">12-01</a>)</td><td>28.07</td><td>28.07</td></tr>
+    <tr><td>bagging, <code>max_features=12</code>, 100 trees</td><td>14.63</td><td>14.61</td></tr>
+    <tr><td>bagging, 500 trees</td><td>14.61</td><td>14.61</td></tr>
+    <tr><td>random forest, <code>max_features=6</code></td><td>20.04</td><td>20.26</td></tr>
+    <tr><td>importance: <code>lstat</code>, <code>rm</code>, then the rest</td><td>0.369, 0.334, ≤ 0.057</td><td>0.357, 0.332, ≤ 0.068</td></tr>
+  </table></div>
+  <ul>
+    <li><b>Bagging halves the error</b> of the pruned single tree: 28.07 → about 14.6. √14.6 ≈ 3.8: predictions within about $3,800 of the true median home value.</li>
+    <li><b>500 trees instead of 100</b> changes nothing. The book: bagging and random forests "cannot overfit by increasing the number of trees, but can underfit if the number is too small".</li>
+    <li><b>The random forest is worse here</b> (about 20 against 14.6). m &lt; p is no free win: Boston has few predictors and two dominant ones (<code>lstat</code>, <code>rm</code>). Treat <span class="s-neutral">m</span> as a setting and pick it by OOB error or cross-validation.</li>
+    <li><b>Importance</b>: <code>lstat</code> (share of lower-status households) and <code>rm</code> (rooms per home) are "by far the two most important".</li>
+    <li><b>The small differences</b> (14.63 → 14.61, 20.04 → 20.26): the book's numbers come from an older scikit-learn; the random streams changed. The story did not.</li>
+  </ul>
+  <div class="callout warn">
+    <strong>Defaults differ between the two forest classes</strong>
+    <code>RandomForestRegressor</code>: <code>max_features=1.0</code> = all p. Out of the box it does <b>bagging</b>.
+    <code>RandomForestClassifier</code>: <code>max_features="sqrt"</code>. The book says the same. So for regression you must set <code>max_features</code> yourself to get a real random forest.
+  </div>
+  <div class="callout math">
+    <strong>OOB in scikit-learn (the book's lab does not show this)</strong>
+<pre class="code"><code>bag = RF(max_features=12, n_estimators=500, oob_score=True, random_state=0).fit(X_train, y_train)
+bag.oob_score_                                  <span class="cm"># 0.878   careful: this is R², not an MSE</span>
+np.mean((y_train - bag.oob_prediction_)**2)     <span class="cm"># 10.35   the OOB MSE, from the training rows alone</span></code></pre>
+    OOB MSE 10.35 against test MSE 14.61: the same size, not the same number. The 152 test suburbs are a small sample too.
+    For classification use <code>RandomForestClassifier</code>: <code>predict</code> returns the class with the highest <b>average predicted probability</b> over the trees, which for fully grown trees is the majority vote.
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>A deep tree has <span class="s-loss">high variance</span>: another training set, another tree.</li>
+      <li>Averaging <span class="s-neutral">n</span> independent values divides the variance by n: <span class="mexpr"><span class="s-loss">σ²</span> / <span class="s-neutral">n</span></span>.</li>
+      <li><b>Bagging</b>: <span class="s-neutral">B</span> bootstrap samples → <span class="s-neutral">B</span> deep, unpruned trees → average (regression) or majority vote (classification).</li>
+      <li><span class="s-neutral">B</span> is not critical. More trees never overfit; use enough for the error to settle.</li>
+      <li>Each tree leaves out about a third of the rows. Predict each row with the trees that never saw it → <span class="s-val">OOB error</span>, a test estimate with no held-out data.</li>
+      <li><span class="s-imp">Variable importance</span>: total decrease in RSS (or Gini) from splits on a predictor, averaged over the trees.</li>
+      <li>Correlated trees: the variance of the average cannot go below <span class="mexpr"><span class="s-neutral">ρ</span><span class="s-loss">σ²</span></span>, however many trees.</li>
+      <li><b>Random forest</b>: each split may try only <span class="s-neutral">m</span> random predictors (m ≈ √p). Trees differ more, <span class="s-neutral">ρ</span> falls. m = p is bagging.</li>
+      <li>scikit-learn: <code style="overflow-wrap: anywhere">RandomForestRegressor(n_estimators=B, max_features=m)</code>; the regressor's default is bagging.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/12-02_bagging_and_random_forests.py</code></strong><br>
+    You code the bootstrap draw, the bagging loop, the average, the vote, the OOB prediction and the two variance formulas, and check them on this lesson's service data.
+    Then you run the book's lab 8.3.3 on Boston: bagging, 500 trees, a random forest with m = 6, variable importance, and the OOB error the book leaves out.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>ISLP, Chapter 8 (sections 8.2.1–8.2.2, lab 8.3.3)</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i> (2023):
+    "Bagging" (the bootstrap for variance reduction, out-of-bag error estimation, variable importance measures), "Random Forests", and the lab part "Bagging and Random Forests".
+    The start of 8.2 (ensembles, weak learners) is in section 1. Boosting, BART and the summary of all four ensembles: <a href="12-03-boosting-and-bart.html">12-03</a>.
+    <br><b>Sources the book cites:</b> none in this chapter (ISLP gives no per-chapter references).
+    The original papers, not cited by the book: Breiman, <i>"Bagging predictors"</i> (1996); Breiman, <i>"Random forests"</i> (2001).
+  </div>
+
+  <div class="next-prev">
+    <a href="12-01-decision-trees.html"><small>◀ Previous</small>12-01 · Decision trees</a>
+    <a class="next" href="12-03-boosting-and-bart.html"><small>Next ▶</small>12-03 · Boosting and BART</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+/* Pure math for this lesson. No DOM, so it can be tested from node
+   (there: globalThis.AiLab = require("assets/lab.js") first). */
+const Forest = (() => {
+  const { rng } = AiLab;
+
+  /* ── A regression tree (CART), grown by recursive binary splitting (12-01).
+     X: rows of numbers, y: targets, idx: which rows to use (a bootstrap sample repeats some).
+     opt: { minLeaf = 1, maxDepth = 99, m = all features (how many a split may try), r = rng for picking the m }
+     gain[j] collects the total RSS decrease of the splits on feature j (variable importance). */
+  const prepared = new WeakMap();   // per data set: its columns, and its rows sorted by each feature
+  function prepare(X) {
+    let prep = prepared.get(X);
+    if (!prep) {
+      const p = X[0].length, cols = [], sorted = [];
+      for (let f = 0; f < p; f += 1) {
+        const col = Float64Array.from(X, (row) => row[f]);
+        cols.push(col); sorted.push([...X.keys()].sort((a, b) => col[a] - col[b]));
+      }
+      prepared.set(X, prep = { cols, sorted });
+    }
+    return prep;
+  }
+  function grow(X, y, idx, opt = {}, gain = null) {
+    const p = X[0].length, size = idx.length, minLeaf = opt.minLeaf || 1, maxDepth = opt.maxDepth ?? 99, m = opt.m && opt.m < p ? opt.m : p;
+    const { cols, sorted } = prepare(X);
+    /* orders[f] = this sample's rows sorted by feature f (a bootstrap sample repeats rows in place: no sorting per tree).
+       A node is a stretch lo … hi of every list; a split divides each stretch in two, keeping the order: no sorting further down. */
+    const counts = new Int32Array(X.length);
+    for (const i of idx) counts[i] += 1;
+    const orders = sorted.map((order) => { const out = new Int32Array(size); let k = 0; for (const i of order) for (let c = counts[i]; c > 0; c -= 1) out[k++] = i; return out; });
+    const spare = new Int32Array(size), pool = [...Array(p).keys()];
+    function build(lo, hi, depth) {
+      const rows = orders[0], n = hi - lo;
+      let sum = 0;
+      for (let k = lo; k < hi; k += 1) sum += y[rows[k]];
+      const value = sum / n, leaf = { leaf: true, value, n };
+      if (n < 2 * minLeaf || depth >= maxDepth) return leaf;
+      let rss = 0;
+      for (let k = lo; k < hi; k += 1) rss += (y[rows[k]] - value) ** 2;
+      if (rss < 1e-12) return leaf;
+      if (m < p) {                                      // random forest: a fresh random subset at every split
+        for (let k = 0; k < m; k += 1) {
+          const pick = k + Math.floor(opt.r() * (p - k)), keep = pool[k];
+          pool[k] = pool[pick]; pool[pick] = keep;
+        }
+      }
+      let bestScore = -Infinity, bestF = -1, bestS = 0;
+      for (let t = 0; t < m; t += 1) {
+        const f = pool[t], order = orders[f], col = cols[f];
+        let left = 0;
+        for (let k = lo; k < hi - 1; k += 1) {
+          left += y[order[k]];
+          const nl = k - lo + 1, nr = n - nl;
+          if (nl < minLeaf || nr < minLeaf) continue;
+          const a = col[order[k]], b = col[order[k + 1]];
+          if (b - a < 1e-12) continue;                 // equal values cannot be split apart
+          const score = (left * left) / nl + ((sum - left) * (sum - left)) / nr;   // biggest score = lowest RSS
+          if (score > bestScore + 1e-12) { bestScore = score; bestF = f; bestS = (a + b) / 2; }
+        }
+      }
+      if (bestF < 0) return leaf;
+      const drop = bestScore - (sum * sum) / n;        // RSS before − RSS after
+      if (drop < 1e-12) return leaf;
+      if (gain) gain[bestF] += drop;
+      const cut = cols[bestF];
+      let mid = lo;
+      for (let f = 0; f < p; f += 1) {
+        const order = orders[f];
+        let l = lo, r = 0;
+        for (let k = lo; k < hi; k += 1) { const i = order[k]; if (cut[i] < bestS) order[l++] = i; else spare[r++] = i; }
+        for (let k = 0; k < r; k += 1) order[l + k] = spare[k];
+        mid = l;
+      }
+      return { f: bestF, s: bestS, n, value, left: build(lo, mid, depth + 1), right: build(mid, hi, depth + 1) };
+    }
+    return build(0, size, 0);
+  }
+  function predict(node, x) {
+    while (!node.leaf) node = x[node.f] < node.s ? node.left : node.right;
+    return node.value;
+  }
+  const leaves = (node) => (node.leaf ? 1 : leaves(node.left) + leaves(node.right));
+
+  /* n draws from 0 … n−1 with replacement. */
+  function bootstrap(n, r) {
+    const idx = [];
+    for (let i = 0; i < n; i += 1) idx.push(Math.floor(r() * n));
+    return idx;
+  }
+
+  /* B trees, each on its own bootstrap sample. Keeps, per tree: its sample, which rows it saw, its predictions. */
+  function forest(data, B, opt = {}, seed = 1, testX = null) {
+    const { X, y } = data, n = y.length, p = X[0].length;
+    const r = rng(seed);
+    const trees = [];
+    for (let b = 0; b < B; b += 1) {
+      const idx = bootstrap(n, r);
+      const counts = new Array(n).fill(0);
+      for (const i of idx) counts[i] += 1;
+      const gain = new Array(p).fill(0);
+      const tree = grow(X, y, idx, { ...opt, r }, gain);
+      trees.push({ tree, counts, gain, train: X.map((x) => predict(tree, x)), test: testX ? testX.map((x) => predict(tree, x)) : null });
+    }
+    return trees;
+  }
+
+  /* Error of the average of the first b trees, for b = 1 … B.  which = "test" | "train" | "oob". */
+  function curve(trees, y, which) {
+    const n = y.length, sum = new Array(n).fill(0), cnt = new Array(n).fill(0), out = [];
+    for (const t of trees) {
+      const pred = which === "test" ? t.test : t.train;
+      let sq = 0, used = 0;
+      for (let i = 0; i < n; i += 1) {
+        if (which !== "oob" || t.counts[i] === 0) { sum[i] += pred[i]; cnt[i] += 1; }
+        if (cnt[i]) { sq += (sum[i] / cnt[i] - y[i]) ** 2; used += 1; }
+      }
+      out.push(used ? sq / used : NaN);
+    }
+    return out;
+  }
+  function importance(trees) {
+    const p = trees[0].gain.length, total = new Array(p).fill(0);
+    for (const t of trees) for (let j = 0; j < p; j += 1) total[j] += t.gain[j] / trees.length;
+    return total;
+  }
+
+  /* ── Data set 1: one feature. Latency against load, a curve plus noise. */
+  const CURVE_NOISE = 14;
+  const curveTruth = (x) => 60 + 18 * x + 45 / (1 + Math.exp(-2.2 * (x - 6))) + 14 * Math.sin(1.3 * x);
+  function curveSample(n, seed) {
+    const r = rng(seed), X = [], y = [];
+    for (let i = 0; i < n; i += 1) { const x = 10 * (i + r()) / n; X.push([x]); y.push(curveTruth(x) + CURVE_NOISE * r.normal()); }
+    return { X, y };
+  }
+
+  /* ── Data set 2: nine correlated service metrics, one of them very strong. */
+  const NAMES = ["queue_len", "cpu", "rps", "db_conns", "gc_pause", "payload_kb", "cache_miss", "mem", "retries"];
+  const P = NAMES.length;
+  const CFG = { corr: 0.6, noise: 10, strong: 45, mid: 8 };
+  /* queue_len: latency jumps once the queue is longer than usual (tanh = a soft step). The other eight add a little each. */
+  const metricsTruth = (x) => 120 + CFG.strong * Math.tanh(2 * x[0]) + CFG.mid * (x[1] + x[2] + x[3] + x[4] + x[5] + x[6] + x[7] + x[8]);
+  function metricsSample(n, seed) {
+    const r = rng(seed), X = [], y = [];
+    for (let i = 0; i < n; i += 1) {
+      const shared = r.normal(), x = [];
+      for (let j = 0; j < P; j += 1) x.push(Math.sqrt(CFG.corr) * shared + Math.sqrt(1 - CFG.corr) * r.normal());
+      X.push(x); y.push(metricsTruth(x) + CFG.noise * r.normal());
+    }
+    return { X, y };
+  }
+
+  /* Over `sets` fresh training sets, `per` trees each: the variance of one tree's prediction (σ²) and the correlation of two
+     trees (ρ), both averaged over the probe points. Only a simulation can do this: real life has one training set. */
+  function treeStats(m, { sets = 60, per = 4, n = 100, probes, seed = 500 } = {}) {
+    const k = probes.length, preds = [];
+    for (let s = 0; s < sets; s += 1) preds.push(forest(metricsSample(n, seed + s), per, { m }, 9000 + s, probes).map((t) => t.test));
+    let varSum = 0, covSum = 0;
+    for (let j = 0; j < k; j += 1) {
+      const mean = new Array(per).fill(0);
+      for (let s = 0; s < sets; s += 1) for (let a = 0; a < per; a += 1) mean[a] += preds[s][a][j] / sets;
+      let v = 0, cov = 0;
+      for (let s = 0; s < sets; s += 1) {
+        for (let a = 0; a < per; a += 1) {
+          const da = preds[s][a][j] - mean[a];
+          v += (da * da) / per;
+          for (let b = a + 1; b < per; b += 1) cov += (da * (preds[s][b][j] - mean[b])) / ((per * (per - 1)) / 2);
+        }
+      }
+      varSum += v / (sets - 1); covSum += cov / (sets - 1);
+    }
+    return { sigma2: varSum / k, rho: covSum / varSum };
+  }
+  const mse = (pred, y) => pred.reduce((s, v, i) => s + (v - y[i]) ** 2, 0) / y.length;
+
+  return { rng, grow, predict, leaves, bootstrap, forest, curve, importance, curveTruth, curveSample, CURVE_NOISE,
+    NAMES, P, CFG, metricsTruth, metricsSample, treeStats, mse };
+})();
+if (typeof module !== "undefined") module.exports = Forest;
+</script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, clamp, fmt, svg } = AiLab;
+  const EX = {};   // the formula explainers (end of this script). Each render function refreshes its own: the numbers stay live.
+  const big = (v) => Math.round(v).toLocaleString("en-US");
+  const pct = (v, digits = 0) => `${fmt(100 * v, digits)}%`;
+  const seq = (n) => [...Array(n).keys()];
+  const stdOf = (list) => {
+    if (list.length < 2) return NaN;
+    const mean = list.reduce((s, v) => s + v, 0) / list.length;
+    return Math.sqrt(list.reduce((s, v) => s + (v - mean) ** 2, 0) / (list.length - 1));
+  };
+
+  /* A function over load 0 … 10 as an SVG path (a tree gives a staircase). */
+  const STEPS = 400;
+  const gridX = seq(STEPS + 1).map((i) => (10 * i) / STEPS);
+  const pathOfValues = (p, values) => values.map((v, i) => `${i ? "L" : "M"}${p.x(gridX[i]).toFixed(1)},${p.y(clamp(v, -50, 500)).toFixed(1)}`).join("");
+  const LOAD_PLOT = { xMin: 0, xMax: 10, yMin: 20, yMax: 330, xTicks: [0, 2, 4, 6, 8, 10], yTicks: [50, 100, 150, 200, 250, 300],
+    xLabel: "load (thousand requests / s)", yLabel: "p95 latency (ms)" };
+  const truthValues = gridX.map(Forest.curveTruth);
+  function drawPoints(group, p, data, radius = 4.5) {
+    group.replaceChildren();
+    data.X.forEach((x, i) => svg("circle", { class: "pt-small", cx: p.x(x[0]).toFixed(1), cy: p.y(data.y[i]).toFixed(1), r: radius }, group));
+  }
+  /* Line chart helper: error against the number of trees. */
+  const linePath = (p, values, upTo = values.length) => values.slice(0, upTo).map((v, i) => `${i ? "L" : "M"}${p.x(i + 1).toFixed(1)},${p.y(clamp(v, p.yMin, p.yMax * 2)).toFixed(1)}`).join("");
+
+  /* ───────────────────────── 1. One tree is jumpy ───────────────────────── */
+  const X0 = 5;                                   // the probe: load = 5
+  const JP_MAX = 120;
+  const jpState = { kind: "tree", sets: [] };
+  const jpPlot = AiLab.plot($("jp-svg"), LOAD_PLOT);
+  svg("path", { class: "truth-line", d: pathOfValues(jpPlot, truthValues) }, jpPlot.layer);
+  svg("line", { class: "probe", x1: jpPlot.x(X0), x2: jpPlot.x(X0), y1: jpPlot.y(LOAD_PLOT.yMin), y2: jpPlot.y(LOAD_PLOT.yMax) }, jpPlot.layer);
+  svg("text", { class: "probe-label", x: jpPlot.x(X0) + 6, y: jpPlot.y(LOAD_PLOT.yMax) + 16 }, jpPlot.layer).textContent = "load = 5";
+  const jpGhosts = svg("g", {}, jpPlot.layer), jpDots = svg("g", {}, jpPlot.layer), jpFit = svg("path", { class: "fit-line" }, jpPlot.layer);
+  function jpAdd() {
+    if (jpState.sets.length >= JP_MAX) return false;
+    const data = Forest.curveSample(40, 100 + jpState.sets.length);
+    const tree = Forest.grow(data.X, data.y, seq(40));
+    const line = AiLab.math.bestFit(data.X.map((x, i) => ({ x: x[0], y: data.y[i] })));
+    jpState.sets.push({ data, tree: gridX.map((x) => Forest.predict(tree, [x])), line: gridX.map((x) => line.w * x + line.b),
+      treeAt: Forest.predict(tree, [X0]), lineAt: line.w * X0 + line.b });
+    return true;
+  }
+  function jpRender() {
+    const sets = jpState.sets, last = sets[sets.length - 1], kind = jpState.kind;
+    jpGhosts.replaceChildren();
+    for (const set of sets.slice(-26, -1)) svg("path", { class: "ghost-fit", d: pathOfValues(jpPlot, set[kind]) }, jpGhosts);
+    jpFit.setAttribute("d", pathOfValues(jpPlot, last[kind]));
+    drawPoints(jpDots, jpPlot, last.data);
+    AiLab.pressOne($("jp-kind"), "data-kind", kind);
+    setText("jp-count", String(sets.length));
+    const treeSd = stdOf(sets.map((s) => s.treeAt)), lineSd = stdOf(sets.map((s) => s.lineAt));
+    setText("jp-tree", sets.length < 2 ? "–" : `± ${fmt(treeSd, 1)} ms`);
+    setText("jp-line", sets.length < 2 ? "–" : `± ${fmt(lineSd, 1)} ms`);
+    const status = $("jp-status");
+    status.className = "status";
+    if (sets.length < 5) status.textContent = "Draw a few more training sets and watch the fits pile up.";
+    else {
+      status.textContent = kind === "tree"
+        ? `At load 5 the tree's answer moves ${fmt(treeSd / lineSd, 1)}× as much as the line's. Same source of data, another staircase every time.`
+        : `The line barely moves from set to set. But it cannot follow the bend: wrong in the same places every time (bias).`;
+    }
+  }
+  const jpMany = AiLab.ticker(() => {
+    jpState.left -= 1;
+    const more = jpAdd() && jpState.left > 0;
+    jpRender();
+    if (!more) $("jp-many").textContent = "▶ Draw 20 sets";
+    return more;
+  }, 140);
+  function jpReset() { jpMany.stop(); $("jp-many").textContent = "▶ Draw 20 sets"; jpState.sets = []; jpState.kind = "tree"; jpAdd(); jpRender(); }
+  $("jp-new").addEventListener("click", () => { jpAdd(); jpRender(); });
+  $("jp-many").addEventListener("click", () => {
+    if (jpMany.running) { jpMany.stop(); $("jp-many").textContent = "▶ Draw 20 sets"; return; }
+    jpState.left = 20; $("jp-many").textContent = "❚❚ Pause"; jpMany.start();
+  });
+  $("jp-reset").addEventListener("click", jpReset);
+  $("jp-kind").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-kind]");
+    if (button) { jpState.kind = button.dataset.kind; jpRender(); }
+  });
+  jpReset();
+
+  /* ───────────────────────── 2. Averaging cuts variance ───────────────────────── */
+  const AVG = { mean: 100, sd: 20, reps: 3000, counts: [1, 2, 4, 8, 16, 32, 64], lo: 40, hi: 160, bin: 2 };
+  AVG.hist = AVG.counts.map((n, k) => {
+    const r = AiLab.rng(40 + k), bins = new Array((AVG.hi - AVG.lo) / AVG.bin).fill(0);
+    let sum = 0, sumSq = 0;
+    for (let rep = 0; rep < AVG.reps; rep += 1) {
+      let total = 0;
+      for (let i = 0; i < n; i += 1) total += AVG.mean + AVG.sd * r.normal();
+      const mean = total / n, slot = Math.floor((mean - AVG.lo) / AVG.bin);
+      if (slot >= 0 && slot < bins.length) bins[slot] += 1 / AVG.reps;
+      sum += mean; sumSq += mean * mean;
+    }
+    return { n, bins, variance: sumSq / AVG.reps - (sum / AVG.reps) ** 2 };
+  });
+  const avgPlot = AiLab.plot($("avg-svg"), { xMin: AVG.lo, xMax: AVG.hi, yMin: 0, yMax: 0.34, xTicks: [40, 60, 80, 100, 120, 140, 160], yTicks: [],
+    xLabel: "average of n probes (ms)", yLabel: "share of the 3,000 averages", pad: { left: 30 } });
+  const avgGhost = svg("g", {}, avgPlot.layer), avgBand = svg("rect", { class: "band" }, avgPlot.layer), avgBars = svg("g", {}, avgPlot.layer);
+  function drawHist(group, bins, className) {
+    group.replaceChildren();
+    bins.forEach((share, i) => {
+      if (share <= 0) return;
+      const x0 = avgPlot.x(AVG.lo + i * AVG.bin), x1 = avgPlot.x(AVG.lo + (i + 1) * AVG.bin), y = avgPlot.y(Math.min(share, 0.34));
+      svg("rect", { class: className, x: (x0 + 0.5).toFixed(1), width: (x1 - x0 - 1).toFixed(1), y: y.toFixed(1), height: (avgPlot.y(0) - y).toFixed(1) }, group);
+    });
+  }
+  drawHist(avgGhost, AVG.hist[0].bins, "hist-ghost");
+  const avgNow = () => AVG.hist[clamp(Math.round(avgSlider.value), 0, AVG.counts.length - 1)];
+  function avgRender() {
+    const h = avgNow(), sd = AVG.sd / Math.sqrt(h.n);
+    drawHist(avgBars, h.bins, "hist-bar");
+    avgBand.setAttribute("x", avgPlot.x(AVG.mean - sd).toFixed(1));
+    avgBand.setAttribute("width", (avgPlot.x(AVG.mean + sd) - avgPlot.x(AVG.mean - sd)).toFixed(1));
+    avgBand.setAttribute("y", avgPlot.y(0.34).toFixed(1));
+    avgBand.setAttribute("height", (avgPlot.y(0) - avgPlot.y(0.34)).toFixed(1));
+    setText("avg-formula-val", String(Number((AVG.sd ** 2 / h.n).toFixed(2))));
+    setText("avg-measured", fmt(h.variance, 2));
+    $("avg-live").innerHTML = `<span class="s-loss">400</span> ÷ <span class="s-neutral">${h.n}</span> = <span class="s-loss">${Number((400 / h.n).toFixed(2))}</span> &nbsp;→&nbsp; spread ± ${fmt(sd, 1)} ms`;
+    const status = $("avg-status");
+    status.className = "status";
+    status.textContent = h.n === 1 ? "n = 1: no averaging. One probe is off by about 20 ms."
+      : `${h.n} probes: the variance is ${h.n}× smaller, the spread √${h.n} = ${fmt(Math.sqrt(h.n), 1)}× smaller (± ${fmt(sd, 1)} ms).`;
+    if (EX.avg) EX.avg.refresh();
+  }
+  const avgSlider = AiLab.slider($("avg-slider"), { symbol: "n", label: "probes averaged", kind: "neutral", min: 0, max: AVG.counts.length - 1, step: 1, value: 2,
+    format: (v) => String(AVG.counts[v]), onInput: avgRender });
+  $("avg-reset").addEventListener("click", () => { avgSlider.reset(); avgRender(); });
+  avgRender();
+
+  /* ───────────────────────── 3. Bagging on the one-feature data ───────────────────────── */
+  const BG_MAX = 200;
+  const CV = { train: Forest.curveSample(40, 5), test: Forest.curveSample(300, 99), seed: 2 };
+  {
+    const tree = Forest.grow(CV.train.X, CV.train.y, seq(40));
+    CV.singleMse = Forest.mse(CV.test.X.map((x) => Forest.predict(tree, x)), CV.test.y);
+  }
+  function bgBuild() {
+    CV.trees = Forest.forest(CV.train, BG_MAX, {}, CV.seed, CV.test.X);
+    CV.curve = Forest.curve(CV.trees, CV.test.y, "test");
+    CV.grid = CV.trees.map((t) => gridX.map((x) => Forest.predict(t.tree, [x])));
+  }
+  /* Everything the formula needs at one x: the first three trees, the sum of the first B, their average. */
+  function bagAt(B, x) {
+    const preds = CV.trees.slice(0, B).map((t) => Forest.predict(t.tree, [x]));
+    const sum = preds.reduce((s, v) => s + v, 0);
+    const truth = Forest.curveTruth(x);
+    return { B, x, f1: preds[0], f2: preds[Math.min(1, B - 1)], f3: preds[Math.min(2, B - 1)], sum, truth, spread: stdOf(preds) || 0,
+      gap: Math.abs(sum / B - truth), gap1: Math.abs(preds[0] - truth) };
+  }
+  const bgPlot = AiLab.plot($("bg-svg"), LOAD_PLOT);
+  svg("path", { class: "truth-line", d: pathOfValues(bgPlot, truthValues) }, bgPlot.layer);
+  svg("line", { class: "probe", x1: bgPlot.x(X0), x2: bgPlot.x(X0), y1: bgPlot.y(LOAD_PLOT.yMin), y2: bgPlot.y(LOAD_PLOT.yMax) }, bgPlot.layer);
+  svg("text", { class: "probe-label", x: bgPlot.x(X0) + 6, y: bgPlot.y(LOAD_PLOT.yMax) + 16 }, bgPlot.layer).textContent = "x = 5";
+  const bgOne = svg("path", { class: "one-tree" }, bgPlot.layer), bgDots = svg("g", {}, bgPlot.layer), bgFit = svg("path", { class: "fit-line" }, bgPlot.layer);
+  drawPoints(bgDots, bgPlot, CV.train);
+  const BG_Y = { yMin: 150, yMax: 600 };
+  const bgChart = AiLab.plot($("bg-chart"), { xMin: 0, xMax: BG_MAX, ...BG_Y, xTicks: [1, 50, 100, 150, 200], yTicks: [200, 300, 400, 500, 600],
+    xLabel: "B = number of trees averaged", yLabel: "test MSE (ms²)" });
+  svg("line", { class: "level", x1: bgChart.x(0), x2: bgChart.x(BG_MAX), y1: bgChart.y(Forest.CURVE_NOISE ** 2), y2: bgChart.y(Forest.CURVE_NOISE ** 2) }, bgChart.layer);
+  svg("line", { class: "level single", x1: bgChart.x(0), x2: bgChart.x(BG_MAX), y1: bgChart.y(CV.singleMse), y2: bgChart.y(CV.singleMse) }, bgChart.layer);
+  const bgFaint = svg("path", { class: "ln test faint" }, bgChart.layer), bgLine = svg("path", { class: "ln test" }, bgChart.layer);
+  const bgCursor = svg("line", { class: "cursor", y1: bgChart.y(BG_Y.yMin), y2: bgChart.y(BG_Y.yMax) }, bgChart.layer);
+  const bgDot = svg("circle", { class: "dot test", r: 5.5 }, bgChart.layer);
+  function bgRender() {
+    const B = clamp(Math.round(bgSlider.value), 1, BG_MAX);
+    const average = gridX.map((_, i) => { let s = 0; for (let b = 0; b < B; b += 1) s += CV.grid[b][i]; return s / B; });
+    bgFit.setAttribute("d", pathOfValues(bgPlot, average));
+    bgOne.setAttribute("d", pathOfValues(bgPlot, CV.grid[B - 1]));
+    bgFaint.setAttribute("d", linePath(bgChart, CV.curve));
+    bgLine.setAttribute("d", linePath(bgChart, CV.curve, B));
+    const mse = CV.curve[B - 1];
+    bgCursor.setAttribute("x1", bgChart.x(B)); bgCursor.setAttribute("x2", bgChart.x(B));
+    bgDot.setAttribute("cx", bgChart.x(B)); bgDot.setAttribute("cy", bgChart.y(clamp(mse, BG_Y.yMin, BG_Y.yMax)));
+    setText("bg-b", String(B)); setText("bg-test", big(mse)); setText("bg-single", big(CV.singleMse));
+    const at = bagAt(B, X0);
+    $("bag-live").innerHTML = `at x = 5: (1 ÷ <span class="s-neutral">${B}</span>) × ${big(at.sum)} = <span class="s-pred">${fmt(at.sum / B, 1)} ms</span>`;
+    const status = $("bg-status");
+    status.className = "status";
+    if (B === 1) status.textContent = `One bootstrap tree: test MSE ${big(mse)}. Worse than the tree on all 40 rows (${big(CV.singleMse)}): it saw fewer different rows.`;
+    else if (mse < CV.singleMse) { status.className = "status good"; status.textContent = `${B} trees averaged: ${big(mse)}, below the single tree's ${big(CV.singleMse)}. Variance is averaged away; the noise floor (196) stays.`; }
+    else status.textContent = `${B} trees averaged: ${big(mse)}. Not yet below the single tree (${big(CV.singleMse)}). Add more.`;
+    if (EX.bag) EX.bag.refresh();
+  }
+  const bgSlider = AiLab.slider($("bg-slider"), { symbol: "B", label: "trees averaged", kind: "neutral", min: 1, max: BG_MAX, step: 1, value: 1,
+    format: (v) => String(v), onInput: bgRender });
+  const bgPlay = AiLab.ticker(() => {
+    const B = bgSlider.value;
+    if (B >= BG_MAX) { bgStop(); return false; }
+    bgSlider.set(Math.min(BG_MAX, B + (B < 20 ? 1 : B < 60 ? 4 : 10))); bgRender();
+    return true;
+  }, 110);
+  function bgStop() { bgPlay.stop(); $("bg-play").textContent = "▶ Add trees 1 → 200"; }
+  $("bg-play").addEventListener("click", () => {
+    if (bgPlay.running) { bgStop(); return; }
+    bgSlider.set(1); bgRender(); $("bg-play").textContent = "❚❚ Pause"; bgPlay.start();
+  });
+  $("bg-new").addEventListener("click", () => { CV.seed += 1; bgBuild(); bgRender(); });
+  $("bg-reset").addEventListener("click", () => { bgStop(); CV.seed = 2; bgBuild(); bgSlider.reset(); bgRender(); });
+  bgBuild(); bgRender();
+
+  /* ───────────────────────── The nine-metric data: every forest this page needs ───────────────────────── */
+  const M_LIST = [1, 2, 3, 4, 6, 9], B_MAX = 120, P = Forest.P, N_TRAIN = 100;
+  const SV = { train: Forest.metricsSample(N_TRAIN, 11), test: Forest.metricsSample(500, 77), f: {} };
+  {
+    const tree = Forest.grow(SV.train.X, SV.train.y, seq(N_TRAIN));
+    SV.singleMse = Forest.mse(SV.test.X.map((x) => Forest.predict(tree, x)), SV.test.y);
+    const probes = SV.test.X.slice(0, 100);
+    for (const m of M_LIST) {
+      const trees = Forest.forest(SV.train, B_MAX, { m }, 3, SV.test.X);
+      const top = new Array(P).fill(0);
+      for (const t of trees) top[t.tree.f] += 1;
+      SV.f[m] = { m, trees, top, test: Forest.curve(trees, SV.test.y, "test"), oob: Forest.curve(trees, SV.train.y, "oob"), train: Forest.curve(trees, SV.train.y, "train"),
+        imp: Forest.importance(trees),
+        /* σ² and ρ cost 240 more trees per m: grown when first asked for (at load: m = 9 and m = 3 only), then kept. */
+        get stats() { const value = Forest.treeStats(m, { probes }); Object.defineProperty(this, "stats", { value }); return value; },
+        unique: trees.reduce((s, t) => s + t.counts.filter((c) => c > 0).length, 0) / B_MAX,
+        leaves: trees.reduce((s, t) => s + Forest.leaves(t.tree), 0) / B_MAX };
+    }
+  }
+  const BAG = SV.f[9], RF3 = SV.f[3];
+  const at = (curve, B = B_MAX) => curve[B - 1];
+  const treeMse = (t) => Forest.mse(t.test, SV.test.y);
+  /* One row's story: which trees saw it, its OOB prediction, the all-trees prediction. */
+  function rowStory(i, forest = BAG) {
+    let inBag = 0, oobSum = 0, allSum = 0;
+    for (const t of forest.trees) { allSum += t.train[i]; if (t.counts[i] === 0) oobSum += t.train[i]; else inBag += 1; }
+    const out = B_MAX - inBag;
+    return { i, inBag, out, oob: out ? oobSum / out : NaN, all: allSum / B_MAX, y: SV.train.y[i] };
+  }
+  /* The row the scene follows: tree 1 trained on it, tree 2 did not. Taken from the first 12 rows, so the grid of section 5 shows it too. */
+  const SHOWN = 12;
+  const STAR_ROW = Math.max(0, seq(SHOWN).findIndex((i) => BAG.trees[0].counts[i] > 0 && BAG.trees[1].counts[i] === 0 && BAG.trees[B_MAX - 1].counts[i] > 0));
+  const STAR = rowStory(STAR_ROW);
+
+  /* ───────────────────────── 4. The scene ───────────────────────── */
+  {
+    const CODE = [
+      "from sklearn.ensemble import RandomForestRegressor as RF",
+      `bag = RF(n_estimators=${B_MAX}, max_features=${P}, oob_score=True)`,
+      "bag.fit(X_train, y_train)      # bootstrap draws, one deep tree per draw",
+      `bag.predict(X_new)             # the average of the ${B_MAX} trees`,
+      "bag.predict(X_train)           # scoring on rows the trees have seen",
+      "bag.oob_prediction_            # per row: only the trees that never saw it",
+      `rf = RF(n_estimators=${B_MAX}, max_features=3, oob_score=True)  # forest`,
+    ];
+    const code = (on, mark = {}) => CODE.map((line, i) => `<span class="ln${on.includes(i) ? " on" : ""}${mark[i] ? ` ${mark[i]}` : ""}">${line}</span>`).join("\n");
+    const t1 = BAG.trees[0], t2 = BAG.trees[1], t3 = BAG.trees[B_MAX - 1];
+    const seen = (t) => t.counts.filter((c) => c > 0).length;
+    const numbers = (trees, m, est, test, tones = []) => {
+      const tone = (id, value) => (tones.includes(id) ? { value, tone: "loss" } : value);
+      return { trees, m, est: tone("est", est), test: tone("test", test) };
+    };
+    const growFlows = ["b-t1", "b-t2", "b-t3"].map((wire, i) => ({ wire, packet: "rows", count: 2, period: 2.6, phase: i / 3 }));
+    const noRow = { "r-t1": { hidden: true }, "r-t2": { hidden: true }, "r-t3": { hidden: true }, "r-e": { hidden: true } };
+    const noBoot = { "d-b": { hidden: true }, "b-t1": { hidden: true }, "b-t2": { hidden: true }, "b-t3": { hidden: true } };
+    const predictFlows = (skip = [], bad = []) => [1, 2, 3].filter((k) => !skip.includes(k)).flatMap((k) => [
+      { wire: `r-t${k}`, packet: "rows", once: true, period: 1.2 },
+      { wire: `t${k}-a`, packet: bad.includes(k) ? "bad" : "pred", once: true, delay: 1.2, period: 1.2 },
+    ]);
+    const rhoBag = BAG.stats.rho, rhoRf = RF3.stats.rho;
+    AiLab.scene($("bag-scene"), {
+      id: "bagflow", label: "Bagging: the training set, bootstrap draws, the trees, their average, and how it is scored",
+      size: { w: 620, h: 410 }, narrow: "column",
+      nodes: [
+        { id: "data", x: 62, y: 180, kind: "data", icon: "table", shape: "cylinder", label: "Training set", sub: `${N_TRAIN} rows` },
+        { id: "boot", x: 184, y: 180, kind: "neutral", icon: "loop", label: "Bootstrap", sub: "with repeats" },
+        { id: "row", x: 184, y: 322, kind: "data", icon: "doc", label: "One row", sub: "x, and its true y", labelAt: "left" },
+        { id: "t1", x: 326, y: 62, kind: "param", icon: "model", label: "Tree 1" },
+        { id: "t2", x: 326, y: 180, kind: "param", icon: "model", label: "Tree 2" },
+        { id: "t3", x: 326, y: 298, kind: "param", icon: "model", label: `Tree ${B_MAX}` },
+        { id: "avg", x: 452, y: 180, kind: "pred", icon: "target", label: "Average", sub: "classes: vote", labelAt: "above" },
+        { id: "err", x: 562, y: 180, kind: "neutral", icon: "search", label: "Score", sub: "ŷ against y", labelAt: "above" },
+      ],
+      wires: [
+        { id: "d-b", from: "data", to: "boot" },
+        { id: "b-t1", from: "boot", to: "t1", labelOffset: [-34, -12] },
+        { id: "b-t2", from: "boot", to: "t2", labelOffset: [0, -14] },
+        { id: "b-t3", from: "boot", to: "t3", labelOffset: [-34, 14] },
+        { id: "r-t1", from: "row", to: "t1", labelAt: 0.75, labelOffset: [-40, 0] },
+        { id: "r-t2", from: "row", to: "t2", labelOffset: [-30, -4] },
+        { id: "r-t3", from: "row", to: "t3", labelOffset: [0, 18] },
+        { id: "t1-a", from: "t1", to: "avg" },
+        { id: "t2-a", from: "t2", to: "avg" },
+        { id: "t3-a", from: "t3", to: "avg" },
+        { id: "a-e", from: "avg", to: "err", labelOffset: [34, -6] },
+        { id: "r-e", from: "row", to: "err", via: [[184, 388], [562, 388]], dashed: true, labelAt: 0.5, labelOffset: [0, -12] },
+      ],
+      packets: {
+        rows: { kind: "data", label: "rows of data" },
+        pred: { kind: "pred", label: "a tree's prediction" },
+        bad: { kind: "loss", label: "prediction for a row the tree trained on" },
+      },
+      metrics: [
+        { id: "trees", label: "Trees B" },
+        { id: "m", label: "m per split" },
+        { id: "est", label: "Own estimate", unit: "ms²", format: big },
+        { id: "test", label: "Test MSE", unit: "ms²", format: big },
+      ],
+      detailTitle: "In scikit-learn", detailClass: "code",
+      state: { nodes: { row: { hidden: true }, err: { hidden: true } }, wires: {} },
+      steps: [
+        { name: "Draw", title: `Bootstrap: ${B_MAX} fake training sets from one`,
+          body: [`Draw ${N_TRAIN} rows from the ${N_TRAIN} training rows, <b>with replacement</b>. Repeat ${B_MAX} times.`,
+            `Each bag repeats some rows and misses others: on average ${fmt(BAG.unique, 1)} different rows per bag here.`],
+          tip: `Theory says 1 − e⁻¹ ≈ 63.2% of the rows (<a href="#oob">section 5</a>).`,
+          metrics: numbers(0, "–", "–", "–"), detail: code([1]),
+          state: { focus: ["data", "boot"], nodes: { boot: { badge: `${pct(BAG.unique / N_TRAIN)} of the rows per bag` } },
+            flows: [{ wire: "d-b", packet: "rows", count: 3, period: 2.2 }] } },
+        { name: "Grow", title: "One deep tree per bag",
+          body: [`Every bag gets its own tree (<a href="12-01-decision-trees.html">12-01</a>), grown until each leaf holds one value. No pruning: about ${big(BAG.leaves)} leaves each.`,
+            `The trees do not talk to each other. Alone, tree 1 scores a test MSE of ${big(treeMse(t1))}.`],
+          tip: "Independent work = easy to run in parallel: <code>n_jobs=-1</code>.",
+          changes: [["+", `${B_MAX} trees`], ["+", `tree 1 alone: test MSE ${big(treeMse(t1))}`]],
+          metrics: numbers(B_MAX, P, "–", { value: treeMse(t1) }), detail: code([2]),
+          state: { focus: ["boot", "t1", "t2", "t3"],
+            nodes: { t1: { badge: `${seen(t1)} rows seen` }, t2: { badge: `${seen(t2)} rows seen` }, t3: { badge: `${seen(t3)} rows seen` } }, flows: growFlows } },
+        { name: "Average", title: "A new row goes to every tree",
+          body: [`Each tree answers. The bagged prediction is the plain <span class="s-pred">average</span> of the ${B_MAX} answers. For classes: the majority vote.`,
+            `Test MSE: ${big(treeMse(t1))} for tree 1 alone → <b>${big(at(BAG.test))}</b> for the average. One tree grown on all ${N_TRAIN} rows: ${big(SV.singleMse)}.`],
+          tip: { label: "Key idea", html: "The trees are wrong in different places. The average keeps what they agree on." },
+          changes: [["~", `Test MSE ${big(treeMse(t1))} → ${big(at(BAG.test))}`]],
+          metrics: numbers(B_MAX, P, "–", at(BAG.test)), detail: code([3]),
+          state: { cycle: 5, focus: ["row", "t1", "t2", "t3", "avg"], nodes: { row: { hidden: false, label: "A new row", sub: "x only" } },
+            wires: { ...noBoot, "r-e": { hidden: true } }, flows: predictFlows() } },
+        { name: "Score it", tag: "problem", title: "Break it: score on the rows you trained on",
+          body: [`No test set at hand? Predict the ${N_TRAIN} training rows and compare: MSE <b>${big(at(BAG.train))}</b>. Looks great.`,
+            `It is a leak. Each row was in the bag of about 63% of the trees, and a deep tree memorizes its rows. The honest number is ${big(at(BAG.test))}: ${fmt(at(BAG.test) / at(BAG.train), 1)}× worse.`],
+          tip: `The same mistake as scoring a model on its training set (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html">02-06</a>).`,
+          changes: [["!", `own estimate ${big(at(BAG.train))}, truth ${big(at(BAG.test))}`]],
+          metrics: numbers(B_MAX, P, at(BAG.train), at(BAG.test), ["est"]), detail: code([4], { 4: "bad" }),
+          state: { cycle: 5, focus: ["row", "t1", "t2", "t3", "avg", "err"],
+            nodes: { row: { hidden: false, label: `Training row ${STAR_ROW + 1}`, sub: `true y = ${big(STAR.y)} ms` }, err: { hidden: false, tone: "loss", badge: "too good to be true" },
+              t1: { badge: "trained on this row", badgeTone: "loss" }, t3: { badge: "trained on this row", badgeTone: "loss" } },
+            wires: { ...noBoot, "r-t1": { tone: "loss" }, "r-t3": { tone: "loss" }, "a-e": { label: `${big(STAR.all)} ms` }, "r-e": { label: `y = ${big(STAR.y)} ms` } },
+            flows: [...predictFlows([], [1, 3]), { wire: "a-e", packet: "bad", once: true, delay: 2.4, period: 1 }, { wire: "r-e", packet: "rows", once: true, delay: 2.4, period: 1 }] } },
+        { name: "OOB", tag: "fix", title: "Fix: ask only the trees that never saw the row",
+          body: [`Row ${STAR_ROW + 1} was <b>out of the bag</b> for ${STAR.out} of the ${B_MAX} trees. Average only those: ${big(STAR.oob)} ms (all trees said ${big(STAR.all)}; the true y is ${big(STAR.y)}).`,
+            `Do that for every row: <span class="s-val">OOB MSE</span> <b>${big(at(BAG.oob))}</b>. The test set says ${big(at(BAG.test))}. No held-out data, no cross-validation.`],
+          tip: "About B/3 trees per row. With B large, OOB error ≈ leave-one-out cross-validation.",
+          changes: [["-", "trees that trained on the row"], ["~", `own estimate ${big(at(BAG.train))} → ${big(at(BAG.oob))}`]],
+          metrics: numbers(B_MAX, P, at(BAG.oob), at(BAG.test)), detail: code([5], { 5: "new" }),
+          state: { cycle: 5, focus: ["row", "t2", "avg", "err"],
+            nodes: { row: { hidden: false, label: `Training row ${STAR_ROW + 1}`, sub: `true y = ${big(STAR.y)} ms` }, err: { hidden: false, badge: "honest" },
+              t1: { badge: "saw it: skipped" }, t2: { badge: "never saw it", badgeTone: "pred" }, t3: { badge: "saw it: skipped" }, avg: { sub: `of ${STAR.out} OOB trees` } },
+            wires: { ...noBoot, "r-t1": { cut: true }, "r-t3": { cut: true }, "a-e": { label: `${big(STAR.oob)} ms` }, "r-e": { label: `y = ${big(STAR.y)} ms` } },
+            flows: [...predictFlows([1, 3]), { wire: "a-e", packet: "pred", once: true, delay: 2.4, period: 1 }, { wire: "r-e", packet: "rows", once: true, delay: 2.4, period: 1 }] } },
+        { name: "Look-alikes", tag: "problem", title: "Break it: every tree makes the same first cut",
+          body: [`<code>queue_len</code> is far stronger than the other 8 metrics. So ${BAG.top[0]} of the ${B_MAX} trees split on it first. They look alike.`,
+            `Look-alike trees err together: correlation <span class="s-neutral">ρ</span> = ${fmt(rhoBag, 2)}. The average's variance cannot go below ρσ² ≈ ${big(rhoBag * BAG.stats.sigma2)}, however many trees you add.`],
+          tip: `Five probes from the same rack fail together. <a href="#forest">Section 7</a> has the formula.`,
+          changes: [["!", `top split = queue_len in ${BAG.top[0]} of ${B_MAX} trees`], ["!", `variance floor ≈ ${big(rhoBag * BAG.stats.sigma2)}`]],
+          metrics: numbers(B_MAX, P, at(BAG.oob), at(BAG.test), ["test"]), detail: code([1, 2]),
+          state: { focus: ["boot", "t1", "t2", "t3", "avg"],
+            nodes: { t1: { tone: "loss", badge: "1st cut: queue_len" }, t2: { tone: "loss", badge: "1st cut: queue_len" }, t3: { tone: "loss", badge: "1st cut: queue_len" } },
+            wires: noRow, flows: [...growFlows, ...[1, 2, 3].map((k) => ({ wire: `t${k}-a`, packet: "bad", count: 1, period: 2.6 }))] } },
+        { name: "Forest", tag: "fix", title: "Fix: each split may try only 3 random metrics",
+          body: [`A <b>random forest</b>: at every split, draw <span class="s-neutral">m</span> = 3 of the ${P} metrics; the split must use one of them. Now only ${RF3.top[0]} of ${B_MAX} trees start with <code>queue_len</code>.`,
+            `<span class="s-neutral">ρ</span> ${fmt(rhoBag, 2)} → ${fmt(rhoRf, 2)}. Test MSE ${big(at(BAG.test))} → <b>${big(at(RF3.test))}</b>. The OOB estimate saw it coming: ${big(at(BAG.oob))} → ${big(at(RF3.oob))}.`],
+          tip: "m = p is bagging. m ≈ √p is the usual start. Pick m by OOB error.",
+          changes: [["~", `m ${P} → 3`], ["~", `ρ ${fmt(rhoBag, 2)} → ${fmt(rhoRf, 2)}`], ["~", `Test MSE ${big(at(BAG.test))} → ${big(at(RF3.test))}`]],
+          metrics: numbers(B_MAX, 3, at(RF3.oob), at(RF3.test)), detail: code([6], { 6: "new" }),
+          state: { focus: ["boot", "t1", "t2", "t3", "avg"],
+            nodes: { t1: { badge: `1st cut: ${Forest.NAMES[RF3.trees[0].tree.f]}` }, t2: { badge: `1st cut: ${Forest.NAMES[RF3.trees[1].tree.f]}` }, t3: { badge: `1st cut: ${Forest.NAMES[RF3.trees[B_MAX - 1].tree.f]}` } },
+            wires: noRow, flows: [...growFlows, ...[1, 2, 3].map((k) => ({ wire: `t${k}-a`, packet: "pred", count: 1, period: 2.6 }))] } },
+      ],
+    });
+  }
+
+  /* ───────────────────────── 5. Out-of-bag ───────────────────────── */
+  const oobSvg = $("oob-svg");
+  const OG = { left: 84, top: 44, cw: 38, ch: 29 };
+  const oobBand = svg("rect", { class: "row-band", rx: 5 }, oobSvg);
+  const oobRows = [], oobLabels = [];
+  for (let c = 0; c < SHOWN; c += 1) svg("text", { class: "grid-lab", x: OG.left + c * OG.cw + OG.cw / 2, y: OG.top - 10, "text-anchor": "middle" }, oobSvg).textContent = String(c + 1);
+  svg("text", { class: "grid-lab", x: OG.left + (SHOWN * OG.cw) / 2, y: 14, "text-anchor": "middle" }, oobSvg).textContent = `tree number (the first ${SHOWN} of ${B_MAX})`;
+  for (let r = 0; r < SHOWN; r += 1) {
+    const g = svg("g", {}, oobSvg);
+    oobLabels.push(svg("text", { class: "grid-lab", x: OG.left - 10, y: OG.top + r * OG.ch + OG.ch / 2 + 4, "text-anchor": "end" }, oobSvg));
+    oobLabels[r].textContent = `row ${r + 1}`;
+    for (let c = 0; c < SHOWN; c += 1) {
+      const count = BAG.trees[c].counts[r], x = OG.left + c * OG.cw + 4, y = OG.top + r * OG.ch + 3;
+      svg("rect", { class: count ? "cell-in" : "cell-oob", x, y, width: OG.cw - 8, height: OG.ch - 6, rx: 4 }, g);
+      if (count > 1) svg("text", { class: "cell-n", x: x + (OG.cw - 8) / 2, y: y + (OG.ch - 6) / 2 + 4 }, g).textContent = String(count);
+    }
+    oobRows.push(g);
+  }
+  svg("text", { class: "grid-lab", id: "oob-foot", x: OG.left, y: OG.top + SHOWN * OG.ch + 22 }, oobSvg);
+  function oobRender() {
+    const r = clamp(Math.round(oobSlider.value), 1, SHOWN) - 1, story = rowStory(r);
+    oobBand.setAttribute("x", 6); oobBand.setAttribute("width", OG.left + SHOWN * OG.cw - 4);
+    oobBand.setAttribute("y", OG.top + r * OG.ch); oobBand.setAttribute("height", OG.ch);
+    oobRows.forEach((g, i) => g.classList.toggle("dim-row", i !== r));
+    oobLabels.forEach((label, i) => label.classList.toggle("on", i === r));
+    const shownOut = seq(SHOWN).filter((c) => BAG.trees[c].counts[r] === 0).length;
+    $("oob-foot").textContent = `row ${r + 1}: out of the bag for ${shownOut} of these ${SHOWN} trees`;
+    const status = $("oob-status");
+    status.className = "status";
+    status.innerHTML = `Row ${r + 1}: in the bag of ${story.inBag} trees, out of the bag for <span class="s-val">${story.out}</span> of ${B_MAX}.
+      OOB prediction <span class="s-val">${big(story.oob)} ms</span> · all trees <span class="s-train">${big(story.all)} ms</span> · true y <span class="s-data">${big(story.y)} ms</span>.`;
+    $("oob-t1").innerHTML = `row ${r + 1}: ${story.out} of the ${B_MAX} trees (${pct(story.out / B_MAX)})`;
+    $("oob-t2").innerHTML = `<span class="s-val">${big(story.oob)} ms</span>. The true y is <span class="s-data">${big(story.y)} ms</span>: a miss of ${big(Math.abs(story.oob - story.y))} ms. All ${B_MAX} trees: a miss of ${big(Math.abs(story.all - story.y))} ms, flattered by the ${story.inBag} trees that memorized the row`;
+  }
+  const oobSlider = AiLab.slider($("oob-slider"), { symbol: "", label: "training row", kind: "data", min: 1, max: SHOWN, step: 1, value: STAR_ROW + 1,
+    format: (v) => `row ${v}`, onInput: oobRender });
+  oobSvg.addEventListener("click", (event) => {
+    const local = AiLab.pointerToSvg(oobSvg, event), r = Math.floor((local.y - OG.top) / OG.ch);
+    if (r >= 0 && r < SHOWN) { oobSlider.set(r + 1); oobRender(); }
+  });
+  $("oob-reset").addEventListener("click", () => { oobSlider.reset(); oobRender(); });
+  {
+    const Y = { yMin: 0, yMax: 1500 };
+    const p = AiLab.plot($("oob-chart"), { xMin: 0, xMax: B_MAX, ...Y, xTicks: [1, 30, 60, 90, 120], yTicks: [0, 500, 1000, 1500],
+      xLabel: "B = number of trees", yLabel: "MSE (ms²)", pad: { right: 20 } });
+    for (const which of ["train", "oob", "test"]) {
+      svg("path", { class: `ln ${which}`, d: linePath(p, BAG[which]) }, p.layer);
+      svg("circle", { class: `dot ${which}`, r: 5, cx: p.x(B_MAX), cy: p.y(at(BAG[which])) }, p.layer);
+    }
+    svg("text", { class: "note train", x: p.x(B_MAX) - 8, y: p.y(at(BAG.train)) - 10, "text-anchor": "end" }, p.layer).textContent = "training rows, all trees: too good";
+    svg("text", { class: "note oob", x: p.x(B_MAX) - 8, y: p.y(Math.max(at(BAG.oob), at(BAG.test))) - 12, "text-anchor": "end" }, p.layer).textContent = "OOB ≈ test";
+    setText("oob-train", big(at(BAG.train))); setText("oob-oob", big(at(BAG.oob))); setText("oob-test", big(at(BAG.test)));
+    setText("oob-frac", pct(1 - BAG.unique / N_TRAIN, 1));
+    $("oob-t3").innerHTML = `<span class="s-val">OOB MSE ${big(at(BAG.oob))}</span> · <span class="s-test">test MSE ${big(at(BAG.test))}</span> · the training rows through all trees say <span class="s-train">${big(at(BAG.train))}</span>`;
+  }
+  oobRender();
+
+  /* ───────────────────────── Horizontal bar charts ───────────────────────── */
+  function hbars(node, rows, { nameW = 118, valueW = 64, className = "hbar", max } = {}) {
+    node.replaceChildren();
+    const [, , W, H] = node.getAttribute("viewBox").split(/\s+/).map(Number);
+    const rowH = (H - 12) / rows.length, barH = Math.min(20, rowH - 8), x0 = nameW, x1 = W - valueW;
+    const top = max || Math.max(...rows.map((r) => r.value), 1e-9);
+    rows.forEach((row, i) => {
+      const y = 6 + i * rowH + (rowH - barH) / 2;
+      svg("text", { class: "hbar-name", x: x0 - 8, y: y + barH - 5, "text-anchor": "end" }, node).textContent = row.name;
+      svg("rect", { class: "hbar-track", x: x0, y, width: x1 - x0, height: barH, rx: 3 }, node);
+      svg("rect", { class: `${className}${row.on ? " on" : ""}`, x: x0, y, width: Math.max(0, ((x1 - x0) * row.value) / top).toFixed(1), height: barH, rx: 3 }, node);
+      svg("text", { class: "hbar-val", x: x1 + 8, y: y + barH - 5 }, node).textContent = row.text;
+    });
+  }
+
+  /* ───────────────────────── 6. Variable importance ───────────────────────── */
+  const impState = { m: 9 };
+  function impRender() {
+    const imp = SV.f[impState.m].imp, top = Math.max(...imp), total = imp.reduce((s, v) => s + v, 0);
+    const rows = imp.map((v, j) => ({ name: Forest.NAMES[j], value: (100 * v) / top, text: fmt((100 * v) / top, 0) })).sort((a, b) => b.value - a.value);
+    hbars($("imp-svg"), rows, { max: 100 });
+    AiLab.pressOne($("imp-kind"), "data-m", String(impState.m));
+    const status = $("imp-status");
+    status.className = "status";
+    const rest = (total - imp[0]) / 8 / top;
+    status.innerHTML = impState.m === 9
+      ? `Bagging: <code>queue_len</code> removes ${pct(imp[0] / total)} of all the RSS the trees remove. The other eight average ${fmt(100 * rest, 0)} on the 0 … 100 scale.`
+      : `Random forest (m = 3): <code>queue_len</code> still leads with ${pct(imp[0] / total)}, but the other eight get more splits (average ${fmt(100 * rest, 0)}): they are often the best of the 3 on offer.`;
+  }
+  $("imp-kind").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-m]");
+    if (button) { impState.m = Number(button.dataset.m); impRender(); }
+  });
+  impRender();
+
+  /* ───────────────────────── 7. Random forest: m of p ───────────────────────── */
+  const rfNow = () => SV.f[M_LIST[clamp(Math.round(rfM.value), 0, M_LIST.length - 1)]];
+  const rfB = () => clamp(Math.round(rfBSlider.value), 1, B_MAX);
+  const RF_Y = { yMin: 200, yMax: 1400 };
+  const rfChart = AiLab.plot($("rf-chart"), { xMin: 0, xMax: B_MAX, ...RF_Y, xTicks: [1, 30, 60, 90, 120], yTicks: [200, 500, 800, 1100, 1400],
+    xLabel: "B = number of trees", yLabel: "MSE (ms²)", pad: { right: 20 } });
+  svg("path", { class: "ln test thin", d: linePath(rfChart, BAG.test) }, rfChart.layer);
+  const rfOob = svg("path", { class: "ln oob" }, rfChart.layer), rfTest = svg("path", { class: "ln test" }, rfChart.layer);
+  const rfCursor = svg("line", { class: "cursor", y1: rfChart.y(RF_Y.yMin), y2: rfChart.y(RF_Y.yMax) }, rfChart.layer);
+  const rfDot = svg("circle", { class: "dot test", r: 5.5 }, rfChart.layer);
+  /* The formula's numbers for one m and one B. */
+  function rhoAt(m, B) {
+    const s = SV.f[m].stats;
+    return { m, B, s2: s.sigma2, rho: s.rho, test: at(SV.f[m].test, Math.min(B, B_MAX)) };
+  }
+  function rfRender() {
+    const f = rfNow(), B = rfB(), s = f.stats, floor = s.rho * s.sigma2, rest = ((1 - s.rho) * s.sigma2) / B;
+    hbars($("rf-top"), f.top.map((count, j) => ({ name: Forest.NAMES[j], value: count, text: String(count) })), { className: "hbar count", max: B_MAX });
+    hbars($("rf-bym"), M_LIST.map((m) => ({ name: `m = ${m}${m === 9 ? " (bagging)" : m === 3 ? " (√p)" : ""}`, value: at(SV.f[m].test), text: big(at(SV.f[m].test)), on: m === f.m })),
+      { className: "hbar err", nameW: 150 });
+    rfTest.setAttribute("d", linePath(rfChart, f.test)); rfOob.setAttribute("d", linePath(rfChart, f.oob));
+    rfCursor.setAttribute("x1", rfChart.x(B)); rfCursor.setAttribute("x2", rfChart.x(B));
+    rfDot.setAttribute("cx", rfChart.x(B)); rfDot.setAttribute("cy", rfChart.y(clamp(at(f.test, B), RF_Y.yMin, RF_Y.yMax)));
+    setText("rf-s2", big(s.sigma2)); setText("rf-rho", fmt(s.rho, 2)); setText("rf-floor", big(floor));
+    setText("rf-test", big(at(f.test, B))); setText("rf-oob", big(at(f.oob, B)));
+    $("rho-live").innerHTML = `m = ${f.m}, B = ${B}: &nbsp;${big(floor)} + ${fmt(rest, rest < 10 ? 1 : 0)} = <span class="s-loss">${big(floor + rest)}</span>`;
+    const status = $("rf-status"), best = M_LIST.reduce((a, b) => (at(SV.f[a].test) <= at(SV.f[b].test) ? a : b));
+    status.className = "status";
+    if (f.m === 9) status.textContent = `Bagging: all ${f.top[0]} trees start with queue_len. ρ = ${fmt(s.rho, 2)}: the floor ρσ² = ${big(floor)} is what no number of trees removes.`;
+    else if (at(f.test) < at(BAG.test)) {
+      status.className = "status good";
+      status.textContent = `m = ${f.m}: test MSE ${big(at(f.test))} against bagging's ${big(at(BAG.test))}. ρ ${fmt(BAG.stats.rho, 2)} → ${fmt(s.rho, 2)}; each tree alone is jumpier (σ² ${big(BAG.stats.sigma2)} → ${big(s.sigma2)}), the average is not.${f.m === best ? " The lowest of all m here." : ""}`;
+    } else { status.className = "status bad"; status.textContent = `m = ${f.m}: test MSE ${big(at(f.test))}, worse than bagging's ${big(at(BAG.test))}. The trees are different, but each one is too weak: most splits cannot use what matters.`; }
+    if (EX.rho) EX.rho.refresh();
+  }
+  const rfM = AiLab.slider($("rf-m"), { symbol: "m", label: "predictors a split may try (of 9)", kind: "neutral", min: 0, max: M_LIST.length - 1, step: 1, value: M_LIST.length - 1,
+    format: (v) => String(M_LIST[v]), onInput: rfRender });
+  const rfBSlider = AiLab.slider($("rf-b"), { symbol: "B", label: "trees averaged", kind: "neutral", min: 1, max: B_MAX, step: 1, value: B_MAX, format: (v) => String(v), onInput: rfRender });
+  $("rf-sqrt").addEventListener("click", () => { rfM.set(M_LIST.indexOf(3)); rfRender(); });
+  $("rf-reset").addEventListener("click", () => { rfM.reset(); rfBSlider.reset(); rfRender(); });
+  rfRender();
+  setText("rf-top0", String(RF3.top[0]));
+  setText("bk-bag", big(at(BAG.test))); setText("bk-rf", big(at(RF3.test))); setText("bk-one", big(SV.singleMse));
+
+  /* ───────────────────────── Formula explainers ───────────────────────── */
+  {
+    const frac = (a, b) => `<span class="frac"><span>${a}</span><span>${b}</span></span>`;
+    const SYM = {
+      s2: `<span class="s-loss">σ²</span>`, n: `<span class="s-neutral">n</span>`, B: `<span class="s-neutral">B</span>`, rho: `<span class="s-neutral">ρ</span>`,
+      zbar: `<span class="s-pred">Z̄</span>`, varz: `<span class="s-loss">Var</span>`, sum: `<span class="big s-neutral">Σ</span>`,
+      tree: `<span class="s-pred">f̂<sup>*b</sup>(<span class="s-data">x</span>)</span>`, bag: `<span class="s-pred">f̂<sub>bag</sub>(<span class="s-data">x</span>)</span>`,
+    };
+    const DICT = {
+      s2: { symbol: SYM.s2, name: "sigma squared", say: "sigma squared", key: "s2", means: "A variance: the average squared distance from the mean. Its square root σ is the standard deviation, in the units of the data.",
+        example: "<code>np.var(values)</code>. Latency jitter of ± 20 ms → σ² = 400." },
+      B: { symbol: SYM.B, name: "B", say: "B", key: "B", means: "The number of trees = the number of bootstrap samples. A setting you pick.", example: "<code>n_estimators</code> in scikit-learn. Not the batch size of 02-03." },
+      sum: { symbol: `<span class="s-neutral">Σ</span>`, name: "sigma (capital)", say: "sum of", key: "sum", means: "Add up the thing behind it, once for every b from 1 to B.", example: "<code>SUM()</code> in SQL, or a for-loop with <code>+=</code>." },
+      hat: { symbol: `<span class="s-pred">f̂</span>`, name: "f hat", say: "f hat", key: "tree", means: "A fitted model. The hat says: estimated from data, not the true f.", example: "A trained tree: <code>tree.predict</code>." },
+    };
+
+    /* 1. Var(mean) = σ² / n, at the slider's n. */
+    EX.avg = AiLab.explain($("avg-formula"), {
+      says: `Average ${SYM.n} independent noisy values and the noise of the average is <b>${SYM.n} times smaller</b> (in variance).`,
+      readAloud: [{ say: "the variance of Z bar", key: "var" }, "equals", { say: "sigma squared", key: "s2" }, "divided by", { say: "n", key: "n" }],
+      symbols: [
+        { symbol: SYM.varz, name: "variance", say: "variance of", key: "var", means: "How much a number jumps around when you repeat the experiment: the average squared distance from its mean.", example: "Rerun a benchmark 100 times: the variance of the results." },
+        { symbol: SYM.zbar, name: "Z bar", say: "Z bar", key: "zbar", means: "The mean of Z₁ … Zₙ. A bar on top of a letter = the average of those.", example: "<code>np.mean(z)</code>." },
+        DICT.s2,
+        { symbol: SYM.n, name: "n", say: "n", key: "n", means: "How many values you average. They must be independent: one tells you nothing about the next.", example: "8 probes from 8 unrelated machines." },
+      ],
+      symbolsRule: `<b>The rule:</b> the variance of an average of <i>independent</i> values is the variance of one value divided by how many there are. The standard deviation shrinks by √n only.`,
+      parts: [
+        { key: "s2", fig: "one", means: "The noise of one value.", depends: "the thing you measure" },
+        { key: "n", fig: "count", means: "How many values go into the average.", depends: "you" },
+        { key: "var", fig: "varbar sd", means: "The noise that is left in the average.", depends: "both: σ² ÷ n" },
+      ],
+      buildSteps: [
+        { math: `${SYM.varz}(Z<sub>1</sub> + … + Z<sub>${SYM.n}</sub>) = ${SYM.n} · ${SYM.s2}`, caption: "Independent noises add up in variance: n values, n times the variance.", step: 1 },
+        { math: `${SYM.zbar} = ${frac("1", SYM.n)} (Z<sub>1</sub> + … + Z<sub>${SYM.n}</sub>)`, caption: "The mean is that sum, scaled by 1/n.", step: 2 },
+        { math: `${SYM.varz}(c · Z) = c² · ${SYM.varz}(Z)`, caption: "Scaling a number by c scales its variance by c² (variance is in squared units)." },
+        { math: `${SYM.varz}(${SYM.zbar}) = ${frac("1", `${SYM.n}²`)} · ${SYM.n} · ${SYM.s2} = ${frac(SYM.s2, SYM.n)}`, caption: "Put the two together: one n cancels.", step: 3, key: "var" },
+        { math: `sd(${SYM.zbar}) = ${frac("σ", `√${SYM.n}`)}`, caption: "Back in the units of the data: the spread shrinks by √n. 4× the values, half the spread.", step: 4 },
+      ],
+      figure: { kind: "ladder", label: "The variance of one probe, the number of probes, and the variance and spread of their average", digits: 2,
+        data: () => ({ s2: AVG.sd ** 2, count: avgNow().n, measured: avgNow().variance }),
+        rows: [
+          { key: "one", label: "σ² one probe", kind: "loss", unit: "var", digits: 0, calc: (d) => d.s2, how: () => "20 ms × 20 ms" },
+          { key: "cnt", label: "n probes", kind: "neutral", digits: 0, full: () => 64, calc: (d) => d.count, how: () => "the slider" },
+          { key: "varbar", label: "σ² ÷ n", kind: "loss", unit: "var", calc: (d) => d.s2 / d.count, how: (d, v, t) => `${t(d.s2, 0)} ÷ ${t(d.count, 0)}` },
+          { key: "sd", label: "√ = spread, ms", kind: "pred", digits: 1, full: (d) => Math.sqrt(d.s2), calc: (d, v) => Math.sqrt(v.varbar), how: (d, v, t) => `√${t(v.varbar)}` },
+        ],
+        results: [{ token: "varbar", label: "Var(Z̄)", kind: "loss", digits: 2 }, { token: "sd", label: "spread of Z̄ (ms)", kind: "pred", digits: 1 }] },
+      steps: [
+        { stage: "start", title: "A noisy probe", html: `One latency probe reads the true 100 ms plus noise. We average {count|0} of them (the slider).` },
+        { stage: "one", title: "One value: σ² = {one|0}", html: `A single probe is off by about 20 ms. Squared: <b class="s-loss">{one|0}</b>. That is σ².` },
+        { stage: "cnt", title: "Take n = {count|0} of them", html: `Independent probes: the noise of one says nothing about the noise of the next. Some are too high, some too low.` },
+        { stage: "varbar", title: "Divide: {one|0} ÷ {count|0} = {varbar}", html: `In the average, highs and lows cancel. Variance left: <b class="s-loss">{varbar}</b>. The histogram on the page measured {measured} on 3,000 averages.` },
+        { stage: "sd", title: "Spread of the average: ± {sd|1} ms", html: `The square root brings back milliseconds: <b class="s-pred">± {sd|1} ms</b> instead of ± 20 ms.` },
+      ],
+      whatIf: [
+        { label: "No averaging (n = 1)", set: { count: 1 }, step: 4, html: `{one|0} ÷ 1 = {varbar|0}. The "average" is the probe itself: ± {sd|1} ms.` },
+        { label: "16 probes", set: { count: 16 }, step: 4, html: `Variance {one|0} ÷ 16 = <b class="s-loss">{varbar|0}</b>. Spread ± {sd|1} ms: a <b>quarter</b> of 20, for 16× the work.` },
+        { label: "100 probes", set: { count: 100 }, step: 4, html: `Variance {varbar|0}, spread ± {sd|1} ms. A tenth of the spread costs 100× the probes: averaging has diminishing returns.` },
+        { label: "Noisier probes (σ × 2)", set: { scale: { s2: 4 } }, step: 4, html: `σ² = {one|0}. With the same n = {count|0}: variance {varbar.before} → <b class="s-loss">{varbar}</b>. Averaging divides the noise; it does not care where the noise comes from.` },
+      ],
+      whatIfReset: "Back to the slider's n",
+      why: [
+        `<b>Why does it work?</b> Independent errors point in different directions, so they partly cancel in a sum.`,
+        `<b>Why only if independent?</b> If every probe is wrong in the same direction (same rack, same bug), nothing cancels. <a href="#forest">Section 7</a> puts a number on that.`,
+        `<b>Why does a model care?</b> A tree's prediction is a noisy value too: it depends on which training rows you happened to get. Average many trees → less of that noise.`,
+      ],
+      again: [
+        { href: "#bagging", label: "Section 3 · Bagging", note: "the same average, with trees instead of probes." },
+        { href: "#forest", label: "Section 7 · Random forests", note: "what is left of σ²/n when the values are correlated." },
+        { href: "../02-classic-ml/02-03-gradient-descent-deep-dive.html", label: "02-03 · Gradient descent", note: "a mini-batch gradient is an average of B noisy gradients: the same σ²/B." },
+        { href: "../02-classic-ml/02-05-overfitting-and-regularization.html", label: "02-05 · Overfitting", note: "variance as one of the three parts of test error." },
+      ],
+    });
+
+    /* 2. The bagged prediction at x = 5, for the B slider of section 3. */
+    EX.bag = AiLab.explain($("bag-formula"), {
+      says: `Ask every tree for its prediction at ${`<span class="s-data">x</span>`}. <b>The bagged prediction is their plain average.</b>`,
+      readAloud: [{ say: "f hat bag of x", key: "bag" }, "equals", { say: "one over B", key: "over" }, "times", { say: "the sum over b from 1 to B", key: "sum" }, "of", { say: "f hat star b of x", key: "tree" }],
+      symbols: [
+        DICT.hat,
+        { symbol: `<span class="s-pred">*b</span>`, name: "star b", say: "star b", key: "tree", means: "Tree number b. The star: trained on bootstrap sample b, not on the original rows.", example: "<code>forest.estimators_[b]</code>." },
+        { symbol: `<span class="s-data">x</span>`, name: "x", say: "x", key: "tree", means: "The row to predict. Here one number: the load.", example: "x = 5 (thousand requests / s)." },
+        DICT.sum, DICT.B,
+        { symbol: frac("1", SYM.B), name: "one over B", say: "one over B", key: "over", means: "Divide the sum by the number of trees: every tree has the same say.", example: "<code>AVG()</code> = <code>SUM() / COUNT()</code>." },
+        { symbol: `<span class="s-pred">f̂<sub>bag</sub></span>`, name: "f hat bag", say: "f hat bag", key: "bag", means: "The bagged model. bag = <b>b</b>ootstrap <b>ag</b>gregation.", example: "<code>forest.predict</code>." },
+      ],
+      symbolsRule: `<b>The rule:</b> (1/B) Σ over b = “the average over the B trees”. Classification replaces the average with a majority vote.`,
+      parts: [
+        { key: "tree", fig: "t1 t2 t3", means: "One tree's answer at x. Jumpy: it depends on the bootstrap draw.", depends: "its bootstrap sample" },
+        { key: "sum", fig: "total", means: "All B answers added up.", depends: "all B trees" },
+        { key: "over", fig: "bagged", means: "Divide by B: the average.", depends: "B" },
+        { key: "bag", fig: "bagged", means: "The answer you report.", depends: "all B trees, equally" },
+      ],
+      buildSteps: [
+        { math: `${frac("1", SYM.B)} ${SYM.sum} <span class="s-pred">f̂<sup>b</sup>(<span class="s-data">x</span>)</span>`, caption: "The wish: B separate training sets, one model each, averaged. Variance ÷ B (section 2).", key: "sum" },
+        { math: `Z* = ${SYM.n} rows drawn from Z with replacement`, caption: `Only one training set exists, so fake B of them: bootstrap samples (<a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#bootstrap">10-09 §8</a>).` },
+        { math: `<span class="s-pred">f̂<sup>*1</sup></span>, <span class="s-pred">f̂<sup>*2</sup></span>, …, <span class="s-pred">f̂<sup>*${SYM.B}</sup></span>`, caption: "Grow one deep, unpruned tree on each sample.", step: 3, key: "tree" },
+        { math: `${SYM.bag} = ${frac("1", SYM.B)} ${SYM.sum} ${SYM.tree}`, caption: "Average their answers.", step: 5, key: "bag" },
+      ],
+      figure: { kind: "ladder", label: "Three trees' predictions at x = 5, the sum of all B, and their average next to the hidden truth", digits: 1,
+        data: () => bagAt(clamp(Math.round(bgSlider.value), 1, BG_MAX), X0),
+        rows: [
+          { key: "t1", label: "tree 1 at x", kind: "pred", unit: "ms", calc: (d) => d.f1, how: () => "the leaf that x falls into" },
+          { key: "t2", label: "tree 2 at x", kind: "pred", unit: "ms", calc: (d) => d.f2, how: (d) => (d.B < 2 ? "there is no tree 2 yet: tree 1 again" : "another bootstrap sample, another leaf") },
+          { key: "t3", label: "tree 3 at x", kind: "pred", unit: "ms", calc: (d) => d.f3, how: (d) => (d.B < 3 ? "there is no tree 3 yet" : "and another") },
+          { key: "total", label: "Σ all B trees", kind: "neutral", format: big, calc: (d) => d.sum, how: (d) => `the ${d.B} answers added up` },
+          { key: "bagged", label: "÷ B = f̂bag", kind: "pred", unit: "ms", total: true, calc: (d, v) => v.total / d.B, how: (d, v, t) => `${big(v.total)} ÷ ${d.B}` },
+          { key: "true", label: "hidden truth", kind: "neutral", unit: "ms", calc: (d) => d.truth, how: () => "the dashed curve at x (unknown in real life)" },
+        ],
+        results: [{ token: "bagged", label: "f̂bag(x)", kind: "pred", digits: 1 }] },
+      steps: [
+        { stage: "start", title: "One x, B = {B|0} trees", html: `The widget's trees, asked at x = {x|0} (the dotted line in the picture).` },
+        { stage: "t1", title: "Tree 1 says {t1|1} ms", html: `x falls into one leaf of tree 1; the leaf's value is its answer.` },
+        { stage: "t3", title: "Other trees, other answers", html: `{t1|1}, {t2|1}, {t3|1} ms … Over all {B|0} trees the answers spread by ± {spread|1} ms. That spread is the variance bagging attacks.` },
+        { stage: "total", title: "Add all {B|0} answers", html: `Sum: <b>{total.text}</b>.` },
+        { stage: "bagged", title: "Divide by B: {bagged|1} ms", html: `{total.text} ÷ {B|0} = <b class="s-pred">{bagged|1} ms</b>. The same number as the live line under the formula.` },
+        { stage: "true", title: "Compare with the truth: {true|1} ms", html: `The hidden curve at x = {x|0} is {true|1} ms. The average is off by {gap|1} ms. Tree 1 alone was off by {gap1|1} ms.` },
+      ],
+      whatIf: [
+        { label: "Only 2 trees", set: { fn: () => bagAt(2, X0) }, step: 5, html: `({t1|1} + {t2|1}) ÷ 2 = <b class="s-pred">{bagged|1} ms</b>. Two answers already pull each other towards the middle; most of the jumpiness is still there.` },
+        { label: "B = 10", set: { fn: () => bagAt(10, X0) }, step: 5, html: `Ten answers averaged: <b class="s-pred">{bagged|1} ms</b> (truth {true|1}). Already calmer than any single tree.` },
+        { label: "B = 200", set: { fn: () => bagAt(BG_MAX, X0) }, step: 5, html: `All 200: <b class="s-pred">{bagged|1} ms</b>. From 10 to 200 trees the answer hardly moved: B is not critical, and a big B does not overfit.` },
+        { label: "Another x (load = 8)", set: { fn: (d) => bagAt(d.B, 8) }, step: 5, html: `Other leaves, same recipe: <b class="s-pred">{bagged|1} ms</b> at x = 8, truth {true|1} ms.` },
+      ],
+      whatIfReset: "Back to the B slider",
+      why: [
+        `<b>Why bootstrap samples?</b> You have one training set. Drawing rows with replacement gives B sets that differ like fresh samples would, for free.`,
+        `<b>Why deep, unpruned trees?</b> Averaging removes variance and keeps bias. So each tree should have low bias: grow it all the way.`,
+        `<b>Why equal weights?</b> No tree is special: each saw a random ~63% of the rows. (<a href="12-03-boosting-and-bart.html">Boosting</a> is the method where trees build on each other.)`,
+      ],
+      again: [
+        { href: "12-01-decision-trees.html", label: "12-01 · Decision trees", note: "what one f̂ is: regions and leaf means." },
+        { href: "../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#bootstrap", label: "10-09 · Cross-validation and the bootstrap", note: "the bootstrap, used there to measure uncertainty." },
+        { href: "12-03-boosting-and-bart.html", label: "12-03 · Boosting and BART", note: "a sum of trees again, but grown one after the other on what is left over." },
+      ],
+    });
+
+    /* 3. Out-of-bag probability, n = this page's 100 rows. */
+    EX.oob = AiLab.explain($("oob-formula"), {
+      says: `A bootstrap sample is ${SYM.n} random draws. <b>The chance that all of them miss a given row is about 37%.</b>`,
+      readAloud: [{ say: "the probability that a row is out of the bag", key: "out" }, "equals", { say: "one minus one over n", key: "miss" }, { say: "to the power n", key: "pow" }, "which is about", { say: "e to the minus one, 0.368", key: "lim" }],
+      symbols: [
+        { symbol: "Pr( … )", name: "probability", say: "the probability that", key: "out", means: "A number from 0 to 1: how often the thing in brackets happens.", example: "0.37 = in 37 of 100 bootstrap samples." },
+        { symbol: SYM.n, name: "n", say: "n", key: "n", means: "The number of training rows, and also the number of draws in one bootstrap sample.", example: "100 here; 354 in the book's Boston split." },
+        { symbol: frac("1", SYM.n), name: "one over n", say: "one over n", key: "miss", means: "The chance that one draw picks this row: every row is equally likely.", example: "<code>random.randrange(n) == i</code>." },
+        { symbol: `( … )<sup>${SYM.n}</sup>`, name: "to the power n", say: "to the power n", key: "pow", means: "Multiply the bracket by itself n times: all n independent draws must miss.", example: "<code>(1 - 1/n) ** n</code>." },
+        { symbol: "e", name: "Euler's number", say: "e", key: "lim", means: "2.718… The limit of (1 + 1/n)ⁿ. Here it shows up as e⁻¹ = 1/e = 0.368.", example: "<code>math.exp(-1)</code>." },
+      ],
+      symbolsRule: `<b>The rule:</b> independent events all happening = multiply their probabilities.`,
+      parts: [
+        { key: "miss", fig: "miss1", means: "One draw misses the row.", depends: "n" },
+        { key: "pow", fig: "missall", means: "All n draws miss it: the row is out of the bag.", depends: "n" },
+        { key: "lim", fig: "limit", means: "Where that settles for large n.", depends: "nothing: a constant" },
+      ],
+      buildSteps: [
+        { math: `Pr(one draw picks row i) = ${frac("1", SYM.n)}`, caption: "A draw picks one of n rows at random.", step: 1 },
+        { math: `Pr(one draw misses row i) = 1 − ${frac("1", SYM.n)}`, caption: "The opposite event.", step: 1, key: "miss" },
+        { math: `Pr(all ${SYM.n} draws miss) = ( 1 − ${frac("1", SYM.n)} )<sup>${SYM.n}</sup>`, caption: "Draws are with replacement, so they are independent: multiply.", step: 2, key: "pow" },
+        { math: `( 1 − ${frac("1", SYM.n)} )<sup>${SYM.n}</sup> → e<sup>−1</sup> ≈ 0.368`, caption: "For n = 100 it is already 0.366.", step: 3, key: "lim" },
+        { math: `Pr(in the bag) ≈ 1 − 0.368 = 0.632`, caption: "So a tree uses about two-thirds of the rows; a row is OOB for about B/3 trees.", step: 4 },
+      ],
+      figure: { kind: "ladder", label: "One draw misses, all n draws miss, the limit, and the share of rows in the bag", digits: 3,
+        data: () => ({ count: N_TRAIN, measuredText: pct(1 - BAG.unique / N_TRAIN, 1) }),
+        rows: [
+          { key: "miss1", label: "1 − 1/n", kind: "neutral", unit: "pr", full: () => 1, format: (v) => pct(v, v > 0.999 ? 3 : 1), calc: (d) => 1 - 1 / d.count, how: (d) => `1 − 1 ÷ ${d.count}` },
+          { key: "missall", label: "(1 − 1/n)ⁿ", kind: "val", unit: "pr", full: () => 1, format: (v) => pct(v, 1), calc: (d, v) => v.miss1 ** d.count, how: (d) => `multiplied by itself ${big(d.count)} times` },
+          { key: "limit", label: "e⁻¹", kind: "neutral", unit: "pr", full: () => 1, format: (v) => pct(v, 1), calc: () => Math.exp(-1), how: () => "1 ÷ 2.718…" },
+          { key: "inbag", label: "in the bag", kind: "train", unit: "pr", full: () => 1, total: true, format: (v) => pct(v, 1), calc: (d, v) => 1 - v.missall, how: (d, v) => `100% − ${pct(v.missall, 1)}` },
+        ],
+        results: [{ token: "missall", label: "Pr(out of the bag)", kind: "val", digits: 3 }] },
+      steps: [
+        { stage: "start", title: "n = {count|0} rows, n draws", html: `One bootstrap sample of this page's training set. Follow one row.` },
+        { stage: "miss1", title: "One draw misses it: {miss1.text}", html: `Each draw picks 1 of {count|0} rows. It is <b>not</b> ours with probability {miss1.text}. Almost certain.` },
+        { stage: "missall", title: "All {count|0} draws miss it: {missall.text}", html: `Almost certain, {count|0} times in a row, is not certain at all: <b class="s-val">{missall.text}</b>. Measured on this page's 120 bags: {measuredText} of the rows are left out.` },
+        { stage: "limit", title: "Large n: e⁻¹ = {limit.text}", html: `The value barely depends on n any more. That is where "about one third" comes from.` },
+        { stage: "inbag", title: "In the bag: {inbag.text}", html: `The rest, <b class="s-train">{inbag.text}</b>, is in the bag at least once. "Each bagged tree makes use of around two-thirds of the observations" (ISLP).` },
+      ],
+      whatIf: [
+        { label: "n = 2", set: { count: 2 }, step: 2, html: `Two rows, two draws: each misses with 50%, both miss with <b class="s-val">{missall.text}</b>. Far from 37%: the rule of thumb needs more than a handful of rows.` },
+        { label: "n = 10", set: { count: 10 }, step: 2, html: `{miss1.text} to the power 10 = <b class="s-val">{missall.text}</b>. Already close.` },
+        { label: "n = 100,000", set: { count: 100000 }, step: 3, html: `One draw misses with {miss1.text}, yet all 100,000 miss with <b class="s-val">{missall.text}</b>: the limit e⁻¹ to three digits. Big data does not change the one-third.` },
+      ],
+      whatIfReset: "Back to n = 100",
+      why: [
+        `<b>Why does it matter?</b> Every tree gets a free test set of about n/3 rows it never saw.`,
+        `<b>Why "about B/3 predictions per row"?</b> The same 37%, read the other way: a row is out of the bag for 37% of the trees.`,
+        `<b>Why with replacement?</b> Without it, n draws from n rows give back the same set every time: nothing to average, nothing left out.`,
+      ],
+      again: [
+        { href: "../10-statistical-learning/10-09-cross-validation-and-bootstrap.html", label: "10-09 · Cross-validation and the bootstrap", note: "bootstrap samples, and leave-one-out CV, which OOB error approaches." },
+        { href: "../02-classic-ml/02-06-train-val-test-and-metrics.html", label: "02-06 · Train / val / test", note: "why a score only counts on rows the model did not train on." },
+      ],
+    });
+
+    /* 4. Variance of an average of correlated trees, at the m and B of section 7. */
+    const rhoNow = () => rhoAt(rfNow().m, rfB());
+    EX.rho = AiLab.explain($("rho-formula"), {
+      says: `With correlated trees, averaging removes only <b>part</b> of the variance. The part ${SYM.rho}${SYM.s2} stays, however many trees you grow.`,
+      readAloud: [{ say: "the variance of the average of B trees", key: "var" }, "equals", { say: "rho times sigma squared", key: "floor" }, "plus", { say: "one minus rho, over B, times sigma squared", key: "rest" }],
+      symbols: [
+        DICT.s2,
+        { symbol: SYM.rho, name: "rho", say: "rho", key: "rho", means: "Correlation between two trees' predictions at the same x: 1 = they always err together, 0 = unrelated.", example: "Two replicas behind the same broken dependency: ρ near 1." },
+        DICT.B,
+        { symbol: `1 − ${SYM.rho}`, name: "one minus rho", say: "one minus rho", key: "rest", means: "The share of a tree's noise that is its own, not shared with the others.", example: "ρ = 0.15 → 85% is its own." },
+      ],
+      symbolsRule: `<b>The rule:</b> shared noise does not average out; private noise does, as 1/B.`,
+      parts: [
+        { key: "s2", fig: "one", means: "The variance of one tree's prediction.", depends: "how deep the trees are, n, and m" },
+        { key: "floor", fig: "floor", means: "The shared part. A floor: B does not appear in it.", depends: "ρ and σ²" },
+        { key: "rest", fig: "rest", means: "The private part, averaged away as B grows.", depends: "ρ, σ² and B" },
+        { key: "var", fig: "total", means: "What is left in the forest's prediction.", depends: "all three" },
+      ],
+      buildSteps: [
+        { math: `${SYM.varz}(average) = ${frac(SYM.s2, SYM.B)}`, caption: `Independent trees (${SYM.rho} = 0): section 2's formula.`, key: "rest" },
+        { math: `Cov(tree a, tree b) = ${SYM.rho} ${SYM.s2}`, caption: "Correlated trees share a piece of their noise. Covariance measures that shared piece." },
+        { math: `${SYM.varz}(Σ trees) = ${SYM.B} ${SYM.s2} + ${SYM.B}(${SYM.B} − 1) ${SYM.rho} ${SYM.s2}`, caption: "Variance of a sum: B own terms, plus one covariance for every ordered pair of different trees." },
+        { math: `${SYM.varz}(average) = ${frac("1", `${SYM.B}²`)} · that = ${SYM.rho}${SYM.s2} + ${frac(`1 − ${SYM.rho}`, SYM.B)} ${SYM.s2}`, caption: "Divide by B² and tidy up.", step: 4, key: "var" },
+        { math: `${SYM.B} → ∞ : &nbsp; ${SYM.varz}(average) → ${SYM.rho}${SYM.s2}`, caption: "The second part dies; the first does not care about B.", step: 2, key: "floor" },
+      ],
+      figure: { kind: "ladder", label: "One tree's variance, the floor rho sigma squared, the part that shrinks with B, and their sum", digits: 0,
+        data: rhoNow,
+        rows: [
+          { key: "one", label: "σ² one tree", kind: "loss", unit: "var", format: big, calc: (d) => d.s2, how: (d) => `measured over 60 fresh training sets, m = ${d.m}` },
+          { key: "floor", label: "ρ · σ²", kind: "loss", unit: "var", format: big, calc: (d) => d.rho * d.s2, how: (d) => `${fmt(d.rho, 2)} × ${big(d.s2)}` },
+          { key: "rest", label: "(1 − ρ) σ² ÷ B", kind: "loss", unit: "var", format: (v) => fmt(v, v < 10 ? 1 : 0), calc: (d) => ((1 - d.rho) * d.s2) / d.B, how: (d) => `${fmt(1 - d.rho, 2)} × ${big(d.s2)} ÷ ${big(d.B)}` },
+          { key: "total", label: "Var(average)", kind: "loss", unit: "var", total: true, format: big, calc: (d, v) => v.floor + v.rest, how: (d, v) => `${big(v.floor)} + ${fmt(v.rest, v.rest < 10 ? 1 : 0)}` },
+        ],
+        results: [{ token: "total", label: "Var(average)", kind: "loss", digits: 0 }] },
+      steps: [
+        { stage: "start", title: "m = {m|0}, B = {B|0}", html: `The sliders of the widget below. ρ and σ² were measured by growing 4 trees on each of 60 fresh training sets: possible only in a simulation.` },
+        { stage: "one", title: "One tree: σ² = {one.text}", html: `How much a single deep tree's prediction at a point moves from one training set (and bootstrap draw) to the next, squared.` },
+        { stage: "floor", title: "The floor: ρσ² = {floor.text}", html: `ρ = {rho|2}: that share of a tree's noise is common to all trees. Shared noise is in every tree, so the average still has it: <b class="s-loss">{floor.text}</b>.` },
+        { stage: "rest", title: "The rest shrinks with B: {rest.text}", html: `The private part, (1 − {rho|2}) × {one.text}, is divided by B = {B|0}: only <b>{rest.text}</b> left.` },
+        { stage: "total", title: "Together: {total.text}", html: `{floor.text} + {rest.text} = <b class="s-loss">{total.text}</b>, down from {one.text} for one tree. Nearly all of what is left is the floor.` },
+      ],
+      whatIf: [
+        { label: "B → 10,000 trees", set: { B: 10000 }, step: 4, html: `The private part: {rest.text.before} → {rest.text}. The total: {total.text.before} → <b class="s-loss">{total.text}</b>. Stuck at the floor ρσ² = {floor.text}. More trees cannot fix look-alike trees.` },
+        { label: "Independent trees (ρ = 0)", set: { rho: 0 }, step: 4, html: `No floor. Only σ² ÷ B = <b class="s-loss">{total.text}</b> is left (was {total.text.before}): section 2's formula. Fully independent trees would need separate training sets.` },
+        { label: "Identical trees (ρ = 1)", set: { rho: 1 }, step: 4, html: `Floor = σ² = {floor.text}; the private part is {rest.text}. Averaging B copies of the same tree changes nothing: <b class="s-loss">{total.text}</b>.` },
+        { label: "One predictor per split (m = 1)", set: { fn: (d) => rhoAt(1, d.B) }, step: 4, html: `ρ = {rho|2}: the trees hardly agree. But σ² = {one.text}: each tree is very crude. Floor <b class="s-loss">{floor.text}</b>, total {total.text}. The variance is fine; the test MSE on the page is {test|0}, because the bias went up.` },
+        { label: "Random forest (m = 3)", set: { fn: (d) => rhoAt(3, d.B) }, step: 4, html: `ρ = {rho|2}: lower. σ² = {one.text}: higher, each tree is cruder. The product, the floor, is <b class="s-loss">{floor.text}</b>; total {total.text}. Test MSE on the page: {test|0}.` },
+      ],
+      whatIfReset: "Back to the sliders",
+      whatIfHint: "The test MSE also holds bias² and the noise (10² = 100), which this formula leaves out. A small m raises the bias.",
+      why: [
+        `<b>Why does B stop helping?</b> B only divides the private noise. The shared noise ρσ² is the same in every tree.`,
+        `<b>Why does a smaller m help?</b> Trees that must split on different predictors share less: ρ falls faster than σ² rises.`,
+        `<b>Why not m = 1 always?</b> Each tree gets cruder: σ² rises, and so does the bias, which no average removes. Hence the U over m in the widget.`,
+      ],
+      again: [
+        { href: "#averaging", label: "Section 2 · σ²/n", note: "this formula with ρ = 0." },
+        { href: "../02-classic-ml/02-05-overfitting-and-regularization.html", label: "02-05 · Bias and variance", note: "test error = bias² + variance + noise. Forests work on the middle part." },
+        { href: "12-03-boosting-and-bart.html", label: "12-03 · Boosting and BART", note: "the other route: trees that depend on each other on purpose." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

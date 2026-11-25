@@ -1,0 +1,1585 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>12-01 · Decision trees: a model made of if / else</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Tree drawings (sections 1, 5, 8): split rules are what the tree learned (orange), leaf values are predictions (green). */
+    .tr-link { stroke: var(--line); stroke-width: 2; fill: none; }
+    .tr-link.on { stroke: var(--data); stroke-width: 3.5; }
+    .tr-node rect { fill: color-mix(in srgb, var(--param) 14%, var(--bg-sunken)); stroke: var(--param); stroke-width: 1.5; }
+    .tr-node text { fill: var(--param); font: 700 15px var(--mono); text-anchor: middle; }
+    .tr-leaf rect { fill: color-mix(in srgb, var(--pred) 14%, var(--bg-sunken)); stroke: var(--pred); stroke-width: 1.5; }
+    .tr-leaf text { fill: var(--pred); font: 700 15px var(--mono); text-anchor: middle; }
+    .tr-leaf text.sub, .tr-node text.sub { fill: var(--text-dim); font: 500 12.5px var(--sans); }
+    .tr-node.on rect, .tr-leaf.on rect { stroke-width: 3.5; }
+    .tr-leaf.gone rect { stroke-dasharray: 4 4; opacity: .55; }
+    .tr-yes { fill: var(--text-dim); font: 600 12.5px var(--sans); text-anchor: middle; }
+    .tr-ball { fill: var(--data); stroke: var(--bg-sunken); stroke-width: 2; }
+    .tr-dense .tr-node text, .tr-dense .tr-leaf text { font-size: 11px; }
+    @media (max-width: 640px) {
+      .tr-node text, .tr-leaf text { font-size: 17px; } .tr-leaf text.sub, .tr-node text.sub, .tr-yes { font-size: 14px; }
+      .tr-dense .tr-node text, .tr-dense .tr-leaf text { font-size: 13px; }
+    }
+
+    /* Scatter pictures */
+    .hp { fill: var(--data); stroke: var(--bg-sunken); stroke-width: .8; }
+    .hp.dim { opacity: .18; }
+    .region { fill: color-mix(in srgb, var(--pred) 9%, transparent); stroke: var(--pred); stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .region.on { fill: color-mix(in srgb, var(--pred) 22%, transparent); stroke-dasharray: none; stroke-width: 2.5; }
+    .region-label { fill: var(--pred); font: 700 14px var(--mono); paint-order: stroke; stroke: var(--bg-sunken); stroke-width: 4px; stroke-linejoin: round; }
+    .player { fill: var(--bg-sunken); stroke: var(--text); stroke-width: 3; cursor: grab; touch-action: none; }
+    .cut-line { stroke: var(--param); stroke-width: 3; cursor: ew-resize; }
+    .cut-grip { fill: var(--bg-sunken); stroke: var(--param); stroke-width: 3; cursor: ew-resize; touch-action: none; }
+    .mean-line { stroke: var(--pred); stroke-width: 3; stroke-linecap: round; }
+    .miss { stroke: var(--loss); stroke-width: 1; opacity: .45; }
+    .ln { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+    .ln.loss { stroke: var(--loss); } .ln.train { stroke: var(--train); } .ln.val { stroke: var(--val); } .ln.test { stroke: var(--test); }
+    .ln.pred { stroke: var(--pred); } .ln.ghost { stroke: var(--neutral); stroke-dasharray: 5 5; stroke-width: 1.5; }
+    .dot.train { fill: var(--train); } .dot.val { fill: var(--val); } .dot.test { fill: var(--test); } .dot.loss { fill: var(--loss); }
+    .dot { stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .sebar { stroke: var(--val); stroke-width: 1.5; opacity: .7; }
+    .cursor { stroke: var(--text); stroke-width: 1.5; opacity: .55; }
+    .star { fill: var(--text); font: 700 16px var(--sans); text-anchor: middle; }
+    .svg-note { fill: var(--text-dim); font: 600 12.5px var(--sans); }
+    .svg-note.loss { fill: var(--loss); } .svg-note.pred { fill: var(--pred); } .svg-note.par { fill: var(--param); }
+    .drag-svg { touch-action: none; user-select: none; }
+    @media (max-width: 640px) { .svg-note, .region-label { font-size: 16px; } .star { font-size: 20px; } }
+
+    /* RSS bars (section 3) and impurity bars (section 6) */
+    .bars { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 10px; align-items: center; font: 13.5px var(--mono); margin: 10px 0; }
+    .bars .track { height: 16px; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+    .bars .fill { height: 100%; background: var(--loss); transition: width .15s; }
+    .bars .fill.ghost { background: var(--neutral); }
+    .bars .fill.pred { background: var(--pred); }
+    .bars b { text-align: right; }
+
+    /* Node pictures: 20 dots, two classes (filled = Yes, ring = No) */
+    .cls-yes { fill: var(--data); } .cls-no { fill: none; stroke: var(--data); stroke-width: 2; }
+    .cell-a { fill: color-mix(in srgb, var(--pred) 34%, var(--bg-sunken)); } .cell-b { fill: color-mix(in srgb, var(--pred) 8%, var(--bg-sunken)); }
+    .truth-edge { stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 7 5; fill: none; }
+    .panel-title { font: 700 13.5px var(--sans); margin: 0 0 4px; }
+    .duo { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @media (max-width: 640px) { .duo { grid-template-columns: 1fr; } }
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .readout.tight { gap: 4px 18px; }
+    pre.out { border-left: 3px solid var(--pred); color: var(--text-dim); }
+    table .mono, td code { white-space: nowrap; }
+    .yes { color: var(--pred); font-weight: 700; } .no { color: var(--loss); font-weight: 700; }
+    /* Explainer dictionary on a phone: a slightly smaller symbol (the symbol column itself is sized by style.css). */
+    @media (max-width: 640px) { .ex-word .ex-sym { font-size: 1.15rem; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="12-01-decision-trees.html">12-01 Decision trees</a>
+  <a href="12-02-bagging-and-random-forests.html">12-02 Bagging &amp; forests</a>
+  <a href="12-03-boosting-and-bart.html">12-03 Boosting &amp; BART</a>
+  <a href="12-04-support-vector-classifiers.html">12-04 Support vector classifiers</a>
+  <a href="12-05-kernels-and-svms.html">12-05 Kernels &amp; SVMs</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 12 · Lesson 01 · ~50 min</span>
+  <h1>Decision trees: a model made of if / else</h1>
+  <p class="lede">A decision tree cuts the data into <b>boxes</b> with yes/no questions and gives every box <b>one answer</b>.
+    You will grow one split by split, prune it back with cross-validation, and see where it beats a straight line and where it loses.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data / true y</span>
+    <span class="chip c-param">what the tree learned: split rules</span>
+    <span class="chip c-pred">prediction: a leaf's value</span>
+    <span class="chip c-loss">error: RSS, impurity</span>
+    <span class="chip c-grad">gradient / update (not on this page)</span>
+    <span class="chip c-neutral">settings you pick: α, tree size, K folds</span>
+    <span class="chip c-train">this page: measured on training data</span>
+    <span class="chip c-val">this page: cross-validation</span>
+    <span class="chip c-test">this page: on test data</span>
+  </div>
+
+  <div class="callout warn">
+    <strong>Letters that mean something else here</strong>
+    This lesson follows ISLP chapter 8 and keeps its letters. Some clash with earlier lessons.
+    <div class="table-scroll"><table class="calls">
+      <tr><th>Here (ISLP)</th><th>Means</th><th>Elsewhere in this course</th></tr>
+      <tr><td><span class="s-neutral">α</span></td><td>the price of one leaf when pruning (<a href="#pruning">section 5</a>)</td><td>scikit-learn's <code>alpha</code> = the ridge / lasso λ (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#regularization">02-05 §4</a>). Not the same thing.</td></tr>
+      <tr><td><span class="s-neutral">p</span> predictors</td><td>number of input columns</td><td>our <span class="s-neutral">d</span> features (02-01). Not a probability.</td></tr>
+      <tr><td><span class="s-loss">p̂<sub>mk</sub></span></td><td>share of class k in leaf m. This one <b>is</b> a proportion.</td><td>p = predicted probability (02-04)</td></tr>
+      <tr><td><span class="s-neutral">K</span></td><td>number of classes in section 6, number of folds in section 5</td><td>k folds (02-06), k clusters (06-02)</td></tr>
+      <tr><td>RSS</td><td>the <b>sum</b> of squared misses</td><td>MSE = RSS ÷ n (02-02). Same best split.</td></tr>
+      <tr><td>X<sub>j</sub>, predictor, observation</td><td>column j, a feature, a row</td><td>x<sub>j</sub>, feature, example</td></tr>
+    </table></div>
+  </div>
+
+  <div class="callout why">
+    <strong>You already write these by hand</strong>
+    An alert rule: <code>if cpu &gt; 90 and latency &gt; 500: page</code>. A routing table. A triage runbook.
+    A decision tree is the same nested if / else. The difference: the machine <b>picks the questions and the thresholds</b> from data.
+  </div>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="regions">1. A tree cuts the data into boxes</h2>
+  <p>ISLP's example: 263 baseball players (the <code>Hitters</code> data). Predict the <span class="s-data">log of the salary</span> from two columns:
+    <span class="s-data">Years</span> in the major leagues and <span class="s-data">Hits</span> last season.
+    Each <span class="s-data">dot</span> is a player. Bigger dot = higher salary.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="hit-svg" class="drag-svg" viewBox="0 0 560 420" role="img" aria-label="Players by years and hits, cut into three regions"></svg>
+          <p class="legendline"><span class="s-data">●</span> one player (size = salary) · <span class="s-pred">┅</span> a region and its prediction · ○ the new player: drag it</p></div>
+      </div>
+      <div>
+        <div class="stage"><svg id="hit-tree" viewBox="0 0 560 330" role="img" aria-label="The tree with two splits and three leaves"></svg></div>
+        <div class="btn-row">
+          <button class="primary" id="hit-drop">▶ Drop the player down the tree</button>
+          <button id="hit-reset">↺ Reset</button>
+        </div>
+        <div class="btn-row pick" id="hit-pick">
+          <button data-p="2,170">rookie</button>
+          <button data-p="12,60">veteran, few hits</button>
+          <button data-p="12,170">veteran, many hits</button>
+        </div>
+        <p class="status" id="hit-status"></p>
+        <div class="readout tight">
+          <span>region <b class="s-pred" id="hit-region"></b></span>
+          <span>mean log salary <b class="s-pred" id="hit-mean"></b></span>
+          <span>salary <b class="s-pred" id="hit-salary"></b></span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Read the tree</strong>
+    <ol>
+      <li>Drag the ○ player around. The tree lights up the path. The answer only changes when you cross a dashed line.</li>
+      <li>Move it up and down on the left side (Years &lt; 4.5). Nothing changes: for new players, <span class="s-data">Hits</span> does not matter.</li>
+      <li>Do the same on the right. Now Hits matters. A tree finds this kind of "it depends" (an <b>interaction</b>) by itself.</li>
+    </ol>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>Word</th><th>Meaning</th><th>In the picture</th></tr>
+    <tr><td><b>internal node</b></td><td>a question of the form <span class="mexpr"><span class="s-data">X<sub>j</sub></span> &lt; <span class="s-param">t<sub>k</sub></span></span>. Yes goes <b>left</b>, no goes right.</td><td><span class="s-param">Years &lt; 4.5</span>, <span class="s-param">Hits &lt; 117.5</span></td></tr>
+    <tr><td><b>terminal node</b> = <b>leaf</b></td><td>a box of the data, with one prediction: the <span class="s-pred">mean</span> of its training rows</td><td><span class="s-pred">R<sub>1</sub></span>, <span class="s-pred">R<sub>2</sub></span>, <span class="s-pred">R<sub>3</sub></span></td></tr>
+    <tr><td><b>branch</b></td><td>a line between two nodes</td><td>the gray links</td></tr>
+    <tr><td><b>region</b> R<sub>j</sub></td><td>the box in feature space that belongs to a leaf</td><td>R<sub>1</sub> = {Years &lt; 4.5} · R<sub>2</sub> = {Years ≥ 4.5, Hits &lt; 117.5} · R<sub>3</sub> = {Years ≥ 4.5, Hits ≥ 117.5}</td></tr>
+  </table></div>
+  <p class="muted small">Trees are drawn upside down: root at the top, leaves at the bottom. Years and Hits are whole numbers, so the cut 4.5 sits halfway between 4 and 5.
+    Salary is in $1,000s and log-transformed, so a leaf's mean <span id="hit-exp"></span>.
+    The book prints 5.999 for R<sub>2</sub>; the data gives <span id="hit-r2"></span>.</p>
+  <div class="callout why">
+    <strong>What the tree says, in words</strong>
+    Years is the most important factor: it is the first question. Less experienced players earn less, whatever their Hits.
+    Among players with 5 or more years, more Hits means more salary. It is surely too simple. But you can explain it to anyone in one breath.
+  </div>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="recipe">2. The recipe: boxes, then one mean per box</h2>
+  <ol>
+    <li>Cut the predictor space into <span class="s-neutral">J</span> boxes R<sub>1</sub> … R<sub>J</sub> that do not overlap.</li>
+    <li>Every row that falls into box R<sub>j</sub> gets the same prediction: the <span class="s-pred">mean</span> of the training rows in R<sub>j</sub>.</li>
+  </ol>
+  <p>Which boxes? The ones with the smallest total <span class="s-loss">RSS</span> (ISLP eq. 8.1): for every box, the squared misses around its own mean, all added up.</p>
+  <div class="formula" id="rss-formula">
+    <span class="eq"><span class="s-loss">RSS</span> = <span class="big s-neutral">Σ</span><sub>j=1…J</sub> <span class="big s-neutral">Σ</span><sub>i ∈ R<sub>j</sub></sub> ( <span class="s-data">y<sub>i</sub></span> − <span class="s-pred">ŷ<sub>R<sub>j</sub></sub></span> )<sup>2</sup></span>
+  </div>
+  <p class="muted small">Its explainer is the one in <a href="#split">section 3</a>: the same sum with J = 2 boxes.</p>
+  <div class="card">
+    <div class="duo">
+      <div><p class="panel-title"><span class="no">✗</span> A tree cannot make these boxes</p>
+        <div class="stage"><svg id="part-bad" viewBox="0 0 300 220" role="img" aria-label="A partition that recursive binary splitting cannot produce"></svg></div></div>
+      <div><p class="panel-title"><span class="yes">✓</span> Five boxes from four splits</p>
+        <div class="stage"><svg id="part-ok" viewBox="0 0 300 220" role="img" aria-label="A partition made by four binary splits"></svg></div></div>
+    </div>
+    <p class="muted small">ISLP Fig. 8.3. Left: no single straight cut goes all the way across, so no first split exists. Right: cut 1 goes across everything; every later cut splits <b>one</b> existing box.
+      The prediction surface is a staircase: flat inside a box, a jump at each cut.</p>
+  </div>
+  <div class="callout why">
+    <strong>Why not try every set of boxes?</strong>
+    There are far too many. So the tree is built <b>top-down</b> and <b>greedy</b>: start with all rows in one box, make the single best cut <b>now</b>, and never look ahead or go back.
+    ISLP calls this <b>recursive binary splitting</b>. Like a greedy load balancer: best choice per request, no global plan.
+  </div>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="split">3. One split: try every cut, keep the best</h2>
+  <p>Pick a <span class="s-data">column j</span> and a <span class="s-param">cut point s</span>. The rows go into two half-planes
+    (ISLP eq. 8.2): <span class="mexpr">R<sub>1</sub>(j, s) = {X | X<sub>j</sub> &lt; s}</span> and <span class="mexpr">R<sub>2</sub>(j, s) = {X | X<sub>j</sub> ≥ s}</span>.
+    Each side predicts its own <span class="s-pred">mean</span>. The cost of the cut (eq. 8.3):</p>
+  <div class="formula wrap" id="split-formula">
+    <span class="eq"><span data-sym="left"><span class="big s-neutral">Σ</span><sub>i: x<sub>i</sub> ∈ R<sub>1</sub>(<span class="s-data" data-sym="j">j</span>, <span class="s-param" data-sym="s">s</span>)</sub> ( <span class="s-data" data-sym="y">y<sub>i</sub></span> − <span class="s-pred" data-sym="m1">ŷ<sub>R<sub>1</sub></sub></span> )<sup>2</sup></span></span>
+    <span class="eq cont">+ <span data-sym="right"><span class="big s-neutral">Σ</span><sub>i: x<sub>i</sub> ∈ R<sub>2</sub>(<span class="s-data" data-sym="j">j</span>, <span class="s-param" data-sym="s">s</span>)</sub> ( <span class="s-data" data-sym="y">y<sub>i</sub></span> − <span class="s-pred" data-sym="m2">ŷ<sub>R<sub>2</sub></sub></span> )<sup>2</sup></span></span>
+    <span class="eq"><span class="live" id="cut-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">j</dt><dd>which column to ask about. The tree tries <b>every</b> column.</dd>
+    <dt class="s-param">s</dt><dd>the cut point. The tree tries <b>every</b> gap between two neighboring values. The winner becomes a rule of the tree.</dd>
+    <dt class="s-pred">ŷ<sub>R<sub>1</sub></sub>, ŷ<sub>R<sub>2</sub></sub></dt><dd>the mean of <span class="s-data">y</span> on each side. Nothing to tune: once the cut is fixed, the mean is the best constant.</dd>
+    <dt class="s-loss">the sum</dt><dd>RSS left + RSS right. Smallest = best cut.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="cut-svg" class="drag-svg" viewBox="0 0 560 380" role="img" aria-label="Log salary against one column, with a movable cut"></svg>
+          <p class="legendline"><span class="s-data">●</span> players · <span class="s-param">┃</span> the cut: drag it · <span class="s-pred">━</span> mean of each side · <span class="s-loss">│</span> misses</p></div>
+        <div id="cut-slider"></div>
+        <div class="btn-row pick" id="cut-pick">
+          <button data-f="0" aria-pressed="true">column: Years</button>
+          <button data-f="1" aria-pressed="false">column: Hits</button>
+        </div>
+        <div class="btn-row pick" id="cut-rows">
+          <button data-r="all" aria-pressed="true">all 263 players</button>
+          <button data-r="right" aria-pressed="false">only Years ≥ 4.5 (the right branch)</button>
+        </div>
+        <div class="btn-row">
+          <button class="primary" id="cut-scan">▶ Scan every cut</button>
+          <button id="cut-best">★ Best cut</button>
+          <button id="cut-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="bars" id="cut-bars"></div>
+        <p class="status" id="cut-status"></p>
+        <div class="stage"><svg id="cut-curve" viewBox="0 0 560 260" role="img" aria-label="RSS for every possible cut"></svg>
+          <p class="legendline"><span class="s-loss">━</span> RSS left + RSS right for every cut of this column · ★ the lowest · <span class="s-neutral">┅</span> RSS with no split</p></div>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Be the algorithm</strong>
+    <ol>
+      <li>Drag the cut. The two <span class="s-pred">means</span> jump, the <span class="s-loss">red bars</span> change. Find the lowest total by hand.</li>
+      <li>Press <b>▶ Scan every cut</b>, then switch to <b>Hits</b> and scan again. Years wins: its best total is lower. That is the root split, Years &lt; 4.5.</li>
+      <li>Switch to <b>only Years ≥ 4.5</b>. The same search inside the right box finds Hits &lt; 117.5. That is "recursive".</li>
+    </ol>
+  </div>
+  <p>Then repeat: search <b>inside one of the boxes</b>, split it, and so on. Stop by a rule, for example "no box has more than 5 rows".
+    A new row is predicted with the <span class="s-pred">mean</span> of the box it falls into.</p>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="grow-tree">4. The whole algorithm, step by step</h2>
+  <p>ISLP's Algorithm 8.1 on the same 263 players: grow a big tree, prune it back, let cross-validation pick the size, predict.
+    Every number is computed in this page from the data.</p>
+  <div class="card">
+    <div id="grow-scene"></div>
+  </div>
+  <div class="callout">
+    <strong>Algorithm 8.1: building a regression tree</strong>
+    <ol>
+      <li>Grow a large tree T<sub>0</sub> by recursive binary splitting. Stop only when a leaf would get too few rows (<a href="#grow-1">steps 1–4</a>).</li>
+      <li>Cost-complexity pruning gives a short list of best subtrees, one for each range of <span class="s-neutral">α</span> (<a href="#grow-6">step 6</a>).</li>
+      <li>K-fold cross-validation picks <span class="s-neutral">α</span>: for each fold, redo steps 1 and 2 on the other folds and measure the <span class="s-val">MSE on the held-out fold</span> for each α. Average over the folds. Take the α with the lowest average (<a href="#grow-7">step 7</a>).</li>
+      <li>Return the subtree of step 2 for that α (<a href="#grow-8">step 8</a>).</li>
+    </ol>
+  </div>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="pruning">5. Pruning: put a price on every leaf</h2>
+  <p>A big tree fits the training data very well and new data badly: it has memorized
+    (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html">02-05</a>). A smaller tree has a little more bias and much less variance.
+    <b>Cost-complexity pruning</b> (also: weakest-link pruning) finds, for a price <span class="s-neutral">α</span> per leaf, the subtree T of T<sub>0</sub> with the lowest (ISLP eq. 8.4):</p>
+  <div class="formula wrap" id="cc-formula">
+    <span class="eq"><span data-sym="rss"><span class="big s-neutral">Σ</span><sub>m=1…|T|</sub> <span class="big s-neutral">Σ</span><sub>i: x<sub>i</sub> ∈ R<sub>m</sub></sub> ( <span class="s-data">y<sub>i</sub></span> − <span class="s-pred">ŷ<sub>R<sub>m</sub></sub></span> )<sup>2</sup></span></span>
+    <span class="eq cont">+ <span data-sym="pen"><span class="s-neutral" data-sym="alpha">α</span> · <span class="s-neutral" data-sym="size">|T|</span></span></span>
+    <span class="eq"><span class="live" id="cc-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-loss">ΣΣ(…)²</dt><dd>the tree's training <span class="s-loss">RSS</span>: how well it fits.</dd>
+    <dt class="s-neutral">|T|</dt><dd>the number of leaves (terminal nodes) of the subtree T: how complex it is.</dd>
+    <dt class="s-neutral">α</dt><dd><b>alpha</b>, the price of one leaf, in RSS units. 0 = leaves are free, so the full tree T<sub>0</sub> wins. Bigger α = a smaller tree wins. You pick it by cross-validation.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="pr-tree" viewBox="0 0 560 330" role="img" aria-label="The pruned tree for the chosen alpha"></svg></div>
+        <div id="pr-slider"></div>
+        <div class="btn-row">
+          <button class="primary" id="pr-play">▶ Prune step by step</button>
+          <button id="pr-best">★ CV's pick</button>
+          <button id="pr-folds">🎲 New folds</button>
+          <button id="pr-reset">↺ Reset</button>
+        </div>
+        <div class="readout tight">
+          <span>α <b class="s-neutral" id="pr-alpha"></b></span>
+          <span>leaves <b class="s-neutral" id="pr-leaves"></b></span>
+          <span><span class="s-train">train</span> MSE <b class="s-train" id="pr-train"></b></span>
+          <span><span class="s-val">CV</span> MSE <b class="s-val" id="pr-cv"></b></span>
+          <span><span class="s-test">test</span> MSE <b class="s-test" id="pr-test"></b></span>
+        </div>
+        <p class="status" id="pr-status"></p>
+      </div>
+      <div>
+        <div class="stage"><svg id="pr-chart" viewBox="0 0 560 330" role="img" aria-label="Train, cross-validation and test error against tree size"></svg>
+          <p class="legendline"><span class="s-train">━</span> train · <span class="s-val">━</span> 6-fold CV (bars: ± 1 standard error) · <span class="s-test">━</span> test · ★ lowest CV error</p></div>
+        <p class="muted small">ISLP Fig. 8.5. The book: nine columns of Hitters, 132 training and 131 test rows, 6 folds, lowest CV error at 3 leaves.
+          Here: the same sizes of split and folds, but only <b>Years and Hits</b>, and our own random split. CV is computed over α; the chart shows each α as the size of its subtree.</p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Find the right size</strong>
+    <ol>
+      <li>Drag α down to 0: the full tree. <span class="s-train">Train</span> error is lowest. <span class="s-val">CV</span> and <span class="s-test">test</span> error are far above it, and no better than for a small tree.</li>
+      <li>Press <b>▶ Prune step by step</b>. Each step removes the <b>weakest link</b>: the split that bought the least RSS per leaf. The subtrees are <b>nested</b>: each one sits inside the one before.</li>
+      <li>Press <b>★ CV's pick</b>, then <b>🎲 New folds</b> a few times. The ★ moves: the <span class="s-val">CV curve</span> is nearly flat from 3 leaves on, and CV itself has variance.
+        When several sizes are within one standard error of the best, take the smallest (the one-standard-error rule, ISLP 6.1.3).</li>
+    </ol>
+  </div>
+  <div class="callout why">
+    <strong>Why not just stop early, when a split gains too little?</strong>
+    ISLP: that is <b>short-sighted</b>. A split that looks worthless can make a very good split possible below it.
+    <span id="xor-text"></span>
+    So: grow first, prune later. Pruning sees the whole branch.
+  </div>
+  <div class="callout math">
+    <strong>The same shape as the lasso</strong>
+    "Fit + price × size": the lasso is <span class="mexpr">RSS + λ·Σ|β<sub>j</sub>|</span> (ISLP eq. 6.7, <a href="../02-classic-ml/02-05-overfitting-and-regularization.html#regularization">02-05 §4</a>).
+    Here the size is the number of leaves, and the price is α. Both give a whole <b>path</b> of models, from full to empty, and CV picks the place on the path.
+  </div>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="gini">6. Classification trees: how mixed is a leaf?</h2>
+  <p>Same tree, a class instead of a number. A leaf predicts its <b>most common class</b>. The class shares in the leaf also matter: 9 of 9 is a safer "Yes" than 7 of 11.</p>
+  <p>RSS makes no sense for classes. Three ways to score how <b>mixed</b> leaf m is. <span class="s-loss">p̂<sub>mk</sub></span> = the share of class k among the training rows in leaf m.</p>
+  <div class="formula sm wrap" id="err-formula">
+    <span class="eq">classification error rate (8.5):</span> <span class="eq"><span class="s-loss">E</span> = 1 − max<sub>k</sub> ( <span class="s-loss">p̂<sub>mk</sub></span> )</span>
+  </div>
+  <div class="formula" id="gini-formula">
+    <span class="eq"><span class="s-loss" data-sym="G">G</span> = <span class="big s-neutral" data-sym="sum">Σ</span><sub>k=1…<span class="s-neutral" data-sym="K">K</span></sub> <span data-sym="term"><span class="s-loss" data-sym="p">p̂<sub>mk</sub></span> ( 1 − <span class="s-loss" data-sym="p">p̂<sub>mk</sub></span> )</span></span>
+  </div>
+  <div class="formula" id="ent-formula">
+    <span class="eq"><span class="s-loss" data-sym="D">D</span> = − <span class="big s-neutral" data-sym="sum">Σ</span><sub>k=1…<span class="s-neutral" data-sym="K">K</span></sub> <span data-sym="term"><span class="s-loss" data-sym="p">p̂<sub>mk</sub></span> <span data-sym="log">log</span> <span class="s-loss" data-sym="p">p̂<sub>mk</sub></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-loss">E</dt><dd><b>error rate</b>: the share of rows the leaf's majority vote gets wrong.</dd>
+    <dt class="s-loss">G</dt><dd>the <b>Gini index</b> (8.6). ISLP: "a measure of total variance across the K classes". Small when every share is near 0 or 1: a <b>pure</b> node.</dd>
+    <dt class="s-loss">D</dt><dd><b>entropy</b> (8.7), ISLP writes D. Also near 0 for a pure node. Numerically close to Gini.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="imp-svg" viewBox="0 0 560 330" role="img" aria-label="Error rate, Gini index and entropy against the share of class Yes"></svg>
+          <p class="legendline"><span class="s-neutral">━</span> error rate E · <span class="s-loss">━</span> Gini G · <span class="s-loss">┅</span> entropy D (natural log)</p></div>
+        <div id="imp-slider"></div>
+        <div class="btn-row"><button id="imp-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="stage"><svg id="imp-node" viewBox="0 0 560 150" role="img" aria-label="A leaf with twenty rows of two classes"></svg>
+          <p class="legendline"><span class="s-data">●</span> class Yes · <span class="s-data">○</span> class No · 20 training rows in one leaf</p></div>
+        <div class="readout tight">
+          <span>predicts <b class="s-pred" id="imp-vote"></b></span>
+          <span>E <b class="s-neutral" id="imp-e"></b></span>
+          <span>G <b class="s-loss" id="imp-g"></b></span>
+          <span>D <b class="s-loss" id="imp-d"></b></span>
+        </div>
+        <p class="muted small">All three are 0 for a pure leaf and largest at 50 / 50. The error rate is two straight lines. Gini and entropy are <b>curved</b>:
+          that curve is why they notice a split that makes one side purer.</p>
+      </div>
+    </div>
+  </div>
+
+  <h3>Why not grow with the error rate?</h3>
+  <p>ISLP: the error rate is "not sufficiently sensitive". Its example (the Heart data, split <code>RestECG &lt; 1</code>): a node with 20 patients, 16 with heart disease.
+    The split sends them to two leaves that <b>both predict Yes</b>. Useless? Drag and see.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="pur-svg" viewBox="0 0 560 250" role="img" aria-label="A parent node split into two leaves"></svg></div>
+        <div id="pur-yes"></div>
+        <div id="pur-no"></div>
+        <div class="btn-row"><button id="pur-book">The book's split: 7 of 11 | 9 of 9</button><button id="pur-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="bars" id="pur-bars"></div>
+        <p class="status" id="pur-status"></p>
+        <p class="muted small">"After" = the two leaves, weighted by their number of rows. A split is worth making when "after" is lower than "before".</p>
+      </div>
+    </div>
+  </div>
+  <div class="callout why">
+    <strong>Why purity matters even when the vote does not change</strong>
+    A new patient in the 9-of-9 leaf: almost surely Yes. In the 7-of-11 leaf: probably Yes, much less sure. The leaf's class shares are the model's confidence.
+    So: grow with <span class="s-loss">Gini</span> or <span class="s-loss">entropy</span>. For <b>pruning</b>, any of the three works; ISLP prefers the error rate when accuracy of the final tree is the goal.
+  </div>
+  <div class="callout warn">
+    <strong>Entropy here ≠ cross-entropy in 01-06</strong>
+    A node's <b>entropy</b> = the average surprise of its own class mix: −Σ p̂ log p̂. It needs no model.
+    <a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-cross-entropy">Cross-entropy (01-06 §6)</a> = the surprise of the <b>right answer under a model's</b> probabilities: −log p<sub>correct</sub>.
+    They meet in the tree: score every training row with its leaf's shares and add up the cross-entropy, and you get Σ<sub>leaves</sub> n<sub>m</sub>·D<sub>m</sub>.
+    The book's lab even says "Gini or cross-entropy" for <code>criterion</code>. scikit-learn's <code>criterion='entropy'</code> uses log base 2; the tree is the same for any base.
+  </div>
+  <h3>Columns with categories</h3>
+  <p>A split on a <b>qualitative</b> column sends some of its values left and the rest right. No dummy variables needed. In ISLP's Heart tree (Fig. 8.6):</p>
+  <div class="table-scroll"><table class="calls">
+    <tr><th>Label in the figure</th><th>Left branch</th><th>Right branch</th></tr>
+    <tr><td><code>Thal:a</code> (the root)</td><td>the first value of Thal: normal</td><td>fixed or reversible defect</td></tr>
+    <tr><td><code>ChestPain:bc</code></td><td>the second and third value: atypical angina, non-anginal pain</td><td>typical angina, asymptomatic</td></tr>
+  </table></div>
+  <div class="callout book">
+    <strong>The book's example: Heart</strong>
+    303 patients with chest pain, 13 predictors (Age, Sex, Chol, …), outcome HD = heart disease Yes / No. The unpruned tree has about 20 leaves; cross-validation picks <b>6 leaves</b> (Fig. 8.6).
+    The top splits are Thal and Ca. <b>The book uses Heart.csv; here</b> the file is not bundled with the ISLP package, so the widgets above use the book's counts (16 of 20, 7 of 11, 9 of 9), and the
+    lab below uses the book's lab data, <code>Carseats</code>.
+  </div>
+
+  <!-- ─────────────────────────────── 7 -->
+  <h2 id="vs-linear">7. Trees vs linear models</h2>
+  <p>Two different shapes of model (ISLP eq. 8.8 and 8.9):</p>
+  <div class="formula sm wrap" id="lin-formula">
+    <span class="eq">linear:</span> <span class="eq"><span class="s-pred">f(X)</span> = <span class="s-param">β<sub>0</sub></span> + <span class="big s-neutral">Σ</span><sub>j=1…p</sub> <span class="s-data">X<sub>j</sub></span> <span class="s-param">β<sub>j</sub></span></span>
+  </div>
+  <div class="formula" id="tree-formula">
+    <span class="eq"><span class="s-pred" data-sym="f">f(X)</span> = <span class="big s-neutral" data-sym="sum">Σ</span><sub>m=1…<span class="s-neutral" data-sym="M">M</span></sub> <span data-sym="term"><span class="s-pred" data-sym="c">c<sub>m</sub></span> · <span data-sym="ind">1<sub>(<span class="s-data" data-sym="x">X</span> ∈ <span class="s-param" data-sym="R">R<sub>m</sub></span>)</sub></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-param">β<sub>0</sub>, β<sub>j</sub></dt><dd>ISLP's names for our intercept b and weights w<sub>j</sub> (<a href="../02-classic-ml/02-01-linear-regression.html">02-01</a>).</dd>
+    <dt class="s-pred">c<sub>m</sub></dt><dd>the constant of box m: the mean of its training rows.</dd>
+    <dt>1<sub>(X ∈ R<sub>m</sub>)</sub></dt><dd>the <b>indicator</b>: 1 when X is in box R<sub>m</sub>, else 0. Exactly one box says 1, so the sum just picks that box's constant.</dd>
+    <dt class="s-neutral">M</dt><dd>the number of boxes (leaves).</dd>
+  </dl>
+  <p>Which is better? It depends on the truth. Two classes, two columns; the dashed line is the true boundary.</p>
+  <div class="card">
+    <div class="btn-row pick" id="vs-pick">
+      <button data-t="linear" aria-pressed="true">truth: a slanted line</button>
+      <button data-t="box" aria-pressed="false">truth: a box</button>
+    </div>
+    <div class="duo">
+      <div><p class="panel-title">Linear model (logistic regression, <a href="../02-classic-ml/02-04-logistic-regression.html">02-04</a>)</p>
+        <div class="stage"><svg id="vs-lin" viewBox="0 0 300 300" role="img" aria-label="Regions of the linear classifier"></svg></div>
+        <div class="readout tight"><span><span class="s-test">test</span> accuracy <b class="s-test" id="vs-lin-acc"></b></span></div></div>
+      <div><p class="panel-title">Classification tree (Gini)</p>
+        <div class="stage"><svg id="vs-tree" viewBox="0 0 300 300" role="img" aria-label="Regions of the tree classifier"></svg></div>
+        <div class="readout tight"><span><span class="s-test">test</span> accuracy <b class="s-test" id="vs-tree-acc"></b></span><span>leaves <b class="s-neutral" id="vs-leaves"></b></span></div></div>
+    </div>
+    <div id="vs-depth"></div>
+    <div class="btn-row"><button id="vs-new">🎲 New training data</button><button id="vs-reset">↺ Reset</button></div>
+    <p class="status" id="vs-status"></p>
+    <p class="legendline"><span class="s-data">●</span> class A · <span class="s-data">○</span> class B (200 training points) · shaded = where the model says A · <span class="s-neutral">┅</span> true boundary · test accuracy on 4,000 fresh points</p>
+  </div>
+  <div class="tryit">
+    <strong>ISLP Fig. 8.7, live</strong>
+    <ol>
+      <li><b>Slanted line:</b> the linear model nails it. The tree can only cut parallel to the axes, so it builds a staircase. Raise the depth: more steps, still a staircase.</li>
+      <li><b>Box:</b> now the tree needs a few cuts and the linear model has no chance.</li>
+      <li>Not sure which truth you have? Compare both models by cross-validation (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#kf-svg">02-06 §3</a>).</li>
+    </ol>
+  </div>
+
+  <!-- ─────────────────────────────── 8 -->
+  <h2 id="pros-cons">8. Good and bad sides of one tree</h2>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>ISLP 8.1.4</th><th>Dev view</th></tr>
+    <tr><td class="yes">✓</td><td>Very easy to explain. Easier than linear regression.</td><td>the model is a runbook</td></tr>
+    <tr><td class="yes">✓</td><td>Some people think trees mirror how humans decide.</td><td>triage questions</td></tr>
+    <tr><td class="yes">✓</td><td>Can be drawn, and read by a non-expert (when small).</td><td>fits in a PR description</td></tr>
+    <tr><td class="yes">✓</td><td>Handles qualitative columns without dummy variables.</td><td>no one-hot step (in theory: see the lab)</td></tr>
+    <tr><td class="no">✗</td><td>Usually less accurate than the other methods of the book.</td><td></td></tr>
+    <tr><td class="no">✗</td><td><b>Not robust</b>: a small change in the data can change the whole tree.</td><td>flaky: the same pipeline, another sample, another model</td></tr>
+  </table></div>
+  <p>See the last point. Split the 263 players into two random halves and grow a 6-leaf tree on each.</p>
+  <div class="card">
+    <div class="duo">
+      <div><p class="panel-title">Tree from half A</p><div class="stage"><svg id="un-a" viewBox="0 0 560 330" role="img" aria-label="Tree grown on half A"></svg></div></div>
+      <div><p class="panel-title">Tree from half B</p><div class="stage"><svg id="un-b" viewBox="0 0 560 330" role="img" aria-label="Tree grown on half B"></svg></div></div>
+    </div>
+    <div class="btn-row"><button class="primary" id="un-new">🎲 Split the data again</button><button id="un-reset">↺ Reset</button></div>
+    <p class="status" id="un-status"></p>
+  </div>
+  <div class="callout why">
+    <strong>High variance, and the fix</strong>
+    Same population, same recipe, different trees: that is <b>variance</b> (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#bias-variance">02-05 §2</a>).
+    The fix is to grow <b>many</b> trees and combine them: bagging and random forests (<a href="12-02-bagging-and-random-forests.html">12-02</a>), boosting and BART (<a href="12-03-boosting-and-bart.html">12-03</a>).
+    You gain accuracy and lose the one-picture explanation.
+  </div>
+
+  <!-- ─────────────────────────────── 9 -->
+  <h2 id="lab-code">9. The book's code (ISLP lab 8.3.1–8.3.2)</h2>
+  <p>scikit-learn grows and prunes the trees. Outputs below were run for this course on scikit-learn 1.9.1 and ISLP 0.6.0.</p>
+<pre><code>import numpy as np, pandas as pd
+from matplotlib.pyplot import subplots
+import sklearn.model_selection as skm
+from ISLP import load_data, confusion_table
+from ISLP.models import ModelSpec as MS
+from sklearn.tree import (DecisionTreeClassifier as DTC, DecisionTreeRegressor as DTR,
+                          plot_tree, export_text)
+from sklearn.metrics import accuracy_score, log_loss</code></pre>
+  <p class="muted small">The book's cell also imports <code>get_rdataset</code> from statsmodels (not used in this lab), and
+    <code>RandomForestRegressor</code>, <code>GradientBoostingRegressor</code> and <code>ISLP.bart.BART</code> for 12-02 and 12-03.</p>
+
+  <h3>A classification tree: Carseats</h3>
+<pre><code>Carseats = load_data('Carseats')                       # 400 stores, 11 columns
+High = np.where(Carseats.Sales &gt; 8, "Yes", "No")       # the target: sales above 8 (thousand units)?
+model = MS(Carseats.columns.drop('Sales'), intercept=False)
+D = model.fit_transform(Carseats)                      # the model matrix: 11 columns
+feature_names = list(D.columns)
+X = np.asarray(D)
+
+clf = DTC(criterion='entropy', max_depth=3, random_state=0)
+clf.fit(X, High)
+accuracy_score(High, clf.predict(X))                   # training accuracy</code></pre>
+<pre class="out"><code>0.79</code></pre>
+  <div class="table-scroll"><table class="calls">
+    <tr><th>Call / argument</th><th>What it does</th></tr>
+    <tr><td><code>np.where(cond, a, b)</code></td><td>a where the condition holds, else b. 164 stores are "Yes".</td></tr>
+    <tr><td><code>MS(columns, intercept=False)</code></td><td>ISLP's <code>ModelSpec</code> builds the design matrix. The three text columns become 0/1 dummies: <code>ShelveLoc[Good]</code>, <code>ShelveLoc[Medium]</code>, <code>Urban[Yes]</code>, <code>US[Yes]</code> (one level dropped each). No column of ones: a tree needs no intercept.</td></tr>
+    <tr><td><code>criterion</code></td><td>what to minimize at a split: <code>'gini'</code> (default) or <code>'entropy'</code>.</td></tr>
+    <tr><td><code>max_depth</code></td><td>how many questions deep the tree may go. 3 → at most 8 leaves.</td></tr>
+    <tr><td><code>min_samples_split</code></td><td>a node needs this many rows to be split at all (default 2).</td></tr>
+    <tr><td><code>random_state</code></td><td>ties between equally good splits are broken at random; this fixes the choice.</td></tr>
+    <tr><td><code>accuracy_score(truth, pred)</code></td><td>the share of correct predictions.</td></tr>
+  </table></div>
+  <div class="callout warn">
+    <strong>Two slips on this page of the book</strong>
+    <ul>
+      <li><b>The book prints <code>0.7275</code> and then says "the training error rate is 21%".</b> Actually the code gives 0.79, so the error rate is 21%: the text is right, the printed output is not.
+        The book's own tree printout agrees: 7 + 29 + 183 + 25 + 11 + 49 + 6 + 6 = 316 of 400 correct.</li>
+      <li><b>The book computes "the deviance" as <code>np.sum(log_loss(High, clf.predict_proba(X)))</code> = 0.4711.</b> Actually that is the <b>mean</b> log loss per row (<code>np.sum</code> of one number changes nothing).
+        The deviance in the book's own formula, −2 Σ<sub>m</sub> Σ<sub>k</sub> n<sub>mk</sub> log p̂<sub>mk</sub>, is 2 · n · 0.4711 = 2 · 400 · 0.4711 = <b>376.85</b>.
+        Get it with <code>2 * log_loss(High, clf.predict_proba(X), normalize=False)</code>. Smaller = a better fit to the training data. It is 2 × Σ<sub>leaves</sub> n<sub>m</sub>·D<sub>m</sub>: the entropy of section 6 again.</li>
+    </ul>
+  </div>
+  <p><b>Look at the tree.</b> A picture: <code>plot_tree(clf, feature_names=feature_names, ax=ax)</code> (the book's text calls it <code>plot()</code>). As text:</p>
+<pre><code>print(export_text(clf, feature_names=feature_names, show_weights=True))</code></pre>
+<pre class="out"><code>|--- ShelveLoc[Good] &lt;= 0.50
+|   |--- Price &lt;= 92.50
+|   |   |--- Income &lt;= 57.00
+|   |   |   |--- weights: [7.00, 3.00] class: No
+|   |   |--- Income &gt;  57.00
+|   |   |   |--- weights: [7.00, 29.00] class: Yes
+|   |--- Price &gt;  92.50
+|   |   |--- Advertising &lt;= 13.50
+|   |   |   |--- weights: [183.00, 41.00] class: No
+|   |   |--- Advertising &gt;  13.50
+|   |   |   |--- weights: [20.00, 25.00] class: Yes
+|--- ShelveLoc[Good] &gt;  0.50
+|   |--- Price &lt;= 135.00
+|   |   |--- US[Yes] &lt;= 0.50
+|   |   |   |--- weights: [6.00, 11.00] class: Yes
+|   |   |--- US[Yes] &gt;  0.50
+|   |   |   |--- weights: [2.00, 49.00] class: Yes
+|   |--- Price &gt;  135.00
+|   |   |--- Income &lt;= 46.00
+|   |   |   |--- weights: [6.00, 0.00] class: No
+|   |   |--- Income &gt;  46.00
+|   |   |   |--- weights: [5.00, 6.00] class: Yes</code></pre>
+  <ul>
+    <li>Each indent is one question. <code>weights: [No, Yes]</code> = how many training rows of each class sit in the leaf (<code>show_weights=True</code>).</li>
+    <li>The first question is the shelf location: the most important column. <code>ShelveLoc[Good] &lt;= 0.50</code> means "not Good".</li>
+    <li>scikit-learn writes <code>&lt;=</code> and sends "yes" left; ISLP's figures write <code>&lt;</code>. Cuts sit between two values, so it is the same split.</li>
+    <li>Two leaves under <code>Price &lt;= 135</code> both say Yes: the purity effect of section 6 (11 of 17 vs 49 of 51).</li>
+  </ul>
+  <div class="callout warn">
+    <strong>scikit-learn does not group category levels</strong>
+    Section 6: a real tree can send {Bad, Medium} left and {Good} right in one split. <b>scikit-learn's trees cannot.</b> They only see the 0/1 dummy columns and treat each as its own number.
+    With 3 levels little is lost. With many levels, a grouping like {a, c, f} vs the rest needs several splits in a row.
+  </div>
+  <p><b>Estimate the test error.</b> Training accuracy flatters. Hold out 200 stores:</p>
+<pre><code>validation = skm.ShuffleSplit(n_splits=1, test_size=200, random_state=0)
+results = skm.cross_validate(clf, D, High, cv=validation)
+results['test_score']                                   # array([0.685])</code></pre>
+  <p class="muted small"><code>ShuffleSplit(n_splits=1, test_size=200)</code> = one random train / validation split with 200 held-out rows.
+    <code>cross_validate</code> fits on the rest and scores on them (the validation-set approach, <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#three-piles">02-06 §1</a>; more in <a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html">10-09</a>).</p>
+  <p><b>Prune by cross-validation.</b> Algorithm 8.1 in four calls:</p>
+<pre><code>X_train, X_test, High_train, High_test = skm.train_test_split(X, High, test_size=0.5, random_state=0)
+
+clf = DTC(criterion='entropy', random_state=0)          # no max_depth: grow the full tree
+clf.fit(X_train, High_train)
+accuracy_score(High_test, clf.predict(X_test))          # 0.735, with 35 leaves
+
+ccp_path = clf.cost_complexity_pruning_path(X_train, High_train)     # step 2: the α values
+kfold = skm.KFold(10, random_state=1, shuffle=True)
+grid = skm.GridSearchCV(clf, {'ccp_alpha': ccp_path.ccp_alphas},     # step 3: CV over α
+                        refit=True, cv=kfold, scoring='accuracy')
+grid.fit(X_train, High_train)
+grid.best_score_                                        # 0.685
+
+best_ = grid.best_estimator_                            # step 4: refit on all training rows
+best_.tree_.n_leaves                                    # 30
+print(accuracy_score(High_test, best_.predict(X_test))) # 0.72
+confusion_table(best_.predict(X_test), High_test)</code></pre>
+<pre class="out"><code>Truth      No  Yes
+Predicted
+No         94   32
+Yes        24   50</code></pre>
+  <div class="table-scroll"><table class="calls">
+    <tr><th>Call</th><th>What it does</th></tr>
+    <tr><td><code>cost_complexity_pruning_path(X, y)</code></td><td>the weakest-link path of section 5: <code>.ccp_alphas</code> (22 values here) and <code>.impurities</code> (the leaf impurity of each subtree).</td></tr>
+    <tr><td><code>DTC(ccp_alpha=a)</code></td><td>grow, then prune with this α.</td></tr>
+    <tr><td><code>KFold(10, shuffle=True, random_state=1)</code></td><td>10 folds, rows shuffled first.</td></tr>
+    <tr><td><code>GridSearchCV(model, {'ccp_alpha': [...]}, cv=kfold, scoring='accuracy', refit=True)</code></td><td>for every α: 10 fits, mean held-out accuracy. <code>refit=True</code>: fit once more on all the training rows with the winner.</td></tr>
+    <tr><td><code>.best_score_</code>, <code>.best_estimator_</code>, <code>.tree_.n_leaves</code></td><td>the winner's mean CV score, the refitted tree, its number of leaves.</td></tr>
+  </table></div>
+  <p>Result: CV pruned 35 leaves to 30 and the test accuracy went from 0.735 to 0.72. No gain here. ISLP's comment: CV is an unbiased way to pick a model, but it <b>has variance</b>; another seed gives another answer (you saw that with 🎲 in section 5).</p>
+  <div class="callout warn">
+    <strong>ISLP's confusion table is turned around</strong>
+    <code>confusion_table(predicted, truth)</code>: <b>rows = predicted, columns = truth</b>. This course and scikit-learn's <code>confusion_matrix(truth, predicted)</code> put the truth in the rows
+    (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#confusion">02-06 §4</a>). Read the labels, not the position: here 32 stores were predicted No and are truly Yes.<br>
+    <b>The book prints another table</b> (108, 61 / 10, 21). Its diagonal gives (108 + 21) ÷ 200 = 0.645, not the 0.72 printed one line above it. Today's table: (94 + 50) ÷ 200 = 0.72.
+  </div>
+  <div class="callout warn">
+    <strong>scikit-learn's <code>ccp_alpha</code> is not ISLP's α</strong>
+    scikit-learn divides the fit term by n: it minimizes (impurity of the leaves, weighted by their share of rows) + <code>ccp_alpha</code>·|T|. For a regression tree that is RSS ÷ n + <code>ccp_alpha</code>·|T|.
+    Same subtrees, another scale: <b><code>ccp_alpha</code> = ISLP's α ÷ n</b>. For the 263 players, α = <span id="ccp-islp"></span> (the 3-leaf tree's range starts there) is <code>ccp_alpha</code> = <span id="ccp-skl"></span>.
+  </div>
+
+  <h3>A regression tree: Boston</h3>
+<pre><code>Boston = load_data("Boston")                            # 506 suburbs, medv = median home value in $1,000s
+model = MS(Boston.columns.drop('medv'), intercept=False)
+D = model.fit_transform(Boston)
+feature_names = list(D.columns)
+X = np.asarray(D)
+X_train, X_test, y_train, y_test = skm.train_test_split(X, Boston['medv'], test_size=0.3, random_state=0)
+
+reg = DTR(max_depth=3)
+reg.fit(X_train, y_train)
+plot_tree(reg, feature_names=feature_names, ax=subplots(figsize=(12, 12))[1]);</code></pre>
+<pre class="out"><code>|--- rm &lt;= 6.80
+|   |--- lstat &lt;= 14.40
+|   |   |--- dis &lt;= 1.47        value: [50.00]
+|   |   |--- dis &gt;  1.47        value: [22.65]
+|   |--- lstat &gt;  14.40
+|   |   |--- crim &lt;= 5.78       value: [16.87]
+|   |   |--- crim &gt;  5.78       value: [12.04]
+|--- rm &gt;  6.80
+|   |--- rm &lt;= 7.43
+|   |   |--- crim &lt;= 7.39       value: [32.47]
+|   |   |--- crim &gt;  7.39       value: [14.33]
+|   |--- rm &gt;  7.43
+|   |   |--- ptratio &lt;= 18.30   value: [46.25]
+|   |   |--- ptratio &gt;  18.30   value: [28.55]</code></pre>
+  <p class="muted small">(<code>export_text(reg, feature_names=feature_names)</code>, leaves pulled onto one line.) <code>rm</code> = rooms per home, <code>lstat</code> = % of residents with lower socioeconomic status, <code>crim</code> = crime rate.
+    Read one path: small homes (rm ≤ 6.8), lstat &gt; 14.4, crim &gt; 5.78 → 12.04, a median value of <b>$12,040</b> (the book: $12,042).
+    <code>DecisionTreeRegressor</code>'s default criterion is squared error: the RSS of section 3.</p>
+<pre><code>ccp_path = reg.cost_complexity_pruning_path(X_train, y_train)
+kfold = skm.KFold(5, shuffle=True, random_state=10)
+grid = skm.GridSearchCV(reg, {'ccp_alpha': ccp_path.ccp_alphas},
+                        refit=True, cv=kfold, scoring='neg_mean_squared_error')
+G = grid.fit(X_train, y_train)
+best_ = grid.best_estimator_
+np.mean((y_test - best_.predict(X_test))**2)            # 28.07</code></pre>
+  <ul>
+    <li><code>scoring='neg_mean_squared_error'</code>: GridSearchCV always <b>maximizes</b> its score, so the MSE gets a minus sign.</li>
+    <li>Test MSE <b>28.07</b>. Its square root is 5.30: predictions are typically within about <b>$5,300</b> of the true median value (RMSE, <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html#regression-metrics">02-06 §7</a>).</li>
+    <li>Not in the book's text: here CV picked <code>ccp_alpha = 0</code>. The search only looks at subtrees of the depth-3 tree, and the unpruned one (8 leaves) won. So 28.07 is also the test MSE of <code>reg</code> itself.</li>
+    <li>Keep the number 28.07. Bagging halves it (<a href="12-02-bagging-and-random-forests.html">12-02</a>).</li>
+  </ul>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>A tree = nested questions <span class="mexpr"><span class="s-data">X<sub>j</sub></span> &lt; <span class="s-param">s</span></span>. Its leaves are <b>boxes</b>; each box predicts the <span class="s-pred">mean</span> (regression) or the <span class="s-pred">most common class</span> (classification) of its training rows.</li>
+      <li><b>Recursive binary splitting</b>: top-down and greedy. Try every column and every cut, keep the one with the lowest <span class="s-loss">RSS left + RSS right</span>, repeat inside a box.</li>
+      <li>A big tree overfits. <b>Cost-complexity pruning</b>: minimize <span class="mexpr"><span class="s-loss">RSS</span> + <span class="s-neutral">α</span>·<span class="s-neutral">|T|</span></span>. Growing α gives nested subtrees; <span class="s-val">K-fold CV</span> picks α.</li>
+      <li>Do not stop early on a small gain: a weak split can unlock a strong one. Grow, then prune.</li>
+      <li>Classification: grow with <span class="s-loss">Gini</span> <span class="mexpr">Σ p̂(1 − p̂)</span> or <span class="s-loss">entropy</span> <span class="mexpr">−Σ p̂ log p̂</span>. They reward <b>purity</b>; the error rate does not see it.</li>
+      <li>Trees cut parallel to the axes: great for box-shaped truths and interactions, poor for a slanted line.</li>
+      <li>✓ explainable, drawable, categories without dummies. ✗ less accurate, and unstable: another sample, another tree. Next: many trees.</li>
+      <li>Code: <code>DecisionTreeClassifier</code> / <code>DecisionTreeRegressor</code>, <code>export_text</code>, <code>cost_complexity_pruning_path</code> + <code>GridSearchCV</code> over <code>ccp_alpha</code> (= ISLP's α ÷ n).</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/12-01_decision_trees.py</code></strong><br>
+    You code RSS, the best-split search, a recursive tree, Gini / entropy / error rate and the cost-complexity score in NumPy, and rebuild the Hitters tree (Years &lt; 4.5, Hits &lt; 117.5).
+    Then you write the book's scikit-learn calls for Carseats and Boston: fit, the true deviance, pruning with <code>GridSearchCV</code>, and the confusion table in both layouts.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>ISLP, Chapter 8 (sections 8.1.1–8.1.4, lab 8.3.1–8.3.2)</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i> (2023), "Tree-Based Methods":
+    "Regression Trees" (the Hitters tree, prediction via stratification of the feature space, tree pruning, Algorithm 8.1), "Classification Trees" (error rate, Gini index, entropy, the Heart data),
+    "Trees Versus Linear Models", "Advantages and Disadvantages of Trees", and the lab "Fitting Classification Trees" / "Fitting Regression Trees".
+    The rest of the chapter is <a href="12-02-bagging-and-random-forests.html">12-02</a> (8.2.1–8.2.2) and <a href="12-03-boosting-and-bart.html">12-03</a> (8.2.3–8.2.5).
+    <br><b>Substitutions:</b> the book's Fig. 8.4–8.5 use nine Hitters columns, here two (Years, Hits) · Heart.csv is not bundled, so its results are quoted and the lab uses Carseats · Fig. 8.7 is redrawn with our own simulated points.
+    <br><b>Sources the book cites:</b> none in this chapter (ISLP gives no per-chapter references).
+    The original source, not cited by the book: Breiman, Friedman, Olshen &amp; Stone, <i>Classification and Regression Trees</i> (1984), where CART and cost-complexity pruning come from.
+  </div>
+
+  <div class="next-prev">
+    <a href="../11-model-selection-and-nonlinear/11-05-smoothing-splines-and-gams.html"><small>◀ Previous</small>11-05 · Smoothing splines and GAMs</a>
+    <a class="next" href="12-02-bagging-and-random-forests.html"><small>Next ▶</small>12-02 · Bagging and random forests</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+  /* ISLP's Hitters data (the 263 players with a salary): Years, Hits and log(Salary in $1,000s), from ISLP.load_data('Hitters'). */
+  const HIT = {"years":[14,3,11,2,11,2,3,2,13,10,9,4,6,13,15,5,8,1,1,6,18,6,7,10,5,14,3,5,7,14,2,2,4,6,3,5,6,17,2,9,12,6,4,12,6,1,16,4,4,17,3,4,17,14,18,15,9,4,6,4,15,5,11,9,14,2,16,4,5,4,1,3,12,14,3,7,10,8,14,5,1,14,5,13,3,6,4,16,9,8,15,20,5,5,11,5,8,5,7,7,5,18,4,9,3,6,15,2,2,4,12,17,6,14,5,11,15,2,1,10,10,5,13,3,6,3,13,14,3,4,6,4,13,3,11,5,1,8,14,13,6,10,4,2,9,10,7,3,1,7,2,12,15,6,7,10,13,3,10,1,5,7,2,2,13,6,9,1,3,6,3,3,2,7,3,3,4,7,4,5,2,2,9,7,4,14,1,9,24,5,6,5,12,5,12,16,3,18,9,8,20,5,11,6,12,10,9,1,7,4,6,6,4,3,1,12,1,10,13,6,3,4,2,2,6,18,4,2,4,6,8,8,6,4,8,4,5,7,8,4,1,7,6,17,7,3,5,10,19,4,7,2,6,7,7,5,1,1,5,12,6,8,11],"hits":[81,130,141,87,169,37,73,81,92,159,53,113,60,43,158,46,32,92,109,116,168,163,73,129,152,137,108,168,49,106,60,41,46,68,132,57,146,101,53,168,101,102,58,78,177,113,44,56,53,139,53,142,81,131,122,137,119,97,103,96,70,238,163,83,174,82,41,114,83,123,78,138,119,148,115,110,151,49,154,198,51,128,76,125,152,171,118,77,94,85,96,77,139,84,126,78,120,158,169,104,54,70,99,39,40,170,103,103,144,200,55,133,132,39,183,136,70,41,86,95,147,102,94,163,174,39,200,66,76,157,92,73,91,101,47,184,58,118,150,171,147,74,161,91,159,136,85,223,64,127,127,70,141,52,149,84,128,92,157,54,179,131,56,93,148,131,65,54,71,77,120,60,1,94,43,75,167,110,76,93,137,152,144,80,163,83,135,123,52,56,154,72,77,96,56,70,108,68,110,160,101,82,145,76,52,90,135,68,119,27,68,178,86,57,101,113,149,63,163,117,66,140,112,145,159,142,96,103,122,210,169,76,152,213,103,70,211,68,141,120,4,43,47,61,147,138,113,42,32,69,112,139,186,81,124,207,117,172,127,136,126,144,170],"ls":[6.1633,6.1738,6.2146,4.5163,6.6201,4.2485,4.6052,4.3175,7.0031,6.2483,6.2393,6.3099,6.5511,5.4806,6.6529,5.1648,4.9053,4.6052,4.7449,6.3969,6.655,6.6399,6.5629,6.6201,6.4378,6.8024,4.7005,6.4175,5.7038,6.7452,4.4998,4.2121,5.193,5.7203,5.3706,5.5114,6.7032,6.7742,4.2485,7.0901,6.5147,6.0283,5.8289,6.0323,7.2079,4.4998,5.6168,5.4381,5.4161,6.8565,4.3175,4.654,5.7683,6.7452,6.2823,6.8388,6.7452,5.3471,5.7838,5.6168,6.1092,7.5883,7.5496,6.3969,6.9486,4.7005,5.5607,6.1633,6.0673,7.1066,4.2485,4.9767,6.3886,7.5291,5.7038,6.1944,7.8079,5.9269,6.6201,7.069,4.2485,7.3132,5.9532,7.563,5.3706,6.8024,5.0434,6.5511,6.2823,5.893,6.5976,5.2983,5.9915,5.9915,6.6033,6.2146,6.3969,6.496,6.8565,6.6201,5.6954,5.7838,4.4716,5.1648,4.4998,7.1208,6.0638,4.6052,5.1059,5.5215,7.1701,6.6507,6.9161,5.6168,6.6529,6.7452,5.8999,4.5539,4.7005,4.6052,5.6258,4.382,6.3969,5.2983,6.4877,4.3175,7.7884,5.5215,5.0434,6.4615,5.7038,4.7005,6.7154,5.273,6.1092,6.4457,4.4601,7.1701,6.9078,7.4955,7.1778,6.6033,6.4378,4.8283,6.9502,6.5862,5.7038,5.8999,4.3175,7.0761,5.3107,5.4161,6.2634,5.5797,6.6689,6.6846,6.3759,4.9767,6.0403,4.3175,6.3544,6.6593,4.4998,5.0106,6.5511,6.3099,6.477,4.2195,4.6052,6.5073,5.1648,4.92,7.6626,6.7742,4.7875,4.9416,5.3471,6.6846,5.4806,5.8579,5.1648,5.2983,7.5704,6.5511,6.6201,6.1092,5.1475,7.1389,6.6201,5.247,6.363,4.8675,6.1092,5.7038,5.5215,6.9565,5.3706,5.9915,6.3279,7.4206,6.1893,6.0521,6.2146,5.5215,5.9915,6.1092,6.6201,4.2485,6.7742,5.247,5.2523,6.6067,5.5215,4.9416,4.5799,6.6067,4.9416,5.8338,6.9078,4.6052,4.4998,5.2983,4.9053,5.0434,6.1633,7.2793,5.0106,4.654,5.8579,4.4998,6.2729,5.8338,6.8459,5.8579,5.7889,5.5215,6.6067,6.0521,6.8298,5.2204,6.8244,5.6583,5.5013,5.4596,7.0475,5.0752,6.0521,6.8024,6.2146,5.6258,6.6201,5.0752,7.1701,6.2634,6.3099,7.3778,4.7875,5.1059,6.5511,6.7742,5.9532,6.8669,6.9078]};
+  /* ── CART in ~120 lines: grow by recursive binary splitting, prune by weakest link, pick α by K-fold CV.
+     cols = one array per feature, y = responses, idx = which rows. No DOM in here. ── */
+  const Cart = (() => {
+    function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+    function shuffled(n, seed) { const r = rng(seed), a = Array.from({ length: n }, (_, i) => i); for (let i = n - 1; i > 0; i -= 1) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+    function stats(y, idx) { let s = 0; for (const i of idx) s += y[i]; const mean = idx.length ? s / idx.length : 0; let rss = 0; for (const i of idx) rss += (y[i] - mean) ** 2; return { n: idx.length, mean, rss }; }
+
+    /* Node impurity × n for a class-count vector: Gini, entropy (natural log) or error rate. */
+    function impurity(counts, kind) {
+      const n = counts.reduce((a, b) => a + b, 0); if (!n) return 0;
+      if (kind === "error") return 1 - Math.max(...counts) / n;
+      let v = 0;
+      for (const c of counts) { const p = c / n; if (kind === "entropy") { if (p > 0) v -= p * Math.log(p); } else v += p * (1 - p); }
+      return v;
+    }
+
+    /* Every cut of one feature inside idx: [{ s, nL, nR, cost }]. Regression cost = RSS left + RSS right (8.3);
+       classification cost = nL·impurity(left) + nR·impurity(right). Cuts sit halfway between two neighboring values. */
+    function scan(col, y, idx, opts = {}) {
+      const order = idx.slice().sort((a, b) => col[a] - col[b]), n = order.length, out = [];
+      const minLeaf = opts.minLeaf || 1, K = opts.classes;
+      if (K) {
+        const left = new Array(K).fill(0), right = new Array(K).fill(0);
+        for (const i of order) right[y[i]] += 1;
+        for (let k = 0; k < n - 1; k += 1) {
+          left[y[order[k]]] += 1; right[y[order[k]]] -= 1;
+          if (col[order[k]] === col[order[k + 1]] || k + 1 < minLeaf || n - k - 1 < minLeaf) continue;
+          out.push({ s: (col[order[k]] + col[order[k + 1]]) / 2, nL: k + 1, nR: n - k - 1,
+            cost: (k + 1) * impurity(left, opts.crit) + (n - k - 1) * impurity(right, opts.crit), left: left.slice(), right: right.slice() });
+        }
+        return out;
+      }
+      let total = 0, totalSq = 0; for (const i of order) { total += y[i]; totalSq += y[i] * y[i]; }
+      let sum = 0, sq = 0;
+      for (let k = 0; k < n - 1; k += 1) {
+        const v = y[order[k]]; sum += v; sq += v * v;
+        if (col[order[k]] === col[order[k + 1]] || k + 1 < minLeaf || n - k - 1 < minLeaf) continue;
+        const nL = k + 1, nR = n - nL;
+        const rssL = sq - (sum * sum) / nL, rssR = totalSq - sq - ((total - sum) ** 2) / nR;
+        out.push({ s: (col[order[k]] + col[order[k + 1]]) / 2, nL, nR, cost: rssL + rssR, rssL, rssR, meanL: sum / nL, meanR: (total - sum) / nR });
+      }
+      return out;
+    }
+    function bestSplit(cols, y, idx, opts = {}) {
+      let best = null;
+      const features = opts.features || cols.map((_, j) => j);
+      for (const j of features) for (const c of scan(cols[j], y, idx, opts)) if (!best || c.cost < best.cost - 1e-12) best = { ...c, j };
+      return best;
+    }
+
+    /* Grow: returns the root node. A node: { id, idx, n, mean (or counts, label), risk, depth, leaf } + { j, s, gain, left, right }.
+       risk = RSS (regression) or n·impurity (classification). */
+    function grow(cols, y, idx, opts = {}) {
+      let nextId = 0;
+      const K = opts.classes;
+      function make(rows, depth) {
+        const node = { id: nextId, idx: rows, n: rows.length, depth, leaf: true }; nextId += 1;
+        if (K) { node.counts = new Array(K).fill(0); for (const i of rows) node.counts[y[i]] += 1; node.label = node.counts.indexOf(Math.max(...node.counts)); node.risk = node.n * impurity(node.counts, opts.crit); }
+        else { const st = stats(y, rows); node.mean = st.mean; node.risk = st.rss; }
+        if (depth >= (opts.maxDepth ?? 99) || node.n < (opts.minSplit ?? 2) || node.risk < 1e-12) return node;
+        const split = bestSplit(cols, y, rows, opts);
+        if (!split || node.risk - split.cost < 1e-12) return node;
+        node.leaf = false; node.j = split.j; node.s = split.s; node.gain = node.risk - split.cost;
+        node.left = make(rows.filter((i) => cols[split.j][i] < split.s), depth + 1);
+        node.right = make(rows.filter((i) => cols[split.j][i] >= split.s), depth + 1);
+        return node;
+      }
+      return make(idx, 0);
+    }
+    const isLeaf = (node, alpha) => node.leaf || (alpha !== undefined && node.cut !== undefined && node.cut <= alpha + 1e-12);
+    function leafOf(node, x, alpha) { while (!isLeaf(node, alpha)) node = x[node.j] < node.s ? node.left : node.right; return node; }
+    function leaves(node, alpha, out = []) { if (isLeaf(node, alpha)) out.push(node); else { leaves(node.left, alpha, out); leaves(node.right, alpha, out); } return out; }
+    function internals(node, alpha, out = []) { if (!isLeaf(node, alpha)) { out.push(node); internals(node.left, alpha, out); internals(node.right, alpha, out); } return out; }
+    const risk = (node, alpha) => leaves(node, alpha).reduce((a, l) => a + l.risk, 0);
+
+    /* Weakest-link pruning. Marks every internal node with cut = the α at which it turns into a leaf, and
+       returns the nested sequence [{ alpha, leaves, risk }] from the full tree (α = 0) down to the root alone. */
+    function prunePath(root) {
+      const path = [{ alpha: 0, leaves: leaves(root).length, risk: risk(root) }];
+      let alpha = 0;
+      for (const node of internals(root)) delete node.cut;
+      for (;;) {
+        const live = internals(root, alpha);
+        if (!live.length) break;
+        let weakest = Infinity;
+        for (const node of live) { node.g = (node.risk - risk(node, alpha)) / (leaves(node, alpha).length - 1); if (node.g < weakest) weakest = node.g; }
+        alpha = Math.max(alpha, weakest);
+        for (const node of live) if (node.g <= weakest + 1e-12) for (const below of internals(node)) if (below.cut === undefined) below.cut = alpha;
+        path.push({ alpha, leaves: leaves(root, alpha).length, risk: risk(root, alpha) });
+      }
+      return path;
+    }
+    /* Best-first order of the splits: at each step split the leaf whose split lowers the risk most. */
+    function splitOrder(root) {
+      const order = [], frontier = root.leaf ? [] : [root];
+      while (frontier.length) {
+        frontier.sort((a, b) => b.gain - a.gain);
+        const node = frontier.shift(); order.push(node);
+        for (const child of [node.left, node.right]) if (!child.leaf) frontier.push(child);
+      }
+      return order;
+    }
+    function mse(root, cols, y, idx, alpha) { let s = 0; for (const i of idx) s += (y[i] - leafOf(root, cols.map((c) => c[i]), alpha).mean) ** 2; return s / idx.length; }
+
+    /* Algorithm 8.1, step 3: K-fold CV. For each α of the full tree's path (CART's rule: the geometric middle of
+       each α interval), every fold grows + prunes its own tree and is scored on its held-out rows. */
+    function cv(cols, y, idx, opts, K, seed) {
+      const root = grow(cols, y, idx, opts), path = prunePath(root);
+      const mids = path.map((p, k) => (k + 1 < path.length ? Math.sqrt(p.alpha * path[k + 1].alpha) : Infinity));
+      const order = shuffled(idx.length, seed).map((k) => idx[k]);
+      const foldErr = path.map(() => []);
+      for (let f = 0; f < K; f += 1) {
+        const held = order.filter((_, k) => k % K === f), rest = order.filter((_, k) => k % K !== f);
+        const tree = grow(cols, y, rest, opts); prunePath(tree);
+        path.forEach((_, k) => foldErr[k].push(mse(tree, cols, y, held, mids[k])));
+      }
+      const rows = path.map((p, k) => { const e = foldErr[k], mean = e.reduce((a, b) => a + b, 0) / K;
+        const se = Math.sqrt(e.reduce((a, b) => a + (b - mean) ** 2, 0) / (K - 1) / K);
+        return { ...p, mid: mids[k], cv: mean, se, train: p.risk / idx.length }; });
+      let best = 0; rows.forEach((r, k) => { if (r.cv < rows[best].cv - 1e-12) best = k; });
+      return { root, rows, best };
+    }
+    return { rng, shuffled, stats, impurity, scan, bestSplit, grow, leafOf, leaves, internals, risk, prunePath, splitOrder, mse, cv, isLeaf };
+  })();
+</script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, clamp, fmt, svg } = AiLab;
+  const EX = {};
+  const f1 = (v) => fmt(v, 1), f2 = (v) => fmt(v, 2), f3 = (v) => fmt(v, 3);
+  const NAMES = ["Years", "Hits"], SHORT = ["Yrs", "Hits"];
+  const cols = [HIT.years, HIT.hits], Y = HIT.ls, ALL = Y.map((_, i) => i);
+  const OPTS = { minLeaf: 5 };
+
+  /* The big tree T0 on all 263 players, its pruning path, and the 3-leaf subtree of ISLP Fig. 8.1. */
+  const FULL = Cart.grow(cols, Y, ALL, OPTS), PATH = Cart.prunePath(FULL);
+  const atLeaves = (path, k) => path.filter((p) => p.leaves <= k)[0];
+  const A3 = atLeaves(PATH, 3).alpha;
+  const R = Cart.leaves(FULL, A3);                       // R1, R2, R3 from left to right
+  const ROOT0 = Cart.stats(Y, ALL);
+  const dollars = (mean) => `$${Math.round(Math.exp(mean)).toLocaleString("en-US")}k`;
+
+  /* pointer position in viewBox units */
+  function vbPoint(node, event) {
+    const r = node.getBoundingClientRect(), [, , w, h] = node.getAttribute("viewBox").split(/\s+/).map(Number);
+    return [((event.clientX - r.left) / r.width) * w, ((event.clientY - r.top) / r.height) * h];
+  }
+  function draggable(node, target, onMove) {
+    let on = false;
+    target.addEventListener("pointerdown", (e) => { on = true; target.setPointerCapture?.(e.pointerId); onMove(...vbPoint(node, e)); e.preventDefault(); });
+    target.addEventListener("pointermove", (e) => { if (on) onMove(...vbPoint(node, e)); });
+    const end = () => { on = false; };
+    target.addEventListener("pointerup", end); target.addEventListener("pointercancel", end);
+  }
+  const unX = (p, px) => p.xMin + ((px - p.pad.left) / (p.width - p.pad.left - p.pad.right)) * (p.xMax - p.xMin);
+  const unY = (p, py) => p.yMin + ((p.height - p.pad.bottom - py) / (p.height - p.pad.top - p.pad.bottom)) * (p.yMax - p.yMin);
+
+  /* ── Tree drawing: leaves spread left to right, parents above the middle of their children. ── */
+  function drawTree(node, root, o = {}) {
+    node.replaceChildren();
+    const [, , W, H] = node.getAttribute("viewBox").split(/\s+/).map(Number);
+    const alpha = o.alpha, leafList = Cart.leaves(root, alpha), dense = leafList.length > 8, names = leafList.length > 4 ? SHORT : NAMES;
+    node.classList.toggle("tr-dense", dense);
+    const pos = new Map(); let depthMax = 1;
+    (function place(n, depth) {
+      depthMax = Math.max(depthMax, depth);
+      if (Cart.isLeaf(n, alpha)) { pos.set(n.id, { x: ((leafList.indexOf(n) + 0.5) / leafList.length) * W, depth }); return; }
+      place(n.left, depth + 1); place(n.right, depth + 1);
+      pos.set(n.id, { x: (pos.get(n.left.id).x + pos.get(n.right.id).x) / 2, depth });
+    })(root, 0);
+    const top = 30, stepY = Math.min(100, (H - 74) / depthMax);
+    for (const p of pos.values()) p.y = top + p.depth * stepY;
+    const links = svg("g", {}, node), boxes = svg("g", {}, node), on = o.on || new Set();
+    (function paint(n) {
+      const p = pos.get(n.id), leaf = Cart.isLeaf(n, alpha);
+      if (!leaf) for (const child of [n.left, n.right]) {
+        const c = pos.get(child.id);
+        svg("path", { class: `tr-link${on.has(n.id) && on.has(child.id) ? " on" : ""}`, d: `M${p.x},${p.y + 12}L${c.x},${c.y - 14}` }, links);
+        paint(child);
+      }
+      const g = svg("g", { class: `${leaf ? "tr-leaf" : "tr-node"}${on.has(n.id) ? " on" : ""}` }, boxes);
+      if (dense && leaf) { svg("rect", { x: p.x - 7, y: p.y - 9, width: 14, height: 18, rx: 3 }, g); return; }
+      if (dense && p.depth > 1) { svg("rect", { x: p.x - 8, y: p.y - 8, width: 16, height: 16, rx: 8 }, g); return; }
+      const label = leaf ? (o.leafText ? o.leafText(n) : f2(n.mean)) : `${names[n.j]} < ${n.s}`;
+      const w = Math.max(54, label.length * 10.6 + 16);
+      svg("rect", { x: clamp(p.x - w / 2, 2, W - w - 2), y: p.y - 15, width: w, height: 30, rx: leaf ? 15 : 6 }, g);
+      svg("text", { x: clamp(p.x, w / 2 + 2, W - w / 2 - 2), y: p.y + 5 }, g).textContent = label;
+      if (leaf && o.sub) svg("text", { class: "sub", x: p.x, y: p.y + 32 }, g).textContent = o.sub(n);
+    })(root);
+    if (!root.leaf && !Cart.isLeaf(root, alpha) && !dense) {
+      const p = pos.get(root.id), l = pos.get(root.left.id), r = pos.get(root.right.id);
+      svg("text", { class: "tr-yes", x: (p.x + l.x) / 2 - 22, y: (p.y + l.y) / 2 }, node).textContent = "yes";
+      svg("text", { class: "tr-yes", x: (p.x + r.x) / 2 + 22, y: (p.y + r.y) / 2 }, node).textContent = "no";
+    }
+    return pos;
+  }
+  const pathTo = (root, x, alpha) => { const ids = []; let n = root; for (;;) { ids.push(n); if (Cart.isLeaf(n, alpha)) return ids; n = x[n.j] < n.s ? n.left : n.right; } };
+
+  /* ───────────────────────── 1. Hitters: regions + tree ───────────────────────── */
+  const player = { x: [12, 170] };
+  {
+    const node = $("hit-svg");
+    const p = AiLab.plot(node, { xMin: 0, xMax: 25, yMin: 0, yMax: 245, xTicks: [1, 4.5, 10, 15, 20, 24], yTicks: [1, 50, 117.5, 200, 238], xLabel: "Years in the major leagues", yLabel: "Hits last season" });
+    const sx = FULL.s, sy = FULL.right.s;
+    const boxes = [[0, sx, 0, 245], [sx, 25, 0, sy], [sx, 25, sy, 245]].map(([x0, x1, y0, y1], k) => {
+      const rect = svg("rect", { class: "region", x: p.x(x0), y: p.y(y1), width: p.x(x1) - p.x(x0), height: p.y(y0) - p.y(y1) }, p.layer);
+      return rect;
+    });
+    for (const i of ALL) svg("circle", { class: "hp", cx: p.x(cols[0][i]).toFixed(1), cy: p.y(cols[1][i]).toFixed(1), r: (2 + 4.5 * (Y[i] - 4.2) / 3.6).toFixed(1) }, p.layer);
+    /* the region names go on top of the dots (drawn first, the dots covered them) */
+    [[0, 245], [sx, sy], [sx, 245]].forEach(([x0, y1], k) => { svg("text", { class: "region-label", x: p.x(x0) + 8, y: p.y(y1) + 20 }, p.layer).textContent = `R${k + 1}`; });
+    const handle = svg("circle", { class: "player handle", r: 10, tabindex: 0, "aria-label": "the new player" }, node);
+    const treeSvg = $("hit-tree");
+    let cancel = null, ball = null;
+    function render(note) {
+      const path = pathTo(FULL, player.x, A3), leaf = path[path.length - 1], k = R.indexOf(leaf);
+      handle.setAttribute("cx", p.x(player.x[0])); handle.setAttribute("cy", p.y(player.x[1]));
+      boxes.forEach((b, i) => b.classList.toggle("on", i === k));
+      const pos = drawTree(treeSvg, FULL, { alpha: A3, on: new Set(path.map((n) => n.id)), leafText: (n) => `R${R.indexOf(n) + 1} · ${f3(n.mean)}`, sub: (n) => `${n.n} players` });
+      setText("hit-region", `R${k + 1}`); setText("hit-mean", f3(leaf.mean)); setText("hit-salary", dollars(leaf.mean));
+      $("hit-status").innerHTML = note || `Years = ${player.x[0]}, Hits = ${player.x[1]} → <span class="s-pred">R${k + 1}</span>`;
+      EX.tree?.refresh();
+      return { path, pos };
+    }
+    function set(years, hits, note) { cancel?.(); cancel = null; player.x = [clamp(Math.round(years), 1, 24), clamp(Math.round(hits), 1, 238)]; render(note); }
+    draggable(node, handle, (px, py) => set(unX(p, px), unY(p, py)));
+    handle.addEventListener("keydown", (e) => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 5], ArrowDown: [0, -5] }[e.key]; if (d) { set(player.x[0] + d[0], player.x[1] + d[1]); e.preventDefault(); } });
+    $("hit-pick").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) set(...b.dataset.p.split(",").map(Number)); });
+    $("hit-reset").addEventListener("click", () => set(12, 170));
+    $("hit-drop").addEventListener("click", () => {
+      cancel?.();
+      const { path, pos } = render("The player starts at the root.");
+      ball = svg("circle", { class: "tr-ball", r: 9, cx: pos.get(path[0].id).x, cy: pos.get(path[0].id).y - 22 }, treeSvg);
+      let hop = 0;
+      const next = () => {
+        if (hop >= path.length - 1) { $("hit-status").innerHTML = `It lands in <span class="s-pred">R${R.indexOf(path[hop]) + 1}</span>: predict the mean of that box, <b class="s-pred">${f3(path[hop].mean)}</b> → ${dollars(path[hop].mean)}.`; cancel = null; return; }
+        const n = path[hop], a = pos.get(n.id), b = pos.get(path[hop + 1].id), v = player.x[n.j], yes = v < n.s;
+        $("hit-status").innerHTML = `${NAMES[n.j]} = ${v}. Is it &lt; ${n.s}? <b>${yes ? "Yes → left" : "No → right"}</b>.`;
+        cancel = AiLab.tween(900, (t) => { ball.setAttribute("cx", a.x + (b.x - a.x) * t); ball.setAttribute("cy", a.y - 22 + (b.y - a.y) * t); }, () => { hop += 1; next(); }, { ease: AiLab.smoothstep });
+      };
+      next();
+    });
+    render();
+    $("hit-exp").innerHTML = `of ${f3(R[0].mean)} means e<sup>${f3(R[0].mean)}</sup> ≈ ${Math.round(Math.exp(R[0].mean))}, so about ${dollars(R[0].mean)} (the book: $165,174, $402,834 and $845,346 for the three leaves)`;
+    setText("hit-r2", f3(R[1].mean));
+  }
+
+  /* ───────────────────────── 2. Partitions (Fig. 8.3) ───────────────────────── */
+  {
+    const box = (node, x0, y0, x1, y1, label) => { svg("rect", { class: "region", x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, node); svg("text", { class: "region-label", x: (x0 + x1) / 2 - 10, y: (y0 + y1) / 2 + 5 }, node).textContent = label; };
+    const bad = $("part-bad"), ok = $("part-ok");
+    [[20, 20, 180, 80], [180, 20, 280, 140], [120, 140, 280, 200], [20, 80, 120, 200], [120, 80, 180, 140]].forEach((b, k) => box(bad, ...b, k === 4 ? "?" : ""));
+    [[20, 20, 130, 120, "R1"], [20, 120, 130, 200, "R2"], [130, 20, 210, 200, "R3"], [210, 20, 280, 90, "R4"], [210, 90, 280, 200, "R5"]].forEach((b) => box(ok, ...b));
+    [[130, 14, "cut 1"], [75, 116, "cut 2"], [212, 14, "cut 3"], [246, 86, "cut 4"]].forEach(([x, y, t]) => { svg("text", { class: "svg-note par", x: x - 16, y }, ok).textContent = t; });
+  }
+
+  /* ───────────────────────── 3. One split ───────────────────────── */
+  const cut = { f: 0, rows: "all", k: 0, cand: [], idx: ALL };
+  const cutNow = () => cut.cand[cut.k];
+  const cutBest = (cand = cut.cand) => cand.reduce((b, c, k) => (c.cost < cand[b].cost - 1e-12 ? k : b), 0);
+  const cutNone = () => Cart.stats(Y, cut.idx).rss;
+  let cutRender = () => {};
+  {
+    const node = $("cut-svg"), curve = $("cut-curve");
+    let p, q, slider, parts;
+    function build() {
+      cut.idx = cut.rows === "all" ? ALL : ALL.filter((i) => cols[0][i] >= FULL.s);
+      cut.cand = Cart.scan(cols[cut.f], Y, cut.idx);
+      const years = cut.f === 0;
+      node.replaceChildren(); curve.replaceChildren();
+      const axis = years ? { xMin: 0, xMax: 25, xTicks: [1, 5, 10, 15, 20, 24] } : { xMin: 0, xMax: 245, xTicks: [1, 50, 100, 150, 200, 238] };
+      p = AiLab.plot(node, { ...axis, yMin: 4, yMax: 8, yTicks: [4, 5, 6, 7, 8], xLabel: NAMES[cut.f], yLabel: "log salary", pad: { left: 62 } });
+      const inside = new Set(cut.idx);
+      parts = { miss: svg("g", {}, p.layer) };
+      for (const i of ALL) svg("circle", { class: `hp${inside.has(i) ? "" : " dim"}`, cx: p.x(cols[cut.f][i]).toFixed(1), cy: p.y(Y[i]).toFixed(1), r: 3.2 }, p.layer);
+      parts.mL = svg("line", { class: "mean-line" }, p.layer); parts.mR = svg("line", { class: "mean-line" }, p.layer);
+      parts.line = svg("line", { class: "cut-line", y1: p.y(8), y2: p.y(4) }, node);
+      parts.grip = svg("circle", { class: "cut-grip handle", r: 10, cy: p.y(7.7), tabindex: 0, "aria-label": "the cut point" }, node);
+      const nearest = (px) => { const v = unX(p, px); let b = 0; cut.cand.forEach((c, k) => { if (Math.abs(c.s - v) < Math.abs(cut.cand[b].s - v)) b = k; }); go(b); };
+      draggable(node, parts.grip, nearest); draggable(node, parts.line, nearest);
+      parts.grip.addEventListener("keydown", (e) => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { go(cut.k + d); e.preventDefault(); } });
+      const none = cutNone();
+      q = AiLab.plot(curve, { ...axis, yMin: 0, yMax: Math.ceil(none / 20) * 20 + 10, yTicks: [0, 50, 100, 150, 200].filter((v) => v <= none + 10), xLabel: `cut point s on ${NAMES[cut.f]}`, yLabel: "RSS", pad: { left: 62 } });
+      svg("line", { class: "ln ghost", x1: q.x(axis.xMin), x2: q.x(axis.xMax), y1: q.y(none), y2: q.y(none) }, q.layer);
+      svg("path", { class: "ln loss", d: cut.cand.map((c, k) => `${k ? "L" : "M"}${q.x(c.s).toFixed(1)},${q.y(c.cost).toFixed(1)}`).join("") }, q.layer);
+      const b = cut.cand[cutBest()];
+      svg("text", { class: "star", x: q.x(b.s), y: q.y(b.cost) + 22 }, q.layer).textContent = "★";
+      parts.cursor = svg("line", { class: "cursor", y1: q.y(q.yMin), y2: q.y(q.yMax) }, q.layer);
+      parts.dot = svg("circle", { class: "dot loss", r: 6 }, q.layer);
+      slider = AiLab.slider($("cut-slider"), { symbol: "s", label: `cut point on ${NAMES[cut.f]}`, kind: "param", min: 0, max: cut.cand.length - 1, step: 1, value: cut.k, format: (k) => String(cut.cand[k].s), onInput: (k) => go(k, true) });
+    }
+    function go(k, fromSlider) { cut.k = clamp(Math.round(k), 0, cut.cand.length - 1); if (!fromSlider) slider.set(cut.k); render(); }
+    function render() {
+      const c = cutNow(), none = cutNone(), best = cut.cand[cutBest()], col = cols[cut.f];
+      const x = p.x(c.s);
+      parts.line.setAttribute("x1", x); parts.line.setAttribute("x2", x); parts.grip.setAttribute("cx", x);
+      const lo = cut.rows === "all" || cut.f === 1 ? p.xMin : FULL.s;
+      Object.entries({ x1: p.x(lo), x2: x, y1: p.y(c.meanL), y2: p.y(c.meanL) }).forEach(([a, v]) => parts.mL.setAttribute(a, v));
+      Object.entries({ x1: x, x2: p.x(p.xMax), y1: p.y(c.meanR), y2: p.y(c.meanR) }).forEach(([a, v]) => parts.mR.setAttribute(a, v));
+      parts.miss.replaceChildren();
+      for (const i of cut.idx) { const m = col[i] < c.s ? c.meanL : c.meanR, px = p.x(col[i]).toFixed(1); svg("line", { class: "miss", x1: px, x2: px, y1: p.y(Y[i]).toFixed(1), y2: p.y(m).toFixed(1) }, parts.miss); }
+      parts.cursor.setAttribute("x1", q.x(c.s)); parts.cursor.setAttribute("x2", q.x(c.s)); parts.dot.setAttribute("cx", q.x(c.s)); parts.dot.setAttribute("cy", q.y(c.cost));
+      const row = (label, v, cls = "") => `<span>${label}</span><div class="track"><div class="fill ${cls}" style="width:${clamp((100 * v) / none, 0, 100).toFixed(1)}%"></div></div><b class="${cls === "ghost" ? "s-neutral" : "s-loss"}">${f2(v)}</b>`;
+      $("cut-bars").innerHTML = row("RSS, no split", none, "ghost") + row(`RSS left (${c.nL} rows)`, c.rssL) + row(`RSS right (${c.nR} rows)`, c.rssR) + row("left + right", c.cost);
+      $("cut-live").innerHTML = `<span class="s-loss">${f2(c.rssL)}</span> + <span class="s-loss">${f2(c.rssR)}</span> = <span class="s-loss">${f2(c.cost)}</span>`;
+      const status = $("cut-status"), isBest = Math.abs(c.cost - best.cost) < 1e-9;
+      status.className = `status ${isBest ? "good" : ""}`;
+      status.innerHTML = isBest ? `★ Best cut of ${NAMES[cut.f]}: s = ${c.s}. The split removes ${f2(none - c.cost)} of ${f2(none)} RSS.` : `${NAMES[cut.f]} &lt; ${c.s}: total ${f2(c.cost)}. The best cut of this column gives ${f2(best.cost)}.`;
+      EX.split?.refresh();
+    }
+    cutRender = render;
+    const scan = AiLab.player($("cut-scan"), "▶ Scan every cut", () => { if (cut.k >= cut.cand.length - 1) { go(cutBest()); return false; } go(cut.k + 1); return true; }, () => Math.max(25, 2600 / cut.cand.length));
+    $("cut-scan").addEventListener("click", () => { if (scan.running) go(0); }, true);
+    function rebuild(k) { scan.stop(); build(); go(k === undefined ? cutBest() : k); }
+    $("cut-pick").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; cut.f = Number(b.dataset.f); AiLab.pressOne($("cut-pick"), "data-f", b.dataset.f); rebuild(); });
+    $("cut-rows").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; cut.rows = b.dataset.r; AiLab.pressOne($("cut-rows"), "data-r", b.dataset.r); rebuild(); });
+    $("cut-best").addEventListener("click", () => { scan.stop(); go(cutBest()); });
+    const reset = () => { cut.f = 0; cut.rows = "all"; AiLab.pressOne($("cut-pick"), "data-f", "0"); AiLab.pressOne($("cut-rows"), "data-r", "all"); scan.stop(); build(); go(cut.cand.findIndex((c) => c.s === 9.5)); };
+    $("cut-reset").addEventListener("click", reset);
+    reset();
+  }
+
+  /* ───────────────────────── 4. The scene: Algorithm 8.1 ───────────────────────── */
+  const CVF = Cart.cv(cols, Y, ALL, OPTS, 6, 8);
+  {
+    const rows = CVF.rows, best = rows[CVF.best], row3 = rows.find((r) => r.leaves === 3), t0 = rows[0];
+    const within = rows.filter((r) => r.cv <= best.cv + best.se), pick = within[within.length - 1];      // one-standard-error rule: the smallest tree within 1 SE
+    const L = FULL.left, Rt = FULL.right, newX = [6, 150], newLeaf = Cart.leafOf(FULL, newX, A3);
+    const rule1 = `${NAMES[FULL.j]} < ${FULL.s}`, rule2 = `${NAMES[Rt.j]} < ${Rt.s}`;
+    const rss2 = atLeaves(PATH, 2).risk, rss3 = atLeaves(PATH, 3).risk;
+    const M = (leaves, rss, alpha, cv, pred) => ({ leaves, rss, alpha, cv, pred });
+    const tail = PATH.slice(-6).map((r) => `<span class="ln">α ≥ <span class="srv">${f2(r.alpha)}</span> → <span class="par">${r.leaves} ${r.leaves === 1 ? "leaf" : "leaves"}</span>, RSS <span class="bad">${f2(r.risk)}</span></span>`).join("\n");
+    const cvList = rows.filter((r) => r.leaves <= 8 || r === t0).map((r) => `<span class="ln${r === pick ? " on" : ""}"><span class="par">${String(r.leaves).padStart(2)} ${r.leaves === 1 ? "leaf  " : "leaves"}</span>  CV MSE <span class="${r === t0 ? "bad" : "out"}">${f3(r.cv)}</span> ± ${f3(r.se)}${r === best ? "  ← lowest" : ""}${r === pick && r !== best ? "  ← within 1 SE: pick" : ""}</span>`).join("\n");
+    const shown = { r1: { hidden: false }, n2: { hidden: false } }, three = { ...shown, r2: { hidden: false }, r3: { hidden: false }, n2: { hidden: false, label: rule2, sub: "split 2" } };
+    const fall = [{ path: ["d-root", "root-r1"], packet: "row", count: 2, period: 2.6 }, { path: ["d-root", "root-n2"], packet: "row", count: 3, period: 2.6, phase: 0.3 }];
+    const fall3 = [...fall, { wire: "n2-r2", packet: "row", count: 2, period: 2 }, { wire: "n2-r3", packet: "row", count: 2, period: 2, phase: 0.5 }];
+    const pickText = pick === best ? `The lowest CV error is at ${best.leaves} leaves: that subtree wins.`
+      : `The lowest CV error is at ${best.leaves} leaves (${f3(best.cv)}). The ${pick.leaves}-leaf tree scores ${f3(pick.cv)}: inside one standard error (± ${f3(best.se)}). Take the smaller tree.`;
+    AiLab.scene($("grow-scene"), {
+      id: "grow", label: "A regression tree is grown, pruned and used", size: { w: 620, h: 400 }, narrow: "column",
+      nodes: [
+        { id: "data", x: 70, y: 96, kind: "data", icon: "table", shape: "cylinder", label: "Training rows", sub: "263 players" },
+        { id: "root", x: 250, y: 96, kind: "param", icon: "knobs", label: rule1, sub: "split 1" },
+        { id: "r1", x: 150, y: 226, kind: "pred", icon: "target", label: "R1", sub: `mean ${f3(L.mean)} · ${L.n} rows` },
+        { id: "n2", x: 366, y: 206, kind: "param", icon: "knobs", label: rule2, sub: "split 2" },
+        { id: "r2", x: 280, y: 326, kind: "pred", icon: "target", label: "R2", sub: `mean ${f3(R[1].mean)} · ${R[1].n} rows` },
+        { id: "r3", x: 452, y: 326, kind: "pred", icon: "target", label: "R3", sub: `mean ${f3(R[2].mean)} · ${R[2].n} rows` },
+        { id: "deep", x: 552, y: 226, kind: "param", icon: "knobs", label: `${t0.leaves - 3} more splits`, sub: `T0: ${t0.leaves} leaves`, labelAt: "above" },
+        { id: "cv", x: 552, y: 96, kind: "neutral", icon: "loop", label: "6-fold CV", sub: "picks α", labelAt: "above" },
+        { id: "new", x: 410, y: 56, kind: "data", icon: "user", label: "New player", sub: `Years ${newX[0]} · Hits ${newX[1]}`, labelAt: "above" },
+      ],
+      wires: [
+        { id: "d-root", from: "data", to: "root" }, { id: "root-r1", from: "root", to: "r1" }, { id: "root-n2", from: "root", to: "n2" },
+        { id: "n2-r2", from: "n2", to: "r2" }, { id: "n2-r3", from: "n2", to: "r3" },
+        { id: "n2-deep", from: "n2", to: "deep", dashed: true }, { id: "cv-deep", from: "cv", to: "deep", dashed: true },
+        { id: "new-root", from: "new", to: "root" },
+      ],
+      packets: { row: { kind: "data", label: "rows: training players, or the new player" }, a: { kind: "neutral", label: "the chosen α" } },
+      metrics: [{ id: "leaves", label: "Leaves" }, { id: "rss", label: "Train RSS", digits: 2 }, { id: "alpha", label: "α", digits: 2 }, { id: "cv", label: "CV MSE", digits: 3 }, { id: "pred", label: "Prediction", kind: "pred" }],
+      detailTitle: "What the algorithm computes", detailClass: "code",
+      state: { nodes: { r1: { hidden: true }, n2: { hidden: true }, r2: { hidden: true }, r3: { hidden: true }, deep: { hidden: true }, cv: { hidden: true }, new: { hidden: true } } },
+      steps: [
+        { name: "One box", title: "Start: every player in one box",
+          body: ["No question yet. The tree is one leaf.", `It predicts the mean log salary, <span class="s-pred">${f3(ROOT0.mean)}</span>, for everybody. The squared misses add up to an RSS of ${f2(ROOT0.rss)}.`],
+          metrics: M(1, ROOT0.rss, "–", "–", "–"),
+          detail: `<span class="ln">prediction = mean(<span class="in">y</span>) = <span class="out">${f3(ROOT0.mean)}</span></span>\n<span class="ln">RSS = Σ (<span class="in">y</span> − <span class="out">${f3(ROOT0.mean)}</span>)² = <span class="bad">${f2(ROOT0.rss)}</span></span>`,
+          state: { focus: ["data", "root"], nodes: { root: { label: "All players", sub: `mean ${f3(ROOT0.mean)}`, badge: "1 leaf" } }, flows: [{ wire: "d-root", packet: "row", count: 3, period: 2.4 }] } },
+        { name: "Split 1", title: `The best first cut: ${rule1}`,
+          body: [`The search of <a href="#split">section 3</a> over both columns and every cut point. ${rule1} lowers the RSS the most.`, "Rows that answer yes go left, the others right. Each side predicts its own mean."],
+          changes: [["+", `rule: ${rule1}`], ["~", `RSS ${f2(ROOT0.rss)} → ${f2(rss2)}`]],
+          metrics: M(2, rss2, "–", "–", "–"),
+          detail: `<span class="ln">for <span class="in">j</span> in (Years, Hits): for <span class="par">s</span> in every gap:</span>\n<span class="ln">    cost = RSS(left) + RSS(right)</span>\n<span class="ln on">best: <span class="par">${rule1}</span> → <span class="bad">${f2(rss2)}</span></span>`,
+          state: { focus: ["data", "root", "r1", "n2"], nodes: { ...shown, n2: { hidden: false, label: `Years ≥ ${FULL.s}`, sub: `mean ${f3(Rt.mean)} · ${Rt.n} rows`, badge: "a leaf, for now" } }, wires: { "root-r1": { label: "yes" }, "root-n2": { label: "no" } }, flows: fall } },
+        { name: "Split 2", title: `Search again, inside one box: ${rule2}`,
+          body: ["Now every existing box is searched. The best next cut is in the right box.", "Three boxes R1, R2, R3: the tree of ISLP Fig. 8.1."],
+          changes: [["+", `rule: ${rule2}`], ["~", `RSS ${f2(rss2)} → ${f2(rss3)}`]],
+          metrics: M(3, rss3, "–", "–", "–"),
+          detail: `<span class="ln">only the rows with Years ≥ ${FULL.s}:</span>\n<span class="ln on">best: <span class="par">${rule2}</span> → RSS <span class="bad">${f2(rss3)}</span></span>\n<span class="ln">R1 <span class="out">${f3(R[0].mean)}</span> · R2 <span class="out">${f3(R[1].mean)}</span> · R3 <span class="out">${f3(R[2].mean)}</span></span>`,
+          state: { focus: ["root", "n2", "r2", "r3", "r1"], nodes: three, wires: { "n2-r2": { label: "yes" }, "n2-r3": { label: "no" } }, flows: fall3 } },
+        { name: "Grow on", title: `Keep splitting: the big tree T0`,
+          body: [`Repeat until a split would leave fewer than 5 players in a leaf. That takes ${t0.leaves - 1} splits: T0 has ${t0.leaves} leaves.`, `The training RSS keeps falling: ${f2(rss3)} → ${f2(t0.risk)}.`],
+          tip: "Every extra split lowers the training RSS. It can never raise it.",
+          changes: [["+", `${t0.leaves - 3} more splits`], ["~", `RSS ${f2(rss3)} → ${f2(t0.risk)}`]],
+          metrics: M(t0.leaves, t0.risk, 0, "–", "–"),
+          detail: `<span class="ln">stop rule: every leaf keeps ≥ 5 rows</span>\n<span class="ln new">T0: <span class="par">${t0.leaves} leaves</span>, training RSS <span class="bad">${f2(t0.risk)}</span></span>`,
+          state: { nodes: { ...three, deep: { hidden: false } }, flows: [...fall3, { wire: "n2-deep", packet: "row", count: 2, period: 2 }] } },
+        { name: "Overfit", tag: "problem", title: "Break it: T0's training score is a lie",
+          body: [`On its own training rows T0 scores an MSE of ${f3(t0.train)}. Hold out one sixth of the players, grow T0 on the rest, score the held-out ones, six times: <b>${f3(t0.cv)}</b>.`, `A tree with ${t0.leaves - 3} fewer splits does as well on new players (${f3(row3.cv)}). The deep splits fit single players, not a pattern.`],
+          tip: { label: "Key idea", html: "Low training error says nothing here. T0 is big, hard to read and no better: high variance." },
+          changes: [["!", `CV MSE of T0: ${f3(t0.cv)}`], ["~", `train MSE only ${f3(t0.train)}`]],
+          metrics: M(t0.leaves, t0.risk, 0, { value: t0.cv, tone: "loss" }, "–"),
+          detail: `<span class="ln">T0 train MSE = ${f2(t0.risk)} ÷ 263 = <span class="out">${f3(t0.train)}</span></span>\n<span class="ln bad">T0 6-fold CV MSE = <span class="bad">${f3(t0.cv)}</span></span>`,
+          state: { focus: ["deep", "n2"], nodes: { ...three, deep: { hidden: false, tone: "loss", badge: "memorized", badgeTone: "loss" } }, flows: [{ wire: "n2-deep", packet: "row", count: 3, period: 1.8 }] } },
+        { name: "Prune path", title: "Raise α: the weakest links fall off, one by one",
+          body: [`Minimize RSS + α·|T| (<a href="#pruning">section 5</a>). As α grows, the split that buys the least RSS per leaf is cut first.`, `That gives ${PATH.length} nested subtrees, from T0 down to the root. Only these are candidates.`],
+          changes: [["+", `${PATH.length} subtrees, one per α range`]],
+          metrics: M(`${t0.leaves} → 1`, "–", `0 → ${f1(PATH[PATH.length - 1].alpha)}`, "–", "–"),
+          detail: `<span class="ln">α = 0 → <span class="par">${t0.leaves} leaves</span>, RSS <span class="bad">${f2(t0.risk)}</span></span>\n<span class="ln">…</span>\n${tail}`,
+          state: { focus: ["deep", "n2", "root"], nodes: { ...three, deep: { hidden: false, badge: "weakest link first" } } } },
+        { name: "K folds", title: "Cross-validation scores every α",
+          body: ["For each of the 6 folds: grow and prune on the other 5, then measure the MSE on the held-out fold for every α.", "Average the 6 numbers per α. This is the only step that looks at unseen rows."],
+          tip: "The tree is regrown in every fold. Pruning one fixed tree on its own training rows would leak.",
+          changes: [["+", "6 folds × grow + prune"], ["+", "one CV MSE per α"]],
+          metrics: M("?", "–", "?", best.cv, "–"),
+          detail: cvList,
+          state: { focus: ["cv", "deep"], nodes: { ...three, deep: { hidden: false }, cv: { hidden: false } }, wires: { "cv-deep": { label: "MSE per α" } }, flows: [{ wire: "cv-deep", packet: "a", count: 2, period: 2 }] } },
+        { name: "Pick α", tag: "fix", title: `Fix: return the ${pick.leaves}-leaf subtree`,
+          body: [pickText, `Algorithm 8.1 takes the plain minimum. With a curve this flat, the one-standard-error rule (ISLP 6.1.3) is the usual tie-break.`],
+          changes: [["-", `${t0.leaves - pick.leaves} leaves`], ["~", `CV MSE ${f3(t0.cv)} → ${f3(pick.cv)}`]],
+          metrics: M(pick.leaves, pick.risk, pick.alpha, pick.cv, "–"),
+          detail: cvList,
+          state: { nodes: { ...three, cv: { hidden: false, badge: `α = ${f2(pick.alpha)}` } } } },
+        { name: "Predict", title: "A new player falls down the tree",
+          body: [`Years ${newX[0]}: not below ${FULL.s} → right. Hits ${newX[1]}: not below ${Rt.s} → right. He lands in R${R.indexOf(newLeaf) + 1}.`, `Prediction: that box's mean, <span class="s-pred">${f3(newLeaf.mean)}</span>, a salary of about ${dollars(newLeaf.mean)}.`],
+          tip: "Prediction costs one comparison per level. No arithmetic on the features at all.",
+          changes: [["+", `prediction ${f3(newLeaf.mean)} → ${dollars(newLeaf.mean)}`]],
+          metrics: M(pick.leaves, pick.risk, pick.alpha, pick.cv, f3(newLeaf.mean)),
+          detail: `<span class="ln"><span class="in">Years ${newX[0]}</span> &lt; ${FULL.s}?  no → right</span>\n<span class="ln"><span class="in">Hits ${newX[1]}</span> &lt; ${Rt.s}?  no → right</span>\n<span class="ln on">leaf R${R.indexOf(newLeaf) + 1}: <span class="out">${f3(newLeaf.mean)}</span> → e^${f3(newLeaf.mean)} ≈ <span class="out">${dollars(newLeaf.mean)}</span></span>`,
+          state: { focus: ["new", "root", "n2", "r3"], cycle: 6, nodes: { ...three, new: { hidden: false }, r3: { hidden: false, badge: "lands here", badgeTone: "pred" } },
+            flows: [{ path: ["new-root", "root-n2", "n2-r3"], packet: "row", once: true, period: 3.5, hold: true }] } },
+      ],
+    });
+  }
+
+  /* ───────────────────────── 5. Pruning + CV ───────────────────────── */
+  const pr = { k: 0, seed: 14, rows: [], root: null, best: 0 };
+  const SPLIT = Cart.shuffled(ALL.length, 4), TRAIN = SPLIT.slice(0, 132), TEST = SPLIT.slice(132);
+  let prRender = () => {};
+  {
+    const treeSvg = $("pr-tree"), chart = $("pr-chart");
+    let slider, q, marks;
+    function compute() {
+      const r = Cart.cv(cols, Y, TRAIN, OPTS, 6, pr.seed);
+      pr.root = r.root; pr.best = r.best; pr.rows = r.rows.map((row) => ({ ...row, test: Cart.mse(r.root, cols, Y, TEST, row.alpha) }));
+      chart.replaceChildren();
+      const maxL = pr.rows[0].leaves;
+      q = AiLab.plot(chart, { xMin: 0.5, xMax: maxL + 0.5, yMin: 0, yMax: 1, xTicks: [1, 3, 5, 10, 15, maxL].filter((v, i, a) => v <= maxL && a.indexOf(v) === i), yTicks: [0, 0.2, 0.4, 0.6, 0.8, 1], xLabel: "tree size |T| (leaves)", yLabel: "MSE" });
+      for (const row of pr.rows) svg("line", { class: "sebar", x1: q.x(row.leaves), x2: q.x(row.leaves), y1: q.y(row.cv - row.se), y2: q.y(row.cv + row.se) }, q.layer);
+      for (const key of ["train", "cv", "test"]) {
+        const cls = key === "cv" ? "val" : key;
+        svg("path", { class: `ln ${cls}`, d: pr.rows.map((row, k) => `${k ? "L" : "M"}${q.x(row.leaves).toFixed(1)},${q.y(row[key]).toFixed(1)}`).join("") }, q.layer);
+        for (const row of pr.rows) svg("circle", { class: `dot ${cls}`, r: 3.5, cx: q.x(row.leaves).toFixed(1), cy: q.y(row[key]).toFixed(1) }, q.layer);
+      }
+      const b = pr.rows[pr.best];
+      svg("text", { class: "star", x: q.x(b.leaves), y: q.y(b.cv + b.se) - 6 }, q.layer).textContent = "★";
+      marks = svg("line", { class: "cursor", y1: q.y(0), y2: q.y(1) }, q.layer);
+    }
+    function render() {
+      const row = pr.rows[pr.k], b = pr.rows[pr.best];
+      drawTree(treeSvg, pr.root, { alpha: row.alpha });
+      marks.setAttribute("x1", q.x(row.leaves)); marks.setAttribute("x2", q.x(row.leaves));
+      setText("pr-alpha", f2(row.alpha)); setText("pr-leaves", row.leaves); setText("pr-train", f3(row.train)); setText("pr-cv", f3(row.cv)); setText("pr-test", f3(row.test));
+      $("cc-live").innerHTML = `<span class="s-loss">${f2(row.risk)}</span> + <span class="s-neutral">${f2(row.alpha)}</span> · <span class="s-neutral">${row.leaves}</span> = ${f2(row.risk + row.alpha * row.leaves)}`;
+      const status = $("pr-status"), ok = row.cv <= b.cv + b.se;
+      status.className = `status ${pr.k === pr.best ? "good" : ok ? "" : "bad"}`;
+      status.innerHTML = pr.k === pr.best ? `★ Lowest CV error: ${row.leaves} leaves (α = ${f2(row.alpha)}).`
+        : ok ? `${row.leaves} leaves: CV MSE ${f3(row.cv)}, within one standard error of the best (${f3(b.cv)} ± ${f3(b.se)} at ${b.leaves} leaves).`
+          : `${row.leaves} leaves: CV MSE ${f3(row.cv)}, clearly worse than the best (${f3(b.cv)} at ${b.leaves} leaves). ${row.leaves > b.leaves ? "Too big: variance." : "Too small: bias."}`;
+      EX.cc?.refresh();
+    }
+    prRender = render;
+    function go(k, fromSlider) { pr.k = clamp(Math.round(k), 0, pr.rows.length - 1); if (!fromSlider) slider.set(pr.k); render(); }
+    compute();
+    slider = AiLab.slider($("pr-slider"), { symbol: "α", label: "price per leaf (each notch = the next subtree)", kind: "neutral", min: 0, max: pr.rows.length - 1, step: 1, value: pr.best, format: (k) => f2(pr.rows[k].alpha), onInput: (k) => go(k, true) });
+    const play = AiLab.player($("pr-play"), "▶ Prune step by step", () => { if (pr.k >= pr.rows.length - 1) return false; go(pr.k + 1); return pr.k < pr.rows.length - 1; }, 650);
+    $("pr-play").addEventListener("click", () => { if (play.running && pr.k >= pr.rows.length - 1) go(0); }, true);
+    $("pr-best").addEventListener("click", () => { play.stop(); go(pr.best); });
+    $("pr-folds").addEventListener("click", () => { play.stop(); pr.seed += 1; compute(); go(pr.best); });
+    $("pr-reset").addEventListener("click", () => { play.stop(); pr.seed = 14; compute(); go(pr.best); });
+    go(pr.best);
+
+    /* The short-sighted stop rule, on a checkerboard: y = +1 when x1 and x2 have the same sign. */
+    const r = Cart.rng(7), bx = [[], []], by = [];
+    for (let i = 0; i < 200; i += 1) { const a = r() * 2 - 1, b = r() * 2 - 1; bx[0].push(a); bx[1].push(b); by.push((a * b > 0 ? 1 : -1) + 0.2 * (r() - 0.5)); }
+    const board = Cart.grow(bx, by, by.map((_, i) => i), { maxDepth: 2, minLeaf: 5 });
+    const first = (100 * board.gain) / board.risk, both = (100 * (board.risk - Cart.risk(board))) / board.risk;
+    $("xor-text").innerHTML = `A checkerboard, computed here: 200 points, y = +1 when x<sub>1</sub> and x<sub>2</sub> have the same sign, else −1. The best first cut removes only <b>${f1(first)}%</b> of the RSS, so a threshold rule would stop. One level deeper, the three cuts together remove <b>${f1(both)}%</b>.`;
+  }
+
+  /* ───────────────────────── 6. Impurity ───────────────────────── */
+  const impOf = (counts) => ({ e: Cart.impurity(counts, "error"), g: Cart.impurity(counts, "gini"), d: Cart.impurity(counts, "entropy") });
+  let impSlider;
+  {
+    const node = $("imp-svg"), p = AiLab.plot(node, { xMin: 0, xMax: 1, yMin: 0, yMax: 0.75, xTicks: [0, 0.25, 0.5, 0.75, 1], yTicks: [0, 0.25, 0.5, 0.75], xLabel: "share of class Yes in the leaf", yLabel: "impurity" });
+    const line = (key, cls, dash) => { let d = ""; for (let i = 0; i <= 100; i += 1) { const v = impOf([i, 100 - i])[key]; d += `${i ? "L" : "M"}${p.x(i / 100).toFixed(1)},${p.y(v).toFixed(1)}`; } const el = svg("path", { class: `ln ${cls}`, d }, p.layer); if (dash) el.setAttribute("stroke-dasharray", dash); };
+    line("e", "ghost", "none"); line("g", "loss"); line("d", "loss", "7 5");
+    svg("text", { class: "svg-note", x: p.x(0.5), y: p.y(0.5) + 34, "text-anchor": "middle" }, p.layer).textContent = "E";
+    svg("text", { class: "svg-note loss", x: p.x(0.3), y: p.y(0.42) - 8, "text-anchor": "end" }, p.layer).textContent = "G";
+    svg("text", { class: "svg-note loss", x: p.x(0.5), y: p.y(0.693) - 8, "text-anchor": "middle" }, p.layer).textContent = "D";
+    const cursor = svg("line", { class: "cursor", y1: p.y(0), y2: p.y(0.75) }, p.layer);
+    const dots = ["e", "g", "d"].map((k) => svg("circle", { class: k === "e" ? "dot" : "dot loss", r: 5.5, fill: "var(--neutral)" }, p.layer));
+    const leaf = $("imp-node");
+    function render() {
+      const yes = Math.round(impSlider.value * 20), v = impOf([yes, 20 - yes]);
+      cursor.setAttribute("x1", p.x(yes / 20)); cursor.setAttribute("x2", p.x(yes / 20));
+      dots.forEach((dot, i) => { dot.setAttribute("cx", p.x(yes / 20)); dot.setAttribute("cy", p.y([v.e, v.g, v.d][i])); });
+      leaf.replaceChildren();
+      svg("rect", { class: "region", x: 20, y: 14, width: 520, height: 122, rx: 12 }, leaf);
+      for (let i = 0; i < 20; i += 1) svg("circle", { class: i < yes ? "cls-yes" : "cls-no", cx: 68 + (i % 10) * 47, cy: 50 + Math.floor(i / 10) * 50, r: 13 }, leaf);
+      setText("imp-vote", yes === 10 ? "a tie" : yes > 10 ? `Yes (${yes} of 20)` : `No (${20 - yes} of 20)`);
+      setText("imp-e", f3(v.e)); setText("imp-g", f3(v.g)); setText("imp-d", f3(v.d));
+      EX.gini?.refresh(); EX.ent?.refresh();
+    }
+    impSlider = AiLab.slider($("imp-slider"), { symbol: "p̂", label: "share of class Yes", kind: "loss", min: 0, max: 1, step: 0.05, value: 0.8, format: (v) => `${Math.round(v * 20)} of 20`, onInput: render });
+    $("imp-reset").addEventListener("click", () => { impSlider.reset(); render(); });
+    render();
+
+    /* Purity: a parent with 16 Yes + 4 No, split into two leaves. */
+    const YES = 16, NO = 4, pur = $("pur-svg");
+    let sy, sn;
+    const group = (x, y, w, yes, no, title) => {
+      svg("rect", { class: "region", x, y, width: w, height: 78, rx: 10 }, pur);
+      const n = yes + no, per = Math.max(1, Math.floor((w - 16) / 22));
+      for (let i = 0; i < n; i += 1) svg("circle", { class: i < yes ? "cls-yes" : "cls-no", cx: x + 19 + (i % per) * 22, cy: y + 20 + Math.floor(i / per) * 22, r: 8 }, pur);
+      svg("text", { class: "svg-note pred", x: x + w / 2, y: y + 96, "text-anchor": "middle" }, pur).textContent = title;
+    };
+    const vote = (yes, no) => (yes + no === 0 ? "empty" : `${yes >= no ? "Yes" : "No"}: ${Math.max(yes, no)} of ${yes + no}`);
+    function renderPur() {
+      const yl = sy.value, nl = sn.value, L = [yl, nl], Rr = [YES - yl, NO - nl], nL = yl + nl, nR = 20 - nL;
+      pur.replaceChildren();
+      group(160, 8, 240, YES, NO, `parent: ${vote(YES, NO)}`);
+      svg("path", { class: "tr-link", d: "M230,112L140,134M330,112L420,134" }, pur);
+      group(20, 138, 250, yl, nl, `left leaf: ${vote(yl, nl)}`); group(290, 138, 250, YES - yl, NO - nl, `right leaf: ${vote(YES - yl, NO - nl)}`);
+      const before = impOf([YES, NO]), a = impOf(L), b = impOf(Rr), after = {};
+      for (const k of ["e", "g", "d"]) after[k] = (nL * a[k] + nR * b[k]) / 20;
+      const row = (label, v, cls) => `<span>${label}</span><div class="track"><div class="fill ${cls}" style="width:${clamp(v / 0.72 * 100, 0, 100).toFixed(1)}%"></div></div><b class="${cls === "ghost" ? "s-neutral" : "s-loss"}">${f3(v)}</b>`;
+      $("pur-bars").innerHTML = ["e", "g", "d"].map((k) => { const name = { e: "error rate", g: "Gini", d: "entropy" }[k]; return row(`${name}, before`, before[k], "ghost") + row(`${name}, after`, after[k], ""); }).join("");
+      const flat = Math.abs(before.e - after.e) < 1e-9, status = $("pur-status");
+      status.className = `status ${flat && after.g < before.g - 1e-9 ? "good" : ""}`;
+      status.innerHTML = flat && after.g < before.g - 1e-9 ? `Error rate: ${f3(before.e)} → ${f3(after.e)}. It sees <b>no gain</b>. Gini: ${f3(before.g)} → ${f3(after.g)}, entropy: ${f3(before.d)} → ${f3(after.d)}. They see the purer leaf.`
+        : flat ? "Nothing changes: both leaves have the parent's mix." : `Error rate: ${f3(before.e)} → ${f3(after.e)}. Gini: ${f3(before.g)} → ${f3(after.g)}. Here one leaf votes No, so all three improve.`;
+    }
+    sy = AiLab.slider($("pur-yes"), { label: "Yes patients sent to the left leaf (of 16)", kind: "data", min: 0, max: YES, step: 1, value: 7, format: (v) => String(v), onInput: renderPur });
+    sn = AiLab.slider($("pur-no"), { label: "No patients sent to the left leaf (of 4)", kind: "data", min: 0, max: NO, step: 1, value: 4, format: (v) => String(v), onInput: renderPur });
+    const book = () => { sy.set(7); sn.set(4); renderPur(); };
+    $("pur-book").addEventListener("click", book); $("pur-reset").addEventListener("click", book);
+    renderPur();
+  }
+
+  /* ───────────────────────── 7. Tree vs linear ───────────────────────── */
+  {
+    const vs = { truth: "linear", seed: 3 };
+    const TRUTH = { linear: (a, b) => b > 0.8 * a + 0.2, box: (a, b) => a > 0 && b > -0.5 };
+    const EDGE = { linear: [[-2, -1.4], [2, 1.8]], box: [[0, 2], [0, -0.5], [2, -0.5]] };
+    const sample = (n, seed, truth) => { const r = Cart.rng(seed), x = [[], []], y = []; for (let i = 0; i < n; i += 1) { const a = r() * 4 - 2, b = r() * 4 - 2; x[0].push(a); x[1].push(b); y.push(truth(a, b) ? 1 : 0); } return { x, y }; };
+    function logistic(d) {
+      let w = [0, 0], b = 0; const n = d.y.length;
+      for (let it = 0; it < 600; it += 1) { let g0 = 0, g1 = 0, gb = 0; for (let i = 0; i < n; i += 1) { const e = 1 / (1 + Math.exp(-(w[0] * d.x[0][i] + w[1] * d.x[1][i] + b))) - d.y[i]; g0 += e * d.x[0][i]; g1 += e * d.x[1][i]; gb += e; } w = [w[0] - g0 / n, w[1] - g1 / n]; b -= gb / n; }
+      return (a, c) => (w[0] * a + w[1] * c + b > 0 ? 1 : 0);
+    }
+    let depth;
+    function panel(node, d, predict) {
+      node.replaceChildren();
+      const X = (v) => 10 + ((v + 2) / 4) * 280, Yp = (v) => 290 - ((v + 2) / 4) * 280, N = 28, cell = 280 / N;
+      for (let i = 0; i < N; i += 1) for (let j = 0; j < N; j += 1) { const a = -2 + (i + 0.5) * 4 / N, b = -2 + (j + 0.5) * 4 / N; svg("rect", { class: predict(a, b) ? "cell-a" : "cell-b", x: (X(a) - cell / 2).toFixed(1), y: (Yp(b) - cell / 2).toFixed(1), width: cell + 0.4, height: cell + 0.4 }, node); }
+      svg("path", { class: "truth-edge", d: EDGE[vs.truth].map(([a, b], k) => `${k ? "L" : "M"}${X(a)},${Yp(b)}`).join("") }, node);
+      d.y.forEach((c, i) => svg("circle", { class: c ? "cls-yes" : "cls-no", cx: X(d.x[0][i]).toFixed(1), cy: Yp(d.x[1][i]).toFixed(1), r: 2.8, "stroke-width": 1.2 }, node));
+    }
+    function render() {
+      const truth = TRUTH[vs.truth], d = sample(200, vs.seed, truth), t = sample(4000, 999, truth), idx = d.y.map((_, i) => i);
+      const lin = logistic(d), tree = Cart.grow(d.x, d.y, idx, { classes: 2, crit: "gini", maxDepth: depth.value });
+      const treeP = (a, b) => Cart.leafOf(tree, [a, b]).label;
+      const acc = (f) => t.y.reduce((s, c, i) => s + (f(t.x[0][i], t.x[1][i]) === c ? 1 : 0), 0) / t.y.length;
+      const la = acc(lin), ta = acc(treeP);
+      panel($("vs-lin"), d, lin); panel($("vs-tree"), d, treeP);
+      setText("vs-lin-acc", `${f1(100 * la)}%`); setText("vs-tree-acc", `${f1(100 * ta)}%`); setText("vs-leaves", Cart.leaves(tree).length);
+      const status = $("vs-status"); status.className = "status";
+      status.innerHTML = Math.abs(la - ta) < 0.005 ? "A tie on this sample." : la > ta ? `The linear model wins by ${f1(100 * (la - ta))} points: the truth is a line, and the tree can only build a staircase along it.` : `The tree wins by ${f1(100 * (ta - la))} points: the truth is a box, and no single line can follow its corner.`;
+    }
+    depth = AiLab.slider($("vs-depth"), { label: "tree depth (max questions in a row)", kind: "neutral", min: 1, max: 8, step: 1, value: 3, format: (v) => String(v), onInput: render });
+    $("vs-pick").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; vs.truth = b.dataset.t; AiLab.pressOne($("vs-pick"), "data-t", vs.truth); render(); });
+    $("vs-new").addEventListener("click", () => { vs.seed += 1; render(); });
+    $("vs-reset").addEventListener("click", () => { vs.seed = 3; vs.truth = "linear"; depth.reset(); AiLab.pressOne($("vs-pick"), "data-t", "linear"); render(); });
+    render();
+  }
+
+  /* ───────────────────────── 8. Unstable ───────────────────────── */
+  {
+    let seed = 21;
+    function render() {
+      const order = Cart.shuffled(ALL.length, seed), halves = [order.slice(0, 132), order.slice(132)];
+      const rules = halves.map((idx, h) => {
+        const tree = Cart.grow(cols, Y, idx, OPTS), alpha = atLeaves(Cart.prunePath(tree), 6).alpha;
+        drawTree($(h ? "un-b" : "un-a"), tree, { alpha, big: true });
+        return Cart.internals(tree, alpha).map((n) => `${NAMES[n.j]} < ${n.s}`);
+      });
+      const shared = rules[0].filter((r) => rules[1].includes(r));
+      $("un-status").innerHTML = `Root: <span class="s-param">${rules[0][0]}</span> vs <span class="s-param">${rules[1][0]}</span>. The two trees share <b>${shared.length}</b> of their ${rules[0].length} and ${rules[1].length} rules${shared.length ? ` (${shared.join(", ")})` : ""}. Same league, same recipe, another sample.`;
+    }
+    $("un-new").addEventListener("click", () => { seed += 1; render(); });
+    $("un-reset").addEventListener("click", () => { seed = 21; render(); });
+    render();
+  }
+
+  /* ───────────────────────── 9. Numbers in the text ───────────────────────── */
+  setText("ccp-islp", f2(A3)); setText("ccp-skl", fmt(A3 / ALL.length, 4));
+
+  /* ───────────────────────── Formula explainers ───────────────────────── */
+  {
+    const S = { rss: `<span class="s-loss">RSS</span>`, y: `<span class="s-data">y<sub>i</sub></span>`, s: `<span class="s-param">s</span>`, j: `<span class="s-data">j</span>`,
+      a: `<span class="s-neutral">α</span>`, T: `<span class="s-neutral">|T|</span>`, p: `<span class="s-loss">p̂<sub>mk</sub></span>`, sum: `<span class="s-neutral">Σ</span>` };
+    const L12 = { href: "12-02-bagging-and-random-forests.html", label: "12-02 · Bagging and random forests", note: "hundreds of trees, each grown with exactly this split search." };
+    const L13 = { href: "12-03-boosting-and-bart.html", label: "12-03 · Boosting and BART", note: "small trees fit to what the earlier trees left over." };
+
+    /* 3. the cost of one split (8.3) */
+    const splitData = (c = cutNow(), f = cut.f) => ({ none: cutNone(), nL: c.nL, nR: c.nR, meanL: c.meanL, meanR: c.meanR, rssL: c.rssL, rssR: c.rssR, col: NAMES[f], sText: String(c.s) });
+    const otherBest = () => { const f = 1 - cut.f, cand = Cart.scan(cols[f], Y, cut.idx); return splitData(cand[cutBest(cand)], f); };
+    EX.split = AiLab.explain($("split-formula"), {
+      says: `Cut the rows in two at ${S.s} on column ${S.j}. Each side predicts its own mean. Add up the squared misses of both sides: that is the price of this cut.`,
+      readAloud: [{ say: "the sum, over the rows left of the cut, of the squared miss around the left mean", key: "left" }, "plus", { say: "the same sum for the rows right of the cut, around the right mean", key: "right" }],
+      symbols: [
+        { symbol: S.sum, name: "sigma", say: "sum of", means: "add up one term per row", example: "<code>SUM()</code> with a <code>WHERE</code> clause", key: "left" },
+        { symbol: `i: x<sub>i</sub> ∈ R<sub>1</sub>(j, s)`, name: "the filter", say: "for all i such that x i is in R one", means: "only the rows on the left of the cut: X<sub>j</sub> &lt; s", example: "<code>WHERE years &lt; 4.5</code>", key: "left" },
+        { symbol: S.j, name: "column index", say: "j", means: "which column the question is about", example: "Years or Hits", key: "j" },
+        { symbol: S.s, name: "cut point", say: "s", means: "the threshold of the question", example: "4.5", key: "s" },
+        { symbol: S.y, name: "response of row i", say: "y i", means: "the true value: this player's log salary", example: "6.2", key: "y" },
+        { symbol: `<span class="s-pred">ŷ<sub>R<sub>1</sub></sub></span>`, name: "mean of the left box", say: "y-hat R one", means: "the average y of the training rows left of the cut", example: "5.107", key: "m1" },
+        { symbol: `<span class="s-pred">ŷ<sub>R<sub>2</sub></sub></span>`, name: "mean of the right box", say: "y-hat R two", means: "the same for the right side", example: "6.354", key: "m2" },
+      ],
+      symbolsRule: `<b>The rule:</b> a sum with a filter under the Σ is a <code>GROUP BY</code>. Here: group the rows by "left or right of the cut", compute each group's RSS, add the two.`,
+      parts: [
+        { key: "j", means: "The column asked about.", depends: "the search tries every column" },
+        { key: "s", means: "Where the column is cut.", depends: "the search tries every gap between two values" },
+        { key: "m1", fig: "meanL", means: "What the left box predicts.", depends: "the rows left of s" },
+        { key: "m2", fig: "meanR", means: "What the right box predicts.", depends: "the rows right of s" },
+        { key: "left", fig: "rssL", means: "How badly one constant fits the left rows.", depends: "s and the left rows" },
+        { key: "right", fig: "rssR", means: "The same for the right rows.", depends: "s and the right rows" },
+      ],
+      buildSteps: [
+        { math: `${S.rss} = ${S.sum}<sub>i</sub> ( ${S.y} − <span class="s-pred">ȳ</span> )<sup>2</sup>`, caption: "One box, one prediction: the mean. Its RSS is the squared misses, added up.", step: 1, key: "left" },
+        { math: `R<sub>1</sub>(${S.j}, ${S.s}) = {X | X<sub>j</sub> &lt; ${S.s}} &nbsp; R<sub>2</sub>(${S.j}, ${S.s}) = {X | X<sub>j</sub> ≥ ${S.s}}`, caption: "A cut makes two boxes (eq. 8.2).", key: "s" },
+        { math: `${S.rss}(R<sub>1</sub>) + ${S.rss}(R<sub>2</sub>)`, caption: "Each box gets its own mean and its own RSS. The cost of the cut is their sum (eq. 8.3).", step: 6 },
+        { math: `min over ${S.j} and ${S.s}`, caption: "Try every column and every cut. Keep the lowest sum. That is one step of recursive binary splitting." },
+        { math: `${S.sum}<sub>j=1…J</sub> ${S.sum}<sub>i ∈ R<sub>j</sub></sub> ( ${S.y} − <span class="s-pred">ŷ<sub>R<sub>j</sub></sub></span> )<sup>2</sup>`, caption: "With J boxes instead of 2, the same sum is the whole tree's RSS (eq. 8.1, section 2)." },
+      ],
+      figure: { kind: "ladder", label: "The cost of one cut: RSS left plus RSS right", digits: 2, data: () => splitData(),
+        rows: [
+          { key: "none", label: "RSS, no split", kind: "neutral", unit: "rss", format: f2, calc: (d) => d.none, how: () => "all rows around one mean" },
+          { key: "meanL", label: "mean left", kind: "pred", unit: "m", format: f3, calc: (d) => d.meanL, how: (d) => `the average log salary of the ${d.nL} rows left of the cut` },
+          { key: "meanR", label: "mean right", kind: "pred", unit: "m", format: f3, calc: (d) => d.meanR, how: (d) => `the average of the ${d.nR} rows on the right` },
+          { key: "rssL", label: "RSS left", kind: "loss", unit: "rss", format: f2, calc: (d) => d.rssL, how: (d) => `Σ over ${d.nL} rows of (y − ${f3(d.meanL)})²` },
+          { key: "rssR", label: "RSS right", kind: "loss", unit: "rss", format: f2, calc: (d) => d.rssR, how: (d) => `Σ over ${d.nR} rows of (y − ${f3(d.meanR)})²` },
+          { key: "total", label: "left + right", kind: "loss", unit: "rss", format: f2, total: true, calc: (d, v) => v.rssL + v.rssR, how: (d, v) => `${f2(v.rssL)} + ${f2(v.rssR)}` },
+        ] },
+      steps: [
+        { stage: "start", title: "The cut of the widget", html: "The widget's cut: <b>{col} &lt; {sText}</b>. The rows fall into two groups: {nL|0} on the left, {nR|0} on the right." },
+        { stage: "none", title: "Before: one box", html: `Without a split, one mean for all rows. RSS = <b>{none.text}</b>. This is the number to beat.` },
+        { stage: "meanL", title: "The left box predicts its mean", html: `{nL|0} rows have {col} &lt; {sText}. Their mean log salary: <b class="s-pred">{meanL.text}</b>.` },
+        { stage: "meanR", title: "The right box predicts its mean", html: `{nR|0} rows on the other side: <b class="s-pred">{meanR.text}</b>.` },
+        { stage: "rssL", title: "Misses on the left", html: `Each left row's miss around {meanL.text}, squared, added up: <b class="s-loss">{rssL.text}</b>.` },
+        { stage: "rssR", title: "Misses on the right", html: `The same on the right: <b class="s-loss">{rssR.text}</b>.` },
+        { stage: "total", title: "The cost of this cut: {total.text}", html: `{rssL.text} + {rssR.text} = <b class="s-loss">{total.text}</b>, against {none.text} without a split. The tree keeps the cut with the lowest total.` },
+      ],
+      whatIf: [
+        { label: "The best cut of this column", set: { fn: () => splitData(cut.cand[cutBest()]) }, step: 6, html: `{col} &lt; {sText}: total {total.text.before} → <b class="s-loss">{total.text}</b>. No other cut of {col} gets lower.` },
+        { label: "A cut at the far left edge", set: { fn: () => splitData(cut.cand[0]) }, step: 6, html: `{col} &lt; {sText} puts only {nL|0} rows on the left. The right box is almost everything, so its RSS is almost the no-split RSS: total <b class="s-loss">{total.text}</b> of {none.text}. A cut that separates nothing gains nothing.` },
+        { label: "The other column, at its best", set: { fn: otherBest }, step: 6, html: `Best cut on {col}: &lt; {sText}, total <b class="s-loss">{total.text}</b>. The tree compares the best cut of every column and takes the lowest.` },
+      ],
+      whatIfReset: "Back to the widget's cut",
+      why: [
+        `<b>Why the mean?</b> For a fixed box, the mean is the constant with the lowest RSS (<a href="../02-classic-ml/02-02-loss-functions.html">02-02</a>). So only j and s are left to search.`,
+        `<b>Why a sum, not an average?</b> ISLP uses RSS, the course MSE = RSS ÷ n. n is the same for every cut, so the best cut is the same.`,
+        `<b>Why only cuts between neighbors?</b> Moving s between two neighboring values moves no row. So n − 1 cuts per column cover everything.`,
+      ],
+      again: [L12, L13, { href: "../02-classic-ml/02-01-linear-regression.html", label: "02-01 · Linear regression", note: "the residual y − ŷ, there around a line, here around a box's mean." }],
+    });
+
+    /* 5. cost complexity (8.4) */
+    const ccData = (row = pr.rows[pr.k], alpha = pr.rows[pr.k].alpha) => ({ rss: row.risk, size: row.leaves, alpha, aText: f2(alpha) });
+    EX.cc = AiLab.explain($("cc-formula"), {
+      says: `A tree's score = how badly it fits the training rows, plus a price ${S.a} for each of its leaves. For a given ${S.a}, the subtree with the lowest score wins.`,
+      readAloud: [{ say: "the training R S S of the subtree T", key: "rss" }, "plus", { say: "alpha", key: "alpha" }, "times", { say: "the number of leaves of T", key: "size" }],
+      symbols: [
+        { symbol: "T", name: "a subtree", say: "T", means: "the big tree T<sub>0</sub> with some branches cut off", example: "the 3-leaf tree of section 1", key: "size" },
+        { symbol: S.T, name: "size of T", say: "the size of T", means: "its number of leaves (terminal nodes)", example: "3", key: "size" },
+        { symbol: `R<sub>m</sub>`, name: "box m", say: "R m", means: "the box of leaf m", example: "{Years &lt; 4.5}", key: "rss" },
+        { symbol: `<span class="s-pred">ŷ<sub>R<sub>m</sub></sub></span>`, name: "mean of box m", say: "y-hat R m", means: "what leaf m predicts", example: "5.107", key: "rss" },
+        { symbol: S.a, name: "alpha", say: "alpha", means: "the price of one leaf, in RSS units. You pick it (by CV).", example: "9.21", key: "alpha" },
+      ],
+      symbolsRule: `<b>The rule:</b> "fit + price × size" is a penalized score. Ridge and lasso have the same shape (02-05).`,
+      parts: [
+        { key: "rss", symbol: `<span class="big s-neutral">Σ</span><sub>m</sub> <span class="big s-neutral">Σ</span><sub>i</sub> ( <span class="s-data">y<sub>i</sub></span> − <span class="s-pred">ŷ<sub>R<sub>m</sub></sub></span> )<sup>2</sup>`, fig: "rss", means: "How well the subtree fits the training rows: over its |T| leaves m, and the rows i that fall in leaf R<sub>m</sub>.", depends: "the subtree: more leaves, lower RSS" },
+        { key: "size", fig: "size", means: "How complex the subtree is.", depends: "the subtree" },
+        { key: "alpha", fig: "pen", means: "The exchange rate between fit and size.", depends: "you; cross-validation chooses" },
+        { key: "pen", fig: "pen", means: "What the leaves cost.", depends: "α and the size" },
+      ],
+      buildSteps: [
+        { math: `${S.rss}(T)`, caption: "Training RSS alone always prefers the biggest tree.", step: 1, key: "rss" },
+        { math: `${S.a} · ${S.T}`, caption: "So charge a price per leaf.", step: 3, key: "pen" },
+        { math: `${S.rss}(T) + ${S.a} · ${S.T}`, caption: "A split is worth keeping only if it lowers the RSS by more than α.", step: 4 },
+        { math: `g(t) = ( ${S.rss}(t as a leaf) − ${S.rss}(branch under t) ) ÷ ( leaves under t − 1 )`, caption: "Weakest link: for every internal node t, the RSS its branch buys per extra leaf. When α passes the smallest g, that branch is cut. Repeat: a nested path of subtrees." },
+      ],
+      figure: { kind: "ladder", label: "Cost complexity: training RSS plus the price of the leaves", digits: 2, data: () => ccData(),
+        rows: [
+          { key: "rss", label: "RSS(T)", kind: "loss", unit: "rss", format: f2, calc: (d) => d.rss, how: () => "the squared misses of the subtree on the 132 training rows" },
+          { key: "size", label: "|T| leaves", kind: "neutral", format: (v) => String(Math.round(v)), calc: (d) => d.size, how: () => "count the leaves" },
+          { key: "pen", label: "α · |T|", kind: "neutral", unit: "rss", format: f2, calc: (d) => d.alpha * d.size, how: (d) => `${f2(d.alpha)} × ${d.size}` },
+          { key: "total", label: "score", kind: "loss", unit: "rss", format: f2, total: true, calc: (d, v) => v.rss + v.pen, how: (d, v) => `${f2(v.rss)} + ${f2(v.pen)}` },
+        ] },
+      steps: [
+        { stage: "start", title: "The subtree of the slider", html: `The pruning widget is at α = {aText}. The winner for this α has {size|0} leaves.` },
+        { stage: "rss", title: "Its fit", html: `Training RSS of this subtree: <b class="s-loss">{rss.text}</b>.` },
+        { stage: "size", title: "Its size", html: `It has <b>{size.text}</b> leaves.` },
+        { stage: "pen", title: "The price of the leaves", html: `{aText} × {size.text} = <b>{pen.text}</b>.` },
+        { stage: "total", title: "The score: {total.text}", html: `{rss.text} + {pen.text} = <b class="s-loss">{total.text}</b>. No other subtree of T<sub>0</sub> scores lower at this α.` },
+      ],
+      whatIf: [
+        { label: "Same α, but keep the full tree", set: { fn: (d) => ({ rss: pr.rows[0].risk, size: pr.rows[0].leaves }) }, step: 4, html: `T<sub>0</sub> fits better (RSS {rss.text.before} → {rss.text}) but pays for {size.text} leaves: {pen.text}. Score {total.text.before} → <b class="s-loss">{total.text}</b>. Never lower than the winner's; equal only when α = 0.` },
+        { label: "Same α, but only the root", set: { fn: () => ({ rss: pr.rows[pr.rows.length - 1].risk, size: 1 }) }, step: 4, html: `One leaf is cheap ({pen.text}) but fits badly: RSS {rss.text}. Score {total.text.before} → <b class="s-loss">{total.text}</b>.` },
+        { label: "Leaves are free (α = 0)", set: { fn: () => ccData(pr.rows[0], 0) }, step: 4, html: `No price, so only the fit counts: the full tree with {size.text} leaves wins, score = its RSS = <b class="s-loss">{total.text}</b>.` },
+        { label: "CV's pick ★", set: { fn: () => ccData(pr.rows[pr.best], pr.rows[pr.best].alpha) }, step: 4, html: `Cross-validation chose α = {aText}: {size.text} leaves, RSS {rss.text}, score <b class="s-loss">{total.text}</b>. The formula ranks subtrees for a given α; only held-out data can say which α is right.` },
+      ],
+      whatIfReset: "Back to the α slider",
+      why: [
+        `<b>Why not test every subtree?</b> There are astronomically many. The α path leaves a short nested list (${PATH.length} for the 263 players).`,
+        `<b>Why can the training data not pick α?</b> On it, α = 0 always wins. Same as λ in ridge (02-05).`,
+        `<b>scikit-learn</b> calls it <code>ccp_alpha</code> and divides the RSS by n first, so <code>ccp_alpha</code> = α ÷ n (section 9).`,
+      ],
+      again: [{ href: "../02-classic-ml/02-05-overfitting-and-regularization.html#regularization", label: "02-05 §4 · Regularization", note: "MSE + λ·Σw²: the same idea with weights instead of leaves." }, L12, L13],
+    });
+
+    /* 6. Gini (8.6) and entropy (8.7): the live leaf of the widget, with room for a third class */
+    const mix = () => ({ p1: Math.round(impSlider.value * 20) / 20, p2: 1 - Math.round(impSlider.value * 20) / 20, p3: 0 });
+    const xlogx = (p) => (p > 0 ? -p * Math.log(p) : 0);
+    const mixIfs = (name, tok) => [
+      { label: "A pure leaf", set: { p1: 1, p2: 0, p3: 0 }, step: 4, html: `Only class 1. Every term is 0, so ${name} = <b class="s-loss">{${tok}.text}</b>: the lowest possible.` },
+      { label: "50 / 50", set: { p1: 0.5, p2: 0.5, p3: 0 }, step: 4, html: `As mixed as two classes get: ${name} = <b class="s-loss">{${tok}.text}</b>, the top of the curve in the widget.` },
+      { label: "The book's leaf: 7 of 11", set: { p1: 7 / 11, p2: 4 / 11, p3: 0 }, step: 4, html: `7 Yes, 4 No: ${name} = <b class="s-loss">{${tok}.text}</b>. Its sibling with 9 of 9 has ${name} = 0.` },
+      { label: "Three classes, equal shares", set: { p1: 1 / 3, p2: 1 / 3, p3: 1 / 3 }, step: 4, html: `A third class joins. ${name} = <b class="s-loss">{${tok}.text}</b>: higher than any two-class leaf can reach. More classes, more ways to be mixed.` },
+    ];
+    const mixSymbols = [
+      { symbol: S.p, name: "class share", say: "p-hat m k", means: "the share of class k among the training rows in leaf m", example: "16 of 20 → 0.8", key: "p" },
+      { symbol: `<span class="s-neutral">K</span>`, name: "number of classes", say: "K", means: "how many classes there are", example: "2: Yes and No", key: "K" },
+      { symbol: S.sum, name: "sigma", say: "sum over the classes", means: "one term per class, added up", example: "<code>sum(... for k in classes)</code>", key: "sum" },
+    ];
+    EX.gini = AiLab.explain($("gini-formula"), {
+      says: `For every class: its share times the share of everything else. Add them up. 0 means one class owns the leaf.`,
+      readAloud: [{ say: "G", key: "G" }, "equals", { say: "the sum over the K classes", key: "sum" }, "of", { say: "p-hat m k, times one minus p-hat m k", key: "term" }],
+      symbols: [{ symbol: `<span class="s-loss">G</span>`, name: "Gini index", say: "G", means: "how mixed the leaf is. 0 = pure.", example: "0.32", key: "G" }, ...mixSymbols],
+      symbolsRule: `<b>The rule:</b> p·(1 − p) is the variance of a 0/1 value that is 1 with probability p. So G adds up one variance per class: ISLP's "total variance across the K classes".`,
+      parts: [
+        { key: "p", fig: "t1 t2 t3", means: "How much of the leaf is class k.", depends: "the training rows in the leaf" },
+        { key: "term", fig: "t1 t2 t3", means: "Small when the share is near 0 or near 1.", depends: "one class share" },
+        { key: "G", fig: "G", means: "The leaf's impurity.", depends: "all class shares" },
+      ],
+      buildSteps: [
+        { math: `${S.p} ( 1 − ${S.p} )`, caption: "Pick a row from the leaf, then another: the chance that the first is class k and the second is not.", step: 1, key: "term" },
+        { math: `G = ${S.sum}<sub>k</sub> ${S.p} ( 1 − ${S.p} )`, caption: "Over all classes: the chance that two random rows of the leaf disagree... counted from the first row's side.", step: 4, key: "G" },
+        { math: `G = 1 − ${S.sum}<sub>k</sub> ${S.p}<sup>2</sup>`, caption: "The same number, because the shares add up to 1. This form is quick to compute." },
+        { math: `two classes: G = 2 p (1 − p)`, caption: "A parabola: 0 at p = 0 and 1, largest (0.5) at p = 0.5. The red curve of the widget." },
+      ],
+      figure: { kind: "ladder", label: "The Gini index of a leaf, class by class", digits: 3, data: mix,
+        rows: [
+          { key: "t1", label: "class 1 (Yes)", kind: "loss", unit: "g", format: f3, calc: (d) => d.p1 * (1 - d.p1), how: (d, v, t) => `${f3(d.p1)} × (1 − ${f3(d.p1)})` },
+          { key: "t2", label: "class 2 (No)", kind: "loss", unit: "g", format: f3, calc: (d) => d.p2 * (1 - d.p2), how: (d) => `${f3(d.p2)} × (1 − ${f3(d.p2)})` },
+          { key: "t3", label: "class 3", kind: "loss", unit: "g", format: f3, calc: (d) => d.p3 * (1 - d.p3), how: (d) => `${f3(d.p3)} × (1 − ${f3(d.p3)})` },
+          { key: "G", label: "G", kind: "loss", unit: "g", format: f3, total: true, full: () => 0.667, calc: (d, v) => v.t1 + v.t2 + v.t3, how: (d, v) => `${f3(v.t1)} + ${f3(v.t2)} + ${f3(v.t3)}` },
+        ] },
+      steps: [
+        { stage: "start", title: "The leaf of the widget", html: `Shares: Yes {p1|2}, No {p2|2}. (Class 3 is empty here; a what-if fills it.)` },
+        { stage: "t1", title: "Class Yes", html: `{p1|2} × (1 − {p1|2}) = <b class="s-loss">{t1.text}</b>.` },
+        { stage: "t2", title: "Class No", html: `{p2|2} × (1 − {p2|2}) = <b class="s-loss">{t2.text}</b>. With two classes both terms are equal.` },
+        { stage: "t3", title: "Class 3", html: `Share {p3|2}: its term is {t3.text}.` },
+        { stage: "G", title: "Add them: G = {G.text}", html: `{t1.text} + {t2.text} + {t3.text} = <b class="s-loss">{G.text}</b>. The same number as the widget's G.` },
+      ],
+      whatIf: mixIfs("G", "G"), whatIfReset: "Back to the slider's leaf",
+      why: [
+        `<b>Why not the error rate?</b> It is two straight lines, so a weighted average of two leaves often lands on the same line as the parent: no gain seen. G is curved, so a purer leaf always pulls the average down.`,
+        `<b>Why does a split never raise it?</b> The curve bends downward (it is concave). The parent's mix is a weighted average of the leaves' mixes, and a concave curve is always at or above the average of its points.`,
+        `scikit-learn's default: <code>criterion='gini'</code>.`,
+      ],
+      again: [L12, { href: "../02-classic-ml/02-06-train-val-test-and-metrics.html", label: "02-06 · Metrics", note: "error rate = 1 − accuracy: fine for scoring a finished tree, too blunt for growing one." }],
+    });
+    EX.ent = AiLab.explain($("ent-formula"), {
+      says: `For every class: its share times the log of its share. Add them up and flip the sign. 0 means one class owns the leaf.`,
+      readAloud: [{ say: "D", key: "D" }, "equals minus", { say: "the sum over the K classes", key: "sum" }, "of", { say: "p-hat m k times log p-hat m k", key: "term" }],
+      symbols: [{ symbol: `<span class="s-loss">D</span>`, name: "entropy", say: "D", means: "the average surprise of the leaf's class mix. 0 = pure.", example: "0.50", key: "D" }, ...mixSymbols,
+        { symbol: "log", name: "natural logarithm", say: "log", means: `the inverse of e<sup>x</sup> (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-exp-log">01-06 §3</a>). log of a share is ≤ 0, hence the minus in front.`, example: "log 0.8 = −0.223", key: "log" }],
+      symbolsRule: `<b>The rule:</b> −log p is the <b>surprise</b> of an event with probability p. Entropy = the expected surprise when you draw one row from the leaf. By convention 0 · log 0 = 0.`,
+      parts: [
+        { key: "p", fig: "e1 e2 e3", means: "How much of the leaf is class k.", depends: "the training rows in the leaf" },
+        { key: "term", fig: "e1 e2 e3", means: "Share × surprise of that class. 0 when the share is 0 or 1.", depends: "one class share" },
+        { key: "D", fig: "D", means: "The leaf's impurity.", depends: "all class shares" },
+      ],
+      buildSteps: [
+        { math: `− log ${S.p}`, caption: "How surprising is it to draw class k from this leaf? Rare class: big number. Sure class: 0.", key: "log" },
+        { math: `− ${S.p} log ${S.p}`, caption: "Weight the surprise by how often it happens.", step: 1, key: "term" },
+        { math: `D = − ${S.sum}<sub>k</sub> ${S.p} log ${S.p}`, caption: "The average surprise over all classes.", step: 4, key: "D" },
+        { math: `two classes, 50 / 50: D = log 2 = 0.693`, caption: "The most mixed two-class leaf. With log base 2 (scikit-learn) it would be exactly 1 bit." },
+      ],
+      figure: { kind: "ladder", label: "The entropy of a leaf, class by class", digits: 3, data: mix,
+        rows: [
+          { key: "e1", label: "class 1 (Yes)", kind: "loss", unit: "d", format: f3, calc: (d) => xlogx(d.p1), how: (d) => `−${f3(d.p1)} × log ${f3(d.p1)}` },
+          { key: "e2", label: "class 2 (No)", kind: "loss", unit: "d", format: f3, calc: (d) => xlogx(d.p2), how: (d) => `−${f3(d.p2)} × log ${f3(d.p2)}` },
+          { key: "e3", label: "class 3", kind: "loss", unit: "d", format: f3, calc: (d) => xlogx(d.p3), how: (d) => (d.p3 > 0 ? `−${f3(d.p3)} × log ${f3(d.p3)}` : "0 · log 0 = 0 by convention") },
+          { key: "D", label: "D", kind: "loss", unit: "d", format: f3, total: true, full: () => 1.099, calc: (d, v) => v.e1 + v.e2 + v.e3, how: (d, v) => `${f3(v.e1)} + ${f3(v.e2)} + ${f3(v.e3)}` },
+        ] },
+      steps: [
+        { stage: "start", title: "The leaf of the widget", html: `Shares: Yes {p1|2}, No {p2|2}.` },
+        { stage: "e1", title: "Class Yes", html: `−{p1|2} × log {p1|2} = <b class="s-loss">{e1.text}</b>.` },
+        { stage: "e2", title: "Class No", html: `−{p2|2} × log {p2|2} = <b class="s-loss">{e2.text}</b>. The rarer class is more surprising, but happens less often.` },
+        { stage: "e3", title: "Class 3", html: `Share {p3|2}: its term is {e3.text}.` },
+        { stage: "D", title: "Add them: D = {D.text}", html: `{e1.text} + {e2.text} + {e3.text} = <b class="s-loss">{D.text}</b>. The same number as the widget's D.` },
+      ],
+      whatIf: mixIfs("D", "D"), whatIfReset: "Back to the slider's leaf",
+      why: [
+        `<b>Gini or entropy?</b> ISLP: "quite similar numerically". They nearly always pick the same splits. Entropy needs a log, Gini does not.`,
+        `<b>The deviance of the lab</b> is 2 × Σ over the leaves of (rows in the leaf × D of the leaf): the entropy, added up over the whole tree.`,
+        `<b>Not cross-entropy:</b> entropy needs only the leaf's own mix; cross-entropy compares a model's probabilities with the true labels (01-06).`,
+      ],
+      again: [{ href: "../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-cross-entropy", label: "01-06 §6 · Cross-entropy", note: "−log p of the correct class: the surprise of one answer under a model." },
+        { href: "../02-classic-ml/02-04-logistic-regression.html", label: "02-04 §5 · Binary cross-entropy", note: "<code>log_loss</code> in the lab is this loss, with the leaf's class shares as the model's probabilities." }],
+    });
+
+    /* 7. the tree as a formula (8.9): the live player of section 1 */
+    const inBox = (d, k) => (Cart.leafOf(FULL, [d.years, d.hits], A3) === R[k] ? 1 : 0);
+    const boxRow = (k) => ({ key: `b${k + 1}`, label: `c${k + 1} · 1(X ∈ R${k + 1})`, kind: "pred", unit: "c", format: f3, calc: (d) => R[k].mean * inBox(d, k), how: (d) => `${f3(R[k].mean)} × ${inBox(d, k)}` });
+    EX.tree = AiLab.explain($("tree-formula"), {
+      says: `A tree is a lookup table: find the box X is in, return that box's constant. Written as a sum, every box contributes its constant times a 0-or-1 switch.`,
+      readAloud: [{ say: "f of X", key: "f" }, "equals", { say: "the sum over the M boxes", key: "sum" }, "of", { say: "c m", key: "c" }, "times", { say: "one if X is in R m, else zero", key: "ind" }],
+      symbols: [
+        { symbol: `<span class="s-pred">f(X)</span>`, name: "the model", say: "f of X", means: "the prediction for input X", example: "6.740", key: "f" },
+        { symbol: `<span class="s-neutral">M</span>`, name: "number of boxes", say: "M", means: "how many leaves the tree has", example: "3", key: "M" },
+        { symbol: `<span class="s-pred">c<sub>m</sub></span>`, name: "constant of box m", say: "c m", means: "the mean of the training rows in box m", example: "5.107", key: "c" },
+        { symbol: `<span class="s-param">R<sub>m</sub></span>`, name: "box m", say: "R m", means: "a region of feature space, fixed by the tree's rules", example: "{Years ≥ 4.5, Hits &lt; 117.5}", key: "R" },
+        { symbol: "1<sub>(…)</sub>", name: "indicator", say: "one if … else zero", means: "1 when the condition in the brackets is true, 0 when not", example: "<code>int(x in R_m)</code>", key: "ind" },
+        { symbol: `<span class="s-data">X</span>`, name: "the input row", say: "X", means: "all feature values of one row", example: "Years 12, Hits 170", key: "x" },
+      ],
+      symbolsRule: `<b>The rule:</b> a sum of "constant × indicator" over boxes that do not overlap is a <code>switch</code> statement.`,
+      parts: [
+        { key: "R", means: "Where the boxes are: the split rules.", depends: "learned by recursive binary splitting" },
+        { key: "c", means: "What each box answers.", depends: "the mean of the box's training rows" },
+        { key: "ind", fig: "b1 b2 b3", means: "Switches every box off except the one X is in.", depends: "X and the rules" },
+        { key: "f", fig: "f", means: "The prediction.", depends: "only the box X falls into" },
+      ],
+      buildSteps: [
+        { math: `1<sub>(X ∈ R<sub>m</sub>)</sub> = 1 or 0`, caption: "For one row, exactly one box says 1: the boxes cover everything and do not overlap.", step: 1, key: "ind" },
+        { math: `<span class="s-pred">c<sub>m</sub></span> · 1<sub>(X ∈ R<sub>m</sub>)</sub>`, caption: "A box that is switched off adds 0. The one that is on adds its constant.", step: 3, key: "term" },
+        { math: `f(X) = ${S.sum}<sub>m</sub> <span class="s-pred">c<sub>m</sub></span> · 1<sub>(X ∈ R<sub>m</sub>)</sub>`, caption: "So the sum is just the constant of X's box (eq. 8.9).", step: 4, key: "f" },
+        { math: `f(X) = <span class="s-param">β<sub>0</sub></span> + ${S.sum}<sub>j</sub> X<sub>j</sub> <span class="s-param">β<sub>j</sub></span>`, caption: "Compare the linear model (eq. 8.8): every feature always contributes, in proportion to its value. A tree's prediction never changes smoothly." },
+      ],
+      figure: { kind: "ladder", label: "A tree as a sum: one box is switched on", digits: 3, data: () => ({ years: player.x[0], hits: player.x[1] }),
+        rows: [boxRow(0), boxRow(1), boxRow(2), { key: "f", label: "f(X)", kind: "pred", unit: "c", format: f3, total: true, calc: (d, v) => v.b1 + v.b2 + v.b3, how: (d, v) => `${f3(v.b1)} + ${f3(v.b2)} + ${f3(v.b3)}` }] },
+      steps: [
+        { stage: "start", title: "The player of section 1", html: `Years {years|0}, Hits {hits|0}. Three boxes, three constants: ${R.map((r) => f3(r.mean)).join(", ")}.` },
+        { stage: "b1", title: "Box R1: Years < 4.5", html: `Is the player in R1? The switch gives <b>{b1.text}</b> (the constant, or 0).` },
+        { stage: "b2", title: "Box R2: Years ≥ 4.5, Hits < 117.5", html: `R2 contributes <b>{b2.text}</b>.` },
+        { stage: "b3", title: "Box R3: Years ≥ 4.5, Hits ≥ 117.5", html: `R3 contributes <b>{b3.text}</b>.` },
+        { stage: "f", title: "The sum: f(X) = {f.text}", html: `Two of the three terms are 0. What is left is the constant of the player's box: <b class="s-pred">{f.text}</b>.` },
+      ],
+      whatIf: [
+        { label: "A rookie (Years 2, Hits 170)", set: { years: 2, hits: 170 }, step: 4, html: `Only R1 is on: f(X) = <b class="s-pred">{f.text}</b>. Hits plays no role on this side.` },
+        { label: "Veteran, few hits (12, 60)", set: { years: 12, hits: 60 }, step: 4, html: `Only R2 is on: f(X) = <b class="s-pred">{f.text}</b>.` },
+        { label: "Veteran, many hits (12, 170)", set: { years: 12, hits: 170 }, step: 4, html: `Only R3 is on: f(X) = <b class="s-pred">{f.text}</b>.` },
+        { label: "One more hit: 117 → 118", set: { years: 12, hits: 118 }, step: 4, html: `Hits 118 is just over the cut 117.5: the prediction is R3's <b class="s-pred">{f.text}</b>. At 117 it would be ${f3(R[1].mean)}. A jump, where a linear model would move a tiny bit.` },
+      ],
+      whatIfReset: "Back to the dragged player",
+      why: [
+        `<b>Why write it as a sum?</b> It puts the tree next to the linear model: both are sums of simple terms. Boosting (12-03) adds many such sums together.`,
+        `<b>Why constants?</b> Simple and readable. With enough boxes, a staircase can follow any shape; that is also why big trees overfit.`,
+      ],
+      again: [L13, { href: "../02-classic-ml/02-01-linear-regression.html", label: "02-01 · Linear regression", note: "the other shape: ŷ = w·x + b." }],
+    });
+  }
+</script>
+</body>
+</html>

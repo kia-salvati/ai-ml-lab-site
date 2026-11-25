@@ -1,0 +1,1516 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>11-04 · Polynomials and splines: bend the line</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page-local color: everything that measures uncertainty (SE, bands). Listed in the colorkey. Same as 10-04 / 10-05. */
+    .s-unc { color: var(--vec2); font-weight: 700; }
+    .c-unc { --c: var(--vec2); }
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .readout.tight { gap: 4px 18px; }
+    .readout.col { flex-direction: column; gap: 4px; }
+
+    .pt-sm { fill: var(--data); opacity: .38; }
+    .pt-big { fill: var(--data); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .fit-curve { fill: none; stroke: var(--pred); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+    .fit-ghost { fill: none; stroke: var(--pred); stroke-width: 1.8; stroke-dasharray: 5 5; opacity: .75; }
+    .fit-alt { fill: none; stroke: var(--neg); stroke-width: 2.6; stroke-linejoin: round; }
+    .band { fill: color-mix(in srgb, var(--vec2) 26%, transparent); stroke: none; }
+    .band-edge { fill: none; stroke: var(--vec2); stroke-width: 1.4; stroke-dasharray: 5 4; }
+    .truth-line { fill: none; stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 7 6; }
+    .x0-line { stroke: var(--text); stroke-width: 1.4; stroke-dasharray: 3 4; }
+    .x0-dot { fill: var(--pred); stroke: var(--text); stroke-width: 2; }
+    .x0-bar { stroke: var(--vec2); stroke-width: 4; stroke-linecap: round; }
+    .rug { stroke: var(--data); stroke-width: 1.3; opacity: .7; }
+    .knot-line { stroke: var(--neutral); stroke-width: 1.6; stroke-dasharray: 6 5; }
+    .knot-handle { fill: var(--neutral); stroke: var(--text); stroke-width: 2; cursor: grab; touch-action: none; }
+    .knot-handle:focus-visible { outline: 2px solid var(--accent); }
+    .knot-fixed { stroke: var(--neutral); stroke-width: 1.2; stroke-dasharray: 2 5; opacity: .8; }
+    .jump-mark { stroke: var(--loss); stroke-width: 3; stroke-linecap: round; }
+    .pic-label { font: 700 12.5px var(--sans); fill: var(--text-dim); }
+    .pic-svg { touch-action: pan-y; user-select: none; }
+    .curve-train { fill: none; stroke: var(--train); stroke-width: 2.6; stroke-linejoin: round; }
+    .curve-test { fill: none; stroke: var(--test); stroke-width: 2.6; stroke-linejoin: round; }
+    .curve-ridge { fill: none; stroke: var(--test); stroke-width: 2; stroke-dasharray: 5 4; }
+    .curve-val { fill: none; stroke: var(--val); stroke-width: 2.6; stroke-linejoin: round; }
+    .curve-val2 { fill: none; stroke: var(--val); stroke-width: 2; stroke-dasharray: 5 4; }
+    .dot-val { fill: var(--val); stroke: var(--bg-sunken); stroke-width: 1.2; }
+    .thr-line { stroke: var(--text-dim); stroke-width: 1.4; stroke-dasharray: 4 4; }
+    .d-mark { stroke: var(--text); stroke-width: 1.6; }
+    @media (max-width: 640px) { .pic-label { font-size: 17px; } }
+
+    /* The six tools of the chapter */
+    .family { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
+    .family > div { border: 1px solid var(--line); border-left: 4px solid var(--c, var(--neutral)); border-radius: var(--radius);
+      background: var(--bg-raised); padding: 9px 12px; font-size: 14px; }
+    .family > div > b:first-child { display: block; }
+    .family small { color: var(--text-dim); display: block; margin-top: 2px; }
+    @media (max-width: 760px) { .family { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 460px) { .family { grid-template-columns: 1fr; } }
+
+    /* Constraint ladder: 8 → 5 degrees of freedom */
+    .dfboxes { display: flex; gap: 5px; flex-wrap: wrap; margin: 8px 0 2px; }
+    .dfboxes i { width: 26px; height: 26px; border-radius: 6px; border: 1.5px solid var(--param); background: color-mix(in srgb, var(--param) 28%, transparent);
+      display: grid; place-items: center; font: 700 12px var(--mono); font-style: normal; color: var(--text); }
+    .dfboxes i.gone { border-color: var(--line); background: transparent; color: var(--text-dim); text-decoration: line-through; }
+    .bin-table td, .bin-table th { font-size: 13.5px; }
+    .bin-table tr.on td { background: color-mix(in srgb, var(--pred) 14%, transparent); }
+    .codeline { font: 13px var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; margin: 8px 0;
+      white-space: pre; overflow-x: auto; }
+
+    pre { white-space: pre; overflow-x: auto; }
+    pre .k-data { color: var(--data); } pre .k-param { color: var(--param); } pre .k-pred { color: var(--pred); }
+    pre .k-dim { color: var(--text-dim); } pre .k-set { color: var(--neutral); font-weight: 700; } pre .k-unc { color: var(--vec2); }
+    /* Explainer dictionary on a phone: a slightly smaller symbol (the symbol column itself is sized by style.css). */
+    @media (max-width: 640px) { .ex-word .ex-sym { font-size: 1.15rem; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="11-01-subset-selection.html">11-01 Subset selection</a>
+  <a href="11-02-shrinkage-in-depth.html">11-02 Shrinkage</a>
+  <a href="11-03-principal-components.html">11-03 PCA, PCR &amp; PLS</a>
+  <a href="11-04-polynomials-and-splines.html">11-04 Polynomials &amp; splines</a>
+  <a href="11-05-smoothing-splines-and-gams.html">11-05 Smoothing &amp; GAMs</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 11 · Lesson 04 · ~60 min</span>
+  <h1>Polynomials and splines: bend the line</h1>
+  <p class="lede">A straight line is almost never the true shape. This lesson bends it in three ways: <b>polynomials</b>, <b>steps</b> and <b>splines</b>.
+    All three are still plain least squares. The trick is in the <b>columns</b> you feed it. At the end: <b>double descent</b>, the curve that seems to break the rules of overfitting.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: age x, wage y</span>
+    <span class="chip c-param">coefficients β̂ (the knobs)</span>
+    <span class="chip c-pred">the fitted curve f̂(x)</span>
+    <span class="chip c-loss">RSS, error, a jump at a knot</span>
+    <span class="chip c-neutral">settings you pick: degree d, cutpoints c, knots ξ, df</span>
+    <span class="chip c-unc">this page: uncertainty (SE, ±2 SE band)</span>
+    <span class="chip c-train">train</span><span class="chip c-val">cross-validation</span><span class="chip c-test">test</span>
+  </div>
+
+  <div class="callout why">
+    <strong>Your metrics are curved</strong>
+    Latency against load is flat, then bends up. Disk usage against time has seasons. Pay against age rises, flattens and drops.
+    A line through any of these is wrong in a predictable way. You want a curve that can bend <b>where the data bends</b>,
+    stays calm where it has few points, and is still a model you can read. That is this chapter of the book.
+  </div>
+
+  <p>ISLP chapter 7 has six tools. This lesson covers the first three, the next lesson the rest:</p>
+  <div class="family">
+    <div class="c-pred"><b>1 · Polynomial regression</b>Add x², x³ … as columns.<small>Section 1. One global curve.</small></div>
+    <div class="c-pred"><b>2 · Step functions</b>Cut x into bins, one constant per bin.<small>Section 2. Piecewise constant.</small></div>
+    <div class="c-pred"><b>3 · Regression splines</b>A low-degree polynomial per region, glued smoothly at the knots.<small>Sections 4–7.</small></div>
+    <div class="c-neutral"><b>4 · Smoothing splines</b>Fit + a penalty on wiggles.<small><a href="11-05-smoothing-splines-and-gams.html">11-05</a></small></div>
+    <div class="c-neutral"><b>5 · Local regression</b>A small weighted fit around every point.<small><a href="11-05-smoothing-splines-and-gams.html">11-05</a></small></div>
+    <div class="c-neutral"><b>6 · Generalized additive models</b>All of the above, with several predictors.<small><a href="11-05-smoothing-splines-and-gams.html">11-05</a></small></div>
+  </div>
+  <p>Chapter 6 (<a href="11-01-subset-selection.html">11-01</a>…<a href="11-03-principal-components.html">11-03</a>) made a linear model <b>simpler</b> to cut its variance. It stayed linear. This chapter relaxes the linearity itself and tries to stay readable.</p>
+
+  <div class="callout book">
+    <strong>ISLP's symbols on this page</strong>
+    The page follows ISLP chapter 7 and keeps its letters. <span class="mexpr">β<sub>0</sub> ↔ b</span>, <span class="mexpr">β<sub>j</sub> ↔ w<sub>j</sub></span> of the earlier modules, n = rows.
+    New, all gray settings: <span class="s-neutral">d</span> = the degree of a polynomial · <span class="s-neutral">c<sub>1</sub> … c<sub>K</sub></span> = cutpoints ·
+    <span class="s-neutral">ξ</span> ("xi") = a knot · <span class="s-neutral">K</span> = how many cutpoints or knots · <b>df</b> = degrees of freedom = how many coefficients the fit is free to choose.
+    Careful: in the last section (ISLP 10.8) the book reuses <span class="s-neutral">d</span> for "number of basis functions".
+    <br><b>The data:</b> ISLP's <code>Wage</code> set, 3,000 male workers in the US Mid-Atlantic region: <span class="s-data">age</span> (18–80) and <span class="s-data">wage</span> in $1,000 per year.
+    Every fit on this page runs in your browser on all 3,000 rows (stored added up per age, which gives the same fit). The scatter shows 400 of them.
+  </div>
+
+  <!-- ─────────────────────────────── 1. Polynomials -->
+  <h2 id="poly">1. Polynomial regression, and how sure the curve is</h2>
+  <p>You know the move from <a href="../02-classic-ml/02-05-overfitting-and-regularization.html#flexibility">02-05 §1</a> and <a href="../10-statistical-learning/10-06-regression-in-practice.html#nonlinear">10-06 §3</a>:
+    add powers of x as extra columns. ISLP (7.1):</p>
+  <div class="formula sm wrap">
+    <span class="eq"><span class="s-data">y<sub>i</sub></span> = <span class="s-param">β<sub>0</sub></span> + <span class="s-param">β<sub>1</sub></span><span class="s-data">x<sub>i</sub></span> + <span class="s-param">β<sub>2</sub></span><span class="s-data">x<sub>i</sub></span>² + … + <span class="s-param">β<sub>d</sub></span><span class="s-data">x<sub>i</sub></span><sup class="s-neutral">d</sup> + ε<sub>i</sub></span>
+  </div>
+  <p>A curve in x, but a <b>linear model in the columns</b> x, x², …, x<sup>d</sup>. So least squares fits it, and everything from Module 10 still works: standard errors, t-tests, F-tests.
+    Two things are new here.</p>
+  <ul>
+    <li><b>Read the curve, not the coefficients.</b> β̂<sub>3</sub> alone means nothing. You compute f̂ on a grid of ages and look at the whole function.</li>
+    <li><b>The curve has an error band.</b> Each β̂ is uncertain (<a href="../10-statistical-learning/10-04-sampling-and-standard-errors.html#lines">10-04 §4</a>), so f̂(x<sub>0</sub>) is too. The book draws the fit ± 2 standard errors.</li>
+  </ul>
+  <div class="formula wrap" id="se-formula">
+    <span class="eq"><span class="s-unc" data-sym="var">Var[<span class="s-pred" data-sym="f">f̂(<span class="s-data" data-sym="x0">x<sub>0</sub></span>)</span>]</span> = <span data-sym="quad"><span class="s-data" data-sym="l">ℓ<sub>0</sub></span><sup data-sym="T">T</sup> <span class="s-unc" data-sym="C">Ĉ</span> <span class="s-data" data-sym="l">ℓ<sub>0</sub></span></span></span>
+    <span class="eq"><span data-sym="band">band = <span class="s-pred" data-sym="f">f̂(<span class="s-data">x<sub>0</sub></span>)</span> ± 2 · <span class="s-unc" data-sym="se">SE</span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">ℓ<sub>0</sub></dt><dd>the row of the design matrix for the point x<sub>0</sub>: <span class="mexpr">(1, x<sub>0</sub>, x<sub>0</sub>², x<sub>0</sub>³, x<sub>0</sub>⁴)</span> for degree 4.</dd>
+    <dt class="s-unc">Ĉ</dt><dd>the covariance matrix of the coefficients, <span class="mexpr">σ̂² (XᵀX)⁻¹</span> (5 × 5 for degree 4). Its diagonal holds the squared standard errors of 10-04.</dd>
+    <dt class="s-unc">SE</dt><dd>the <b>pointwise standard error</b>: the square root of that variance. One number per x<sub>0</sub>. ± 2 SE ≈ a 95% confidence interval (<a href="../10-statistical-learning/10-04-sampling-and-standard-errors.html#ci">10-04 §6</a>).</dd>
+  </dl>
+
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="pl-svg" class="pic-svg" viewBox="0 0 560 400" role="img" aria-label="Wage against age with a polynomial fit and its band of two standard errors"></svg>
+          <p class="legendline"><span class="s-data">●</span> 400 of the 3,000 workers · <span class="s-pred">━</span> degree-d polynomial · <span class="s-unc">▒</span> ± 2 SE · ┊ the age x<sub>0</sub></p></div>
+        <div id="pl-degree"></div>
+        <div id="pl-x0" style="margin-top:8px"></div>
+        <div class="btn-row"><button id="pl-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout col">
+          <span>f̂(x<sub>0</sub>) <b class="s-pred" id="pl-f"></b></span>
+          <span>SE at x<sub>0</sub> <b class="s-unc" id="pl-se"></b></span>
+          <span>band ± 2 SE <b class="s-unc" id="pl-band"></b></span>
+          <span>coefficients (df) <b class="s-param" id="pl-df"></b></span>
+          <span>training <span class="s-loss">RSS</span> <b class="s-loss" id="pl-rss"></b></span>
+        </div>
+        <p class="status" id="pl-status"></p>
+        <div class="stage"><svg id="lg-svg" class="pic-svg" viewBox="0 0 560 300" role="img" aria-label="The probability that the wage is above 250, as a degree-4 polynomial logistic regression in age"></svg>
+          <p class="legendline"><span class="s-pred">━</span> Pr(wage &gt; 250 | age), degree 4 · <span class="s-unc">▒</span> ± 2 SE · <span class="s-data">|</span> top: the 79 high earners · bottom: everyone else</p></div>
+        <div class="readout tight">
+          <span>Pr at x<sub>0</sub> <b class="s-pred" id="lg-p"></b></span>
+          <span>band <b class="s-unc" id="lg-band"></b></span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Where is the curve sure, where is it guessing?</strong>
+    <ol>
+      <li>Degree 4, x<sub>0</sub> = 45. SE ≈ 1.1: the band is thin. Many workers are around 45.</li>
+      <li>Slide x<sub>0</sub> to 80. SE ≈ 13.6: twelve times wider. Only a handful of workers are that old.</li>
+      <li>Raise the degree to 15. The middle barely moves. The <b>ends</b> swing and the band there opens up.</li>
+    </ol>
+  </div>
+  <div class="callout">
+    <strong>The book's two rules for polynomials</strong>
+    <ul>
+      <li><b>Keep d ≤ 3 or 4.</b> A high degree can take "very strange shapes", most of all <b>near the boundary</b> of x, where few points hold it down.</li>
+      <li><b>A polynomial is global.</b> Every point pulls on the whole curve. A cluster of young workers changes the fit at age 70. Splines (Section 4) fix that.</li>
+    </ul>
+  </div>
+
+  <h3 id="poly-logit">The same trick for a yes/no answer</h3>
+  <p>The scatter shows two groups: most workers, and a thin band of <b>high earners</b> above $250,000. Turn that into a class label and fit a logistic regression
+    (<a href="../02-classic-ml/02-04-logistic-regression.html">02-04</a>, <a href="../10-statistical-learning/10-08-likelihood-and-glms.html#likelihood">10-08 §2</a>) on the same polynomial columns. ISLP (7.3):</p>
+  <div class="formula sm wrap">
+    <span class="eq"><span class="s-pred">Pr(y<sub>i</sub> &gt; 250 | x<sub>i</sub>)</span> = <span class="frac"><span>exp(η<sub>i</sub>)</span><span>1 + exp(η<sub>i</sub>)</span></span>,</span> <span class="eq">η<sub>i</sub> = <span class="s-param">β<sub>0</sub></span> + <span class="s-param">β<sub>1</sub></span><span class="s-data">x<sub>i</sub></span> + … + <span class="s-param">β<sub>d</sub></span><span class="s-data">x<sub>i</sub></span><sup>d</sup></span>
+  </div>
+  <p>That is the small plot above. Its band is <b>huge</b> on the right. The reason is not the 3,000 rows: only <b>79</b> of them are high earners.
+    For a rare class, the number of positives is your real sample size. (The band is computed on the log-odds scale and then squashed, so it stays between 0 and 1.)</p>
+
+  <h3 id="poly-degree">Which degree? A test, or cross-validation</h3>
+  <p>The book's lab fits degree 1 to 5 and asks, step by step: does one more power help? That is the partial F-test of <a href="../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#partial-f">10-05 §6</a>,
+    here under its other name, <b>ANOVA</b> (analysis of variance). The two models must be <b>nested</b>: the small one's columns are part of the big one's.</p>
+  <div class="table-scroll"><table>
+    <tr><th>Step</th><th>F</th><th>p-value</th><th>Verdict</th></tr>
+    <tr><td>degree 1 → 2</td><td>143.59</td><td>2.4 · 10⁻³²</td><td>a line is not enough</td></tr>
+    <tr><td>degree 2 → 3</td><td>9.89</td><td>0.0017</td><td>a parabola is not enough</td></tr>
+    <tr><td>degree 3 → 4</td><td>3.81</td><td>0.051</td><td>borderline</td></tr>
+    <tr><td>degree 4 → 5</td><td>0.80</td><td>0.37</td><td>no gain</td></tr>
+  </table></div>
+  <p>The book's reading: "either a cubic or a quartic polynomial appear to provide a reasonable fit". The other way to choose: cross-validation (<a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#k-fold">10-09 §5</a>), as in Section 7.</p>
+
+  <!-- ─────────────────────────────── 2. Steps -->
+  <h2 id="steps">2. Step functions: one constant per bin</h2>
+  <p>A polynomial forces one global shape on the data. The opposite idea: no shape at all. <b>Cut</b> the range of x at <span class="s-neutral">cutpoints c<sub>1</sub> … c<sub>K</sub></span>
+    and fit <b>one constant per bin</b>. You already do this in monitoring: histogram buckets, "users aged 25–34", latency classes.</p>
+  <p>In code, each bin becomes a 0/1 column (a dummy variable, <a href="../10-statistical-learning/10-06-regression-in-practice.html#dummies">10-06 §1</a>). ISLP (7.4)–(7.5):</p>
+  <div class="formula sm wrap">
+    <span class="eq"><span class="s-data">C<sub>j</sub>(x)</span> = I(<span class="s-neutral">c<sub>j</sub></span> ≤ x &lt; <span class="s-neutral">c<sub>j+1</sub></span>)</span>
+    <span class="eq"><span class="s-data">y<sub>i</sub></span> = <span class="s-param">β<sub>0</sub></span> + <span class="s-param">β<sub>1</sub></span><span class="s-data">C<sub>1</sub>(x<sub>i</sub>)</span> + … + <span class="s-param">β<sub>K</sub></span><span class="s-data">C<sub>K</sub>(x<sub>i</sub>)</span> + ε<sub>i</sub></span>
+  </div>
+  <dl class="legend">
+    <dt>I(·)</dt><dd>the <b>indicator function</b>: 1 when the condition is true, else 0. <code>int(c1 &lt;= x &lt; c2)</code>.</dd>
+    <dt class="s-data">C<sub>j</sub>(x)</dt><dd>1 when x is in bin j. For any x exactly one of C<sub>0</sub> … C<sub>K</sub> is 1. K cutpoints make K + 1 bins.</dd>
+    <dt class="s-param">β<sub>0</sub></dt><dd>the mean of y in the <b>first</b> bin (x &lt; c<sub>1</sub>). C<sub>0</sub> is left out: with an intercept it would be redundant (the dummy trap of 10-06).</dd>
+    <dt class="s-param">β<sub>j</sub></dt><dd>how much higher the mean of bin j is <b>than the first bin</b>. The fitted value in bin j is β<sub>0</sub> + β<sub>j</sub>.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="st-svg" class="pic-svg" viewBox="0 0 560 380" role="img" aria-label="Wage against age with a step function fit"></svg>
+          <p class="legendline"><span class="s-pred">━</span> the step function · <span class="s-unc">▒</span> ± 2 SE · <span class="s-neutral">┊</span> cutpoints · ┊ white = the age x</p></div>
+        <div id="st-k"></div>
+        <div id="st-x0" style="margin-top:8px"></div>
+        <div class="btn-row pick" id="st-place">
+          <button data-place="quantile" aria-pressed="true">Cut at quantiles</button>
+          <button data-place="even" aria-pressed="false">Equal-width bins</button>
+          <button id="st-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="table-scroll"><table class="bin-table" id="st-table"></table></div>
+        <p class="status" id="st-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>What a step function cannot see</strong>
+    <ol>
+      <li>Start: 3 cutpoints at the quartiles, the book's lab. Bin means 94.2, 116.5, 119.0, 116.9.</li>
+      <li>Look at the first bin, ages 18–33. Wages <b>rise fast</b> there. The step says one flat 94.2 for all of them.</li>
+      <li>Raise K to 8. The steps follow the trend better, but each bin has fewer rows: the bands grow.</li>
+    </ol>
+  </div>
+  <p>The book: "unless there are natural breakpoints in the predictors, piecewise-constant functions can miss the action". Still, steps are popular in biostatistics and epidemiology, where 5-year age groups are a habit.</p>
+  <div class="callout">
+    <strong>Steps for a yes/no answer (7.6)</strong>
+    Put the same C<sub>j</sub> columns into a logistic regression and you get Pr(wage &gt; 250 | age) as a step function. The fit is simple: in each bin it equals the <b>share of high earners in that bin</b>.
+    That is the last column of the table.
+  </div>
+
+  <!-- ─────────────────────────────── 3. Basis functions -->
+  <h2 id="basis">3. Basis functions: the one idea behind both</h2>
+  <p>Polynomials and steps are the same recipe with different ingredients. Pick a family of fixed functions <span class="s-data">b<sub>1</sub>(x) … b<sub>K</sub>(x)</span>, the <b>basis functions</b>.
+    Turn every x into the row (b<sub>1</sub>(x), …, b<sub>K</sub>(x)). Then run ordinary least squares on those columns. ISLP (7.7):</p>
+  <div class="formula wrap" id="basis-formula">
+    <span class="eq"><span class="s-pred" data-sym="y">ŷ</span> = <span class="s-param" data-sym="b0">β<sub>0</sub></span> + <span data-sym="t1"><span class="s-param" data-sym="beta">β<sub>1</sub></span><span class="s-data" data-sym="b">b<sub>1</sub>(x)</span></span> +</span> <span class="eq cont"><span data-sym="t2"><span class="s-param" data-sym="beta">β<sub>2</sub></span><span class="s-data" data-sym="b">b<sub>2</sub>(x)</span></span> + … + <span data-sym="tk"><span class="s-param" data-sym="beta">β<sub>K</sub></span><span class="s-data" data-sym="b">b<sub>K</sub>(x)</span></span></span>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>Basis</th><th><span class="keep-case">b<sub>j</sub>(x)</span></th><th>What the fit looks like</th></tr>
+    <tr><td>polynomial</td><td><span class="mexpr">x<sup>j</sup></span></td><td>one global curve</td></tr>
+    <tr><td>step functions</td><td><span class="mexpr">I(c<sub>j</sub> ≤ x &lt; c<sub>j+1</sub>)</span></td><td>flat pieces</td></tr>
+    <tr><td>Fourier series</td><td><span class="mexpr">sin(jx), cos(jx)</span></td><td>repeating waves: daily or weekly seasons in a metric</td></tr>
+    <tr><td>wavelets</td><td>short localized waves</td><td>sharp local events, used for signals and images</td></tr>
+    <tr><td><b>regression splines</b></td><td>Sections 4–6</td><td>smooth, and local</td></tr>
+  </table></div>
+  <p>The basis functions are <b>fixed and known</b>: you choose them before you see y. Only the <span class="s-param">β</span> are learned.
+    So the model is linear in β, and "all of the inference tools for linear models", standard errors and F-statistics, still apply. (The book only names wavelets and Fourier series; the rows above say what they are for.)</p>
+  <div class="callout">
+    <strong>Same idea as a hidden layer, minus the learning</strong>
+    A neural network (<a href="../03-neural-networks/03-03-layers-and-forward-pass.html">03-03</a>) also computes features of x and ends in a linear layer. The difference: it <b>learns</b> its features.
+    Here they are fixed, which is why one least squares solve is enough and why you get standard errors for free.
+  </div>
+
+  <!-- ─────────────────────────────── 4. Piecewise polynomials -->
+  <h2 id="piecewise">4. Piecewise polynomials: cut, then glue</h2>
+  <p>Take the best of both: <b>cut</b> the range like a step function, but fit a <b>low-degree polynomial</b> in each piece instead of a constant. The points where the coefficients change are the <span class="s-neutral">knots</span>.
+    With one knot at c, a piecewise cubic is two separate cubics (ISLP 7.8):</p>
+  <div class="formula sm wrap">
+    <span class="eq"><span class="s-data">y<sub>i</sub></span> = <span class="s-param">β<sub>01</sub></span> + <span class="s-param">β<sub>11</sub></span>x<sub>i</sub> + <span class="s-param">β<sub>21</sub></span>x<sub>i</sub>² + <span class="s-param">β<sub>31</sub></span>x<sub>i</sub>³ + ε<sub>i</sub></span> <span class="eq cont">&nbsp; if x<sub>i</sub> &lt; <span class="s-neutral">c</span></span>
+    <span class="eq"><span class="s-data">y<sub>i</sub></span> = <span class="s-param">β<sub>02</sub></span> + <span class="s-param">β<sub>12</sub></span>x<sub>i</sub> + <span class="s-param">β<sub>22</sub></span>x<sub>i</sub>² + <span class="s-param">β<sub>32</sub></span>x<sub>i</sub>³ + ε<sub>i</sub></span> <span class="eq cont">&nbsp; if x<sub>i</sub> ≥ <span class="s-neutral">c</span></span>
+  </div>
+  <p>Eight coefficients: <b>8 degrees of freedom</b>. K knots give K + 1 cubics. And a step function is the same thing with degree 0.</p>
+  <p>The problem shows at once: nothing ties the two pieces together, so the curve <span class="s-loss">jumps</span> at the knot. The fix is to add <b>constraints</b>, one at a time.
+    Each constraint takes away one degree of freedom.</p>
+
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="pw-svg" class="pic-svg" viewBox="0 0 560 400" role="img" aria-label="Two polynomial pieces that meet at one draggable knot"></svg>
+          <p class="stage-caption"><b>Drag the <span class="s-neutral">●</span> knot.</b> <span class="s-pred">━</span> the two pieces · <span class="s-loss">┃</span> the jump at the knot. The picture is zoomed in: wages 60 to 135.</p></div>
+        <div class="btn-row pick" id="pw-pick">
+          <button data-mode="0" aria-pressed="true">Two free cubics</button>
+          <button data-mode="1" aria-pressed="false">+ continuous</button>
+          <button data-mode="2" aria-pressed="false">+ same slope</button>
+          <button data-mode="3" aria-pressed="false">+ same curvature</button>
+          <button data-mode="lin" aria-pressed="false">Linear spline</button>
+          <button id="pw-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <p class="muted small" style="margin:0 0 2px">Coefficients still free:</p>
+        <div class="dfboxes" id="pw-boxes" aria-hidden="true"></div>
+        <div class="readout col">
+          <span>degrees of freedom <b class="s-param" id="pw-df"></b></span>
+          <span>jump in the value at the knot <b id="pw-j0"></b></span>
+          <span>jump in the slope <b id="pw-j1"></b></span>
+          <span>jump in the curvature <b id="pw-j2"></b></span>
+          <span>training <span class="s-loss">RSS</span> <b class="s-loss" id="pw-rss"></b></span>
+        </div>
+        <p class="status" id="pw-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>From 8 degrees of freedom to 5</strong>
+    <ol>
+      <li><b>Two free cubics</b>, knot at 50 (ISLP Figure 7.3, top left). The curve jumps by about 4 thousand dollars at age 50. "Ridiculous", says the book.</li>
+      <li><b>+ continuous</b>: the pieces must meet. 7 df. No jump, but a visible corner.</li>
+      <li><b>+ same slope</b>, then <b>+ same curvature</b>. 6, then 5 df. Now you cannot see the knot at all. That curve is a <b>cubic spline</b>.</li>
+      <li>Drag the knot at each stage. The training RSS goes <b>up</b> with every constraint: you trade a little fit for a believable shape.</li>
+    </ol>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>Constraint at the knot</th><th>In math</th><th>df left</th><th>ISLP Figure 7.3</th></tr>
+    <tr><td>none</td><td>two separate cubics</td><td><b>8</b></td><td>top left: discontinuous</td></tr>
+    <tr><td>continuous</td><td>same value from both sides</td><td>7</td><td>top right: a V-shaped join</td></tr>
+    <tr><td>continuous 1st derivative</td><td>same slope</td><td>6</td><td>not shown in the book</td></tr>
+    <tr><td>continuous 2nd derivative</td><td>same curvature (how fast the slope changes, <a href="../01-math-toolkit/01-04-derivatives.html">01-04</a>)</td><td><b>5</b></td><td>bottom left: the cubic spline</td></tr>
+  </table></div>
+  <div class="callout">
+    <strong>The definitions</strong>
+    <ul>
+      <li>A <b>degree-d spline</b> is a piecewise degree-d polynomial whose derivatives up to order d − 1 are continuous at every knot.</li>
+      <li>A <b>cubic spline</b> (d = 3) with K knots uses <b>4 + K</b> degrees of freedom: 4 for the first cubic, and only 1 new one per knot.</li>
+      <li>A <b>linear spline</b> (d = 1) is straight lines joined without a jump: 2 + K df. Press the button above.</li>
+    </ul>
+    Why cubic? The book's footnote: "most human eyes cannot detect the discontinuity at the knots". The third derivative still jumps there. You cannot see it.
+  </div>
+  <div class="callout">
+    <strong>You have fitted a linear spline before</strong>
+    A network with one input and one hidden ReLU layer is a sum of bent lines (<a href="../03-neural-networks/03-02-activation-functions.html#bends">03-02 §2</a>: "each ReLU neuron adds one bend").
+    That is a linear spline. The difference: the network <b>learns where the knots are</b> by gradient descent. A regression spline has you fix them, and then solves for the rest in one step.
+  </div>
+
+  <!-- ─────────────────────────────── 5. The spline basis -->
+  <h2 id="spline-basis">5. A spline is a basis too: one new column per knot</h2>
+  <p>"Fit two cubics under three constraints" sounds like a job for a special solver. It is not. There is a basis (Section 3) that builds the constraints in.
+    Start with the columns of an ordinary cubic, x, x², x³. Then add <b>one column per knot</b>, the <b>truncated power basis function</b>. ISLP (7.10):</p>
+  <div class="formula wrap" id="tp-formula">
+    <span class="eq"><span class="s-data" data-sym="h">h(<span data-sym="x">x</span>, <span class="s-neutral" data-sym="xi">ξ</span>)</span> = <span data-sym="plus">(<span data-sym="x">x</span> − <span class="s-neutral" data-sym="xi">ξ</span>)<sup data-sym="cube">3</sup><sub data-sym="pos">+</sub></span> =</span> <span class="eq cont"><span data-sym="case1">(<span data-sym="x">x</span> − <span class="s-neutral" data-sym="xi">ξ</span>)³ &nbsp;if x &gt; ξ</span>, &nbsp; <span data-sym="case0">0 otherwise</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">ξ</dt><dd>the knot ("xi"). A setting: you place it.</dd>
+    <dt>( · )<sub>+</sub></dt><dd>the <b>positive part</b>: keep the value when it is positive, else 0. <code>max(0, x − ξ)</code>. With power 1 this is a ReLU.</dd>
+    <dt class="s-data">h(x, ξ)</dt><dd>flat zero left of the knot, a cubic that takes off right of it. It starts so gently that the value, the slope and the curvature are all still 0 <b>at</b> the knot.</dd>
+  </dl>
+  <p>So a cubic spline with K knots is least squares on an intercept and <b>3 + K predictors</b> (ISLP 7.9):
+    <span class="mexpr">x, x², x³, h(x, ξ<sub>1</sub>), …, h(x, ξ<sub>K</sub>)</span>. K + 4 coefficients = K + 4 degrees of freedom. The same count as in Section 4.</p>
+  <div class="callout">
+    <strong>The widget of Section 4 used exactly this</strong>
+    Its "extra pieces" right of the knot were <span class="mexpr">(x − ξ)⁰<sub>+</sub>, (x − ξ)¹<sub>+</sub>, (x − ξ)²<sub>+</sub>, (x − ξ)³<sub>+</sub></span>: a jump in the value, in the slope, in the curvature, and in the third derivative.
+    Each constraint <b>deleted one column</b>, lowest power first. After three deletions only <span class="mexpr">(x − ξ)³<sub>+</sub></span> is left: the truncated power function.
+  </div>
+  <div class="callout">
+    <strong>Many bases, one spline</strong>
+    The truncated power basis is the easiest to understand. Software uses another one, <b>B-splines</b>: little bumps, each one non-zero over only four neighboring pieces.
+    They span exactly the same curves and behave better in floating point (big powers of big numbers lose digits). Different columns, different coefficients, the <b>same fitted curve</b>.
+    The lab checks it: your truncated-power fit and ISLP's <code>bs()</code> give the same RSS to 9 digits.
+  </div>
+
+  <!-- ─────────────────────────────── 6. Knots: cubic vs natural -->
+  <h2 id="knots">6. Drag the knots: cubic and natural splines</h2>
+  <p>One problem is left. A cubic spline is free to bend hard <b>outside the outermost knots</b>, where it has the fewest points. Its band gets "fairly wild" there.
+    A <b>natural spline</b> adds a boundary rule: beyond the two <b>boundary knots</b> the function must be a straight line. Two constraints at each end.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="kn-svg" class="pic-svg" viewBox="0 0 560 400" role="img" aria-label="A spline fit to the wage data with draggable knots"></svg>
+          <p class="stage-caption"><b>Drag the <span class="s-neutral">●</span> knots.</b> <span class="s-pred">━</span> the chosen spline · <span class="s-unc">▒</span> its ± 2 SE band · <span class="s-pred">┅</span> the other kind · ┊ boundary knots at 18 and 80.</p></div>
+        <div class="btn-row pick" id="kn-kind">
+          <button data-kind="cubic" aria-pressed="true">Cubic spline</button>
+          <button data-kind="natural" aria-pressed="false">Natural cubic spline</button>
+        </div>
+        <div class="btn-row">
+          <button id="kn-add">＋ knot</button>
+          <button id="kn-del">− knot</button>
+          <button id="kn-quant">Knots at quantiles</button>
+          <button id="kn-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="readout col">
+          <span>interior knots K <b class="s-neutral" id="kn-k"></b></span>
+          <span>coefficients, intercept included <b class="s-param" id="kn-cols"></b></span>
+          <span>SE at age 18 <b class="s-unc" id="kn-se18"></b></span>
+          <span>SE at age 80 <b class="s-unc" id="kn-se80"></b></span>
+          <span>training <span class="s-loss">RSS</span> <b class="s-loss" id="kn-rss"></b></span>
+          <span>leave-one-out CV error <b class="s-val" id="kn-loo"></b></span>
+        </div>
+        <div class="codeline" id="kn-code"></div>
+        <p class="status" id="kn-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Calm the ends</strong>
+    <ol>
+      <li>Start: cubic spline, knots at 25, 40, 60 (the book's lab). Read the SE at age 80.</li>
+      <li>Switch to <b>Natural</b>. Same knots, 2 coefficients fewer. The SE at both ends drops by more than 40%; the middle of the curve hardly moves.</li>
+      <li>Drag a knot into the steep part (ages 20–30), then far right (70+). More knots where the curve changes fast = a better fit there.</li>
+      <li>Add knots up to 8. The RSS creeps down. The cross-validation error does not: Section 7.</li>
+    </ol>
+  </div>
+  <div class="callout warn" id="df-count">
+    <strong>⚠ Three ways to count "degrees of freedom" (ISLP's own footnote)</strong>
+    <div class="table-scroll"><table class="calls">
+      <tr><th>Spline with K interior knots</th><th>Coefficients, intercept included</th><th style="min-width: 190px">What you pass to ISLP</th></tr>
+      <tr><td>cubic</td><td>K + 4</td><td><code>bs('age', df=K + 3)</code>: the intercept is not counted</td></tr>
+      <tr><td>natural cubic</td><td>K + 2</td><td><code>ns('age', df=K + 1)</code>: the intercept is not counted</td></tr>
+    </table></div>
+    Why K + 2? Count the two boundary knots as knots: K + 2 knots, so (K + 2) + 4 coefficients as a cubic spline. The two straight ends cost 2 constraints each: minus 4.
+    The book's example: "four degrees of freedom" = <code>ns(df=4)</code> = 3 interior knots = 5 coefficients with the intercept.
+    The next lesson meets a third convention: pygam counts the intercept in.
+  </div>
+
+  <!-- ─────────────────────────────── 7. Choosing knots -->
+  <h2 id="choose">7. How many knots, and where?</h2>
+  <ul>
+    <li><b>Where:</b> a spline is most flexible where the knots are dense. You could put more knots where f changes fast. In practice people place them <b>uniformly</b>:
+      ask for a df, and the software puts the knots at <b>uniform quantiles</b> of x. Three knots → the 25th, 50th and 75th percentile of age: 33.75, 42 and 51.</li>
+    <li><b>How many:</b> try several and let <b>cross-validation</b> decide (<a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#k-fold">10-09 §5</a>): hold out a part, fit the spline on the rest, score the held-out part, repeat.</li>
+  </ul>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="cv-svg" viewBox="0 0 560 340" role="img" aria-label="Cross-validated mean squared error against the degrees of freedom of a natural and a cubic spline"></svg>
+          <p class="legendline"><span class="s-val">━●</span> natural cubic spline · <span class="s-val">┅</span> cubic spline · df as ISLP counts them (without the intercept)</p></div>
+      </div>
+      <div>
+        <div class="stage"><svg id="p15-svg" class="pic-svg" viewBox="0 0 560 340" role="img" aria-label="A natural spline with 15 degrees of freedom next to a degree-15 polynomial"></svg>
+          <p class="legendline"><span class="s-pred">━</span> natural spline, 15 df · <span style="color:var(--neg);font-weight:700">━</span> this page: degree-15 polynomial (ISLP Figure 7.7)</p></div>
+      </div>
+    </div>
+    <p class="status" id="cv-status"></p>
+  </div>
+  <ul>
+    <li><b>Left</b> (ISLP Figure 7.6): a line (1 df) is clearly not enough. From about <b>3 df</b> (natural) or <b>4 df</b> (cubic) on, the curve is flat. More knots buy nothing.
+      The book uses 10-fold CV; this chart uses leave-one-out, which for least squares costs one fit (<a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#shortcut">10-09 §4</a>, the book says so itself in 7.5.2). The lab runs the 10-fold version: 1675.5 for 1 df, 1594.7 for 3 df.</li>
+    <li><b>Right</b>: both curves have 15 degrees of freedom. The polynomial got them from a <b>high degree</b> and goes wild at the tails.
+      The spline got them from <b>more knots at a fixed degree 3</b> and stays reasonable. That is why "regression splines often give superior results to polynomial regression".</li>
+  </ul>
+  <p>With several predictors (GAMs, next lesson) nobody cross-validates every term. The book's habit: fix <b>about 4 df per term</b>.</p>
+
+  <!-- ─────────────────────────────── 8. Code -->
+  <h2 id="code">8. The book's code (ISLP lab 7.8.1–7.8.2)</h2>
+  <p>ISLP's lab builds every model of this page from three ingredients: a <b>transform</b> that makes the columns, <code>sm.OLS</code> that fits them, and <code>summarize</code> / <code>get_prediction</code> that read the result.
+    All calls below were run on today's versions (ISLP 0.6.0, statsmodels 0.15); the numbers are theirs.</p>
+<pre><span class="k-dim"># imports the lab adds for this chapter</span>
+from ISLP.models import (summarize, poly, ModelSpec as MS, bs, ns)
+from ISLP.transforms import (BSpline, NaturalSpline)
+from statsmodels.stats.anova import anova_lm
+
+Wage = load_data('Wage');  y = Wage['wage'];  age = Wage['age']
+
+<span class="k-dim"># 1 · polynomial regression (7.1)</span>
+poly_age = MS([<span class="k-set">poly('age', degree=4)</span>]).fit(Wage)        <span class="k-dim"># fit: learn what the transform needs, on the training rows</span>
+M = sm.OLS(y, poly_age.transform(Wage)).fit()           <span class="k-dim"># transform: make the 5 columns</span>
+summarize(M)                                            <span class="k-dim"># coef, std err, t, P&gt;|t|</span>
+
+age_grid = np.linspace(age.min(), age.max(), 100)       <span class="k-dim"># look at the curve on a grid</span>
+age_df = pd.DataFrame({'age': age_grid})
+preds = M.get_prediction(poly_age.transform(age_df))    <span class="k-dim"># the SAME stored transform on new rows</span>
+<span class="k-unc">bands = preds.conf_int(alpha=0.05)</span>                      <span class="k-dim"># lower and upper curve: the 95% band</span>
+preds.predicted_mean                                    <span class="k-dim"># the fitted curve</span></pre>
+  <div class="table-scroll"><table class="calls">
+    <tr><th>Call</th><th>What it does</th></tr>
+    <tr><td><code>poly('age', degree=4)</code></td><td>A helper that sets up the transformer <code>Poly()</code>. It makes <b>orthogonal polynomials</b>: four columns that span x … x⁴ but are uncorrelated with each other. Raw powers: <code>poly('age', degree=4, raw=True)</code>.</td></tr>
+    <tr><td><code>MS([...]).fit(Wage)</code></td><td>Stores the parameters of the transform (here: how to orthogonalize) from the training data. <code>.transform(new_df)</code> reuses them. The fit-on-train rule of <a href="../02-classic-ml/02-01-linear-regression.html#scaling">02-01 §5</a>.</td></tr>
+    <tr><td><code>M.get_prediction(Xnew)</code></td><td>Predictions with their standard errors. <code>.predicted_mean</code>, <code>.se_mean</code> (the SE of this page), <code>.conf_int(alpha=0.05)</code>.</td></tr>
+    <tr><td><code>anova_lm(*fits)</code></td><td>The F-tests of Section 1 for a list of nested fitted models. The <code>*</code> unpacks the list into separate arguments.</td></tr>
+  </table></div>
+  <div class="callout">
+    <strong>Orthogonal or raw: the same curve, different coefficients</strong>
+    <code>summarize(M)</code> prints 447.07, −478.32, 125.52, −77.91 for the four <code>poly</code> columns. With raw powers you would get four other numbers. The <b>fitted curve and the band are identical</b>;
+    the lab checks your raw-power SE against the book's to 5 digits. One bonus of the orthogonal version: each coefficient's t-test is the ANOVA step for that degree.
+    The table's t for the squared term is −11.983, and (−11.983)² = 143.59, the first F in Section 1.
+  </div>
+<pre><span class="k-dim"># choose the degree by F-tests (five nested models)</span>
+models = [MS([poly('age', degree=d)]) for d in range(1, 6)]
+Xs = [model.fit_transform(Wage) for model in models]
+anova_lm(*[sm.OLS(y, X_).fit() for X_ in Xs])           <span class="k-dim"># F: 143.59, 9.89, 3.81, 0.80</span>
+
+<span class="k-dim"># polynomial logistic regression (7.3)</span>
+X = poly_age.transform(Wage)
+high_earn = Wage['high_earn'] = y &gt; 250
+glm = sm.GLM(y &gt; 250, X, <span class="k-set">family=sm.families.Binomial()</span>)   <span class="k-dim"># 10-08 §10</span>
+B = glm.fit()
+preds = B.get_prediction(poly_age.transform(age_df))
+bands = preds.conf_int(alpha=0.05)                      <span class="k-dim"># at age 80: 0.00 … 0.66</span>
+
+<span class="k-dim"># 2 · step function (7.5)</span>
+cut_age = <span class="k-set">pd.qcut(age, 4)</span>                              <span class="k-dim"># 4 bins at the quartiles; pd.cut(age, [..]) for your own cutpoints</span>
+summarize(sm.OLS(y, pd.get_dummies(cut_age)).fit())     <span class="k-dim"># 94.158, 116.661, 119.189, 116.572</span></pre>
+  <ul>
+    <li><code>pd.qcut</code> returns an ordered categorical; <code>pd.get_dummies</code> makes <b>all four</b> 0/1 columns and the model has no intercept. So each coefficient is a bin mean directly. Same fit as (7.5), other coding.</li>
+    <li>The lab also draws a <b>rug plot</b>: one small tick per worker along the top (high earners) and bottom of the probability plot, with a little random jitter so equal ages do not hide each other.</li>
+  </ul>
+  <div class="callout warn">
+    <strong>The book …; today …</strong>
+    The lab's second ANOVA compares <code>MS(['education', poly('age', degree=d)])</code> for d = 1, 2, 3 and prints residual df 2997, 2996, 2995 with F = 113.99 and 4.73.
+    Today the same code prints residual df <b>2994, 2993, 2992</b> and F = <b>114.70</b> and <b>4.49</b> (p = 0.034, the book 0.030).
+    In ISLP 0.6 <code>education</code> is a categorical with 5 levels and becomes 4 dummy columns; the book's output treated it as one column. The conclusion is the same: the squared term helps, the cubic term is borderline.
+  </div>
+<pre><span class="k-dim"># 3 · splines (7.4)</span>
+bs_ = <span class="k-set">BSpline(internal_knots=[25,40,60], intercept=True)</span>.fit(age)
+bs_.transform(age).shape                                <span class="k-dim"># (3000, 7): K + 4 = 7 columns</span>
+
+bs_age = MS([<span class="k-set">bs('age', internal_knots=[25,40,60], name='bs(age)')</span>])
+M = sm.OLS(y, bs_age.fit_transform(Wage)).fit()         <span class="k-dim"># intercept + 6 spline coefficients</span>
+
+BSpline(df=6).fit(age).internal_knots_                  <span class="k-dim"># array([33.75, 42., 51.]): knots at the quartiles</span>
+
+bs_age0 = MS([bs('age', df=3, <span class="k-set">degree=0</span>)]).fit(Wage)      <span class="k-dim"># degree 0 = step functions</span>
+<span class="k-dim">#   intercept 94.158, then 22.349, 24.808, 22.781</span>
+
+ns_age = MS([<span class="k-set">ns('age', df=5)</span>]).fit(Wage)                 <span class="k-dim"># natural spline, 5 df + intercept</span>
+M_ns = sm.OLS(y, ns_age.transform(Wage)).fit()</pre>
+  <div class="table-scroll"><table class="calls">
+    <tr><th>Call</th><th>What it does</th></tr>
+    <tr><td><code>BSpline(...)</code>, <code>NaturalSpline(...)</code></td><td>The transformers (workhorses) in <code>ISLP.transforms</code>. They wrap <code>scipy.interpolate</code> and produce a B-spline basis. Cubic by default; <code>degree=</code> changes that.</td></tr>
+    <tr><td><code>bs(...)</code>, <code>ns(...)</code></td><td>The helpers for <code>ModelSpec</code>, like <code>poly</code> for <code>Poly</code>. They assume <code>intercept=False</code>: one basis column is dropped because the model has its own intercept. Hence 6 coefficients, not 7.</td></tr>
+    <tr><td><code>internal_knots=[...]</code> or <code>df=</code></td><td>Give the knots yourself, or give a df and get knots at uniform quantiles. Not both.</td></tr>
+    <tr><td><code>name='bs(age)'</code></td><td>A short label for the coefficient table. The default name repeats the whole call.</td></tr>
+  </table></div>
+  <div class="callout">
+    <strong>Why 94.158 + 22.349 is not 116.661</strong>
+    <code>bs(degree=0)</code> and <code>qcut</code> cut at the same three quartiles, yet the second bin's mean comes out as 116.507 in one and 116.661 in the other.
+    The book's answer: "<code>qcut()</code> uses ≤, while <code>bs()</code> uses &lt; when deciding bin membership". The 42-year-olds sit exactly on a cutpoint and land in different bins. The lab reproduces both numbers.
+    (The book prints "≈ 116.611" here: a typo for 116.661, its own table eight cells earlier.)
+  </div>
+
+  <!-- ─────────────────────────────── 9. Double descent -->
+  <h2 id="double-descent">9. Double descent: past the point of interpolation</h2>
+  <p>Everything so far, and all of <a href="../02-classic-ml/02-05-overfitting-and-regularization.html">02-05</a>, says: test error is U-shaped. Too flexible = you fit the noise. And a model that <b>interpolates</b>,
+    that hits every training point with zero training error, is the worst case.</p>
+  <p>ISLP 10.8 shows a case where that is not the end of the story. The set-up, the book's own:</p>
+  <ul>
+    <li>n = <b>20</b> training points from <span class="mexpr">Y = sin(X) + ε</span>, X uniform on [−5, 5], noise σ = 0.3.</li>
+    <li>Fit a <b>natural spline with <span class="s-neutral">d</span> basis functions</b> by least squares. d = 2 is a line. d = 20 has as many coefficients as points.</li>
+    <li>For <b>d &gt; 20</b> there are more coefficients than points. Infinitely many β̂ give zero error. Take the one with the <b>smallest Σ β̂<sub>j</sub>²</b>: the <b>minimum-norm solution</b>.</li>
+  </ul>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="dd-fit" class="pic-svg" viewBox="0 0 560 340" role="img" aria-label="Twenty points, the true sine curve and the fitted natural spline with d basis functions"></svg>
+          <p class="legendline"><span class="s-data">●</span> 20 training points · <span class="s-neutral">┅</span> the truth, sin(x) · <span class="s-pred">━</span> the fit with d basis functions</p></div>
+        <div id="dd-d"></div>
+        <div class="btn-row pick" id="dd-method" style="--pick: var(--neutral)">
+          <button data-method="min" aria-pressed="true">Least squares / minimum norm</button>
+          <button data-method="ridge" aria-pressed="false">Ridge, λ = 0.01</button>
+        </div>
+        <div class="btn-row">
+          <button class="primary" id="dd-play">▶ Sweep d from 2 to 80</button>
+          <button id="dd-new">New 20 points</button>
+          <button id="dd-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="stage"><svg id="dd-chart" viewBox="0 0 560 340" role="img" aria-label="Training and test error against the number of basis functions, on a log scale"></svg>
+          <p class="legendline"><span class="s-train">━</span> training error · <span class="s-test">━</span> test error · <span class="s-test">┅</span> test error with ridge · ┊ d = n = 20, the interpolation threshold</p></div>
+        <div class="readout tight">
+          <span>d <b class="s-neutral" id="dd-dv"></b></span>
+          <span>training MSE <b class="s-train" id="dd-train"></b></span>
+          <span>test MSE <b class="s-test" id="dd-test"></b></span>
+          <span>Σ β̂² <b class="s-param" id="dd-norm"></b></span>
+        </div>
+        <p class="status" id="dd-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Down, up, and down again</strong>
+    <ol>
+      <li>Press <b>Sweep</b>. First descent: the classic U, with its minimum near d = 6.</li>
+      <li>Near <b>d = 20</b> the training error hits 0 and the fit goes wild between the points. The test error is dozens of times higher than at d = 6.</li>
+      <li>Keep going. At d = 42 and d = 80 the curve <b>still passes through every point</b>, but calmly. Test error falls again: the <b>second descent</b>.</li>
+      <li>Watch Σ β̂² while you sweep past 20. It collapses. That number is the story.</li>
+      <li>Switch to <b>Ridge</b>. No peak at all, and a lower test error around d = 20 … 40 than the minimum-norm fit ever reaches there.</li>
+    </ol>
+  </div>
+  <p>Why can a bigger model be calmer? Because of which solution it picks:</p>
+  <div class="formula wrap" id="mn-formula">
+    <span class="eq"><span class="s-param" data-sym="beta">β̂</span> = <span data-sym="argmin">the β with the smallest</span></span> <span class="eq cont"><span data-sym="norm"><span data-sym="sum">Σ</span><sub>j</sub> <span class="s-param" data-sym="bj">β<sub>j</sub></span>²</span></span> <span class="eq"><span data-sym="st">among all β with</span> &nbsp; <span data-sym="fit"><span class="s-data" data-sym="X">X</span><span class="s-param">β</span> = <span class="s-data" data-sym="y">y</span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">X</dt><dd>the n × d matrix of basis-function values. More columns than rows when d &gt; n.</dd>
+    <dt>Xβ = y</dt><dd>zero training error: the fit goes through every point. With d &gt; n, infinitely many β do this.</dd>
+    <dt>Σ β<sub>j</sub>²</dt><dd>the squared length of β (the squared ℓ<sub>2</sub> norm of <a href="../02-classic-ml/02-05-overfitting-and-regularization.html#regularization">02-05 §4</a>). Small = no huge coefficients that cancel each other = a calm curve.</dd>
+  </dl>
+  <ul>
+    <li><b>At d = 20</b> there is exactly <b>one</b> way to hit 20 points with 20 basis functions. You get whatever it is, and it is extreme.</li>
+    <li><b>At d = 42 or 80</b> there are infinitely many ways. The minimum-norm rule picks the <b>calmest</b> of them. More columns = more candidates = an even calmer winner.</li>
+  </ul>
+  <div class="callout warn">
+    <strong>What double descent does <u>not</u> say</strong>
+    <ul>
+      <li><b>The bias–variance trade-off still holds.</b> The x-axis is the problem: "number of basis functions" stops measuring flexibility once the model interpolates. The minimum-norm spline with d = 42 has <b>lower variance</b> than the one with d = 20.</li>
+      <li><b>It needs a high signal-to-noise ratio.</b> Here Var(f(X)) / σ² = 5.9: the points lie close to the truth, so passing through them is not a disaster. With noisy labels it is.</li>
+      <li><b>Regularized fits do not show it, and usually win.</b> Ridge never interpolates, so there is no peak. In this very example the book notes that ridge "would have obtained better test error results".</li>
+      <li><b>Do not rely on it.</b> For neural networks the book's advice is the same: zero training error is "not always optimal"; weight decay and early stopping (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#early-stopping">02-05 §5</a>) avoid interpolation and still test very well.</li>
+    </ul>
+  </div>
+  <div class="callout">
+    <strong>Why this is in the deep learning chapter</strong>
+    Large networks have far more weights than training examples and are often trained to zero training error. They still generalize.
+    The book's explanation: on high signal-to-noise problems (images, translation), stochastic gradient descent "naturally lends itself to selecting a smooth interpolating model".
+    It acts like the minimum-norm rule without being asked. The same idea is behind the maximal margin classifier of <a href="../12-trees-and-svms/12-04-support-vector-classifiers.html#problem">12-04 §3</a>: zero training error, smallest ‖w‖.
+  </div>
+  <div class="callout">
+    <strong>One choice of ours</strong>
+    The book does not say where its boundary knots are. Here they are fixed at −5 and 5, the ends of the range of X, so no test point lies outside the knots. The d − 2 interior knots are at uniform quantiles of the 20 training x's, as in the book's footnote.
+    The lab uses the same 20 points as this widget's start, so its numbers match the ones you see.
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Basis functions</b>: turn x into columns b<sub>1</sub>(x) … b<sub>K</sub>(x), then ordinary least squares. All of Module 10's inference still applies.</li>
+      <li><b>Polynomial</b>: columns x … x<sup>d</sup>. Keep d ≤ 3–4. Read the curve on a grid, with its <span class="s-unc">± 2 SE</span> band: <span class="mexpr">Var f̂(x<sub>0</sub>) = ℓ<sub>0</sub>ᵀ Ĉ ℓ<sub>0</sub></span>. The band is widest at the ends.</li>
+      <li><b>Step function</b>: 0/1 columns per bin. β<sub>0</sub> = the first bin's mean, β<sub>j</sub> = the difference to it. Misses trends inside a bin.</li>
+      <li><b>Piecewise cubic</b> with one knot: 8 df. Continuity, same slope, same curvature: 8 → 7 → 6 → <b>5</b> = a <b>cubic spline</b>. K knots: K + 4 df.</li>
+      <li><b>Truncated power basis</b> <span class="mexpr">(x − ξ)³<sub>+</sub></span>: one extra column per knot. Only the third derivative jumps there.</li>
+      <li><b>Natural spline</b>: a straight line beyond the boundary knots. Calmer ends, 2 coefficients fewer.</li>
+      <li><b>Knots</b>: at uniform quantiles; how many, by cross-validation. Splines get flexible by adding knots, not degree, which is why they beat high-degree polynomials.</li>
+      <li><b>Double descent</b>: past d = n the minimum-norm interpolant gets calmer and the test error falls again. It does not beat a well-regularized fit, and it does not break bias–variance.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/11-04_polynomials_and_splines.py</code></strong><br>
+    You build the design matrices yourself: polynomial, steps, the truncated power basis, the 8 → 5 ladder and a natural spline. You compute the ±2 SE band from Ĉ, place knots at quantiles, pick the df by 10-fold CV, and reproduce double descent with <code>np.linalg.pinv</code> next to ridge. A last part runs the book's lab 7.8.1–7.8.2 and checks your numbers against <code>poly</code>, <code>bs</code> and <code>ns</code>.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Book</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i> (ISLP), <b>chapter 7, "Moving Beyond Linearity"</b>:
+    7.1 Polynomial Regression, 7.2 Step Functions, 7.3 Basis Functions, 7.4 Regression Splines (7.4.1–7.4.5), lab 7.8.1–7.8.2; and <b>chapter 10</b>, 10.8 Interpolation and Double Descent.
+    Same order as this page, with 10.8 moved here because its example is a natural spline.
+    <br><b>Labeled differences:</b> the book's Figures 7.3 and 7.4 use "a subset of the Wage data"; here every fit uses all 3,000 rows ·
+    Figure 7.6 is 10-fold CV, the chart in Section 7 is leave-one-out (the lab does 10-fold) · the "same slope" stage (6 df) and the column-deleting view of the constraints are additions ·
+    the boundary knots of the double-descent example are our choice · the test error there is computed against the true curve plus σ², not on a random test sample · what Fourier series and wavelets are for is an addition.
+    <br><b>Sources the book cites:</b> none in 7.1–7.4. For 10.8 the book gives no reference in the text; the term "double descent" comes from Belkin, Hsu, Ma &amp; Mandal (2019), <i>Reconciling modern machine-learning practice and the classical bias–variance trade-off</i> (this citation is our addition).
+    <b>Next in the book:</b> 7.5 Smoothing Splines (<a href="11-05-smoothing-splines-and-gams.html">11-05</a>).
+  </div>
+
+  <div class="next-prev">
+    <a href="11-03-principal-components.html"><small>◀ Previous</small>11-03 · Principal components</a>
+    <a class="next" href="11-05-smoothing-splines-and-gams.html"><small>Next ▶</small>11-05 · Smoothing splines and GAMs</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+  /* ISLP's Wage data (3,000 workers), added up per age: [age, rows, Σ wage, Σ wage², rows with wage > 250]. A least squares fit that only uses age
+   * needs nothing else: fitting these 61 weighted rows gives exactly the coefficients, RSS and standard errors of the fit to all 3,000 rows. */
+  const WAGE_BY_AGE = [[18,11,709.42,47069.0,0],[19,14,755.87,44493.1,0],[20,20,1380.67,97548.1,0],[21,15,1138.6,97358.0,0],[22,38,2745.56,210889.6,0],[23,45,3362.87,268400.6,0],[24,32,2742.28,260219.7,0],[25,56,4785.81,428618.8,0],[26,47,4636.71,507581.8,1],[27,53,4967.31,501521.0,0],[28,59,5823.52,619348.2,0],[29,58,5805.59,610346.5,0],[30,74,7884.13,896795.9,0],[31,63,6576.24,740427.1,0],[32,78,7895.19,872109.0,1],[33,87,9409.01,1167219.7,3],[34,76,8435.24,1038828.4,1],[35,75,8356.91,1051293.6,2],[36,66,7737.1,1022956.7,2],[37,77,8488.26,1052598.1,1],[38,83,10973.5,1677454.5,5],[39,89,10335.34,1394220.9,4],[40,113,13252.59,1763320.5,3],[41,92,10597.56,1367512.8,3],[42,88,10369.07,1330600.5,1],[43,98,12267.75,1838120.5,7],[44,93,10785.43,1384746.3,2],[45,95,11639.38,1579457.9,2],[46,80,9849.39,1426392.4,5],[47,98,11681.68,1544510.6,2],[48,93,10639.28,1355854.3,2],[49,83,9969.96,1348749.2,3],[50,95,10707.1,1334188.9,1],[51,82,9837.17,1353051.5,4],[52,69,7478.39,886626.3,0],[53,62,7613.62,1061004.5,3],[54,68,8102.44,1071314.1,2],[55,65,7633.3,997226.7,2],[56,62,7186.03,923104.0,2],[57,42,5175.19,720819.2,2],[58,57,6563.99,913000.9,3],[59,39,4890.28,706685.5,2],[60,37,4417.94,607569.8,2],[61,33,4094.46,564389.9,1],[62,30,3508.27,489641.7,2],[63,27,3446.16,524131.3,2],[64,11,1129.73,120716.5,0],[65,8,766.08,76065.7,0],[66,13,1550.33,217673.6,1],[67,7,788.75,97841.1,0],[68,4,403.82,41473.5,0],[69,5,462.26,49404.7,0],[70,6,545.08,52871.7,0],[71,8,795.99,79887.3,0],[72,3,370.12,52183.7,0],[73,5,417.81,38244.2,0],[74,3,318.58,36931.3,0],[75,2,138.78,10141.5,0],[76,3,327.66,42680.8,0],[77,1,99.69,9938.0,0],[80,4,344.59,29803.1,0]];
+  /* 400 of the 3,000 workers, drawn at random, for the scatter only: age, wage (thousand $) */
+  const WAGE_DOTS = [[52,128.7],[39,134.7],[54,134.7],[38,200.5],[51,101.4],[27,66.2],[28,34.6],[43,152.8],[41,88.0],[58,94.1],[42,85.4],[47,131.2],[22,81.3],[46,95.2],[39,112.1],[55,114.5],[61,106.9],[58,88.0],[37,106.9],[51,65.1],[40,177.0],[33,81.3],[43,123.9],[45,73.8],[55,85.4],[39,103.9],[25,89.5],[37,94.1],[40,68.6],[38,62.4],[40,109.8],[32,104.9],[73,90.5],[29,91.7],[36,95.2],[48,104.9],[52,52.2],[61,177.0],[25,73.8],[41,131.0],[45,118.9],[60,85.4],[53,97.5],[30,95.2],[30,118.9],[45,163.5],[43,191.6],[57,118.9],[48,127.1],[27,127.1],[38,97.5],[40,115.4],[50,95.2],[58,104.9],[38,103.9],[30,95.2],[51,151.0],[34,90.5],[47,105.9],[30,104.9],[59,108.9],[45,131.0],[52,23.0],[54,115.2],[50,88.0],[47,54.6],[18,41.7],[56,109.8],[38,104.9],[52,88.0],[61,196.1],[51,97.5],[75,53.4],[51,123.1],[46,94.1],[47,272.3],[40,148.4],[64,118.9],[32,109.4],[28,76.9],[32,103.9],[41,144.5],[39,134.7],[58,135.6],[54,277.8],[38,94.1],[44,94.1],[53,89.2],[32,84.0],[45,99.7],[43,97.5],[34,91.7],[44,141.8],[27,116.2],[40,193.9],[51,267.9],[35,85.9],[62,109.8],[58,79.9],[28,117.1],[42,81.3],[45,129.1],[24,63.2],[56,132.5],[43,99.7],[29,95.2],[56,82.0],[39,118.9],[55,118.9],[35,68.5],[48,118.9],[33,55.1],[42,148.4],[36,115.4],[39,73.8],[44,267.9],[56,118.9],[36,81.3],[44,144.5],[72,88.0],[48,81.7],[55,142.6],[44,160.6],[35,109.8],[50,92.9],[34,92.9],[46,94.1],[28,56.9],[50,101.8],[27,76.9],[20,82.7],[53,88.0],[31,133.2],[38,102.9],[50,54.6],[63,118.9],[47,81.3],[42,123.1],[35,131.7],[45,94.1],[41,132.5],[28,144.5],[41,81.3],[48,97.5],[31,84.0],[34,98.6],[35,139.0],[26,99.7],[51,148.4],[55,130.2],[39,106.9],[50,115.4],[32,91.7],[35,154.7],[62,80.6],[42,134.7],[40,97.5],[60,118.9],[42,85.4],[29,73.8],[20,75.0],[48,177.0],[48,109.8],[34,99.7],[62,148.4],[23,90.5],[32,123.1],[32,73.8],[50,134.7],[20,76.9],[26,99.7],[39,99.7],[45,107.9],[47,136.2],[41,94.1],[28,97.5],[48,117.1],[47,127.1],[57,272.3],[47,121.4],[29,73.8],[33,104.9],[35,73.8],[50,78.4],[26,38.2],[50,50.4],[35,123.1],[39,95.2],[22,73.8],[40,73.8],[45,148.4],[33,134.7],[49,191.6],[47,145.1],[40,114.5],[71,89.2],[59,89.2],[72,189.2],[38,104.9],[46,105.9],[45,138.3],[42,95.2],[39,148.4],[44,134.7],[47,118.9],[56,127.1],[30,138.3],[35,86.0],[20,61.2],[24,109.8],[57,148.4],[39,73.8],[50,91.7],[35,160.6],[54,133.2],[34,118.9],[54,73.8],[43,73.8],[35,109.8],[47,84.0],[51,118.9],[53,134.7],[46,101.8],[58,104.9],[50,104.9],[37,118.9],[32,88.0],[58,61.6],[40,75.6],[40,177.0],[24,43.7],[36,118.9],[62,89.5],[57,110.8],[44,71.7],[39,131.0],[23,73.8],[40,80.9],[51,107.9],[57,88.0],[25,99.7],[61,109.8],[38,118.7],[47,160.6],[51,79.9],[48,88.0],[31,65.1],[19,70.5],[30,127.1],[24,90.5],[32,109.8],[28,96.9],[44,104.9],[35,148.4],[40,91.7],[44,102.9],[28,104.9],[48,127.1],[49,51.8],[30,102.9],[46,104.9],[52,137.6],[30,81.3],[36,140.4],[34,148.4],[43,118.9],[23,65.1],[50,118.9],[41,109.8],[48,85.4],[60,147.1],[39,111.7],[55,81.3],[47,141.8],[26,268.3],[46,133.2],[26,95.2],[80,82.7],[54,200.5],[30,182.0],[57,88.0],[59,118.9],[45,109.8],[34,68.7],[33,81.3],[49,175.9],[40,94.1],[32,73.8],[39,116.3],[35,91.1],[35,124.7],[49,118.9],[41,148.4],[43,154.7],[26,67.0],[48,66.2],[25,88.0],[73,92.9],[40,131.7],[69,114.5],[42,160.6],[44,125.1],[55,101.8],[25,69.6],[46,276.8],[46,148.4],[40,131.0],[40,90.5],[49,166.3],[21,84.0],[30,53.0],[47,27.1],[45,127.1],[46,117.1],[32,76.9],[45,84.0],[53,73.8],[54,134.7],[26,86.7],[26,114.0],[44,114.5],[40,117.1],[54,101.8],[31,92.7],[25,85.4],[33,88.0],[46,144.5],[36,140.1],[31,97.5],[42,49.6],[29,101.8],[38,129.5],[56,40.4],[56,134.7],[39,107.9],[43,72.2],[49,160.6],[54,148.4],[46,141.8],[18,59.1],[49,152.5],[37,99.7],[55,88.0],[24,73.9],[50,177.0],[42,82.7],[38,131.7],[60,127.1],[47,160.6],[35,137.6],[22,75.0],[23,73.8],[42,148.4],[53,128.3],[56,268.3],[26,82.7],[26,131.0],[47,108.9],[57,82.7],[67,160.6],[49,134.7],[39,88.0],[39,128.7],[47,94.1],[60,118.9],[36,76.9],[48,108.9],[44,109.8],[51,105.9],[43,200.5],[40,163.5],[50,182.0],[50,88.0],[54,99.7],[74,70.5],[37,177.0],[66,148.4],[36,127.1],[52,61.2],[40,160.6],[53,134.7],[22,75.0],[38,104.9],[36,91.7],[52,136.9],[53,118.9],[54,79.9],[51,148.4],[38,84.0],[42,103.9],[44,99.7],[63,118.0],[51,98.6],[25,88.0],[26,78.4],[53,88.0],[39,99.7],[30,93.9],[50,132.5],[31,133.4]];
+  /* The 20 training points of the double-descent widget: X uniform on [−5, 5], Y = sin(X) + noise (σ = 0.3). numpy seed 2, the same points as in the lab. */
+  const DD_X = [-4.448534,-4.080841,-3.499377,-3.127474,-3.120989,-2.383879,-2.250306,-2.015089,-1.083752,-0.772153,-0.673692,0.622657,1.001005,1.331844,1.574330,1.692973,1.830648,2.285605,3.142257,4.674360];
+  const DD_Y = [1.217831,0.863525,0.449371,0.109033,-0.323829,-0.452308,-0.160870,-1.394448,-1.402543,-1.149129,-0.371438,0.621810,1.165516,1.188316,1.063165,1.077757,0.915500,1.015757,-0.339580,-1.125835];
+
+  /* ── Splines and least squares, small enough to read (no library). Used by every widget on this page. ──
+   * A "basis" is a function x → [b0(x), b1(x), …]: one row of the design matrix. Every fit below is least squares on such rows. */
+  const Spl = (() => {
+    /* Weighted least squares by Householder QR:  minimize Σ w_i (y_i − row_i·β)².
+     * Returns { beta, R } with R upper triangular and (XᵀWX)⁻¹ = R⁻¹ R⁻ᵀ, which is all a standard error needs. */
+    function lstsq(rows, y, w) {
+      const m = rows.length, k = rows[0].length;
+      const A = rows.map((r, i) => { const s = Math.sqrt(w ? w[i] : 1); return r.map((v) => v * s); });
+      const b = y.map((v, i) => v * Math.sqrt(w ? w[i] : 1));
+      for (let j = 0; j < k; j++) {
+        let norm = 0;
+        for (let i = j; i < m; i++) norm += A[i][j] * A[i][j];
+        norm = Math.sqrt(norm);
+        if (norm < 1e-300) continue;
+        const alpha = A[j][j] > 0 ? -norm : norm;
+        const v = new Array(m).fill(0);
+        for (let i = j; i < m; i++) v[i] = A[i][j];
+        v[j] -= alpha;
+        let vv = 0;
+        for (let i = j; i < m; i++) vv += v[i] * v[i];
+        if (vv < 1e-300) continue;
+        for (let c = j; c < k; c++) {
+          let dot = 0;
+          for (let i = j; i < m; i++) dot += v[i] * A[i][c];
+          const f = 2 * dot / vv;
+          for (let i = j; i < m; i++) A[i][c] -= f * v[i];
+        }
+        let dot = 0;
+        for (let i = j; i < m; i++) dot += v[i] * b[i];
+        const f = 2 * dot / vv;
+        for (let i = j; i < m; i++) b[i] -= f * v[i];
+      }
+      const R = A.slice(0, k).map((r) => r.slice());
+      const beta = new Array(k).fill(0);
+      for (let j = k - 1; j >= 0; j--) {
+        let s = b[j];
+        for (let c = j + 1; c < k; c++) s -= R[j][c] * beta[c];
+        beta[j] = Math.abs(R[j][j]) > 1e-12 ? s / R[j][j] : 0;
+      }
+      return { beta, R };
+    }
+    /* ℓᵀ (XᵀWX)⁻¹ ℓ  =  ‖R⁻ᵀ ℓ‖²   (forward substitution) */
+    function quad(R, l) {
+      const k = l.length, z = new Array(k).fill(0);
+      let total = 0;
+      for (let j = 0; j < k; j++) {
+        let s = l[j];
+        for (let c = 0; c < j; c++) s -= R[c][j] * z[c];
+        z[j] = Math.abs(R[j][j]) > 1e-12 ? s / R[j][j] : 0;
+        total += z[j] * z[j];
+      }
+      return total;
+    }
+    const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+
+    /* Fit a basis to data that is added up per x:  groups = [[x, rows, Σy, Σy²], …].
+     * Same numbers as a fit to the single rows: coefficients, RSS, σ̂², standard errors and the leave-one-out error. */
+    function fitGrouped(groups, basis) {
+      const rows = groups.map((g) => basis(g[0])), w = groups.map((g) => g[1]), ybar = groups.map((g) => g[2] / g[1]);
+      const { beta, R } = lstsq(rows, ybar, w);
+      const N = w.reduce((a, b) => a + b, 0), k = beta.length;
+      let rss = 0, loo = 0;
+      groups.forEach((g, i) => {
+        const f = dot(rows[i], beta), sq = g[3] - 2 * f * g[2] + g[1] * f * f;      // Σ (y − f)² over the rows of this x
+        rss += sq;
+        const hlev = quad(R, rows[i]);                                             // leverage of ONE row with this x (10-09 §4)
+        loo += sq / ((1 - hlev) * (1 - hlev));
+      });
+      const sigma2 = rss / (N - k);
+      return { beta, R, k, N, rss, sigma2, loo: loo / N, basis,
+        at: (x) => dot(basis(x), beta),
+        se: (x) => Math.sqrt(sigma2 * quad(R, basis(x))) };
+    }
+
+    /* ── bases ── */
+    const scale = (x, lo, hi) => (x - lo) / (hi - lo);
+    /* polynomial of degree d. Chebyshev polynomials of u = −1 … 1 span the same curves as 1, x, …, x^d, but stay between −1 and 1. */
+    function poly(d, lo, hi) {
+      return (x) => { const u = 2 * scale(x, lo, hi) - 1, r = [1, u]; for (let j = 2; j <= d; j++) r.push(2 * u * r[j - 1] - r[j - 2]); return r.slice(0, d + 1); };
+    }
+    /* step functions: 1, C1(x) … CK(x)   with Cj(x) = 1 when cj ≤ x < cj+1  (ISLP 7.4–7.5) */
+    function steps(cuts) {
+      return (x) => { const r = [1]; for (let j = 0; j < cuts.length; j++) r.push(x >= cuts[j] && (j === cuts.length - 1 || x < cuts[j + 1]) ? 1 : 0); return r; };
+    }
+    /* two polynomials of this degree that meet at one knot. smooth = number of constraints (0 … degree): each removes one column */
+    function piecewise(knot, smooth, lo, hi, degree = 3) {
+      const k = scale(knot, lo, hi);
+      return (x) => {
+        const u = scale(x, lo, hi), r = [];
+        for (let p = 0; p <= degree; p++) r.push(u ** p);
+        for (let p = smooth; p <= degree; p++) r.push(u >= k ? (u - k) ** p : 0);
+        return r;
+      };
+    }
+    /* every B-spline of this degree at x, or one of its derivatives (Cox–de Boor recursion; slow but short). t = the full knot list. */
+    function bsplineAll(x, t, degree, der = 0) {
+      const nb = t.length - degree - 1, last = t[t.length - 1];
+      const B = (i, k, d) => {
+        if (k === 0) return (x >= t[i] && x < t[i + 1]) || (x === last && t[i] < last && t[i + 1] === last) ? (d === 0 ? 1 : 0) : 0;
+        const a = t[i + k] - t[i], b = t[i + k + 1] - t[i + 1];
+        if (d > 0) return (a > 0 ? k / a * B(i, k - 1, d - 1) : 0) - (b > 0 ? k / b * B(i + 1, k - 1, d - 1) : 0);
+        return (a > 0 ? (x - t[i]) / a * B(i, k - 1, 0) : 0) + (b > 0 ? (t[i + k + 1] - x) / b * B(i + 1, k - 1, 0) : 0);
+      };
+      const out = [];
+      for (let i = 0; i < nb; i++) out.push(B(i, degree, der));
+      return out;
+    }
+    const fullKnots = (inner, lo, hi, degree) => [...Array(degree + 1).fill(lo), ...inner, ...Array(degree + 1).fill(hi)];
+    /* the four cubic B-splines that are not 0 at x (de Boor's recurrence): returns [index of the first one, their four values] */
+    function cubicAt(x, t) {
+      const nb = t.length - 4, N = [1, 0, 0, 0], left = [0, 0, 0, 0], right = [0, 0, 0, 0];
+      let k = 3;
+      while (k < nb - 1 && x >= t[k + 1]) k++;
+      for (let j = 1; j <= 3; j++) {
+        left[j] = x - t[k + 1 - j]; right[j] = t[k + j] - x;
+        let saved = 0;
+        for (let r = 0; r < j; r++) {
+          const den = right[r + 1] + left[j - r], temp = den > 0 ? N[r] / den : 0;
+          N[r] = saved + right[r + 1] * temp; saved = left[j - r] * temp;
+        }
+        N[j] = saved;
+      }
+      return [k - 3, N];
+    }
+    /* cubic spline with these interior knots: K + 4 columns, the constant included (ISLP's BSpline(intercept=True)) */
+    function bspline(inner, lo, hi) {
+      const t = fullKnots(inner, lo, hi, 3), nb = t.length - 4;
+      return (x) => { const [i0, N] = cubicAt(Math.min(hi, Math.max(lo, x)), t), r = new Array(nb).fill(0); for (let j = 0; j < 4; j++) r[i0 + j] = N[j]; return r; };
+    }
+    /* natural cubic spline: the cubic B-splines, restricted to curves whose second derivative is 0 at both boundary knots.
+     * K interior knots → K + 2 columns, the constant included (ISLP's NaturalSpline(intercept=True) does the same projection). */
+    function natural(inner, lo, hi) {
+      const t = fullKnots(inner, lo, hi, 3), m = t.length - 4;
+      const A = [bsplineAll(lo, t, 3, 2), bsplineAll(hi, t, 3, 2)];                // the two constraints: A · coefficients = 0
+      /* an orthonormal basis of the coefficient vectors that satisfy both: two Householder reflections applied to the identity */
+      const Q = Array.from({ length: m }, (_, i) => Array.from({ length: m }, (_, j) => (i === j ? 1 : 0)));
+      for (let j = 0; j < 2; j++) {
+        let norm = 0;
+        for (let i = j; i < m; i++) norm += A[j][i] * A[j][i];
+        norm = Math.sqrt(norm);
+        const v = new Array(m).fill(0);
+        for (let i = j; i < m; i++) v[i] = A[j][i];
+        v[j] -= A[j][j] > 0 ? -norm : norm;
+        const vv = dot(v, v);
+        if (vv < 1e-300) continue;
+        for (let c = j; c < 2; c++) { const f = 2 * dot(v, A[c]) / vv; for (let i = 0; i < m; i++) A[c][i] -= f * v[i]; }
+        for (let r = 0; r < m; r++) { const f = 2 * dot(Q[r], v) / vv; for (let i = 0; i < m; i++) Q[r][i] -= f * v[i]; }
+      }
+      return (x) => {
+        const [i0, N] = cubicAt(Math.min(hi, Math.max(lo, x)), t), r = new Array(m - 2);
+        for (let c = 2; c < m; c++) r[c - 2] = N[0] * Q[i0][c] + N[1] * Q[i0 + 1][c] + N[2] * Q[i0 + 2][c] + N[3] * Q[i0 + 3][c];
+        return r;
+      };
+    }
+    /* numpy's percentile (linear interpolation) for data that is added up per value: groups = [[x, rows, …], …], sorted by x */
+    function percentile(groups, p) {
+      const N = groups.reduce((a, g) => a + g[1], 0), pos = p / 100 * (N - 1), lo = Math.floor(pos), hi = Math.ceil(pos);
+      const valueAt = (rank) => { let seen = 0; for (const g of groups) { seen += g[1]; if (rank < seen) return g[0]; } return groups[groups.length - 1][0]; };
+      return valueAt(lo) + (pos - lo) * (valueAt(hi) - valueAt(lo));
+    }
+    const quantileKnots = (groups, count) => Array.from({ length: count }, (_, i) => percentile(groups, 100 * (i + 1) / (count + 1)));
+
+    /* ── logistic regression on added-up 0/1 data, by IRLS (10-08): groups = [[x, rows, …, …, rows with y = 1], …] ── */
+    function fitLogistic(groups, basis, rounds = 30) {
+      const rows = groups.map((g) => basis(g[0])), n = groups.map((g) => g[1]), yes = groups.map((g) => g[4]);
+      let beta = new Array(rows[0].length).fill(0), R = null;
+      const total = n.reduce((a, b) => a + b, 0), share = yes.reduce((a, b) => a + b, 0) / total;
+      beta[0] = 0; let eta = rows.map(() => Math.log(share / (1 - share)));
+      for (let it = 0; it < rounds; it++) {
+        const p = eta.map((e) => 1 / (1 + Math.exp(-e)));
+        const w = p.map((q, i) => Math.max(1e-10, n[i] * q * (1 - q)));
+        const z = eta.map((e, i) => e + (yes[i] / n[i] - p[i]) / Math.max(1e-10, p[i] * (1 - p[i])));
+        ({ beta, R } = lstsq(rows, z, w));
+        eta = rows.map((r) => Math.max(-30, Math.min(30, dot(r, beta))));
+      }
+      const sig = (e) => 1 / (1 + Math.exp(-e));
+      return { beta, R, at: (x) => sig(dot(basis(x), beta)), logit: (x) => dot(basis(x), beta), seLogit: (x) => Math.sqrt(quad(R, basis(x))),
+        band: (x, zcrit = 2) => { const e = dot(basis(x), beta), s = Math.sqrt(quad(R, basis(x))); return [sig(e - zcrit * s), sig(e + zcrit * s)]; } };
+    }
+
+    /* ── the minimum-norm least squares solution (ISLP 10.8), by a one-sided Jacobi SVD ──
+     * X: n × d. Returns the β with the smallest Σβ² among all β with the smallest RSS (numpy: np.linalg.pinv(X) @ y). */
+    function minNorm(X, y, rcond = 1e-10) {
+      const n = X.length, d = X[0].length, tall = n >= d;
+      /* work on the matrix with fewer columns: A = X (tall) or Xᵀ (wide); columns of A become orthogonal: A V = U Σ */
+      const rowsA = tall ? n : d, colsA = tall ? d : n;
+      const A = Array.from({ length: rowsA }, (_, i) => Array.from({ length: colsA }, (_, j) => (tall ? X[i][j] : X[j][i])));
+      const V = Array.from({ length: colsA }, (_, i) => Array.from({ length: colsA }, (_, j) => (i === j ? 1 : 0)));
+      for (let sweep = 0; sweep < 60; sweep++) {
+        let off = 0;
+        for (let p = 0; p < colsA - 1; p++) for (let q = p + 1; q < colsA; q++) {
+          let a = 0, b = 0, c = 0;
+          for (let i = 0; i < rowsA; i++) { a += A[i][p] * A[i][p]; b += A[i][q] * A[i][q]; c += A[i][p] * A[i][q]; }
+          if (Math.abs(c) <= 1e-15 * Math.sqrt(a * b) || c === 0) continue;
+          off = Math.max(off, Math.abs(c) / Math.sqrt(a * b));
+          const zeta = (b - a) / (2 * c), tt = Math.sign(zeta || 1) / (Math.abs(zeta) + Math.sqrt(1 + zeta * zeta));
+          const cs = 1 / Math.sqrt(1 + tt * tt), sn = cs * tt;
+          for (let i = 0; i < rowsA; i++) { const u = A[i][p], v = A[i][q]; A[i][p] = cs * u - sn * v; A[i][q] = sn * u + cs * v; }
+          for (let i = 0; i < colsA; i++) { const u = V[i][p], v = V[i][q]; V[i][p] = cs * u - sn * v; V[i][q] = sn * u + cs * v; }
+        }
+        if (off < 1e-14) break;
+      }
+      const sing = [];
+      for (let j = 0; j < colsA; j++) { let s = 0; for (let i = 0; i < rowsA; i++) s += A[i][j] * A[i][j]; sing.push(Math.sqrt(s)); }
+      const smax = Math.max(...sing), beta = new Array(d).fill(0);
+      /* X = U Σ Vᵀ (tall: A V = U Σ)  or  X = V Σ Uᵀ (wide).  β = Σ_j (1/σ_j) · (left_j · y) · right_j, small σ_j dropped */
+      for (let j = 0; j < colsA; j++) {
+        if (sing[j] <= rcond * smax) continue;
+        if (tall) {            // left_j = A[:, j] / σ_j (length n), right_j = V[:, j] (length d)
+          let uy = 0; for (let i = 0; i < n; i++) uy += A[i][j] * y[i];
+          for (let i = 0; i < d; i++) beta[i] += uy / (sing[j] * sing[j]) * V[i][j];
+        } else {               // left_j = V[:, j] (length n), right_j = A[:, j] / σ_j (length d)
+          let vy = 0; for (let i = 0; i < n; i++) vy += V[i][j] * y[i];
+          for (let i = 0; i < d; i++) beta[i] += vy / (sing[j] * sing[j]) * A[i][j];
+        }
+      }
+      return beta;
+    }
+    /* ridge: (XᵀX + λI) β = Xᵀy, by Gaussian elimination */
+    function ridge(X, y, lam) {
+      const d = X[0].length, M = Array.from({ length: d }, (_, i) => Array.from({ length: d + 1 }, (_, j) => (j === d ? 0 : (i === j ? lam : 0))));
+      X.forEach((r, i) => { for (let a = 0; a < d; a++) { M[a][d] += r[a] * y[i]; for (let b = 0; b < d; b++) M[a][b] += r[a] * r[b]; } });
+      for (let c = 0; c < d; c++) {
+        let piv = c;
+        for (let r = c + 1; r < d; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+        [M[c], M[piv]] = [M[piv], M[c]];
+        for (let r = c + 1; r < d; r++) { const f = M[r][c] / M[c][c]; for (let k = c; k <= d; k++) M[r][k] -= f * M[c][k]; }
+      }
+      const beta = new Array(d).fill(0);
+      for (let c = d - 1; c >= 0; c--) { let s = M[c][d]; for (let k = c + 1; k < d; k++) s -= M[c][k] * beta[k]; beta[c] = s / M[c][c]; }
+      return beta;
+    }
+    return { lstsq, quad, dot, fitGrouped, fitLogistic, poly, steps, piecewise, bspline, natural, bsplineAll, percentile, quantileKnots, minNorm, ridge };
+  })();
+</script>
+<script>
+  const { $, setText, setHtml, clamp, fmt, num, svg } = AiLab;
+  AiLab.markCurrentNav();
+
+  /* Live numbers for the formula explainers (end of this script). */
+  const LIVE = {}, EX = {};
+  const follow = (name, numbers, ...explainers) => { LIVE[name] = numbers; for (const key of explainers) if (EX[key]) EX[key].refresh(); };
+
+  const G = WAGE_BY_AGE, LO = 18, HI = 80, NROWS = G.reduce((a, g) => a + g[1], 0);
+  const AGE_TICKS = [20, 30, 40, 50, 60, 70, 80];
+  const million = (v) => `${fmt(v / 1e6, 3)} million`;
+  const setLine = (node, x1, y1, x2, y2) => { node.setAttribute("x1", x1); node.setAttribute("y1", y1); node.setAttribute("x2", x2); node.setAttribute("y2", y2); };
+  const show = (node, on) => { node.style.display = on ? "" : "none"; };
+
+  /* a curve f over [a, b] as an SVG path. Values far outside the window are cut back to just outside it. */
+  function pathOf(p, f, a, b, steps = 200) {
+    const span = p.yMax - p.yMin;
+    let d = "";
+    for (let i = 0; i <= steps; i++) {
+      const x = a + (b - a) * i / steps, y = clamp(f(x), p.yMin - span, p.yMax + span);
+      d += `${i ? "L" : "M"}${p.x(x).toFixed(1)},${p.y(y).toFixed(1)}`;
+    }
+    return d;
+  }
+  /* the area between f − k·se and f + k·se */
+  function bandOf(p, lower, upper, a, b, steps = 120) {
+    const span = p.yMax - p.yMin, cut = (v) => clamp(v, p.yMin - span, p.yMax + span);
+    let d = "";
+    for (let i = 0; i <= steps; i++) { const x = a + (b - a) * i / steps; d += `${i ? "L" : "M"}${p.x(x).toFixed(1)},${p.y(cut(upper(x))).toFixed(1)}`; }
+    for (let i = steps; i >= 0; i--) { const x = a + (b - a) * i / steps; d += `L${p.x(x).toFixed(1)},${p.y(cut(lower(x))).toFixed(1)}`; }
+    return `${d}Z`;
+  }
+  /* age–wage axes with the 400 sample workers */
+  function wagePlot(svgNode, yMin, yMax, yTicks) {
+    const p = AiLab.plot(svgNode, { xMin: 16, xMax: 82, yMin, yMax, xTicks: AGE_TICKS, yTicks, xLabel: "age", yLabel: "wage ($1,000)", pad: { right: 12, top: 12, bottom: 40 } });
+    for (const [a, w] of WAGE_DOTS) if (w >= yMin && w <= yMax) svg("circle", { class: "pt-sm", cx: p.x(a).toFixed(1), cy: p.y(w).toFixed(1), r: 2.2 }, p.layer);
+    return p;
+  }
+  /* a knot you can drag sideways (mouse, touch, arrow keys) */
+  function knotHandle(svgNode, p, yAt, onMove) {
+    const line = svg("line", { class: "knot-line" }, p.layer);
+    const dot = svg("circle", { class: "knot-handle", r: 9, tabindex: 0, role: "slider", "aria-label": "knot position (age)" }, p.layer);
+    let dragging = false;
+    const place = (x) => { setLine(line, p.x(x), p.y(p.yMin), p.x(x), p.y(p.yMax)); dot.setAttribute("cx", p.x(x)); dot.setAttribute("cy", p.y(yAt)); dot.setAttribute("aria-valuenow", x); };
+    dot.addEventListener("pointerdown", (event) => { dragging = true; try { dot.setPointerCapture(event.pointerId); } catch (error) { /* synthetic events have no capture */ } event.preventDefault(); });
+    dot.addEventListener("pointermove", (event) => { if (dragging) onMove(AiLab.pointerToData(svgNode, p, event)[0]); });
+    for (const name of ["pointerup", "pointercancel"]) dot.addEventListener(name, () => { dragging = false; });
+    dot.addEventListener("keydown", (event) => {
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+      if (step) { onMove(Number(dot.getAttribute("aria-valuenow")) + step); event.preventDefault(); }
+    });
+    return { place, remove() { line.remove(); dot.remove(); } };
+  }
+
+  /* ── 1. Polynomial regression with its band, and the logistic version ── */
+  const polyFits = {};
+  const polyFit = (d) => polyFits[d] || (polyFits[d] = Spl.fitGrouped(G, Spl.poly(d, LO, HI)));
+  {
+    const START = { degree: 4, x0: 45 };
+    const p = wagePlot($("pl-svg"), 0, 320, [0, 50, 100, 150, 200, 250, 300]);
+    const band = svg("path", { class: "band" }, p.layer), curve = svg("path", { class: "fit-curve" }, p.layer);
+    const x0Line = svg("line", { class: "x0-line" }, p.layer), x0Bar = svg("line", { class: "x0-bar" }, p.layer), x0Dot = svg("circle", { class: "x0-dot", r: 6 }, p.layer);
+
+    const lp = AiLab.plot($("lg-svg"), { xMin: 16, xMax: 82, yMin: 0, yMax: 0.2, xTicks: AGE_TICKS, yTicks: [0, 0.05, 0.1, 0.15, 0.2], xLabel: "age", yLabel: "Pr(wage > 250)", pad: { right: 12, top: 12, bottom: 40 } });
+    const logit = Spl.fitLogistic(G, Spl.poly(4, LO, HI));
+    svg("path", { class: "band", d: bandOf(lp, (x) => logit.band(x)[0], (x) => Math.min(0.2, logit.band(x)[1]), LO, HI) }, lp.layer);
+    svg("path", { class: "fit-curve", d: pathOf(lp, logit.at, LO, HI) }, lp.layer);
+    for (const g of G) {
+      if (g[1] > g[4]) svg("line", { class: "rug", x1: lp.x(g[0]), x2: lp.x(g[0]), y1: lp.y(0), y2: lp.y(0.007) }, lp.layer);
+      for (let j = 0; j < g[4]; j++) { const x = lp.x(g[0] - 0.4 + 0.8 * (j + 0.5) / g[4]); svg("line", { class: "rug", x1: x, x2: x, y1: lp.y(0.2), y2: lp.y(0.193) }, lp.layer); }
+    }
+    const lgLine = svg("line", { class: "x0-line" }, lp.layer), lgDot = svg("circle", { class: "x0-dot", r: 6 }, lp.layer);
+
+    const state = { ...START };
+    function render() {
+      const f = polyFit(state.degree), x = state.x0, y = f.at(x), se = f.se(x);
+      curve.setAttribute("d", pathOf(p, f.at, LO, HI));
+      band.setAttribute("d", bandOf(p, (v) => f.at(v) - 2 * f.se(v), (v) => f.at(v) + 2 * f.se(v), LO, HI));
+      setLine(x0Line, p.x(x), p.y(0), p.x(x), p.y(320));
+      setLine(x0Bar, p.x(x), p.y(clamp(y - 2 * se, 0, 320)), p.x(x), p.y(clamp(y + 2 * se, 0, 320)));
+      x0Dot.setAttribute("cx", p.x(x)); x0Dot.setAttribute("cy", p.y(clamp(y, 0, 320)));
+      setText("pl-f", fmt(y, 1)); setText("pl-se", fmt(se, 2)); setText("pl-band", `${fmt(y - 2 * se, 1)} … ${fmt(y + 2 * se, 1)}`);
+      setText("pl-df", `${state.degree + 1}`); setText("pl-rss", million(f.rss));
+      const mid = f.se(45), edge = f.se(80), st = $("pl-status");
+      st.className = `status ${state.degree <= 4 ? "good" : state.degree <= 8 ? "slow" : "bad"}`;
+      st.textContent = state.degree === 1 ? "A line cannot rise and fall. It misses the hump around age 45."
+        : state.degree <= 4 ? `Degree ${state.degree}: SE ${fmt(mid, 1)} at age 45, ${fmt(edge, 1)} at age 80. The band opens where the data is thin.`
+        : `Degree ${state.degree}: the SE at age 80 is ${fmt(edge, 1)} (degree 4: ${fmt(polyFit(4).se(80), 1)}). The RSS barely fell: ${million(f.rss)} vs ${million(polyFit(4).rss)}.`;
+      const b = logit.band(x);
+      setLine(lgLine, lp.x(x), lp.y(0), lp.x(x), lp.y(0.2));
+      lgDot.setAttribute("cx", lp.x(x)); lgDot.setAttribute("cy", lp.y(Math.min(0.2, logit.at(x))));
+      setText("lg-p", fmt(logit.at(x), 3)); setText("lg-band", `${fmt(b[0], 3)} … ${fmt(b[1], 3)}`);
+      follow("poly", { degree: state.degree, x0: state.x0 }, "se");
+    }
+    const sDeg = AiLab.slider($("pl-degree"), { label: "degree of the polynomial", symbol: "d", kind: "neutral", min: 1, max: 15, step: 1, value: START.degree, format: (v) => String(v), onInput: (v) => { state.degree = v; render(); } });
+    const sX = AiLab.slider($("pl-x0"), { label: "the age you ask about", symbol: "x₀", kind: "data", min: LO, max: HI, step: 1, value: START.x0, format: (v) => String(v), onInput: (v) => { state.x0 = v; render(); } });
+    $("pl-reset").addEventListener("click", () => { Object.assign(state, START); sDeg.reset(); sX.reset(); render(); });
+    render();
+  }
+
+  /* ── 2. Step functions ── */
+  {
+    const START = { k: 3, x0: 28, place: "quantile" };
+    const p = wagePlot($("st-svg"), 60, 140, [60, 80, 100, 120, 140]);
+    const layer = svg("g", {}, p.layer), x0Line = svg("line", { class: "x0-line" }, p.layer);
+    const state = { ...START };
+    const cutsOf = () => (state.place === "quantile" ? Spl.quantileKnots(G, state.k) : Array.from({ length: state.k }, (_, j) => LO + (HI - LO) * (j + 1) / (state.k + 1)));
+    function render() {
+      const cuts = cutsOf(), f = Spl.fitGrouped(G, Spl.steps(cuts)), edges = [LO, ...cuts, HI + 0.001];
+      const binOf = (x) => { let j = 0; while (j < cuts.length && x >= cuts[j]) j++; return j; };
+      layer.replaceChildren();
+      let rows = `<tr><th>Bin (age)</th><th>Rows</th><th>Fitted wage</th><th>Share &gt; 250</th></tr>`;
+      const here = binOf(state.x0);
+      for (let j = 0; j <= cuts.length; j++) {
+        const a = edges[j], b = Math.min(HI, edges[j + 1]), mid = (a + b) / 2, y = f.at(mid), se = f.se(mid);
+        svg("rect", { class: "band", x: p.x(a), width: Math.max(0, p.x(b) - p.x(a)), y: p.y(clamp(y + 2 * se, 60, 140)), height: Math.max(0, p.y(clamp(y - 2 * se, 60, 140)) - p.y(clamp(y + 2 * se, 60, 140))) }, layer);
+        svg("line", { class: "fit-curve", x1: p.x(a), x2: p.x(b), y1: p.y(y), y2: p.y(y) }, layer);
+        if (j) svg("line", { class: "knot-line", x1: p.x(a), x2: p.x(a), y1: p.y(60), y2: p.y(140) }, layer);
+        const inBin = G.filter((g) => binOf(g[0]) === j), n = inBin.reduce((s, g) => s + g[1], 0), yes = inBin.reduce((s, g) => s + g[4], 0);
+        const label = j === cuts.length ? `x ≥ ${num(a, 2)}` : `${num(a, 2)} ≤ x &lt; ${num(b, 2)}`;
+        const how = j === 0 ? `<span class="s-param">β̂<sub>0</sub></span> = <b class="s-pred">${fmt(y, 1)}</b>`
+          : `<span class="s-param">β̂<sub>0</sub> + β̂<sub>${j}</sub></span> = ${fmt(f.beta[0], 1)} ${f.beta[j] < 0 ? "−" : "+"} ${fmt(Math.abs(f.beta[j]), 1)} = <b class="s-pred">${fmt(y, 1)}</b>`;
+        rows += `<tr class="${j === here ? "on" : ""}"><td>${label}</td><td>${n}</td><td>${how}</td><td>${n ? fmt(100 * yes / n, 1) : "0.0"}%</td></tr>`;
+      }
+      $("st-table").innerHTML = rows;
+      setLine(x0Line, p.x(state.x0), p.y(60), p.x(state.x0), p.y(140));
+      /* inside the first bin: the younger and the older half */
+      const first = G.filter((g) => binOf(g[0]) === 0), half = first.reduce((s, g) => s + g[1], 0) / 2;
+      let seen = 0, young = [0, 0], old = [0, 0];
+      for (const g of first) { const side = seen < half ? young : old; side[0] += g[1]; side[1] += g[2]; seen += g[1]; }
+      const st = $("st-status");
+      st.className = "status slow";
+      st.textContent = old[0] ? `Inside the first bin the younger half earns ${fmt(young[1] / young[0], 1)} on average, the older half ${fmt(old[1] / old[0], 1)}. The step says ${fmt(f.beta[0], 1)} for both.`
+        : `The first bin holds one age only: ${fmt(f.beta[0], 1)}.`;
+      follow("steps", { x0: state.x0 }, "basis");
+    }
+    const sK = AiLab.slider($("st-k"), { label: "cutpoints", symbol: "K", kind: "neutral", min: 1, max: 8, step: 1, value: START.k, format: (v) => `${v} → ${v + 1} bins`, onInput: (v) => { state.k = v; render(); } });
+    const sX = AiLab.slider($("st-x0"), { label: "the age of one worker", symbol: "x", kind: "data", min: LO, max: HI, step: 1, value: START.x0, format: (v) => String(v), onInput: (v) => { state.x0 = v; render(); } });
+    $("st-place").addEventListener("click", (event) => {
+      const b = event.target.closest("button[data-place]"); if (!b) return;
+      state.place = b.dataset.place; AiLab.pressOne($("st-place"), "data-place", state.place); render();
+    });
+    $("st-reset").addEventListener("click", () => { Object.assign(state, START); sK.reset(); sX.reset(); AiLab.pressOne($("st-place"), "data-place", state.place); render(); });
+    render();
+  }
+
+  /* ── 4. Piecewise polynomials: constraints one by one ── */
+  {
+    const START = { knot: 50, mode: "0" }, SPAN = HI - LO, Y0 = 60, Y1 = 135;
+    const p = wagePlot($("pw-svg"), Y0, Y1, [60, 75, 90, 105, 120, 135]);
+    const left = svg("path", { class: "fit-curve" }, p.layer), right = svg("path", { class: "fit-curve" }, p.layer), jump = svg("line", { class: "jump-mark" }, p.layer);
+    const state = { ...START };
+    const handle = knotHandle($("pw-svg"), p, 64, (x) => { state.knot = clamp(Math.round(x * 2) / 2, 25, 73); render(); });
+    const TEXT = {
+      0: ["bad", (j) => `8 free coefficients. The two cubics miss each other by ${fmt(Math.abs(j[0]), 2)} thousand dollars at age ${num(state.knot, 1)}.`],
+      1: ["slow", () => "7: the values must match. The curve is in one piece, but it has a corner at the knot."],
+      2: ["slow", () => "6: the slopes must match too. No corner. The bend still changes abruptly."],
+      3: ["good", () => "5: value, slope and curvature all match. A cubic spline. Only its third derivative jumps at the knot."],
+      lin: ["good", () => "A linear spline: two straight lines that must meet. 4 coefficients − 1 constraint = 3."],
+    };
+    function render() {
+      const lin = state.mode === "lin", smooth = lin ? 1 : Number(state.mode), degree = lin ? 1 : 3;
+      const f = Spl.fitGrouped(G, Spl.piecewise(state.knot, smooth, LO, HI, degree));
+      left.setAttribute("d", pathOf(p, f.at, LO, state.knot - 1e-6, 100)); right.setAttribute("d", pathOf(p, f.at, state.knot, HI, 100));
+      /* the coefficient of (u − ξ)^q₊ times q! is the jump of the q-th derivative, in units of u = (age − 18) / 62 */
+      const jumps = [0, 0, 0, 0], fact = [1, 1, 2, 6];
+      for (let q = smooth; q <= degree; q++) jumps[q] = fact[q] * f.beta[degree + 1 + q - smooth] / SPAN ** q;
+      const yL = f.at(state.knot - 1e-6), yR = f.at(state.knot);
+      show(jump, Math.abs(jumps[0]) > 0.02);
+      setLine(jump, p.x(state.knot), p.y(clamp(yL, Y0, Y1)), p.x(state.knot), p.y(clamp(yR, Y0, Y1)));
+      handle.place(state.knot);
+      const forced = `<span class="s-pred">0 (forced)</span>`, free = (v, digits, unit) => `<span class="s-loss">${fmt(v, digits)}</span> ${unit}`;
+      setText("pw-df", String(f.k)); setText("pw-rss", million(f.rss));
+      setHtml("pw-j0", smooth > 0 ? forced : free(jumps[0], 2, "thousand $"));
+      setHtml("pw-j1", smooth > 1 ? forced : free(jumps[1], 2, "per year"));
+      setHtml("pw-j2", lin ? "0 (lines have none)" : smooth > 2 ? forced : free(jumps[2], 3, "per year²"));
+      const total = lin ? 4 : 8, boxes = $("pw-boxes");
+      boxes.replaceChildren();
+      for (let i = 0; i < total; i++) { const box = AiLab.el("i", i >= total - smooth ? "gone" : "", String(i + 1)); boxes.append(box); }
+      const [cls, text] = TEXT[state.mode], st = $("pw-status");
+      st.className = `status ${cls}`; st.textContent = text(jumps);
+    }
+    $("pw-pick").addEventListener("click", (event) => {
+      const b = event.target.closest("button[data-mode]"); if (!b) return;
+      state.mode = b.dataset.mode; AiLab.pressOne($("pw-pick"), "data-mode", state.mode); render();
+    });
+    $("pw-reset").addEventListener("click", () => { Object.assign(state, START); AiLab.pressOne($("pw-pick"), "data-mode", state.mode); render(); });
+    render();
+  }
+
+  /* ── 6. Draggable knots: cubic vs natural spline ── */
+  {
+    const START = { knots: [25, 40, 60], kind: "cubic" }, Y0 = 40, Y1 = 140, GAP = 3, MAXK = 8;
+    const p = wagePlot($("kn-svg"), Y0, Y1, [40, 60, 80, 100, 120, 140]);
+    for (const x of [LO, HI]) svg("line", { class: "knot-fixed", x1: p.x(x), x2: p.x(x), y1: p.y(Y0), y2: p.y(Y1) }, p.layer);
+    const band = svg("path", { class: "band" }, p.layer), ghost = svg("path", { class: "fit-ghost" }, p.layer), curve = svg("path", { class: "fit-curve" }, p.layer);
+    const state = { knots: [...START.knots], kind: START.kind };
+    let handles = [];
+    function moveKnot(i, x) {
+      const lo = i ? state.knots[i - 1] + GAP : LO + GAP, hi = i < state.knots.length - 1 ? state.knots[i + 1] - GAP : HI - GAP;
+      state.knots[i] = clamp(Math.round(x * 2) / 2, lo, hi); render();
+    }
+    function build() {
+      handles.forEach((h) => h.remove());
+      handles = state.knots.map((_, i) => knotHandle($("kn-svg"), p, 46, (x) => moveKnot(i, x)));
+      render();
+    }
+    function render() {
+      const fits = { cubic: Spl.fitGrouped(G, Spl.bspline(state.knots, LO, HI)), natural: Spl.fitGrouped(G, Spl.natural(state.knots, LO, HI)) };
+      const f = fits[state.kind], other = fits[state.kind === "cubic" ? "natural" : "cubic"], K = state.knots.length;
+      curve.setAttribute("d", pathOf(p, f.at, LO, HI)); ghost.setAttribute("d", pathOf(p, other.at, LO, HI));
+      band.setAttribute("d", bandOf(p, (v) => f.at(v) - 2 * f.se(v), (v) => f.at(v) + 2 * f.se(v), LO, HI));
+      handles.forEach((h, i) => h.place(state.knots[i]));
+      setText("kn-k", String(K)); setText("kn-cols", `${f.k}  (${state.kind === "cubic" ? "K + 4" : "K + 2"})`);
+      setText("kn-se18", fmt(f.se(LO), 2)); setText("kn-se80", fmt(f.se(HI), 2)); setText("kn-rss", million(f.rss)); setText("kn-loo", fmt(f.loo, 1));
+      const list = state.knots.map((k) => num(k, 1)).join(", ");
+      setText("kn-code", state.kind === "cubic" ? `bs('age', internal_knots=[${list}])   # df = ${K + 3}` : `ns('age', internal_knots=[${list}])   # df = ${K + 1}`);
+      const c80 = fits.cubic.se(HI), n80 = fits.natural.se(HI), st = $("kn-status");
+      st.className = `status ${state.kind === "natural" ? "good" : "slow"}`;
+      st.textContent = `SE at age 80: cubic ${fmt(c80, 1)}, natural ${fmt(n80, 1)} (${fmt(100 * (1 - n80 / c80), 0)}% less). At age 18: ${fmt(fits.cubic.se(LO), 1)} vs ${fmt(fits.natural.se(LO), 1)}.`;
+    }
+    $("kn-kind").addEventListener("click", (event) => {
+      const b = event.target.closest("button[data-kind]"); if (!b) return;
+      state.kind = b.dataset.kind; AiLab.pressOne($("kn-kind"), "data-kind", state.kind); render();
+    });
+    $("kn-add").addEventListener("click", () => {
+      if (state.knots.length >= MAXK) return;
+      const all = [LO, ...state.knots, HI];
+      let best = 0;
+      for (let i = 1; i < all.length - 1; i++) if (all[i + 1] - all[i] > all[best + 1] - all[best]) best = i;
+      if (all[best + 1] - all[best] < 2 * GAP) return;
+      state.knots.push(Math.round((all[best] + all[best + 1]) / 2)); state.knots.sort((a, b) => a - b); build();
+    });
+    $("kn-del").addEventListener("click", () => { if (state.knots.length > 1) { state.knots.pop(); build(); } });
+    $("kn-quant").addEventListener("click", () => { state.knots = Spl.quantileKnots(G, state.knots.length); build(); });
+    $("kn-reset").addEventListener("click", () => { state.knots = [...START.knots]; state.kind = START.kind; AiLab.pressOne($("kn-kind"), "data-kind", state.kind); build(); });
+    build();
+  }
+
+  /* ── 7. Cross-validation over the degrees of freedom; spline vs polynomial with 15 df ── */
+  {
+    const distinct = (knots) => knots.map((k, i) => (i && k <= knots[i - 1] ? knots[i - 1] + 0.5 : k));
+    const nat = [], cub = [];
+    for (let df = 1; df <= 10; df++) nat.push([df, (df === 1 ? Spl.fitGrouped(G, Spl.poly(1, LO, HI)) : Spl.fitGrouped(G, Spl.natural(distinct(Spl.quantileKnots(G, df - 1)), LO, HI))).loo]);
+    for (let df = 3; df <= 10; df++) cub.push([df, Spl.fitGrouped(G, Spl.bspline(distinct(Spl.quantileKnots(G, df - 3)), LO, HI)).loo]);
+    const p = AiLab.plot($("cv-svg"), { xMin: 0.5, xMax: 10.5, yMin: 1585, yMax: 1685, xTicks: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], yTicks: [1600, 1620, 1640, 1660, 1680],
+      xLabel: "degrees of freedom of the spline", yLabel: "CV error (MSE)", pad: { right: 12, top: 12, bottom: 40 } });
+    const line = (pts) => pts.map(([x, y], i) => `${i ? "L" : "M"}${p.x(x).toFixed(1)},${p.y(y).toFixed(1)}`).join("");
+    svg("path", { class: "curve-val2", d: line(cub) }, p.layer);
+    svg("path", { class: "curve-val", d: line(nat) }, p.layer);
+    for (const [x, y] of nat) svg("circle", { class: "dot-val", cx: p.x(x), cy: p.y(y), r: 4.5 }, p.layer);
+    const q = wagePlot($("p15-svg"), 0, 320, [0, 100, 200, 300]);
+    const ns15 = Spl.fitGrouped(G, Spl.natural(distinct(Spl.quantileKnots(G, 14)), LO, HI)), p15 = polyFit(15);
+    svg("path", { class: "fit-alt", d: pathOf(q, p15.at, LO, HI) }, q.layer);
+    svg("path", { class: "fit-curve", d: pathOf(q, ns15.at, LO, HI) }, q.layer);
+    const st = $("cv-status");
+    st.className = "status good";
+    st.textContent = `Leave-one-out error, natural spline: ${fmt(nat[0][1], 1)} at 1 df, ${fmt(nat[1][1], 1)} at 2, ${fmt(nat[2][1], 1)} at 3, ${fmt(nat[9][1], 1)} at 10. `
+      + `With 15 df at age 80: the spline says ${fmt(ns15.at(HI), 0)} ± ${fmt(2 * ns15.se(HI), 0)}, the polynomial ${fmt(p15.at(HI), 0)} ± ${fmt(2 * p15.se(HI), 0)}.`;
+  }
+
+  /* ── 9. Double descent ── */
+  {
+    const NPTS = 20, SIGMA = 0.3, RIDGE = 0.01, DMAX = 80, START = { d: 8, method: "min" };
+    const GRID = Array.from({ length: 1001 }, (_, i) => -5 + i / 100);
+    const fp = AiLab.plot($("dd-fit"), { xMin: -5, xMax: 5, yMin: -2.6, yMax: 2.6, xTicks: [-4, -2, 0, 2, 4], yTicks: [-2, -1, 0, 1, 2], xLabel: "x", yLabel: "y", pad: { left: 40, right: 12, top: 12, bottom: 40 } });
+    svg("path", { class: "truth-line", d: pathOf(fp, Math.sin, -5, 5) }, fp.layer);
+    const fitPath = svg("path", { class: "fit-curve" }, fp.layer), dots = svg("g", {}, fp.layer);
+    const cp = AiLab.plot($("dd-chart"), { xMin: 0, xMax: 82, yMin: 0.01, yMax: 300, yLog: true, xTicks: [2, 10, 20, 30, 40, 50, 60, 70, 80], yTicks: [0.01, 0.1, 1, 10, 100],
+      xLabel: "d = number of basis functions", yLabel: "mean squared error", pad: { right: 12, top: 12, bottom: 40 } });
+    setLine(svg("line", { class: "thr-line" }, cp.layer), cp.x(NPTS), cp.y(0.01), cp.x(NPTS), cp.y(300));
+    const trainPath = svg("path", { class: "curve-train" }, cp.layer), ridgePath = svg("path", { class: "curve-ridge" }, cp.layer), testPath = svg("path", { class: "curve-test" }, cp.layer);
+    const mark = svg("line", { class: "d-mark" }, cp.layer), markDot = svg("circle", { class: "x0-dot", r: 5.5 }, cp.layer);
+
+    let data = { x: DD_X, y: DD_Y }, runs = [], seed = 11;
+    const state = { ...START };
+    /* every d from 2 to 80: a natural spline with d columns, fitted both ways */
+    function compute() {
+      const groups = data.x.map((x) => [x, 1]);
+      runs = [];
+      for (let d = 2; d <= DMAX; d++) {
+        const basis = Spl.natural(Spl.quantileKnots(groups, d - 2), -5, 5), X = data.x.map(basis), GX = GRID.map(basis);
+        const one = (beta) => {
+          let train = 0, test = 0;
+          X.forEach((row, i) => { train += (data.y[i] - Spl.dot(row, beta)) ** 2; });
+          GX.forEach((row, i) => { test += (Math.sin(GRID[i]) - Spl.dot(row, beta)) ** 2; });
+          return { beta, train: train / NPTS, test: test / GRID.length + SIGMA * SIGMA, norm: Spl.dot(beta, beta) };
+        };
+        runs[d] = { basis, min: one(Spl.minNorm(X, data.y)), ridge: one(Spl.ridge(X, data.y, RIDGE)) };
+      }
+      const line = (pick) => { let s = ""; for (let d = 2; d <= DMAX; d++) s += `${d > 2 ? "L" : "M"}${cp.x(d).toFixed(1)},${cp.y(pick(runs[d])).toFixed(1)}`; return s; };
+      trainPath.setAttribute("d", line((r) => r.min.train)); testPath.setAttribute("d", line((r) => r.min.test)); ridgePath.setAttribute("d", line((r) => r.ridge.test));
+      dots.replaceChildren();
+      data.x.forEach((x, i) => svg("circle", { class: "pt-big", cx: fp.x(x), cy: fp.y(clamp(data.y[i], -2.6, 2.6)), r: 5 }, dots));
+    }
+    function render() {
+      const run = runs[state.d], r = run[state.method];
+      fitPath.setAttribute("d", pathOf(fp, (x) => Spl.dot(run.basis(x), r.beta), -5, 5, 400));
+      setLine(mark, cp.x(state.d), cp.y(0.01), cp.x(state.d), cp.y(300));
+      markDot.setAttribute("cx", cp.x(state.d)); markDot.setAttribute("cy", cp.y(r.test));
+      const small = (v) => (v < 5e-7 ? "0" : v < 0.01 ? fmt(v, 4) : fmt(v, v < 10 ? 2 : 1));
+      setText("dd-dv", String(state.d)); setText("dd-train", small(r.train)); setText("dd-test", small(r.test)); setText("dd-norm", r.norm < 100 ? fmt(r.norm, 1) : fmt(r.norm, 0));
+      let best = 2;
+      for (let d = 3; d < NPTS; d++) if (runs[d].min.test < runs[best].min.test) best = d;
+      const st = $("dd-status"), d = state.d;
+      if (state.method === "ridge") { st.className = "status good"; st.textContent = `Ridge never hits the points exactly (training error ${small(r.train)}), so there is no wild fit. Test error ${small(r.test)}; minimum norm at this d: ${small(run.min.test)}.`; }
+      else if (d < NPTS - 3) { st.className = `status ${Math.abs(d - best) <= 2 ? "good" : "slow"}`; st.textContent = `The classic regime: fewer coefficients than points. The best test error on this side is at d = ${best}: ${small(runs[best].min.test)}.`; }
+      else if (d <= NPTS + 6) { st.className = "status bad"; st.textContent = d < NPTS ? "Almost as many coefficients as points: the fit starts to chase every point." : `d ≥ n: the curve passes through all 20 points. Around d = n there is one way (or very few) to do that, and it is wild: Σ β̂² = ${fmt(r.norm, 0)}.`; }
+      else { st.className = "status slow"; st.textContent = `Still zero training error, but Σ β̂² is down to ${fmt(r.norm, 1)}. Test error ${small(r.test)}: ${r.test < runs[best].min.test ? "below" : "better than at d = 20, yet above"} the best of the classic side (${small(runs[best].min.test)}).`; }
+      
+    }
+    const sD = AiLab.slider($("dd-d"), { label: "basis functions (coefficients)", symbol: "d", kind: "neutral", min: 2, max: DMAX, step: 1, value: START.d, format: (v) => `${v}${v === NPTS ? " = n" : ""}`, onInput: (v) => { state.d = v; render(); } });
+    const player = AiLab.player($("dd-play"), "▶ Sweep d from 2 to 80", () => {
+      if (state.d >= DMAX) return false;
+      state.d += 1; sD.set(state.d); render(); return state.d < DMAX;
+    }, 130);
+    $("dd-play").addEventListener("click", () => { if (player.running) player.stop(); else { if (state.d >= DMAX) { state.d = 2; sD.set(2); } player.start(); } });
+    $("dd-method").addEventListener("click", (event) => {
+      const b = event.target.closest("button[data-method]"); if (!b) return;
+      state.method = b.dataset.method; AiLab.pressOne($("dd-method"), "data-method", state.method); render();
+    });
+    $("dd-new").addEventListener("click", () => {
+      const r = AiLab.rng(seed++), x = Array.from({ length: NPTS }, () => -5 + 10 * r()).sort((a, b) => a - b);
+      data = { x, y: x.map((v) => Math.sin(v) + SIGMA * r.normal()) }; compute(); render();
+    });
+    $("dd-reset").addEventListener("click", () => {
+      player.stop(); data = { x: DD_X, y: DD_Y }; seed = 11; Object.assign(state, START); sD.reset(); AiLab.pressOne($("dd-method"), "data-method", state.method); compute(); render();
+    });
+    compute(); render();
+  }
+
+  /* ───────────────────────── Formula explainers ───────────────────────── */
+  {
+    const S = {
+      f: `<span class="s-pred">f̂(x<sub>0</sub>)</span>`, l: `<span class="s-data">ℓ<sub>0</sub></span>`, C: `<span class="s-unc">Ĉ</span>`, se: `<span class="s-unc">SE</span>`,
+      h: `<span class="s-data">h(x, ξ)</span>`, xi: `<span class="s-neutral">ξ</span>`, beta: `<span class="s-param">β</span>`,
+    };
+
+    /* 1. The pointwise standard error. Live: the degree and x0 of the widget in Section 1. */
+    EX.se = AiLab.explain($("se-formula"), {
+      says: `How far could the fitted curve at one age be off? <b>Take the uncertainty of all coefficients together, as seen from that age.</b> Two standard errors up and down give the band.`,
+      readAloud: [
+        [{ say: "the variance of f-hat at x zero", key: "var" }, "equals", { say: "l zero transposed, times C-hat, times l zero", key: "quad" }],
+        [{ say: "the band is f-hat at x zero", key: "f" }, "plus or minus two times", { say: "its standard error", key: "se" }],
+      ],
+      symbols: [
+        { symbol: S.f, name: "the fit at one point", say: "f-hat at x zero", key: "f", means: "The height of the fitted curve at the age x₀.", example: "<code>M.predict(row)</code>" },
+        { symbol: `<span class="s-data">x<sub>0</sub></span>`, name: "the point you ask about", say: "x zero", key: "x0", means: "One age. You repeat the calculation for every age on a grid.", example: "age 45, then 46, …" },
+        { symbol: "Var[·]", name: "variance", say: "the variance of", key: "var", means: "How much the value would change from one sample of 3,000 workers to another, squared.", example: "10-04: spread over repeated samples." },
+        { symbol: S.l, name: "the design row of x₀", say: "l zero", key: "l", means: "x₀ turned into columns: (1, x₀, x₀², x₀³, x₀⁴).", example: "<code>poly_age.transform(age_df)</code>, one row" },
+        { symbol: "<sup>T</sup>", name: "transpose", say: "transposed", key: "T", means: "The column vector laid on its side, so that row × matrix × column gives one number.", example: "<code>l @ C @ l</code>" },
+        { symbol: S.C, name: "coefficient covariance", say: "C-hat", key: "C", means: "σ̂² (XᵀX)⁻¹: how uncertain each coefficient is (diagonal) and how they move together (the rest).", example: "<code>M.cov_params()</code>" },
+        { symbol: S.se, name: "standard error", say: "standard error", key: "se", means: "The square root of the variance: back in wage units.", example: "<code>preds.se_mean</code>" },
+      ],
+      symbolsRule: `<b>The rule:</b> a hat (^) means "estimated from this sample". <span class="mexpr">ℓᵀ C ℓ</span> is the standard way to get the variance of any weighted sum ℓ·β̂.`,
+      parts: [
+        { key: "f", fig: "fhat", means: "The curve at x₀: the design row times the coefficients.", depends: "x₀, the degree, the data" },
+        { key: "C", fig: "sigma2", means: "The noise level σ̂² times (XᵀX)⁻¹. More rows make it smaller.", depends: "the residuals and where the x's are" },
+        { key: "quad", fig: "lev var", means: "ℓ₀ᵀ(XᵀX)⁻¹ℓ₀ says how well the data pins the curve down at x₀. Times σ̂² it is the variance.", depends: "how many rows are near x₀, and the degree" },
+        { key: "se", fig: "se", means: "√variance. One number per x₀.", depends: "everything above" },
+        { key: "band", fig: "lo hi", means: "The curve minus and plus 2 SE: about 95% confidence.", depends: "f̂(x₀) and SE" },
+      ],
+      buildSteps: [
+        { math: `${S.f} = ${S.l} · <span class="s-param">β̂</span>`, caption: "The fit at x₀ is a weighted sum of the coefficients. The weights are the design row.", step: 0, key: "f" },
+        { math: `Var[${S.l} · <span class="s-param">β̂</span>] = ${S.l}<sup>T</sup> ${S.C} ${S.l}`, caption: "The variance of a weighted sum of uncertain numbers: weights × covariance × weights.", step: 3, key: "quad" },
+        { math: `${S.C} = σ̂² (XᵀX)⁻¹`, caption: "From 10-04: the covariance of least squares coefficients.", step: 1, key: "C" },
+        { math: `${S.se} = √Var`, caption: "Back to the units of y.", step: 4, key: "se" },
+        { math: `${S.f} ± 2 · ${S.se}`, caption: "For normal errors, about 95% of samples give a curve inside this band at x₀.", step: 6, key: "band" },
+      ],
+      figure: { kind: "ladder", label: "The standard error of the fitted curve at one age, step by step", digits: 2,
+        data: () => ({ x0: LIVE.poly.x0, degree: LIVE.poly.degree, times: 1 }),
+        rows: [
+          { key: "fhat", label: "f̂(x₀)", kind: "pred", unit: "wage", calc: (d) => polyFit(d.degree).at(d.x0), how: (d) => `the degree-${d.degree} polynomial at age ${num(d.x0, 0)}` },
+          { key: "sigma2", label: "σ̂² (noise)", kind: "loss", digits: 0, calc: (d) => polyFit(d.degree).sigma2, how: (d) => `RSS ÷ (n − ${d.degree + 1}) = ${million(polyFit(d.degree).rss)} ÷ ${NROWS - d.degree - 1}` },
+          { key: "lev", label: "ℓ₀ᵀ(XᵀX)⁻¹ℓ₀", kind: "data", digits: 5, calc: (d) => { const f = polyFit(d.degree); return Spl.quad(f.R, f.basis(d.x0)) / d.times; }, how: (d) => (d.times > 1 ? `${d.times}× the rows: divided by ${d.times}` : "small where many rows are near x₀") },
+          { key: "var", label: "variance", kind: "vec2", digits: 3, calc: (d, v) => v.sigma2 * v.lev, how: (d, v, t) => `${t(v.sigma2)} × ${fmt(v.lev, 5)}` },
+          { key: "se", label: "SE = √var", kind: "vec2", unit: "se", calc: (d, v) => Math.sqrt(v.var), how: (d, v) => `√${fmt(v.var, 3)}` },
+          { key: "lo", label: "f̂ − 2·SE", kind: "vec2", unit: "wage", total: true, calc: (d, v) => v.fhat - 2 * v.se },
+          { key: "hi", label: "f̂ + 2·SE", kind: "vec2", unit: "wage", calc: (d, v) => v.fhat + 2 * v.se },
+        ],
+        results: [{ token: "se", label: "SE", kind: "vec2" }, { token: "lo", label: "lower", kind: "vec2", digits: 1 }, { token: "hi", label: "upper", kind: "vec2", digits: 1 }] },
+      steps: [
+        { stage: "fhat", title: "The curve at age {x0|0}", html: `The degree-{degree|0} polynomial of the widget in Section 1 says <b class="s-pred">{fhat|1}</b> thousand dollars.` },
+        { stage: "sigma2", title: "How noisy is the data?", html: `σ̂² = RSS ÷ (n − number of coefficients) = <b>{sigma2|0}</b>. That is a spread of about ±40 around the curve for single workers. It hardly depends on x₀.` },
+        { stage: "lev", title: "How well is the curve pinned down here?", html: `ℓ₀ᵀ(XᵀX)⁻¹ℓ₀ = <b>{lev|5}</b>. This is the leverage of 10-06: tiny where many rows sit, larger where they are few.` },
+        { stage: "var", title: "Multiply", html: `Variance of f̂(x₀) = {sigma2|0} × {lev|5} = <b>{var|3}</b>.` },
+        { stage: "se", title: "Square root: SE = {se}", html: `Back in wage units. The curve at age {x0|0} is sure to about ±<b class="s-unc">{se}</b>.` },
+        { stage: "lo", title: "Two SE down", html: `{fhat|1} − 2 × {se} = <b>{lo|1}</b>.` },
+        { stage: "hi", title: "Two SE up: the band", html: `{fhat|1} + 2 × {se} = <b>{hi|1}</b>. The band at this age is <b class="s-unc">{lo|1} … {hi|1}</b>. Repeat for every age and you get the shaded area.` },
+      ],
+      whatIf: [
+        { label: "Ask at age 80", set: { x0: 80 }, step: 6, html: `Few workers are near 80. ℓ₀ᵀ(XᵀX)⁻¹ℓ₀ jumps from {lev.before|5} to {lev|5}, and the SE from {se.before} to <b class="s-unc">{se}</b>. The noise σ̂² did not change at all.` },
+        { label: "Ask at age 18", set: { x0: 18 }, step: 6, html: `The other edge. Young workers are more common than old ones, so the SE grows less: {se.before} → <b class="s-unc">{se}</b>. The band is {lo|1} … {hi|1}.` },
+        { label: "Degree 15, at age 80", set: { degree: 15, x0: 80 }, step: 6, html: `More coefficients to estimate from the same rows: SE {se.before} → <b class="s-unc">{se}</b>. A high degree is least sure at the ends.` },
+        { label: "4× as many workers", set: { times: 4 }, step: 6, html: `The same pattern of ages, four times the rows: (XᵀX)⁻¹ shrinks to a quarter, so the SE <b>halves</b>: {se.before} → <b class="s-unc">{se}</b>. The 1/√n rule of 10-04.` },
+      ],
+      whatIfReset: "Back to the widget's numbers",
+      why: [
+        `<b>Why not just add up the SEs of the coefficients?</b> Because the coefficients are estimated together and their errors partly cancel. Ĉ's off-diagonal entries hold exactly that.`,
+        `<b>Why ± 2?</b> For bell-shaped errors, 95% of the probability lies within 1.96 standard errors. The book rounds to 2; <code>conf_int(alpha=0.05)</code> uses 1.96.`,
+        `<b>Pointwise</b> means: 95% at each age separately. It does not promise that the whole true curve lies inside the band at once.`,
+      ],
+      again: [
+        { href: "../10-statistical-learning/10-04-sampling-and-standard-errors.html", label: "10-04 · Sampling and standard errors", note: "where SE and the 95% interval come from." },
+        { href: "../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#predict", label: "10-05 §7 · Confidence vs prediction interval", note: "this band is the confidence interval for the curve, not for one new worker." },
+        { href: "../10-statistical-learning/10-06-regression-in-practice.html#leverage", label: "10-06 §5 · Leverage", note: "the same ℓᵀ(XᵀX)⁻¹ℓ, for a training row." },
+      ],
+    });
+
+    /* 2. The basis model. Live: the step-function fit of Section 2. */
+    /* the book's three cutpoints (the quartiles of age), and the age of the widget's worker */
+    const QCUTS = Spl.quantileKnots(G, 3), QFIT = Spl.fitGrouped(G, Spl.steps(QCUTS)), CUBIC = Spl.fitGrouped(G, (x) => { const u = (x - LO) / (HI - LO); return [1, u, u * u, u * u * u]; });
+    const stepPairs = () => ({ a: Spl.steps(QCUTS)(LIVE.steps.x0).slice(1), b: QFIT.beta.slice(1), bias: QFIT.beta[0] });
+    EX.basis = AiLab.explain($("basis-formula"), {
+      says: `<b>Turn x into a row of numbers with fixed functions, then take a weighted sum.</b> The weights β are all that is learned.`,
+      readAloud: [{ say: "y-hat", key: "y" }, "equals", { say: "beta zero", key: "b0" }, "plus", { say: "beta one times b one of x", key: "t1" }, "plus", { say: "beta two times b two of x", key: "t2" }, "and so on, up to", { say: "beta K times b K of x", key: "tk" }],
+      symbols: [
+        { symbol: `<span class="s-pred">ŷ</span>`, name: "prediction", say: "y-hat", key: "y", means: "The fitted value for one x.", example: "the wage the model expects at this age" },
+        { symbol: `<span class="s-data">b<sub>j</sub>(x)</span>`, name: "basis function j", say: "b j of x", key: "b", means: "A fixed function of x, chosen before the fit. One column of the design matrix.", example: "x², or “is x between 34 and 42?”" },
+        { symbol: `<span class="s-param">β<sub>j</sub></span>`, name: "coefficient j", say: "beta j", key: "beta", means: "The weight of basis function j, found by least squares.", example: "<code>M.params[j]</code>" },
+        { symbol: `<span class="s-param">β<sub>0</sub></span>`, name: "intercept", say: "beta zero", key: "b0", means: "What is left when every basis function is 0.", example: "for steps: the mean of the first bin" },
+        { symbol: "K", name: "how many", say: "K", means: "The number of basis functions.", example: "3 cutpoints → K = 3" },
+      ],
+      symbolsRule: `<b>The rule:</b> the model is <b>linear in β</b>, whatever the b's are. That is all least squares needs.`,
+      parts: [
+        { key: "b", fig: "a", means: "x, seen through the basis. For steps: a row of 0s with a single 1.", depends: "x and the basis you chose" },
+        { key: "beta", fig: "b", means: "One learned weight per basis function.", depends: "the training data" },
+        { key: "t1", fig: "prod", means: "One term: weight × basis value.", depends: "both" },
+        { key: "b0", fig: "bias", means: "The intercept.", depends: "the training data" },
+        { key: "y", fig: "result", means: "All terms added up.", depends: "everything" },
+      ],
+      buildSteps: [
+        { math: `x → (<span class="s-data">b<sub>1</sub>(x)</span>, …, <span class="s-data">b<sub>K</sub>(x)</span>)`, caption: "Step 1, done once for every row: compute the basis columns.", step: 0, key: "b" },
+        { math: `<span class="s-param">β̂</span> = least squares on those columns`, caption: "Step 2: an ordinary linear regression. Nothing new.", step: 1, key: "beta" },
+        { math: `<span class="s-pred">ŷ</span> = <span class="s-param">β<sub>0</sub></span> + Σ<sub>j</sub> <span class="s-param">β<sub>j</sub></span><span class="s-data">b<sub>j</sub>(x)</span>`, caption: "Step 3: predict with a dot product (01-02).", step: 3, key: "y" },
+      ],
+      figure: { kind: "dotSum", label: "Basis values times coefficients, added up, plus the intercept", data: stepPairs,
+        aLabel: "b(x)", bLabel: "β", aKind: "data", bKind: "param", names: ["b₁(x)", "b₂(x)", "b₃(x)"], resultLabel: "ŷ", resultKind: "pred", biasLabel: "β₀", digits: 2 },
+      steps: [
+        { stage: "pairs", title: "x, seen through the basis", html: `The step basis with the book's three cutpoints (ages 33.75, 42 and 51), for the worker of the widget in Section 2: every b<sub>j</sub>(x) is 0 or 1, and at most one is 1.` },
+        { stage: "multiply", title: "Weight × basis value", html: `Each pair is multiplied. A 0 switches its coefficient off. The largest product is pair {big}: {big.val}.` },
+        { stage: "sum", title: "Add the products", html: `Σ β<sub>j</sub> b<sub>j</sub>(x) = <b>{sum}</b>.` },
+        { stage: "bias", title: "Add the intercept: ŷ = {total}", html: `{sum} + β<sub>0</sub> ({bias}) = <b class="s-pred">{total}</b> thousand dollars: the fitted wage of that worker's bin.` },
+      ],
+      whatIf: [
+        { label: "x in the first bin", set: { fn: (row) => ({ a: row.a.map(() => 0) }) }, step: 3, html: `Every indicator is 0. Nothing is switched on: ŷ = β<sub>0</sub> = <b class="s-pred">{total}</b>, the mean of the first bin. That is why C<sub>0</sub> needs no column of its own.` },
+        { label: "x in the last bin", set: { fn: (row) => ({ a: row.a.map((_, j) => (j === row.a.length - 1 ? 1 : 0)) }) }, step: 3, html: `Only the last indicator is 1. ŷ = β<sub>0</sub> + β<sub>K</sub> = <b class="s-pred">{total}</b> (it was {result.before}).` },
+        { label: "A polynomial basis instead", step: 3,
+          set: { fn: () => { const u = (LIVE.steps.x0 - LO) / (HI - LO); return { a: [u, u * u, u * u * u], b: CUBIC.beta.slice(1), bias: CUBIC.beta[0] }; } },
+          html: `Same recipe, other ingredients: b<sub>j</sub>(x) = u<sup>j</sup> with u = (age − 18) / 62. A cubic. Now every basis value counts and every coefficient takes part: ŷ = <b class="s-pred">{total}</b> (steps: {result.before}). The products are large and partly cancel: that is why you read the curve, not the single β's.` },
+      ],
+      whatIfReset: "Back to the step basis",
+      why: [
+        `<b>Why fixed functions?</b> Then the only unknowns are the β's, the loss is a bowl in β (01-05), and one exact solve finds the minimum. No gradient descent, no learning rate.`,
+        `<b>Why does it matter which basis?</b> The basis decides which shapes are possible at all. Steps cannot slope. Polynomials cannot stay flat and then turn. Splines can do both.`,
+      ],
+      again: [
+        { href: "../01-math-toolkit/01-02-dot-product.html", label: "01-02 · Dot product", note: "the weighted sum itself." },
+        { href: "../10-statistical-learning/10-06-regression-in-practice.html#dummies", label: "10-06 §1 · Dummy variables", note: "0/1 columns for a category: the step basis is the same thing for a number cut into bins." },
+        { href: "../03-neural-networks/03-03-layers-and-forward-pass.html", label: "03-03 · Layers", note: "a hidden layer is a basis that is learned." },
+      ],
+    });
+
+    /* 3. The truncated power basis function. */
+    const pos = (v) => (v > 0 ? v : 0), fall = (p, k) => { let r = 1; for (let i = 0; i < k; i++) r *= p - i; return r; };
+    const deriv = (k) => (x, d) => (k > d.p ? 0 : k === d.p ? (x > d.xi ? fall(d.p, k) : 0) : fall(d.p, k) * pos(x - d.xi) ** (d.p - k));
+    EX.tp = AiLab.explain($("tp-formula"), {
+      says: `<b>Zero up to the knot, a cubic after it.</b> It takes off so gently that you cannot see where it starts. Adding it to a cubic lets the curve change direction at ξ without a visible seam.`,
+      readAloud: [{ say: "h of x and xi", key: "h" }, "equals", { say: "x minus xi, cubed, positive part", key: "plus" }, ": that is", { say: "x minus xi cubed when x is greater than xi", key: "case1" }, "and", { say: "zero otherwise", key: "case0" }],
+      symbols: [
+        { symbol: S.h, name: "truncated power function", say: "h of x and xi", key: "h", means: "One extra column of the design matrix, for one knot.", example: "<code>np.where(x &gt; xi, (x - xi)**3, 0)</code>" },
+        { symbol: "x", name: "the input", say: "x", key: "x", means: "The predictor (age).", example: "30" },
+        { symbol: S.xi, name: "knot", say: "xi", key: "xi", means: "Where the curve is allowed to change. You choose it.", example: "age 50" },
+        { symbol: "( · )<sub>+</sub>", name: "positive part", say: "positive part", key: "pos", means: "Negative values become 0.", example: "<code>max(0, v)</code>; with power 1: ReLU" },
+        { symbol: "<sup>3</sup>", name: "cubed", say: "cubed", key: "cube", means: "The power. It sets how many derivatives stay continuous: power 3 keeps the value, the slope and the curvature.", example: "<code>**3</code>" },
+      ],
+      symbolsRule: `<b>The rule:</b> a degree-d spline uses <span class="mexpr">(x − ξ)<sup>d</sup><sub>+</sub></span>. Its first d − 1 derivatives are 0 at the knot; the d-th jumps.`,
+      parts: [
+        { key: "case0", fig: "h", means: "Left of the knot the column is 0: it cannot disturb the fit there.", depends: "x ≤ ξ" },
+        { key: "case1", fig: "h", means: "Right of the knot it grows like a cubic that starts at ξ.", depends: "x − ξ" },
+        { key: "xi", fig: "h d1 d2 d3", means: "Moving the knot slides the whole function sideways.", depends: "your choice" },
+      ],
+      buildSteps: [
+        { math: `${S.h} = (x − ${S.xi})³<sub>+</sub>`, caption: "The function itself: 0 at the knot.", step: 0, key: "h" },
+        { math: `h′ = 3 (x − ${S.xi})²<sub>+</sub>`, caption: "Its slope (01-04: the power comes down): also 0 at the knot. No corner.", step: 2 },
+        { math: `h″ = 6 (x − ${S.xi})<sub>+</sub>`, caption: "Its curvature: still 0 at the knot. It has a kink, not a jump.", step: 3 },
+        { math: `h‴ = 6 if x &gt; ${S.xi}, else 0`, caption: "The third derivative jumps from 0 to 6. This is the only thing that is discontinuous.", step: 4 },
+      ],
+      figure: { kind: "curve", label: "The truncated power function and its first three derivatives", digits: 2,
+        fns: [
+          { key: "h", f: deriv(0), label: "h(x, ξ)", kind: "data" },
+          { key: "d1", f: deriv(1), label: "slope h′", kind: "neutral" },
+          { key: "d2", f: deriv(2), label: "curvature h″", kind: "vec2" },
+          { key: "d3", f: deriv(3), label: "third derivative h‴", kind: "loss" },
+        ],
+        data: () => ({ x: 3, xi: 2, p: 3 }), xName: "x",
+        plot: { xMin: 0, xMax: 4, yMin: -1, yMax: 13, xTicks: [0, 1, 2, 3, 4], yTicks: [0, 4, 8, 12], xLabel: "x", yLabel: "" },
+        results: [{ token: "h.y", label: "h", kind: "data" }, { token: "d1.y", label: "h′", kind: "neutral" }, { token: "d2.y", label: "h″", kind: "vec2" }, { token: "d3.y", label: "h‴", kind: "loss" }] },
+      steps: [
+        { stage: "curve", fn: "h", title: "Flat, then a take-off", html: `The knot is at ξ = {xi|0}. Left of it h = 0. Right of it h = (x − {xi|0})<sup>{p|0}</sup>.` },
+        { stage: "point", fn: "h", title: "One point", html: `At x = {x}: h = ({x} − {xi|0})<sup>{p|0}</sup> = <b class="s-data">{h.y}</b>.` },
+        { stage: "point", fn: "d1", title: "The slope has no jump", html: `h′ is also 0 at the knot and rises from there. At x = {x} it is <b>{d1.y}</b>.` },
+        { stage: "point", fn: "d2", title: "The curvature has no jump", html: `h″ starts at 0 too, with a kink. At x = {x}: <b>{d2.y}</b>.` },
+        { stage: "point", fn: "d3", title: "The third derivative jumps", html: `0 left of the knot, <b class="s-loss">{d3.y}</b> right of it. The only break. Your eye cannot see a jump in a third derivative.` },
+      ],
+      whatIf: [
+        { label: "Move the knot to ξ = 1", set: { xi: 1 }, step: 4, html: `Everything slides left. The jump of h‴ is now at x = 1. At x = {x} the function is ({x} − 1)³ = <b class="s-data">{h.y}</b> (it was {h.y.before}). Still only the third derivative breaks.` },
+        { label: "Move the knot to ξ = 3.5", set: { xi: 3.5 }, step: 4, html: `The knot is now right of x = {x}: there h, h′, h″ and h‴ are all <b>0</b>. Left of its knot the column does nothing.` },
+        { label: "Power 2 instead of 3", set: { p: 2 }, step: 3, html: `(x − ξ)²<sub>+</sub>: now the <b>second</b> derivative jumps from 0 to {d2.y}. A quadratic spline: smooth slope, abrupt change of bend.` },
+        { label: "Power 1: a ReLU", set: { p: 1 }, step: 2, html: `(x − ξ)<sub>+</sub> = max(0, x − ξ). Now the <b>slope</b> itself jumps from 0 to {d1.y}: a visible corner. This is the basis of a linear spline, and the activation of 03-02.` },
+      ],
+      whatIfReset: "Back to the cubic, knot at 2",
+      why: [
+        `<b>Why the third power?</b> It is the lowest power for which the curve looks smooth to a human. The book: “most human eyes cannot detect the discontinuity at the knots”.`,
+        `<b>Why does one column per knot suffice?</b> A new cubic has 4 coefficients, the 3 constraints take 3 away. One is left: how hard the curve changes its third derivative at ξ. That is the β of this column.`,
+      ],
+      again: [
+        { href: "../01-math-toolkit/01-04-derivatives.html", label: "01-04 · Derivatives", note: "slope, and the power rule used in the build-up." },
+        { href: "../03-neural-networks/03-02-activation-functions.html", label: "03-02 §2 · Each ReLU adds one bend", note: "power 1 of this function, with knots that are learned." },
+      ],
+    });
+
+    /* 4. The minimum-norm solution, on the smallest possible case: one equation, two or three unknowns. */
+    EX.mn = AiLab.explain($("mn-formula"), {
+      says: `With more coefficients than data points, many β fit the data exactly. <b>Pick the shortest β.</b> No coefficient is larger than it has to be.`,
+      readAloud: [{ say: "beta-hat", key: "beta" }, "is", { say: "the beta with the smallest", key: "argmin" }, { say: "sum of squared coefficients", key: "norm" }, { say: "among all beta with", key: "st" }, { say: "X beta equal to y", key: "fit" }],
+      symbols: [
+        { symbol: `<span class="s-param">β̂</span>`, name: "the chosen coefficients", say: "beta-hat", key: "beta", means: "One vector of d numbers.", example: "<code>np.linalg.pinv(X) @ y</code>" },
+        { symbol: "Σ<sub>j</sub>", name: "sum over j", say: "the sum of", key: "sum", means: "Add up over all d coefficients.", example: "<code>np.sum(beta**2)</code>" },
+        { symbol: `<span class="s-param">β<sub>j</sub></span>²`, name: "squared coefficient", say: "beta j squared", key: "bj", means: "Big coefficients cost a lot, small ones almost nothing.", example: "the ridge penalty of 02-05" },
+        { symbol: `<span class="s-data">X</span>`, name: "design matrix", say: "X", key: "X", means: "n rows (points), d columns (basis functions).", example: "20 × 42" },
+        { symbol: `<span class="s-data">y</span>`, name: "targets", say: "y", key: "y", means: "The n training responses.", example: "20 numbers" },
+        { symbol: "Xβ = y", name: "interpolation", say: "X beta equals y", key: "fit", means: "Every training point is hit exactly: RSS = 0.", example: "n equations, d unknowns" },
+      ],
+      symbolsRule: `<b>The rule:</b> d &gt; n means more unknowns than equations. The equations leave whole directions of β free; the rule Σβ² = smallest fixes them.`,
+      parts: [
+        { key: "fit", fig: "fit", means: "The constraint: zero training error.", depends: "X and y" },
+        { key: "norm", fig: "norm other", means: "The squared length of β: what is being minimized.", depends: "β" },
+        { key: "beta", fig: "b1 b2 b3", means: "The winner. It has the closed form β̂ = Xᵀ(XXᵀ)⁻¹y.", depends: "X and y" },
+      ],
+      buildSteps: [
+        { math: `<span class="s-data">a</span><sub>1</sub><span class="s-param">β<sub>1</sub></span> + <span class="s-data">a</span><sub>2</sub><span class="s-param">β<sub>2</sub></span> = <span class="s-data">y</span>`, caption: "The smallest case: one training point, two basis functions. One equation, two unknowns: a whole line of solutions.", step: 0, key: "fit" },
+        { math: `<span class="s-param">β̂</span> = c · <span class="s-data">a</span>`, caption: "The shortest solution points along the row a itself. Any other solution adds a part that the data cannot see, and that part only makes β longer.", step: 2, key: "beta" },
+        { math: `c = <span class="s-data">y</span> ÷ (<span class="s-data">a</span>·<span class="s-data">a</span>)`, caption: "Put β = c·a into the equation: c·(a·a) = y.", step: 1 },
+        { math: `<span class="s-param">β̂</span> = <span class="s-data">X</span>ᵀ(<span class="s-data">XX</span>ᵀ)⁻¹<span class="s-data">y</span>`, caption: "The same for n points: β̂ is a mix of the rows of X. (XXᵀ)⁻¹y are the mixing weights.", step: 5, key: "beta" },
+      ],
+      figure: { kind: "ladder", label: "One equation with three unknowns: the shortest solution", digits: 2,
+        data: () => ({ a1: 1, a2: 2, a3: 0, y: 5 }),
+        rows: [
+          { key: "aa", label: "a·a = Σ aⱼ²", kind: "data", calc: (d) => d.a1 ** 2 + d.a2 ** 2 + d.a3 ** 2, how: (d, v, t) => `${t(d.a1)}² + ${t(d.a2)}² + ${t(d.a3)}²` },
+          { key: "c", label: "c = y ÷ a·a", kind: "neutral", calc: (d, v) => d.y / v.aa, how: (d, v, t) => `${t(d.y)} ÷ ${t(v.aa)}` },
+          { key: "b1", label: "β̂₁ = c·a₁", kind: "param", unit: "b", calc: (d, v) => v.c * d.a1 },
+          { key: "b2", label: "β̂₂ = c·a₂", kind: "param", unit: "b", calc: (d, v) => v.c * d.a2 },
+          { key: "b3", label: "β̂₃ = c·a₃", kind: "param", unit: "b", calc: (d, v) => v.c * d.a3 },
+          { key: "fit", label: "a·β̂ (the fit)", kind: "pred", total: true, calc: (d, v) => d.a1 * v.b1 + d.a2 * v.b2 + d.a3 * v.b3, how: () => "equals y: the point is hit exactly" },
+          { key: "norm", label: "Σ β̂ⱼ²", kind: "param", unit: "n", calc: (d, v) => v.b1 ** 2 + v.b2 ** 2 + v.b3 ** 2, how: () => "the squared length of the shortest solution" },
+          { key: "other", label: "other solution", kind: "loss", unit: "n", calc: (d) => (d.y / d.a1) ** 2, how: () => "another exact solution: put everything on β₁" },
+        ],
+        results: [{ token: "norm", label: "Σ β̂²", kind: "param" }, { token: "other", label: "the other solution", kind: "loss" }] },
+      steps: [
+        { stage: "aa", title: "One point, more unknowns than equations", html: `The basis values at the one training point are a = ({a1}, {a2}, {a3}); the target is y = {y}. One equation: {a1}·β<sub>1</sub> + {a2}·β<sub>2</sub> + {a3}·β<sub>3</sub> = {y}. Many β solve it. First a·a = <b>{aa}</b>.` },
+        { stage: "c", title: "The mixing weight", html: `c = y ÷ (a·a) = <b>{c}</b>.` },
+        { stage: "b3", title: "The shortest β is c times a", html: `β̂ = ({b1}, {b2}, {b3}). The larger basis value gets the larger coefficient: the load is shared in proportion. A basis function that is 0 at the point gets 0.` },
+        { stage: "fit", title: "It fits exactly", html: `a·β̂ = <b class="s-pred">{fit}</b> = y. Zero training error.` },
+        { stage: "norm", title: "Its squared length: {norm}", html: `Σ β̂<sub>j</sub>² = <b class="s-param">{norm}</b>.` },
+        { stage: "other", title: "Any other solution is longer", html: `β = (y/a<sub>1</sub>, 0, 0) also satisfies the equation. Its squared length is <b class="s-loss">{other}</b>, against {norm} for the minimum-norm solution.` },
+      ],
+      whatIf: [
+        { label: "Switch on the third basis function", set: { a3: 2 }, step: 5, html: `a<sub>3</sub> = 2: a third column now reaches the point. Still one equation. The load is now shared by three coefficients: β̂ = ({b1}, {b2}, {b3}) and Σβ̂² drops from {norm.before} to <b class="s-param">{norm}</b>. <b>More columns → a shorter solution.</b> That is the second descent.` },
+        { label: "A target twice as far from 0", set: { scale: { y: 2 } }, step: 5, html: `y = {y|0}. Every coefficient doubles, Σβ̂² is 4× as large: {norm.before} → {norm}. Noisy targets that jump around need long β's, and long β's make wild curves.` },
+        { label: "Basis values half as large", set: { scale: { a1: 0.5, a2: 0.5 } }, step: 5, html: `a = ({a1}, {a2}). To reach the same y, the coefficients must double: Σβ̂² = {norm} (it was {norm.before}). The norm depends on the scale of the basis, which is why the book fixes one basis (natural splines) for the whole experiment.` },
+      ],
+      whatIfReset: "Back to a = (1, 2, 0), y = 5",
+      why: [
+        `<b>Why does a short β mean a calm curve?</b> A wild curve needs big positive and negative coefficients that cancel at the training points and not in between. The shortest β has no room for that.`,
+        `<b>Why is d = n the worst?</b> There the equations leave no freedom at all. You get the one β that fits, however long it is.`,
+        `<b>Is this ridge?</b> Almost: it is what ridge (02-05, 11-02) tends to as λ → 0. Ridge with a real λ &gt; 0 gives up the exact fit and gets an even shorter β.`,
+      ],
+      again: [
+        { href: "../02-classic-ml/02-05-overfitting-and-regularization.html#regularization", label: "02-05 §4 · Regularization", note: "the same Σβ², as a penalty instead of a tie-breaker." },
+        { href: "11-02-shrinkage-in-depth.html", label: "11-02 · Shrinkage in depth", note: "ridge regression: RSS + λΣβ²." },
+        { href: "../12-trees-and-svms/12-04-support-vector-classifiers.html#problem", label: "12-04 §3 · The widest street", note: "zero training error with the smallest ‖w‖: the same idea for a classifier." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

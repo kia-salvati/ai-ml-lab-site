@@ -1,0 +1,929 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>03-06 · Convolutional networks</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    .s-neutral { font-weight: 700; }
+    pre .k-data { color: var(--data); } pre .k-param { color: var(--param); } pre .k-pred { color: var(--pred); } pre .k-dim { color: var(--text-dim); }
+    canvas.px { image-rendering: pixelated; width: 100%; height: auto; display: block; border-radius: 6px; background: #000; }
+
+    /* 1. image + channels */
+    .img-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)); gap: 10px; align-items: start; }
+    .img-grid figure { margin: 0; } .img-grid figcaption { font: 12.5px var(--mono); color: var(--text-dim); text-align: center; margin-top: 4px; }
+    #img-main { cursor: crosshair; touch-action: none; }
+
+    /* 2. number grids */
+    .conv-wrap { display: grid; grid-template-columns: minmax(0, 300px) auto minmax(0, 300px); gap: 16px; align-items: center; justify-content: center; }
+    .ng { display: grid; gap: 2px; font: 12.5px var(--mono); }
+    .ng span { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; border-radius: 3px; color: #fff; min-width: 0; }
+    .ng span.dark { color: #0d1117; }
+    .ng span.in-win { outline: 2px solid var(--param); outline-offset: -1px; z-index: 1; }
+    .ng span.cur { outline: 2px solid var(--pred); outline-offset: -1px; z-index: 1; }
+    .ng span.todo { opacity: .25; } .ng span.padc { opacity: .55; border: 1px dashed var(--line); }
+    .ng.filter span { background: color-mix(in srgb, var(--param) 22%, var(--bg-sunken)); color: var(--param); font-weight: 700; }
+    .ng.small { max-width: 132px; margin: 0 auto; }
+    .ng-cap { font: 12.5px var(--mono); color: var(--text-dim); text-align: center; margin: 4px 0 0; }
+    .op { font: 700 22px var(--mono); color: var(--text-dim); text-align: center; }
+    .stripes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .stripes figure { margin: 0; } .stripes figcaption { font-size: 13px; color: var(--text-dim); text-align: center; margin-top: 4px; }
+
+    /* 4. pooling */
+    .pool-wrap { display: grid; grid-template-columns: minmax(0, 220px) auto minmax(0, 120px); gap: 14px; align-items: center; justify-content: center; }
+    .ng.pool span { font-size: 16px; background: var(--bg-sunken); border: 1px solid var(--line); color: var(--text); }
+    .ng.pool span.b0 { background: color-mix(in srgb, var(--tk0) 22%, var(--bg-sunken)); } .ng.pool span.b1 { background: color-mix(in srgb, var(--tk1) 22%, var(--bg-sunken)); }
+    .ng.pool span.b2 { background: color-mix(in srgb, var(--tk2) 22%, var(--bg-sunken)); } .ng.pool span.b3 { background: color-mix(in srgb, var(--tk3) 22%, var(--bg-sunken)); }
+    .ng.pool span.max { font-weight: 800; color: var(--pred); outline: 2px solid var(--pred); outline-offset: -2px; }
+    .ng.pool span.moved { box-shadow: 0 0 0 3px var(--param) inset; }
+
+    /* 3. channels diagram */
+    .chan { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+    .stack { position: relative; width: 78px; height: 78px; }
+    .stack i { position: absolute; width: 56px; height: 56px; border-radius: 5px; border: 2px solid var(--c); background: color-mix(in srgb, var(--c) 16%, var(--bg-sunken)); }
+    .stack.k i { width: 26px; height: 26px; }
+    .chan .cap { text-align: center; font: 12.5px var(--mono); color: var(--text-dim); }
+    .chan .cap b { display: block; color: var(--text); }
+
+    /* charts and tables */
+    svg .ln-train { fill: none; stroke: var(--train); stroke-width: 2.4; } svg .ln-val { fill: none; stroke: var(--val); stroke-width: 2.4; }
+    svg .ln-test { stroke: var(--test); stroke-width: 2; stroke-dasharray: 6 4; } svg .ln-book { stroke: var(--neutral); stroke-width: 1.5; stroke-dasharray: 3 4; }
+    svg .note { font: 600 12px var(--sans); fill: var(--text); }
+    .aug { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+    .aug figure { margin: 0; } .aug figcaption { font: 12px var(--mono); color: var(--text-dim); text-align: center; margin-top: 3px; }
+    .top3 td, .top3 th { padding: 6px 8px; font-size: 13.5px; } .top3 td.n { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; }
+    .top3 td.hit { color: var(--pred); font-weight: 700; }
+
+
+    @media (max-width: 640px) {
+      .img-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .img-grid figure:first-child { grid-column: 1 / -1; max-width: 240px; margin: 0 auto; width: 100%; }
+      .conv-wrap { grid-template-columns: minmax(0, 1fr); } .conv-wrap .op { transform: rotate(90deg); }
+      .conv-wrap > div { max-width: 300px; margin: 0 auto; width: 100%; }
+      .ng { font-size: 11px; } .aug { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      svg .note { font-size: 17px; }
+    }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="03-01-the-neuron.html">03-01 Neuron</a>
+  <a href="03-02-activation-functions.html">03-02 Activations</a>
+  <a href="03-03-layers-and-forward-pass.html">03-03 Layers</a>
+  <a href="03-04-backpropagation.html">03-04 Backprop</a>
+  <a href="03-05-training-loop-in-pytorch.html">03-05 PyTorch loop</a>
+  <a href="03-06-convolutional-networks.html">03-06 CNNs</a>
+  <a href="03-07-recurrent-networks.html">03-07 RNNs</a>
+  <a href="03-08-time-series-forecasting.html">03-08 Time series</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 03 · Lesson 06 · ~50 min</span>
+  <h1>Convolutional networks</h1>
+  <p class="lede">An image is a grid, and what matters in it is local: an edge here, a patch of color there. A <b>convolutional network</b> (CNN) slides small learned filters over the grid, shrinks the result, and repeats. Edges become shapes, shapes become objects, objects become a class.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: the image, feature maps</span>
+    <span class="chip c-param">parameters: filters, weights</span>
+    <span class="chip c-pred">prediction: class scores, probabilities</span>
+    <span class="chip c-loss">loss / error</span>
+    <span class="chip c-neutral">settings you pick: filter size k, channels, padding, epochs</span>
+    <span class="chip c-train">train</span><span class="chip c-val">validation</span><span class="chip c-test">test</span>
+  </div>
+
+  <div class="callout">
+    <strong>Where we left off (03-05)</strong>
+    You can build a network of dense layers and train it with the PyTorch loop. A dense layer connects <b>every</b> input to <b>every</b> unit.
+    For images that wastes knobs and ignores where pixels are. This lesson and the next two add layers built for structured data: grids here, sequences in 03-07 and 03-08.
+  </div>
+
+  <div class="callout book">
+    <strong>ISLP's names → this course</strong>
+    <b>Feature map</b> = a 3-D block of numbers: height × width × channels. <b>Channel</b> = one 2-D sheet of it (red, green, blue at the input; one per filter later).
+    <b>Convolution filter</b> = a small block of <span class="s-param">weights</span> (also called a kernel). ISLP writes α, β, γ, δ for the entries of its example filter; they are ordinary weights w.
+    ISLP's <span class="s-neutral">K</span> = the number of filters of a layer. Its "coefficients" = our parameters (knobs).
+    In the lab the book calls the learning rate <code>lr</code>; in its text ρ. Ours is <span class="s-grad">η</span> (<a href="../02-classic-ml/02-03-gradient-descent-deep-dive.html">02-03</a>).
+  </div>
+
+  <!-- ─────────────────────────────── 1. Image = block of numbers -->
+  <h2 id="feature-map">1. An image is a 3-D block of numbers</h2>
+  <p>The book's data: <b>CIFAR100</b>. 60,000 small color photos, 32 × 32 pixels, in 100 classes. The classes come in 20 superclasses of 5 (aquatic mammals: beaver, dolphin, otter, seal, whale). 50,000 images are for training, 10,000 for testing.</p>
+  <p>Each pixel has three 8-bit numbers: red, green, blue. So one image is a block of 32 × 32 × 3 = 3,072 numbers. Two axes are <b>spatial</b>, the third is the <b>channel</b> axis.</p>
+  <div class="card">
+    <div class="img-grid">
+      <figure><canvas class="px" id="img-main" width="32" height="32" aria-label="A 32 by 32 color picture"></canvas><figcaption>32 × 32 pixels, 3 channels</figcaption></figure>
+      <figure><canvas class="px" id="img-r" width="32" height="32"></canvas><figcaption>channel 0: red</figcaption></figure>
+      <figure><canvas class="px" id="img-g" width="32" height="32"></canvas><figcaption>channel 1: green</figcaption></figure>
+      <figure><canvas class="px" id="img-b" width="32" height="32"></canvas><figcaption>channel 2: blue</figcaption></figure>
+    </div>
+    <div class="readout">
+      <span>pixel <b id="img-at"></b></span>
+      <span>red <b class="s-data" id="img-vr"></b></span><span>green <b class="s-data" id="img-vg"></b></span><span>blue <b class="s-data" id="img-vb"></b></span>
+      <span>as a tensor <b id="img-t"></b></span>
+    </div>
+    <p class="muted small">Move over the picture (or tap it). The picture is drawn by this page in CIFAR's format; it is not a CIFAR image. PyTorch puts the channel axis first: one image is <code>[3, 32, 32]</code>, a batch of 128 is <code>[128, 3, 32, 32]</code>. <code>ToTensor()</code> also rescales 0 … 255 to 0 … 1.</p>
+  </div>
+  <div class="grid">
+    <div class="card"><h4>Why not a dense layer?</h4><p>Flatten the image: 3,072 inputs. A first dense layer with 512 units needs 3,072 × 512 + 512 = <b>1,573,376</b> knobs. And it learns "a stripe at pixel (4, 7)" separately from "a stripe at pixel (20, 11)".</p></div>
+    <div class="card"><h4>The CNN idea</h4><p>First find <b>low-level</b> features anywhere in the image: small edges, patches of color. Combine them into <b>higher-level</b> ones: an eye, an ear. Their presence decides the class (ISLP's tiger, Figure 10.6).</p></div>
+    <div class="card"><h4>Two new layer types</h4><p><b>Convolution</b> layers search for small patterns. <b>Pooling</b> layers shrink the result and keep the strongest responses. Deep CNNs stack many of both.</p></div>
+  </div>
+  <p class="muted small">ISLP: neural networks "rebounded around 2010 with big successes in image classification", when large labeled image collections appeared. CIFAR100: Krizhevsky (2009).</p>
+
+  <!-- ─────────────────────────────── 2. Convolution -->
+  <h2 id="convolution">2. Convolution: slide, multiply, add</h2>
+  <p>A <b>convolution filter</b> is a small template. Lay it on a patch of the image, multiply pair by pair, add everything up: one number. Slide one pixel, repeat. The book's example, a 4 × 3 image and a 2 × 2 filter:</p>
+  <div class="formula sm">
+    <span class="eq"><span class="s-data">image</span> = [ a b c ; d e f ; g h i ; j k l ]</span>
+    <span class="eq"><span class="s-param">filter</span> = [ α β ; γ δ ]</span>
+  </div>
+  <div class="formula" id="conv-formula">
+    <span class="eq"><span class="s-data" data-sym="out">top-left entry</span> = <span data-sym="t1"><span class="s-data" data-sym="px">a</span><span class="s-param" data-sym="wt">α</span></span> <span data-sym="plus">+</span> <span data-sym="t2"><span class="s-data">b</span><span class="s-param">β</span></span> + <span data-sym="t3"><span class="s-data">d</span><span class="s-param">γ</span></span> + <span data-sym="t4"><span class="s-data">e</span><span class="s-param">δ</span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">a, b, d, e</dt><dd>the 2 × 2 patch of the image under the filter.</dd>
+    <dt class="s-param">α, β, γ, δ</dt><dd>the filter's four weights.</dd>
+  </dl>
+  <p class="muted small">"Top-left entry" = the top-left number of the convolved image. The other entries are computed the same way from the other 2 × 2 patches: <span class="mexpr">bα + cβ + eγ + fδ</span>, and so on. A 4 × 3 image has 3 × 2 such patches, so the convolved image is 3 × 2. The explainer uses a = 1, b = 2, …, l = 12 and the filter [1 2 ; 3 4]. Pick the patch:
+    <span class="btn-row pick" id="conv-pos" style="display:inline-flex;margin:0;vertical-align:middle;--pick: var(--param)"><button data-p="0" aria-pressed="true">top-left</button><button data-p="1">top-right</button><button data-p="2">middle-left</button><button data-p="5">bottom-right</button></span></p>
+
+  <p><b>If a patch looks like the filter, the result is large.</b> Otherwise it is small. So the convolved image is a map of "where is this pattern?". Try it on an 8 × 8 picture:</p>
+  <div class="card">
+    <div class="btn-row pick" id="cv-filter" style="--pick: var(--param)">
+      <button data-f="vertical" aria-pressed="true">vertical edge</button>
+      <button data-f="horizontal">horizontal edge</button>
+      <button data-f="blur">blur</button>
+      <button id="cv-pad" aria-pressed="false">padding: off</button>
+    </div>
+    <div class="conv-wrap">
+      <div><div class="ng" id="cv-img"></div><p class="ng-cap" id="cv-img-cap"></p></div>
+      <div><div class="op">⊛</div><div class="ng filter small" id="cv-flt" style="grid-template-columns: repeat(3, 1fr)"></div><p class="ng-cap">filter 3 × 3</p></div>
+      <div><div class="ng" id="cv-out"></div><p class="ng-cap" id="cv-out-cap"></p></div>
+    </div>
+    <p class="status" id="cv-status"></p>
+    <div class="btn-row">
+      <button class="primary" id="cv-next">Next patch ▶</button>
+      <button id="cv-play">▶ Slide</button>
+      <button id="cv-all">▶▶ Finish</button>
+      <button id="cv-reset">↺ Reset</button>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Read the output as a map</strong>
+    <ol>
+      <li><b>Vertical edge</b>, Finish. The output is large (green) only where the picture goes from dark to bright, left to right. It is negative (red) at the opposite edge, and 0 on flat areas.</li>
+      <li><b>Horizontal edge</b>: now the top and bottom edges of the square light up.</li>
+      <li><b>Padding: on</b>. A frame of zeros is added, and the output is 8 × 8, the same size as the input. Off: 6 × 6, because a 3 × 3 window fits only 6 times into 8.</li>
+    </ol>
+  </div>
+  <p>The book shows this on a photo of a tiger, with two 15 × 15 filters (a vertical and a horizontal stripe). Here on a picture drawn by this page:</p>
+  <div class="card">
+    <div class="stripes">
+      <figure><canvas class="px" id="st-in" width="48" height="48"></canvas><figcaption>the image, 48 × 48</figcaption></figure>
+      <figure><canvas class="px" id="st-v" width="46" height="46"></canvas><figcaption>⊛ vertical-edge filter</figcaption></figure>
+      <figure><canvas class="px" id="st-h" width="46" height="46"></canvas><figcaption>⊛ horizontal-edge filter</figcaption></figure>
+    </div>
+    <div class="btn-row"><button id="st-relu" aria-pressed="true">ReLU after the convolution: on</button></div>
+    <p class="muted small">Each filter keeps only "its" stripes. Bright = large. With ReLU every negative value becomes 0: only "dark → bright" edges remain. ISLP calls the ReLU after a convolution the <b>detector layer</b>.</p>
+  </div>
+  <div class="callout">
+    <strong>Size rule</strong>
+    An n × n image and a k × k filter give an (n − k + 1) × (n − k + 1) output. With <b>padding</b> (a frame of zeros, (k − 1) / 2 wide) the output keeps the size n × n: PyTorch's <code>padding='same'</code>.
+    Filters are small and need not be square. The book uses 3 × 3 for CIFAR100.
+  </div>
+
+  <!-- ─────────────────────────────── 3. Learned filters, channels -->
+  <h2 id="channels">3. Filters are learned. Channels in, channels out</h2>
+  <p>In classic image processing people <b>designed</b> filters like the ones above. In a CNN the filter entries are <span class="s-param">weights</span>: they start random and are <b>learned</b> by gradient descent for the task (<a href="03-04-backpropagation.html">03-04</a>).</p>
+  <div class="card">
+    <div class="chan">
+      <div><div class="stack c-data"><i style="left:0;top:22px"></i><i style="left:11px;top:11px"></i><i style="left:22px;top:0"></i></div><div class="cap"><b>input</b>[3, 32, 32]</div></div>
+      <div class="op">⊛</div>
+      <div><div class="stack k c-param"><i style="left:14px;top:38px"></i><i style="left:25px;top:27px"></i><i style="left:36px;top:16px"></i></div><div class="cap"><b>1 filter</b>3 × 3 × 3 + 1 bias</div></div>
+      <div class="op">→</div>
+      <div><div class="stack c-data"><i style="left:11px;top:11px"></i></div><div class="cap"><b>1 map</b>[1, 32, 32]</div></div>
+      <div class="op">× 32 filters →</div>
+      <div><div class="stack c-data"><i style="left:0;top:22px"></i><i style="left:5px;top:17px"></i><i style="left:10px;top:12px"></i><i style="left:15px;top:7px"></i><i style="left:22px;top:0"></i></div><div class="cap"><b>output</b>[32, 32, 32]</div></div>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="card"><h4>One filter spans all input channels</h4><p>For a color image a 3 × 3 filter has three 3 × 3 sheets, one per color: 27 weights. The three results are <b>summed</b> into one 2-D map. The color information is used here and not passed on separately.</p></div>
+    <div class="card"><h4>K filters → K output channels</h4><p>Each filter gives its own map. Stack the K maps: a new 3-D feature map with K channels. It plays the role of a hidden layer (<a href="03-03-layers-and-forward-pass.html">03-03</a>), but arranged in space.</p></div>
+    <div class="card"><h4>Then ReLU</h4><p>ReLU (<a href="03-02-activation-functions.html">03-02</a>) is applied to every number of the convolved maps. Sometimes drawn as its own layer: the detector layer.</p></div>
+  </div>
+  <p>How many knobs does one convolution layer have?</p>
+  <div class="formula" id="count-formula">
+    <span class="eq"><span data-sym="knobs">knobs</span> = ( <span data-sym="kk"><span class="s-neutral" data-sym="k">k</span> · <span class="s-neutral">k</span></span> · <span class="s-neutral" data-sym="cin">C<sub>in</sub></span> <span data-sym="one">+ 1</span> ) · <span class="s-neutral" data-sym="cout">C<sub>out</sub></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">k</dt><dd>the filter is k × k pixels.</dd>
+    <dt class="s-neutral">C<sub>in</sub></dt><dd>channels coming in: each filter has one k × k sheet per input channel.</dd>
+    <dt>+ 1</dt><dd>one bias per filter.</dd>
+    <dt class="s-neutral">C<sub>out</sub></dt><dd>the number of filters = channels going out.</dd>
+  </dl>
+  <div class="callout why">
+    <strong>A convolution layer is a dense layer with two rules</strong>
+    Think of one hidden unit per pixel of the convolved image. Rule 1, <b>local</b>: each unit is connected only to a small patch; all other weights are fixed at zero. Rule 2, <b>shared</b>: every unit of a map uses the same filter weights ("weight sharing").
+    The image size is not in the formula: the same 896 knobs scan a 32 × 32 or a 1,000 × 1,000 image.
+  </div>
+
+  <!-- ─────────────────────────────── 4. Pooling -->
+  <h2 id="pooling">4. Pooling: keep the strongest, drop the rest</h2>
+  <p>A <b>pooling</b> layer condenses a map into a smaller one. <b>Max pooling</b> takes each non-overlapping 2 × 2 block and keeps its largest value. Height and width halve; the number of values drops by 4. No knobs. The book's example:</p>
+  <div class="card">
+    <div class="pool-wrap">
+      <div class="ng pool" id="pl-in" style="grid-template-columns: repeat(4, 1fr)"></div>
+      <div class="op">→</div>
+      <div class="ng pool" id="pl-out" style="grid-template-columns: repeat(2, 1fr)"></div>
+    </div>
+    <p class="status" id="pl-status"></p>
+    <div class="btn-row">
+      <button class="primary" id="pl-play">▶ Pool</button>
+      <button id="pl-in-block">Move the 5 inside its block</button>
+      <button id="pl-out-block">Move the 5 to the next block</button>
+      <button id="pl-reset">↺ Reset</button>
+    </div>
+  </div>
+  <div class="callout why">
+    <strong>Why pool? Location invariance</strong>
+    "As long as there is a large value in one of the four pixels in the block, the whole block registers as a large value" (ISLP). A feature that shifts by a pixel gives the same pooled map. And every later layer has 4 times fewer numbers to process.
+  </div>
+
+  <!-- ─────────────────────────────── 5. Architecture -->
+  <h2 id="architecture">5. The whole network: convolve, pool, repeat, flatten, classify</h2>
+  <p>The book's CIFAR100 model: four blocks of (3 × 3 convolution → ReLU → 2 × 2 max pool), then two dense layers. Follow one image through it and watch its shape:</p>
+  <div class="card">
+    <div id="cnn-scene"></div>
+    <p class="muted small">All shapes and knob counts are computed on this page from the layer sizes (and match the <code>torchinfo</code> summary printed in the book: 964,516). The error message of step 9 is the one PyTorch 2.15 prints.</p>
+  </div>
+  <div class="grid">
+    <div class="card"><h4>Filters ≈ hidden units</h4><p>The number of filters of a convolution layer plays the role of the number of units of a dense layer. It sets the channel count of the next feature map.</p></div>
+    <div class="card"><h4>Fewer pixels, more channels</h4><p>Each pool shrinks the maps, so the next convolution gets more filters "to compensate": 32 → 64 → 128 → 256 here. Space is traded for meaning.</p></div>
+    <div class="card"><h4>Variations</h4><p>Several convolutions before one pool ("effectively increases the dimension of the filter"). Dropout or ridge / lasso penalties on any layer. Many settings to choose. Best CIFAR100 accuracy when ISLP was written: just above 75%.</p></div>
+  </div>
+  <p>The book's code. A reusable block, then the model:</p>
+  <pre><code>class BuildingBlock(nn.Module):
+    def __init__(self, in_channels, out_channels):
+        super(BuildingBlock, self).__init__()
+        self.<span class="k-param">conv</span> = nn.Conv2d(in_channels=in_channels, out_channels=out_channels,
+                              kernel_size=(3,3), padding='same')
+        self.activation = nn.ReLU()
+        self.pool = nn.MaxPool2d(kernel_size=(2,2))
+    def forward(self, x):
+        return self.pool(self.activation(self.<span class="k-param">conv</span>(x)))
+
+class CIFARModel(nn.Module):
+    def __init__(self):
+        super(CIFARModel, self).__init__()
+        sizes = [(3,32), (32,64), (64,128), (128,256)]
+        self.<span class="k-param">conv</span> = nn.Sequential(*[BuildingBlock(in_, out_) for in_, out_ in sizes])
+        self.<span class="k-param">output</span> = nn.Sequential(nn.Dropout(0.5),
+                                    nn.Linear(2*2*256, 512),
+                                    nn.ReLU(),
+                                    nn.Linear(512, 100))
+    def forward(self, x):
+        val = self.<span class="k-param">conv</span>(x)
+        val = torch.flatten(val, start_dim=1)       <span class="k-dim"># [B, 256, 2, 2] → [B, 1024]; start_dim=1 keeps the batch axis</span>
+        return self.<span class="k-param">output</span>(val)</code></pre>
+  <div class="table-scroll"><table>
+    <tr><th>Call</th><th>What it does</th></tr>
+    <tr><td><code>nn.Conv2d(in_channels, out_channels, kernel_size=(3,3), padding='same')</code></td><td><code>out_channels</code> filters of 3 × 3 × <code>in_channels</code>, each with a bias. <code>padding='same'</code>: zeros around the edge, output as large as the input.</td></tr>
+    <tr><td><code>nn.MaxPool2d(kernel_size=(2,2))</code></td><td>Max over 2 × 2 blocks; the step equals the block size, so blocks do not overlap.</td></tr>
+    <tr><td><code>nn.Sequential(*[…])</code></td><td>The star unpacks the list: the four blocks become four arguments, run in order.</td></tr>
+    <tr><td><code>nn.Dropout(0.5)</code></td><td>While training, set a random half of the 1,024 numbers to 0 and double the rest. Off in <code>eval()</code> mode. A regularizer (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#toolbox">02-05 §6</a>); the picture is in <a href="03-05-training-loop-in-pytorch.html#dropout">03-05 §11</a>.</td></tr>
+    <tr><td><code>nn.Linear(2*2*256, 512)</code></td><td>The dense layer. Its input size is fixed in the code: this is what breaks in <a href="#cnn-9">step 9</a>.</td></tr>
+    <tr><td><code>summary(cifar_model, input_data=X_, col_names=[…])</code></td><td><code>torchinfo</code>: every layer with its input shape, output shape and knob count.</td></tr>
+  </table></div>
+  <p class="muted small">Your own module (<code>BuildingBlock</code>) is used like a built-in layer. The model returns 100 raw scores (logits); the loss adds the softmax (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>).</p>
+
+  <!-- ─────────────────────────────── 6. Training -->
+  <h2 id="training">6. Training it: the book's Lightning lab on your GPU</h2>
+  <p>The loop is the one of <a href="03-05-training-loop-in-pytorch.html#the-loop">03-05 §5</a>. The book does not write it by hand: it uses <b>pytorch-lightning</b>, a package that runs the loop for you, with two small ISLP helpers. Both were introduced on a small example in <a href="03-05-training-loop-in-pytorch.html#packaged">03-05 §11</a>.</p>
+  <pre><code>import torch
+from torch import nn
+from torch.optim import RMSprop
+from torch.utils.data import TensorDataset
+from torchinfo import summary                                   <span class="k-dim"># the table of layers, shapes and knob counts</span>
+from torchvision.datasets import MNIST, CIFAR100                <span class="k-dim"># ready-made image datasets</span>
+from torchvision.models import resnet50, ResNet50_Weights       <span class="k-dim"># section 8</span>
+from torchvision.transforms import Resize, Normalize, CenterCrop, ToTensor
+from torchvision.io import read_image
+from pytorch_lightning import Trainer
+from pytorch_lightning.loggers import CSVLogger
+from ISLP.torch import SimpleDataModule, SimpleModule, ErrorTracker, rec_num_workers
+from pytorch_lightning import seed_everything                   <span class="k-dim"># today's import path; the book's is in the box below</span>
+
+seed_everything(0, workers=True)                                <span class="k-dim"># seeds Python, NumPy and torch: the same run every time</span>
+torch.use_deterministic_algorithms(True, warn_only=True)        <span class="k-dim"># prefer repeatable GPU routines; warn where none exists</span>
+max_num_workers = rec_num_workers()                             <span class="k-dim"># ISLP's guess at a good number of DataLoader workers</span></code></pre>
+  <pre><code>(cifar_train, cifar_test) = [CIFAR100(root="data", train=train, download=True) for train in [True, False]]
+transform = ToTensor()
+cifar_train_X = torch.stack([transform(x) for x in cifar_train.data])     <span class="k-dim"># [50000, 3, 32, 32], values 0 … 1</span>
+cifar_test_X = torch.stack([transform(x) for x in cifar_test.data])
+<span class="k-data">cifar_train</span> = TensorDataset(cifar_train_X, torch.tensor(cifar_train.targets))
+<span class="k-data">cifar_test</span> = TensorDataset(cifar_test_X, torch.tensor(cifar_test.targets))
+
+cifar_dm = SimpleDataModule(<span class="k-data">cifar_train</span>, <span class="k-data">cifar_test</span>, validation=0.2,    <span class="k-dim"># 20% of the training images for validation</span>
+                            num_workers=max_num_workers, batch_size=128)
+
+<span class="k-param">cifar_model</span> = CIFARModel()
+cifar_optimizer = RMSprop(<span class="k-param">cifar_model</span>.parameters(), lr=0.001)
+cifar_module = SimpleModule.classification(<span class="k-param">cifar_model</span>, optimizer=cifar_optimizer)
+cifar_logger = CSVLogger('logs', name='CIFAR100')
+cifar_trainer = Trainer(deterministic=True, max_epochs=30, logger=cifar_logger, callbacks=[ErrorTracker()])
+cifar_trainer.fit(cifar_module, datamodule=cifar_dm)
+cifar_trainer.test(cifar_module, datamodule=cifar_dm)       <span class="k-dim"># [{'test_loss': 2.4238, 'test_accuracy': 0.4206}]</span></code></pre>
+  <p class="muted small">To look at an image with matplotlib, move the channel axis to the end first: <code>imshow(np.transpose(cifar_train[idx][0], [1, 2, 0]))</code>. PyTorch stores [3, 32, 32], <code>imshow</code> wants [32, 32, 3]. A <code>TensorDataset</code> can be indexed like a list: <code>cifar_train[idx]</code> is the pair (image, label).
+    One batch from <code>cifar_dm.train_dataloader()</code> has <code>X: torch.Size([128, 3, 32, 32])</code> and <code>Y: torch.Size([128])</code>.</p>
+  <div class="table-scroll"><table>
+    <tr><th>Piece</th><th>What it is</th><th>In 03-05 terms</th></tr>
+    <tr><td><code>SimpleDataModule</code> (ISLP)</td><td>Holds the train / validation / test sets and makes the <code>DataLoader</code>s.</td><td>§6 DataLoader</td></tr>
+    <tr><td><code>SimpleModule.classification</code> (ISLP)</td><td>Holds the model, the loss (cross-entropy) and the optimizer; logs the accuracy.</td><td>§5 the five lines</td></tr>
+    <tr><td><code>Trainer(max_epochs=30, …)</code> (Lightning)</td><td>Runs the epochs, moves model and batches to the GPU, calls <code>eval()</code> for validation.</td><td>§5, §7, §9</td></tr>
+    <tr><td><code>ErrorTracker()</code> (ISLP)</td><td>A callback that gathers the validation / test predictions of all batches, so the metric is over the whole set.</td><td>§7 validation</td></tr>
+    <tr><td><code>CSVLogger('logs', name=…)</code></td><td>Writes one row of metrics per epoch to a CSV file, to plot later.</td><td>your <code>print</code></td></tr>
+    <tr><td><code>RMSprop(…, lr=0.001)</code></td><td>The optimizer: a step size per knob (02-03 §6). The book lowers <code>lr</code> from the default 0.01 because that "performs better" here.</td><td>§5 optimizer</td></tr>
+  </table></div>
+  <div class="callout warn">
+    <strong>The book …; today …</strong>
+    <ul>
+      <li>The book: <code>SimpleModule.classification(cifar_model, optimizer=…)</code>. Today (ISLP 0.6): a TypeError. <code>num_classes</code> is required: <code>SimpleModule.classification(cifar_model, num_classes=100, optimizer=…)</code>.</li>
+      <li>The book: <code>from pytorch_lightning.utilities.seed import seed_everything</code>. Today: <code>from pytorch_lightning import seed_everything</code>.</li>
+      <li>The book speeds up with <code>Trainer(accelerator='mps', …)</code> for Apple chips and moves the metrics with <code>metric.to('mps')</code>, inside <code>try / except</code>. Today on a machine with an NVIDIA GPU: nothing to do. Lightning finds the GPU by itself and prints <code>GPU available: True (cuda), used: True</code>.</li>
+      <li><code>CIFAR100(root="data", download=True)</code> downloads 161 MB. The lab asks through <code>islp_data.fetch("cifar100")</code>: size printed first, cached afterwards.</li>
+      <li><code>num_workers &gt; 0</code> in a <b>script</b> needs <code>if __name__ == "__main__":</code> on Python 3.14. The lab uses 0: the images are already tensors in memory.</li>
+      <li>The loop over 50,000 images with <code>ToTensor()</code> takes a while. The lab does the same conversion in one line: <code>torch.from_numpy(cifar.data).permute(0, 3, 1, 2).float().div(255)</code>.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <div class="stage"><svg id="tr-chart" viewBox="0 0 640 300" role="img" aria-label="Training and validation accuracy of the CIFAR100 model over 30 epochs"></svg>
+      <p class="stage-caption" id="tr-cap"></p></div>
+  </div>
+  <div class="grid">
+    <div class="card"><h4>42% is not bad, and not good</h4><p>Guessing gives 1% on 100 classes. The book gets about 42% in "10 minutes or more" on a laptop CPU; results on the web were around 75%. Getting there takes "a lot of architecture carpentry, fiddling with regularization, and time".</p></div>
+    <div class="card"><h4>The curves part</h4><p><span class="s-train">Training</span> accuracy keeps rising (65% after 30 epochs), <span class="s-val">validation</span> stays near 42% from epoch 18 on: overfitting, even with dropout 0.5. 964,516 knobs for 40,000 training images.</p></div>
+    <div class="card"><h4>Memory</h4><p>964,516 knobs × 4 bytes = 3.7 MB. A batch of 128 images needs about 64 MB for all the feature maps of the forward and backward pass (<code>torchinfo</code>). Measured peak while training: about 100 MB of the RTX 3080's 9.6 GB of usable VRAM.</p></div>
+  </div>
+
+  <!-- ─────────────────────────────── 7. Augmentation -->
+  <h2 id="augmentation">7. Data augmentation: more images for free</h2>
+  <p>Copy each training image many times, each copy <b>distorted in a natural way</b>: zoom, shift, shear, a small rotation, a left-right flip. A person still sees the same thing, so the label stays.</p>
+  <div class="card">
+    <div class="aug" id="aug"></div>
+    <div class="btn-row"><button class="primary" id="aug-new">🎲 New random copies</button><button id="aug-reset">↺ Reset</button></div>
+    <p class="muted small">Left: the original. The others: random flip, shift (up to 4 pixels), zoom (up to 20%) and rotation (up to 12°). All keep the label.</p>
+  </div>
+  <div class="grid">
+    <div class="card"><h4>It is regularization</h4><p>Around each image you build "a cloud of images", all with the same label. The network must give the same answer in the whole cloud. ISLP: "similar in spirit to ridge regularization" (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html#regularization">02-05 §4</a>).</p></div>
+    <div class="card"><h4>On the fly</h4><p>SGD takes a batch of, say, 128 images at a time. Distort each image of the batch when it is loaded. Every epoch sees new copies; nothing extra is stored.</p></div>
+    <div class="card"><h4>Only for training</h4><p>Validation and test images are not distorted. And pick distortions that keep the label: do not flip a "6" upside down.</p></div>
+  </div>
+  <p>ISLP explains the idea and shows no code for it. With torchvision it is a transform that runs every time an image is read:</p>
+  <pre><code>from torchvision.transforms import v2
+
+augment = v2.Compose([
+    v2.RandomHorizontalFlip(p=0.5),                 <span class="k-dim"># mirror half of the images</span>
+    v2.RandomCrop(32, padding=4),                   <span class="k-dim"># pad by 4 pixels, cut a random 32 × 32 window: a shift</span>
+    v2.RandomRotation(degrees=12),                  <span class="k-dim"># a small rotation</span>
+])
+cifar_train = CIFAR100(root, train=True, transform=v2.Compose([augment, v2.ToImage(), v2.ToDtype(torch.float32, scale=True)]))</code></pre>
+  <p class="muted small">Checked: these classes exist in torchvision 0.29. With a <code>transform</code> the images are converted one by one in the DataLoader, so here <code>num_workers</code> does help (<a href="03-05-training-loop-in-pytorch.html#one-batch-13">03-05 §9, step 13</a>).</p>
+
+  <!-- ─────────────────────────────── 8. Pretrained -->
+  <h2 id="pretrained">8. A pretrained classifier, and weight freezing</h2>
+  <p>You rarely train a CNN from zero. <b>resnet50</b> is a 50-layer CNN trained on <b>ImageNet</b>: over a million photos, 1,000 classes. Its weights are a 98 MB download. The book runs it on six photos from one author's album:</p>
+  <pre><code>resize = Resize((232,232))
+crop = CenterCrop(224)
+normalize = Normalize([0.485,0.456,0.406], [0.229,0.224,0.225])     <span class="k-dim"># ImageNet's mean and std per color channel</span>
+imgfiles = sorted([f for f in glob('book_images/*')])
+<span class="k-data">imgs</span> = torch.stack([torch.div(crop(resize(read_image(f))), 255) for f in imgfiles])
+<span class="k-data">imgs</span> = normalize(<span class="k-data">imgs</span>)                                             <span class="k-dim"># torch.Size([6, 3, 224, 224])</span>
+
+<span class="k-param">resnet_model</span> = resnet50(weights=ResNet50_Weights.DEFAULT)
+<span class="k-param">resnet_model</span>.eval()                                                <span class="k-dim"># prediction mode</span>
+<span class="k-pred">img_preds</span> = <span class="k-param">resnet_model</span>(<span class="k-data">imgs</span>)                                     <span class="k-dim"># [6, 1000] logits</span>
+<span class="k-pred">img_probs</span> = np.exp(np.asarray(<span class="k-pred">img_preds</span>.detach()))                  <span class="k-dim"># softmax by hand: exp …</span>
+<span class="k-pred">img_probs</span> /= <span class="k-pred">img_probs</span>.sum(1)[:,None]                               <span class="k-dim"># … divided by the row sum</span>
+labs = json.load(open('imagenet_class_index.json'))                 <span class="k-dim"># class number → name</span></code></pre>
+  <div class="table-scroll"><table>
+    <tr><th>Step</th><th>Why</th></tr>
+    <tr><td><code>read_image(f)</code></td><td>JPEG file → a uint8 tensor [3, H, W], values 0 … 255.</td></tr>
+    <tr><td><code>Resize((232,232))</code>, <code>CenterCrop(224)</code></td><td>The model expects 224 × 224. Resize a bit larger, then cut out the middle.</td></tr>
+    <tr><td><code>torch.div(…, 255)</code>, <code>Normalize(mean, std)</code></td><td>To 0 … 1, then per channel minus the mean, divided by the std, with the exact numbers used when the model was trained.</td></tr>
+    <tr><td><code>.eval()</code></td><td>Batch-norm and dropout layers switch to prediction behavior (<a href="03-05-training-loop-in-pytorch.html#modes">03-05 §7</a>).</td></tr>
+    <tr><td><code>.detach()</code></td><td>Cuts the tensor loose from autograd, so NumPy can take it (03-05 §3).</td></tr>
+    <tr><td><code>summary(resnet_model, input_data=imgs, …)</code></td><td>Prints the 50 layers: 25,557,032 knobs. They are grouped into modules named <code>Bottleneck</code>, the authors' own building block, as <code>BuildingBlock</code> is the book's.</td></tr>
+  </table></div>
+  <div class="card">
+    <div class="table-scroll"><table class="top3" id="rn-table"></table></div>
+    <p class="muted small" id="rn-note"></p>
+  </div>
+  <div class="callout warn">
+    <strong>The book …; today …</strong>
+    <ul>
+      <li>"These resnet results can change with time, since the publicly-trained model gets updated periodically" (ISLP). The book's own Figure 10.10 and its lab output already differ. Today <code>ResNet50_Weights.DEFAULT</code> is <code>IMAGENET1K_V2</code>; the right-hand column is what your GPU gets.</li>
+      <li>The caption of Figure 10.10 says the top three choices are "out of 100". ImageNet has 1,000 classes: the output is [6, 1000].</li>
+      <li>The six photos: the book downloads <code>book_images.zip</code>. Today they ship inside the ISLP package (<code>ISLP/data/book_images/</code>), with other file names.</li>
+      <li>The class names: the book downloads <code>imagenet_class_index.json</code>. Today they come with the weights: <code>ResNet50_Weights.DEFAULT.meta["categories"]</code>.</li>
+      <li><code>read_image</code> still works and prints a deprecation warning in torchvision 0.29. The whole preprocessing is also available as <code>ResNet50_Weights.DEFAULT.transforms()</code>.</li>
+    </ul>
+  </div>
+  <h3>Weight freezing: reuse the filters, train only the end</h3>
+  <p>Most of the work in fitting a CNN is learning the filters. Filters learned on ImageNet (edges, textures, parts) are useful for almost any natural image. So for a new task with little data: keep them <b>frozen</b> and train only the last layer(s). ISLP names the idea; in code:</p>
+  <pre><code><span class="k-param">model</span> = resnet50(weights=ResNet50_Weights.DEFAULT)
+for p in <span class="k-param">model</span>.parameters():
+    p.requires_grad = False                          <span class="k-dim"># freeze all 25,557,032 knobs: no gradient, no update</span>
+<span class="k-param">model</span>.fc = nn.Linear(2048, 5)                        <span class="k-dim"># a new last layer for YOUR 5 classes: 10,245 trainable knobs</span>
+optimizer = RMSprop(<span class="k-param">model</span>.fc.parameters(), lr=0.001)  <span class="k-dim"># the optimizer gets only the new layer</span></code></pre>
+  <p class="muted small">The same trick with a language model is <a href="../08-training-and-finetuning/08-02-fine-tuning-for-classification.html#freezing">08-02 §3</a>. Since 2020 images are also classified without convolutions: cut the image into patches and feed them to a Transformer (ViT, <a href="../07-multimodal/07-01-vision-transformers-and-clip.html">07-01</a>). The patch step there is itself an <code>nn.Conv2d</code> with stride = kernel size.</p>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>An image is a <b>feature map</b>: [channels, height, width]. CIFAR100: [3, 32, 32], 100 classes, 50,000 + 10,000 images.</li>
+      <li><b>Convolution</b>: slide a small filter, multiply pair by pair, add. Large where the patch looks like the filter. n − k + 1 per side, or n with padding.</li>
+      <li>Filters are <b>learned</b>. One filter spans all input channels; K filters give K output channels. Knobs: (k·k·C<sub>in</sub> + 1)·C<sub>out</sub>, whatever the image size. Local + shared weights.</li>
+      <li><b>Max pooling</b>: the largest of each 2 × 2 block. Halves height and width, adds some location invariance, has no knobs.</li>
+      <li>The stack: (conv → ReLU → pool) × 4, flatten, dense, 100 scores. [3, 32, 32] → [32, 16, 16] → [64, 8, 8] → [128, 4, 4] → [256, 2, 2] → 1,024 → 512 → 100. 964,516 knobs.</li>
+      <li>The first <code>Linear</code> fixes the input size. Another image size → shape mismatch. Resize the input (or pool to a fixed size).</li>
+      <li><b>Augmentation</b>: random natural distortions per batch, same label. A regularizer.</li>
+      <li><b>Pretrained</b> CNNs (resnet50 on ImageNet) classify new photos as they are; with <b>weight freezing</b> you train only a new last layer.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/03-06_convolutional_networks.py</code></strong><br>
+    You write the convolution, the padding and the max pool in NumPy (checked on the book's two small examples), count conv knobs, build <code>BuildingBlock</code> and <code>CIFARModel</code> (964,516 knobs), break it with a 64 × 64 image, train it on CIFAR100 with Lightning, and read the top-3 classes of a pretrained ResNet50 for the book's six photos.
+    Downloads start only when your code for that part is filled, with the size printed first: CIFAR100 161 MB, ResNet50 weights 98 MB (<code>AILAB_DOWNLOAD=0</code> skips them). It prints your device. Filled: 5 epochs by default, <code>AILAB_EPOCHS=30</code> for the book's run.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>An Introduction to Statistical Learning (ISLP), Chapter 10</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor. <b>10.3</b> <i>"Convolutional Neural Networks"</i>: 10.3.1 Convolution Layers, 10.3.2 Pooling Layers, 10.3.3 Architecture of a Convolutional Neural Network, 10.3.4 Data Augmentation, 10.3.5 Results Using a Pretrained Classifier; labs <b>10.9.3</b> and <b>10.9.4</b>.
+    Same model, code and numbers as the book. Changed or added here: the pictures are drawn by the page (the book uses CIFAR images and a tiger photo); the 8 × 8 convolution demo, the knob-count formula, the size-mismatch break, the augmentation and weight-freezing code are extras; the training curve and the ResNet50 column are measured on an RTX 3080 with today's library versions; API changes are labeled.
+    <br><b>Sources the book cites:</b> CIFAR100: Krizhevsky, <i>"Learning multiple layers of features from tiny images"</i> (2009), chapter 3 ·
+    resnet50: He, Zhang, Ren &amp; Sun, <i>"Deep residual learning for image recognition"</i> (2015), arxiv.org/abs/1512.03385 ·
+    ImageNet: Russakovsky, Deng et al., <i>"ImageNet Large Scale Visual Recognition Challenge"</i>, International Journal of Computer Vision (2015) ·
+    Chollet &amp; Allaire, <i>Deep Learning with R</i> (2018).
+  </div>
+
+  <div class="next-prev">
+    <a href="03-05-training-loop-in-pytorch.html"><small>◀ Previous</small>03-05 · The training loop in PyTorch</a>
+    <a class="next" href="03-07-recurrent-networks.html"><small>Next ▶</small>03-07 · Recurrent networks</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, clamp, fmt, num, svg, player, pressOne, rng } = AiLab;
+  const EX = {}, LIVE = { pos: 0 };
+  const refresh = (...names) => names.forEach((name) => { if (EX[name]) EX[name].refresh(); });
+  const big = (v) => Math.round(v).toLocaleString("en-US");
+  const pathOf = (points) => points.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
+
+  /* ── The page's own 32 × 32 RGB picture: sky, sun, hill, a tree. [row][col] = [r, g, b], 0 … 255 ── */
+  const SIZE = 32;
+  const PIC = Array.from({ length: SIZE }, (_, y) => Array.from({ length: SIZE }, (_, x) => {
+    let c = [70 + y * 3, 130 + y * 2, 215 - y];                                   /* sky */
+    if ((x - 25) ** 2 + (y - 6) ** 2 <= 14) c = [250, 214, 80];                    /* sun */
+    if (y >= 22 + Math.round(3 * Math.sin(x / 5))) c = [60, 140 - (y - 22) * 4, 62]; /* hill */
+    if (x >= 9 && x <= 10 && y >= 15 && y <= 24) c = [112, 74, 40];                /* trunk */
+    if ((x - 9.5) ** 2 + (y - 11) ** 2 <= 22) c = [30, 110 + ((x + y) % 2) * 22, 48]; /* crown */
+    return c.map((v) => clamp(Math.round(v), 0, 255));
+  }));
+  function paint(canvas, colorAt, size = SIZE) {
+    const ctx = canvas.getContext("2d"), data = ctx.createImageData(size, size);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { const [r, g, b] = colorAt(x, y); data.data.set([r, g, b, 255], (y * size + x) * 4); }
+    ctx.putImageData(data, 0, 0);
+  }
+
+  /* ── 1. The image and its three channels ── */
+  {
+    paint($("img-main"), (x, y) => PIC[y][x]);
+    paint($("img-r"), (x, y) => [PIC[y][x][0], 0, 0]); paint($("img-g"), (x, y) => [0, PIC[y][x][1], 0]); paint($("img-b"), (x, y) => [0, 0, PIC[y][x][2]]);
+    function show(x, y) {
+      const [r, g, b] = PIC[y][x];
+      setText("img-at", `row ${y}, column ${x}`); setText("img-vr", r); setText("img-vg", g); setText("img-vb", b);
+      setText("img-t", `[${fmt(r / 255, 2)}, ${fmt(g / 255, 2)}, ${fmt(b / 255, 2)}]`);
+    }
+    const at = (event) => { const box = $("img-main").getBoundingClientRect(); show(clamp(Math.floor((event.clientX - box.left) / box.width * SIZE), 0, SIZE - 1), clamp(Math.floor((event.clientY - box.top) / box.height * SIZE), 0, SIZE - 1)); };
+    $("img-main").addEventListener("pointermove", at); $("img-main").addEventListener("pointerdown", at);
+    show(25, 6);
+  }
+
+  /* ── Convolution, shared by the widgets: valid cross-correlation, as nn.Conv2d ── */
+  function convolve(image, filter) {
+    const k = filter.length, rows = image.length - k + 1, cols = image[0].length - k + 1;
+    return Array.from({ length: rows }, (_, i) => Array.from({ length: cols }, (_, j) => {
+      let sum = 0;
+      for (let a = 0; a < k; a++) for (let b = 0; b < k; b++) sum += image[i + a][j + b] * filter[a][b];
+      return sum;
+    }));
+  }
+  const padded = (image, w) => { const cols = image[0].length, zero = () => Array(cols + 2 * w).fill(0); return [...Array.from({ length: w }, zero), ...image.map((row) => [...Array(w).fill(0), ...row, ...Array(w).fill(0)]), ...Array.from({ length: w }, zero)]; };
+  const FILTERS = {
+    vertical: { f: [[-1, 0, 1], [-1, 0, 1], [-1, 0, 1]], text: "Asks: is it brighter on the right than on the left?" },
+    horizontal: { f: [[-1, -1, -1], [0, 0, 0], [1, 1, 1]], text: "Asks: is it brighter below than above?" },
+    blur: { f: [[1, 1, 1], [1, 1, 1], [1, 1, 1]].map((row) => row.map((v) => v / 9)), text: "The average of the 9 pixels: a blur." },
+  };
+
+  /* ── 2a. The 8 × 8 demo ── */
+  {
+    const IMG = Array.from({ length: 8 }, (_, y) => Array.from({ length: 8 }, (_, x) => (x >= 2 && x <= 5 && y >= 2 && y <= 5 ? 9 : 1)));
+    let key = "vertical", pad = false, done = 0;
+    const gray = (v) => { const g = Math.round(28 + (v / 9) * 200); return `rgb(${g},${g},${g})`; };
+    const heat = (v, top) => (Math.abs(v) < 1e-9 ? "var(--bg-sunken)" : `color-mix(in srgb, var(--${v > 0 ? "pred" : "loss"}) ${Math.round(18 + 62 * Math.min(1, Math.abs(v) / top))}%, var(--bg-sunken))`);
+    function render() {
+      const filter = FILTERS[key].f, input = pad ? padded(IMG, 1) : IMG, out = convolve(input, filter), n = input.length, m = out.length, total = m * m;
+      const top = Math.max(1, ...out.flat().map(Math.abs)), cur = Math.min(done, total) - 1, ci = Math.floor(cur / m), cj = cur % m;
+      $("cv-img").style.gridTemplateColumns = `repeat(${n}, 1fr)`; $("cv-out").style.gridTemplateColumns = `repeat(${m}, 1fr)`;
+      setHtml("cv-img", input.map((row, i) => row.map((v, j) => {
+        const inWin = cur >= 0 && i >= ci && i < ci + 3 && j >= cj && j < cj + 3, isPad = pad && (i === 0 || j === 0 || i === n - 1 || j === n - 1);
+        return `<span class="${v > 5 ? "dark" : ""} ${inWin ? "in-win" : ""} ${isPad ? "padc" : ""}" style="background:${isPad ? "transparent" : gray(v)}">${v}</span>`;
+      }).join("")).join(""));
+      setHtml("cv-flt", filter.flat().map((v) => `<span>${Number.isInteger(v) ? v : "⅑"}</span>`).join(""));
+      setHtml("cv-out", out.map((row, i) => row.map((v, j) => {
+        const index = i * m + j;
+        return index < done ? `<span class="${index === cur ? "cur" : ""}" style="background:${heat(v, top)}">${num(v, 1)}</span>` : `<span class="todo" style="background:var(--bg-sunken)">·</span>`;
+      }).join("")).join(""));
+      setText("cv-img-cap", pad ? `image 8 × 8 + a frame of zeros = ${n} × ${n}` : "image 8 × 8 (1 = dark, 9 = bright)");
+      setText("cv-out-cap", `convolved image ${m} × ${m}`);
+      $("cv-pad").textContent = `padding: ${pad ? "on" : "off"}`; $("cv-pad").setAttribute("aria-pressed", pad);
+      if (cur < 0) { $("cv-status").className = "status muted"; setText("cv-status", `${FILTERS[key].text} Press Next patch.`); return; }
+      const terms = [];
+      for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) if (filter[a][b] !== 0) terms.push(`${AiLab.signed(filter[a][b], Number.isInteger(filter[a][b]) ? 0 : 2)}·${input[ci + a][cj + b]}`);
+      $("cv-status").className = "status";
+      setHtml("cv-status", `Patch ${cur + 1} of ${total} (row ${ci + 1}, column ${cj + 1}): ${terms.join(" + ")} = <b class="${out[ci][cj] > 0 ? "s-pred" : out[ci][cj] < 0 ? "s-loss" : ""}">${num(out[ci][cj], 1)}</b>`);
+    }
+    const totalNow = () => { const m = (pad ? 10 : 8) - 2; return m * m; };
+    const slide = player($("cv-play"), "▶ Slide", () => { if (done >= totalNow()) return false; done += 1; render(); return done < totalNow(); }, 170);
+    $("cv-play").addEventListener("click", () => { if (slide.running) { slide.stop(); return; } if (done >= totalNow()) done = 0; slide.start(); });
+    $("cv-next").addEventListener("click", () => { slide.stop(); done = done >= totalNow() ? 1 : done + 1; render(); });
+    $("cv-all").addEventListener("click", () => { slide.stop(); done = totalNow(); render(); });
+    $("cv-reset").addEventListener("click", () => { slide.stop(); key = "vertical"; pad = false; done = 0; pressOne($("cv-filter"), "data-f", key); render(); });
+    $("cv-pad").addEventListener("click", () => { slide.stop(); pad = !pad; done = totalNow(); render(); });
+    $("cv-filter").addEventListener("click", (event) => { const button = event.target.closest("button[data-f]"); if (!button) return; slide.stop(); key = button.dataset.f; pressOne($("cv-filter"), "data-f", key); done = Math.min(done, totalNow()); render(); });
+    render();
+  }
+
+  /* ── 2b. Stripes: vertical on the left half, horizontal on the right half, plus a blob ── */
+  {
+    const N = 48;
+    const IMG = Array.from({ length: N }, (_, y) => Array.from({ length: N }, (_, x) => {
+      if ((x - 24) ** 2 + (y - 40) ** 2 < 30) return 235;
+      return x < 24 ? (Math.floor(x / 3) % 2 ? 215 : 40) : (Math.floor(y / 3) % 2 ? 215 : 40);
+    }));
+    const maps = { v: convolve(IMG, FILTERS.vertical.f), h: convolve(IMG, FILTERS.horizontal.f) };
+    let relu = true;
+    function render() {
+      paint($("st-in"), (x, y) => Array(3).fill(IMG[y][x]), N);
+      for (const [id, map] of [["st-v", maps.v], ["st-h", maps.h]]) {
+        const top = Math.max(...map.flat().map(Math.abs));
+        paint($(id), (x, y) => { const v = map[y][x], g = relu ? Math.max(0, v) / top * 255 : (v / top + 1) * 127.5; return [g, g, g]; }, N - 2);
+      }
+      $("st-relu").textContent = `ReLU after the convolution: ${relu ? "on" : "off"}`; $("st-relu").setAttribute("aria-pressed", relu);
+    }
+    $("st-relu").addEventListener("click", () => { relu = !relu; render(); });
+    render();
+  }
+
+  /* ── 4. Max pooling: ISLP's 4 × 4 example ── */
+  {
+    const BOOK = [[1, 2, 5, 3], [3, 0, 1, 2], [2, 1, 3, 4], [1, 1, 2, 0]];
+    let grid, shown, moved, timer = null;
+    const block = (i, j) => Math.floor(i / 2) * 2 + Math.floor(j / 2);
+    const pooled = () => [0, 1].map((bi) => [0, 1].map((bj) => Math.max(grid[2 * bi][2 * bj], grid[2 * bi][2 * bj + 1], grid[2 * bi + 1][2 * bj], grid[2 * bi + 1][2 * bj + 1])));
+    function render(text, cls = "muted") {
+      const out = pooled();
+      setHtml("pl-in", grid.map((row, i) => row.map((v, j) => { const b = block(i, j), isMax = b < shown && v === out[Math.floor(i / 2)][Math.floor(j / 2)]; return `<span class="b${b} ${isMax ? "max" : ""} ${moved && moved[0] === i && moved[1] === j ? "moved" : ""}">${v}</span>`; }).join("")).join(""));
+      setHtml("pl-out", out.flat().map((v, b) => `<span class="b${b} ${b < shown ? "max" : ""}">${b < shown ? v : "?"}</span>`).join(""));
+      $("pl-status").className = `status ${cls}`; setHtml("pl-status", text);
+    }
+    function reset() { clearInterval(timer); grid = BOOK.map((row) => [...row]); shown = 0; moved = null; render("Four colored 2 × 2 blocks. Press Pool."); }
+    function play(after) {
+      clearInterval(timer); shown = 0; render("…");
+      timer = setInterval(() => { shown += 1; const out = pooled().flat(); render(shown < 4 ? `Block ${shown}: the largest of its four values is ${out[shown - 1]}.` : after || `Done: 16 values → 4. Result [[${out[0]}, ${out[1]}], [${out[2]}, ${out[3]}]].`, shown < 4 ? "muted" : "good"); if (shown >= 4) clearInterval(timer); }, 600);
+    }
+    $("pl-play").addEventListener("click", () => play());
+    $("pl-in-block").addEventListener("click", () => { grid = BOOK.map((row) => [...row]); grid[0][2] = 2; grid[1][3] = 5; moved = [1, 3]; play("The 5 moved one pixel down and right, inside its block. The pooled map is <b>the same</b>: [[3, 5], [2, 4]]. That is location invariance."); });
+    $("pl-out-block").addEventListener("click", () => { grid = BOOK.map((row) => [...row]); grid[0][2] = 1; grid[0][1] = 5; moved = [0, 1]; play("The 5 crossed into the block on the left. Now the pooled map changes: [[5, 3], [2, 4]]. The invariance covers small shifts only."); });
+    $("pl-reset").addEventListener("click", reset);
+    reset();
+  }
+
+  /* ── The book's CNN, as numbers. Everything below is computed from these sizes. ── */
+  const NET = { image: [3, 32, 32], channels: [32, 64, 128, 256], k: 3, dense: 512, classes: 100 };
+  const convKnobs = (k, cin, cout) => (k * k * cin + 1) * cout;
+  function trace(h, w) {
+    const out = [{ shape: [NET.image[0], h, w], knobs: 0 }];
+    let c = NET.image[0], total = 0;
+    NET.channels.forEach((cout) => { const knobs = convKnobs(NET.k, c, cout); total += knobs; out.push({ conv: [cout, h, w], knobs, total }); h = Math.floor(h / 2); w = Math.floor(w / 2); out[out.length - 1].shape = [cout, h, w]; c = cout; });
+    return { blocks: out, flat: c * h * w, convTotal: total };
+  }
+  const T32 = trace(32, 32), T64 = trace(64, 64);
+  const FLAT_EXPECT = NET.channels[3] * 2 * 2;                                 /* what nn.Linear(2*2*256, 512) was built for */
+  const DENSE1 = (FLAT_EXPECT + 1) * NET.dense, DENSE2 = (NET.dense + 1) * NET.classes, TOTAL = T32.convTotal + DENSE1 + DENSE2;
+
+  /* ── 5. One image through the network ── */
+  {
+    const shapeText = (s) => `[${s.join(", ")}]`, count = (s) => s.reduce((a, b) => a * b, 1);
+    const CODE = ["x                                   # one image", "val = self.conv[0](x)                # block 1: conv → ReLU → pool", "val = self.conv[1](val)              # block 2", "val = self.conv[2](val)              # block 3",
+      "val = self.conv[3](val)              # block 4", "val = torch.flatten(val, start_dim=1)", "val = nn.Dropout(0.5)(val); nn.Linear(2*2*256, 512); nn.ReLU()", "return nn.Linear(512, 100)(val)      # 100 scores"];
+    const code = (marks = {}, swap = {}, tail = "") => CODE.map((text, i) => `<span class="ln ${marks[i] || ""}">${AiLab.esc(swap[i] || text)}</span>`).join("\n") + (tail ? `\n<span class="ln bad">${AiLab.esc(tail)}</span>` : "");
+    const on = (...lines) => Object.fromEntries(lines.map((i) => [i, "on"]));
+    const tiles = (shape, knobs, alert) => ({ ch: shape.length > 1 ? shape[0] : "–", hw: shape.length > 1 ? `${shape[1]} × ${shape[2]}` : "–", n: alert ? { value: count(shape), tone: "loss" } : count(shape), knobs });
+    const B = T32.blocks;
+    const blockStep = (i) => {
+      const b = B[i], prev = B[i - 1].shape, id = `b${i}`;
+      return { name: `Block ${i}`, title: i === 1 ? "Block 1: 32 filters, then pool" : `Block ${i}: ${b.conv[0]} filters, then pool`,
+        body: [`<b>Convolve</b> with ${b.conv[0]} filters of 3 × 3 × ${prev[0]} (padding 'same'): ${shapeText(prev)} → ${shapeText(b.conv)}. ReLU.`, `<b>Max pool</b> 2 × 2: ${shapeText(b.conv)} → <b>${shapeText(b.shape)}</b>.`],
+        tip: i === 1 ? "The 3 color channels are gone: 32 learned channels took their place." : i === 4 ? "Each of the 4 remaining positions summarizes a quarter of the image." : `Half the height and width, twice the channels: ${count(b.shape).toLocaleString("en-US")} numbers left.`,
+        changes: [["~", `shape ${shapeText(prev)} → ${shapeText(b.shape)}`], ["+", `${big(b.knobs)} knobs: (3·3·${prev[0]} + 1)·${b.conv[0]}`]],
+        metrics: tiles(b.shape, b.total), detail: code(on(i)),
+        state: { focus: [i === 1 ? "img" : `b${i - 1}`, id], nodes: { [id]: { badge: shapeText(b.shape), badgeTone: "data" } }, wires: { [`w${i}`]: { label: shapeText(prev) } }, flows: [{ wire: `w${i}`, packet: "map", count: 3, period: 2 }] } };
+    };
+    const shapes = (upto) => { const nodes = {}; for (let i = 1; i <= Math.min(upto, 4); i++) nodes[`b${i}`] = { badge: shapeText(B[i].shape), badgeTone: "data" }; return nodes; };
+    const through = [{ path: ["w1", "w2", "w3", "w4", "w5", "w6", "w7"], packet: "map", count: 3, period: 5 }];
+    const B64 = T64.blocks;
+
+    AiLab.scene($("cnn-scene"), {
+      id: "cnn", label: "One image through the book's CNN: four convolution blocks, flatten, a dense layer, 100 class scores",
+      size: { w: 620, h: 372 }, narrow: { layout: "column", gap: 92 },
+      nodes: [
+        { id: "img", x: 56, y: 120, kind: "data", icon: "image", shape: "flat", label: "Image", sub: "[3, 32, 32]", labelAt: "above" },
+        { id: "b1", x: 150, y: 226, kind: "param", icon: "search", label: "Block 1", sub: "3 → 32 channels", badgeAt: [0, 72] },
+        { id: "b2", x: 244, y: 120, kind: "param", icon: "search", label: "Block 2", sub: "32 → 64", labelAt: "above", badgeAt: [0, 60] },
+        { id: "b3", x: 338, y: 226, kind: "param", icon: "search", label: "Block 3", sub: "64 → 128", badgeAt: [0, 72] },
+        { id: "b4", x: 432, y: 120, kind: "param", icon: "search", label: "Block 4", sub: "128 → 256", labelAt: "above", badgeAt: [0, 60] },
+        { id: "flat", x: 484, y: 226, kind: "neutral", icon: "table", shape: "flat", label: "Flatten", sub: "to one row", badgeAt: [0, 72] },
+        { id: "fc", x: 566, y: 120, kind: "param", icon: "model", label: "Dense 512", sub: "dropout 0.5", labelAt: "above", badgeAt: [0, -62], narrow: {} },
+        { id: "out", x: 566, y: 292, kind: "pred", icon: "target", label: "100 scores", sub: "softmax", labelAt: "below", badgeAt: [-84, 0], narrow: { labelAt: "right" } },
+      ],
+      wires: [
+        { id: "w1", from: "img", to: "b1", labelOffset: [-44, 20] }, { id: "w2", from: "b1", to: "b2", labelOffset: [-50, -10] }, { id: "w3", from: "b2", to: "b3", labelOffset: [48, -10] },
+        { id: "w4", from: "b3", to: "b4", labelOffset: [-52, -10] }, { id: "w5", from: "b4", to: "flat", labelOffset: [48, -6] }, { id: "w6", from: "flat", to: "fc", labelOffset: [-58, -6] },
+        { id: "w7", from: "fc", to: "out", labelOffset: [34, 0] },
+      ],
+      packets: { map: { kind: "data", label: "the image / its feature maps" }, score: { kind: "pred", label: "class scores" } },
+      metrics: [
+        { id: "ch", label: "Channels" },
+        { id: "hw", label: "Height × width" },
+        { id: "n", label: "Numbers", kind: "data", format: (v) => big(v) },
+        { id: "knobs", label: "Knobs so far", kind: "param", format: (v) => big(v) },
+      ],
+      detailTitle: "The forward pass: the line that runs now", detailClass: "code",
+      steps: [
+        { name: "Image", title: "One image: [3, 32, 32]",
+          body: ["3 channels (red, green, blue), 32 rows, 32 columns: 3,072 numbers between 0 and 1.", "The spatial layout is kept all the way to the Flatten step."],
+          tip: "In training a batch of 128 travels together: [128, 3, 32, 32]. The batch axis never changes, so it is left out here.",
+          metrics: tiles(B[0].shape, 0), detail: code(on(0)), state: { focus: ["img"], flows: [] } },
+        blockStep(1), blockStep(2), blockStep(3), blockStep(4),
+        { name: "Flatten", title: "Flatten: 256 × 2 × 2 → 1,024",
+          body: [`The spatial layout ends here. The ${shapeText(B[4].shape)} block is written out as one row of ${big(T32.flat)} numbers.`, "A dense layer needs a flat row (03-03)."],
+          tip: "<code>start_dim=1</code>: flatten everything except the batch axis.",
+          changes: [["~", `shape ${shapeText(B[4].shape)} → [${big(T32.flat)}]`]],
+          metrics: tiles([T32.flat], T32.convTotal), detail: code(on(5)),
+          state: { focus: ["b4", "flat"], nodes: { ...shapes(4), flat: { badge: `[${big(T32.flat)}]`, badgeTone: "data" } }, wires: { w5: { label: shapeText(B[4].shape) } }, flows: [{ wire: "w5", packet: "map", count: 3, period: 2 }] } },
+        { name: "Dense", title: "Dropout, then a dense layer of 512",
+          body: [`Dropout(0.5) zeroes a random half of the ${big(T32.flat)} numbers while training. Then <code>Linear(1024, 512)</code> and ReLU.`, `This one layer has (1,024 + 1) × 512 = <b>${big(DENSE1)}</b> knobs: more than all four convolution blocks together (${big(T32.convTotal)}).`],
+          tip: "Convolutions are cheap in knobs. Dense layers are not.",
+          changes: [["~", `shape [${big(T32.flat)}] → [${NET.dense}]`], ["+", `${big(DENSE1)} knobs`]],
+          metrics: tiles([NET.dense], T32.convTotal + DENSE1), detail: code(on(6)),
+          state: { focus: ["flat", "fc"], nodes: { ...shapes(4), flat: { badge: `[${big(T32.flat)}]`, badgeTone: "data" }, fc: { badge: `[${NET.dense}]`, badgeTone: "data" } }, wires: { w6: { label: `[${big(T32.flat)}]` } }, flows: [{ wire: "w6", packet: "map", count: 3, period: 2 }] } },
+        { name: "Scores", title: "100 scores, one per class",
+          body: [`<code>Linear(512, 100)</code>: ${big(DENSE2)} knobs. The largest score is the predicted class; a softmax turns the scores into probabilities.`, `All together: <b>${big(TOTAL)}</b> knobs, as in the book's summary.`],
+          tip: "The model returns raw scores. <code>CrossEntropyLoss</code> applies the softmax itself (01-06).",
+          changes: [["~", `shape [${NET.dense}] → [${NET.classes}]`], ["+", `${big(DENSE2)} knobs`], ["~", `total ${big(TOTAL)}`]],
+          metrics: tiles([NET.classes], TOTAL), detail: code(on(7)),
+          state: { focus: ["fc", "out"], nodes: { ...shapes(4), flat: { badge: `[${big(T32.flat)}]`, badgeTone: "data" }, fc: { badge: `[${NET.dense}]`, badgeTone: "data" }, out: { badge: `[${NET.classes}]`, badgeTone: "pred" } }, wires: { w7: { label: `[${NET.dense}]` } }, flows: [{ wire: "w7", packet: "score", count: 2, period: 1.8 }] } },
+        { name: "Bigger", tag: "problem", title: "Break it: feed a 64 × 64 image",
+          body: [`The convolution blocks do not mind: filters slide over any size. After four pools the block is ${shapeText(B64[4].shape)}, and Flatten gives <b>${big(T64.flat)}</b> numbers.`,
+            `But <code>nn.Linear(2*2*256, 512)</code> was built for ${big(FLAT_EXPECT)} inputs. The forward pass stops with a <code>RuntimeError</code>.`],
+          tip: "Read the message: mat1 = your data (batch × 4096), mat2 = the layer's weights (1024 × 512). The inner sizes must match (01-03).",
+          changes: [["!", `input [3, 64, 64] instead of [3, 32, 32]`], ["!", `Flatten gives ${big(T64.flat)}, Linear expects ${big(FLAT_EXPECT)}`]],
+          metrics: tiles([T64.flat], T32.convTotal, true),
+          detail: code({ 0: "bad", 5: "on", 6: "bad" }, { 0: "x                                   # one image, now [3, 64, 64]" }, `RuntimeError: mat1 and mat2 shapes cannot be multiplied (8x${T64.flat} and ${FLAT_EXPECT}x${NET.dense})`),
+          state: { nodes: { img: { sub: "[3, 64, 64]", tone: "loss" }, b1: { badge: shapeText(B64[1].shape), badgeTone: "data" }, b2: { badge: shapeText(B64[2].shape), badgeTone: "data" }, b3: { badge: shapeText(B64[3].shape), badgeTone: "data" }, b4: { badge: shapeText(B64[4].shape), badgeTone: "data" },
+            flat: { badge: `[${big(T64.flat)}]`, badgeTone: "loss" }, fc: { tone: "loss", badge: `wants ${big(FLAT_EXPECT)}` } }, wires: { w6: { label: `✕ ${big(T64.flat)} ≠ ${big(FLAT_EXPECT)}`, tone: "loss", cut: true } },
+            flows: [{ path: ["w1", "w2", "w3", "w4", "w5"], packet: "map", count: 3, period: 4 }] } },
+        { name: "Resize", tag: "fix", title: "Fix: bring the input to the size the model was built for",
+          body: ["Resize every image to 32 × 32 before the model (<code>Resize((32, 32))</code>). That is what the ResNet50 code of section 8 does with 224.", `Other option: put <code>nn.AdaptiveAvgPool2d((2, 2))</code> before Flatten. It pools any map down to 2 × 2, so the Linear layer always gets ${big(FLAT_EXPECT)}.`],
+          tip: "Print the shapes once: <code>summary(model, input_data=X_)</code> shows the whole table before you train.",
+          changes: [["+", "<code>Resize((32, 32))</code> in front"], ["~", `Flatten ${big(T64.flat)} → ${big(T32.flat)}`]],
+          metrics: tiles([NET.classes], TOTAL), detail: code({ 0: "new" }, { 0: "x = Resize((32, 32))(x)             # [3, 64, 64] → [3, 32, 32]" }),
+          state: { cycle: 6, nodes: { img: { sub: "[3, 64, 64] → resize", badge: "[3, 32, 32]", badgeTone: "pred" }, ...shapes(4), flat: { badge: `[${big(T32.flat)}]`, badgeTone: "data" }, fc: { badge: `[${NET.dense}]`, badgeTone: "data" }, out: { badge: `[${NET.classes}]`, badgeTone: "pred" } }, flows: through } },
+        { name: "Recap", tag: "idea", title: "Space shrinks, channels grow, then a small dense head",
+          body: [`32 × 32 × 3 → 16 × 16 × 32 → 8 × 8 × 64 → 4 × 4 × 128 → 2 × 2 × 256 → ${big(T32.flat)} → ${NET.dense} → ${NET.classes}.`, "The convolution part works for any image size. The dense part fixes it."],
+          tip: { label: "Key idea", html: "Follow the shape. Almost every CNN bug is a shape bug." },
+          metrics: tiles([NET.classes], TOTAL), detail: code(on(0, 1, 2, 3, 4, 5, 6, 7)),
+          state: { cycle: 6, nodes: { ...shapes(4), flat: { badge: `[${big(T32.flat)}]`, badgeTone: "data" }, fc: { badge: `[${NET.dense}]`, badgeTone: "data" }, out: { badge: `[${NET.classes}]`, badgeTone: "pred" } }, flows: through } },
+      ],
+    });
+  }
+
+  /* ── 6. The training run. Measured with the book's code (30 epochs, batch 128, RMSprop lr 0.001) on an RTX 3080. ── */
+  const RUN = { train: [0.038, 0.101, 0.167, 0.212, 0.249, 0.278, 0.305, 0.331, 0.356, 0.379, 0.401, 0.419, 0.439, 0.456, 0.472, 0.49, 0.504, 0.52, 0.532, 0.546, 0.567, 0.574, 0.585, 0.595, 0.609, 0.618, 0.63, 0.638, 0.646, 0.654],
+    val: [0.064, 0.137, 0.202, 0.229, 0.261, 0.269, 0.309, 0.297, 0.339, 0.368, 0.362, 0.371, 0.384, 0.386, 0.396, 0.397, 0.403, 0.417, 0.416, 0.42, 0.413, 0.418, 0.416, 0.416, 0.428, 0.427, 0.404, 0.417, 0.415, 0.417], test: 0.4159, seconds: 34 };
+  {
+    const n = RUN.train.length || 30;
+    const p = AiLab.plot($("tr-chart"), { xMin: 0.5, xMax: n + 0.5, yMin: 0, yMax: 0.8, xTicks: [1, 5, 10, 15, 20, 25, 30], yTicks: [0, 0.2, 0.4, 0.6, 0.8], xLabel: "epoch", yLabel: "accuracy", pad: { right: 20 } });
+    svg("line", { class: "ln-book", x1: p.x(0.5), x2: p.x(n + 0.5), y1: p.y(0.4206), y2: p.y(0.4206) }, p.layer);
+    if (RUN.train.length) {
+      svg("path", { class: "ln-train", d: pathOf(RUN.train.map((v, i) => [p.x(i + 1), p.y(v)])) }, p.layer);
+      svg("path", { class: "ln-val", d: pathOf(RUN.val.map((v, i) => [p.x(i + 1), p.y(v)])) }, p.layer);
+      svg("line", { class: "ln-test", x1: p.x(0.5), x2: p.x(n + 0.5), y1: p.y(RUN.test), y2: p.y(RUN.test) }, p.layer);
+      const best = RUN.val.indexOf(Math.max(...RUN.val));
+      svg("text", { class: "note", "text-anchor": "end", x: p.x(n + 0.3), y: p.y(0.14) }, p.layer).textContent = `best validation: ${fmt(RUN.val[best] * 100, 1)}% at epoch ${best + 1}`;
+      svg("text", { class: "note", "text-anchor": "end", x: p.x(n + 0.3), y: p.y(0.07) }, p.layer).textContent = `test after epoch ${n}: ${fmt(RUN.test * 100, 1)}%`;
+      setHtml("tr-cap", `<span class="s-train">train</span> and <span class="s-val">validation</span> accuracy per epoch · <span class="s-test">dashed pink</span>: test accuracy at the end, ${fmt(RUN.test * 100, 1)}% · gray dots: the book's 42.06%. ` +
+        `Measured: the book's code, 30 epochs in ${Math.round(RUN.seconds)} seconds on an RTX 3080 (10 GB, ~9.6 GB usable), the course's reference GPU (the book: 10 minutes or more on a laptop).`);
+    }
+  }
+
+  /* ── 7. Augmentation: random natural distortions of the page's picture ── */
+  {
+    const seedBase = 11; let round = 0;
+    const sample = (x, y) => PIC[clamp(Math.round(y), 0, SIZE - 1)][clamp(Math.round(x), 0, SIZE - 1)];
+    function render() {
+      const r = rng(seedBase + round * 7);
+      const items = [{ name: "original", flip: false, dx: 0, dy: 0, zoom: 1, rot: 0 }];
+      for (let i = 0; i < 5; i++) items.push({ flip: r() < 0.5, dx: Math.round((r() - 0.5) * 8), dy: Math.round((r() - 0.5) * 8), zoom: 1 + (r() - 0.5) * 0.4, rot: (r() - 0.5) * 24 });
+      setHtml("aug", items.map((item, i) => `<figure><canvas class="px" id="aug-${i}" width="32" height="32"></canvas><figcaption>${item.name || `${item.flip ? "flip · " : ""}${item.dx >= 0 ? "+" : "−"}${Math.abs(item.dx)}px · ${fmt(item.rot, 0)}°`}</figcaption></figure>`).join(""));
+      items.forEach((item, i) => {
+        const cos = Math.cos(item.rot * Math.PI / 180), sin = Math.sin(item.rot * Math.PI / 180);
+        paint($(`aug-${i}`), (x, y) => {
+          const cx = (x - 15.5) / item.zoom, cy = (y - 15.5) / item.zoom;
+          let sx = cx * cos + cy * sin + 15.5 - item.dx; const sy = -cx * sin + cy * cos + 15.5 - item.dy;
+          if (item.flip) sx = 31 - sx;
+          return sample(sx, sy);
+        });
+      });
+    }
+    $("aug-new").addEventListener("click", () => { round += 1; render(); });
+    $("aug-reset").addEventListener("click", () => { round = 0; render(); });
+    render();
+  }
+
+  /* ── 8. ResNet50 on the book's six photos: the book's figure, the book's lab output, and today's run ── */
+  const RESNET = [
+    { file: "flamingo.jpg", top: [["flamingo", 0.61], ["spoonbill", 0.01], ["American egret", 0.00]] },
+    { file: "hawk.jpg", top: [["kite", 0.18], ["robin", 0.08], ["great grey owl", 0.06]] },
+    { file: "hawk_cropped.jpeg", top: [["kite", 0.45], ["great grey owl", 0.02], ["jay", 0.01]] },
+    { file: "huey.jpg", top: [["Lhasa", 0.26], ["Shih-Tzu", 0.10], ["Tibetan terrier", 0.03]] },
+    { file: "kitty.jpg", top: [["Persian cat", 0.16], ["tabby", 0.07], ["tiger cat", 0.04]] },
+    { file: "weaver.jpg", top: [["jacamar", 0.30], ["macaw", 0.07], ["lorikeet", 0.05]] },
+  ];
+  {
+    const BOOK = {
+      "flamingo.jpg": { truth: "flamingo", fig: "flamingo 0.83 · spoonbill 0.17 · white stork 0.00", lab: "flamingo 0.59 · spoonbill 0.01 · American egret 0.00" },
+      "hawk_cropped.jpeg": { truth: "Cooper's hawk", fig: "kite 0.60 · great grey owl 0.09 · robin 0.06", lab: "kite 0.30 · jay 0.12 · magpie 0.02" },
+      "hawk.jpg": { truth: "Cooper's hawk (zoomed out, by a fountain)", fig: "fountain 0.35 · nail 0.12 · hook 0.07", lab: "great grey owl 0.29 · kite 0.04 · fountain 0.03" },
+      "huey.jpg": { truth: "Lhasa Apso (a dog)", fig: "Tibetan terrier 0.56 · Lhasa 0.32 · cocker spaniel 0.03", lab: "Lhasa 0.15 · Shih-Tzu 0.13 · Tibetan terrier 0.10" },
+      "kitty.jpg": { truth: "cat", fig: "Old English sheepdog 0.82 · Shih-Tzu 0.04 · Persian cat 0.04", lab: "tabby 0.17 · tiger cat 0.11 · doormat 0.09" },
+      "weaver.jpg": { truth: "Cape weaver (a bird)", fig: "jacamar 0.28 · macaw 0.12 · robin 0.12", lab: "jacamar 0.29 · bee eater 0.05 · bulbul 0.04" },
+    };
+    const rows = Object.entries(BOOK).map(([file, book]) => {
+      const mine = RESNET.find((row) => row.file === file);
+      return `<tr><td><b>${book.truth}</b><br><span class="muted small">${file}</span></td><td class="n">${book.fig.split(" · ").join("<br>")}</td><td class="n">${book.lab.split(" · ").join("<br>")}</td><td class="n">${mine ? mine.top.map(([label, p]) => `${label} ${fmt(p, 2)}`).join("<br>") : "–"}</td></tr>`;
+    });
+    setHtml("rn-table", `<tr><th>True label</th><th>The book's Figure 10.10</th><th>The book's lab output</th><th>Today (IMAGENET1K_V2, RTX 3080)</th></tr>${rows.join("")}`);
+    setText("rn-note", "Top three classes with their probabilities, from the lab (labs/03-06, part 5). A kite is a raptor, but not a hawk. A jacamar is a tropical bird with colors like the Cape weaver's. In the book's two runs the zoomed-out hawk lost to the fountain or to an owl; today it is still called a kite, with less confidence (0.18 vs 0.45 for the cropped photo). The model does best when the object fills the picture.");
+  }
+
+  $("conv-pos").addEventListener("click", (event) => { const button = event.target.closest("button"); if (!button) return; LIVE.pos = Number(button.dataset.p); pressOne($("conv-pos"), "data-p", String(LIVE.pos)); refresh("conv"); });
+
+  /* ── Formula explainers ── */
+  {
+    const S = { k: `<span class="s-neutral">k</span>`, cin: `<span class="s-neutral">C<sub>in</sub></span>`, cout: `<span class="s-neutral">C<sub>out</sub></span>` };
+    const M0102 = `<a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>`, M0301 = `<a href="03-01-the-neuron.html">03-01</a>`, M0303 = `<a href="03-03-layers-and-forward-pass.html">03-03</a>`;
+    const BOOK_IMG = [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]], BOOK_FLT = [1, 2, 3, 4], LETTERS = "abcdefghijkl";
+    const patch = () => { const i = Math.floor(LIVE.pos / 2), j = LIVE.pos % 2; return { a: [BOOK_IMG[i][j], BOOK_IMG[i][j + 1], BOOK_IMG[i + 1][j], BOOK_IMG[i + 1][j + 1]], b: BOOK_FLT }; };
+
+    /* 1. The convolution sum, on ISLP's 4 × 3 image (a…l = 1…12) and 2 × 2 filter (α β γ δ = 1 2 3 4) */
+    EX.conv = AiLab.explain($("conv-formula"), {
+      says: `Lay the filter on a patch. <b>Multiply each pixel by the weight on top of it, add the four products.</b> One patch gives one number.`,
+      readAloud: [{ say: "the top-left entry", key: "out" }, "equals", { say: "a times alpha", key: "t1" }, { say: "plus", key: "plus" }, { say: "b times beta", key: "t2" }, "plus", { say: "d times gamma", key: "t3" }, "plus", { say: "e times delta", key: "t4" }],
+      symbols: [
+        { symbol: `<span class="s-data">a … l</span>`, name: "pixel values", say: "a, b, c …", key: "px", means: "The numbers of the image, row by row. Here a = 1, b = 2, …, l = 12.", example: "A brightness from 0 to 1 after <code>ToTensor()</code>." },
+        { symbol: `<span class="s-param">α β γ δ</span>`, name: "filter weights", say: "alpha, beta, gamma, delta", key: "wt", means: "The four entries of the 2 × 2 filter. Ordinary weights: learned in a CNN.", example: "Here 1, 2, 3, 4." },
+        { symbol: "+", name: "plus", say: "plus", key: "plus", means: "All products of one patch are added into one number.", example: `A dot product (${M0102}).` },
+        { symbol: "⊛", name: "convolved with", say: "convolved with", means: "Do this for every patch position.", example: "A sliding window over a log stream." },
+      ],
+      symbolsRule: `<b>The rule:</b> pixel and weight that lie on top of each other are multiplied. Nothing else is.`,
+      parts: [
+        { key: "t1", fig: "prod", means: "Top-left pixel × top-left weight.", depends: "the patch position and the filter" },
+        { key: "t2", fig: "prod", means: "Top-right pixel × top-right weight.", depends: "same" },
+        { key: "t3", fig: "prod", means: "Bottom-left pixel × bottom-left weight.", depends: "same" },
+        { key: "t4", fig: "prod", means: "Bottom-right pixel × bottom-right weight.", depends: "same" },
+        { key: "px", fig: "a", means: "The patch: changes as the filter slides.", depends: "the image" },
+        { key: "wt", fig: "b", means: "The filter: the same at every position.", depends: "training" },
+        { key: "out", fig: "sum result", means: "One entry of the convolved image.", depends: "how well the patch matches the filter" },
+      ],
+      buildSteps: [
+        { math: `z = w₁x₁ + w₂x₂ + … + b`, caption: `${M0301}: a neuron is a weighted sum of its inputs.` },
+        { math: `inputs = one small patch of the image`, caption: "A convolution unit looks at 2 × 2 (or 3 × 3) pixels only, not at the whole image.", step: 0, key: "px" },
+        { math: `a·α + b·β + d·γ + e·δ`, caption: "Its weighted sum: the top-left entry of the output.", step: 2, key: "out" },
+        { math: `b·α + c·β + e·γ + f·δ`, caption: "Slide one pixel to the right: new pixels, the <b>same</b> four weights.", key: "wt" },
+        { math: `(4 − 2 + 1) × (3 − 2 + 1) = 3 × 2 entries`, caption: "One entry for every position where the filter fits." },
+      ],
+      figure: { kind: "dotSum", label: "One entry of a convolved image: four pixels times four filter weights, added up",
+        data: patch, aLabel: "pixel", bLabel: "weight", aKind: "data", bKind: "param", names: ["top-left", "top-right", "bottom-left", "bottom-right"], resultLabel: "entry", resultKind: "data", digits: 0 },
+      steps: [
+        { stage: "pairs", title: "The patch and the filter", html: `The picked patch of ISLP's image (a = 1 … l = 12): pixels {a1}, {a2}, {a3}, {a4}. On top of them the filter weights {b1}, {b2}, {b3}, {b4}.` },
+        { stage: "multiply", title: "Multiply pair by pair", html: `{a1} × {b1} = {p1} · {a2} × {b2} = {p2} · {a3} × {b3} = {p3} · {a4} × {b4} = {p4}.` },
+        { stage: "sum", title: "Add: one number", html: `{p1} + {p2} + {p3} + {p4} = <b class="s-data">{sum}</b>. That is this patch's entry in the convolved image. The lab checks all six: 37, 47, 67, 77, 97, 107.` },
+      ],
+      whatIf: [
+        { label: "A patch that matches the filter", set: { a: [1, 2, 3, 4] }, step: 2, html: `Pixels (1, 2, 3, 4) under weights (1, 2, 3, 4): {sum}.` },
+        { label: "Same brightness, the opposite pattern", set: { a: [4, 3, 2, 1] }, step: 2, html: `Pixels (4, 3, 2, 1): the same four values, arranged against the filter. Result <b>{sum}</b>, less than the 30 of the matching patch. The filter responds most to a patch shaped like itself.` },
+        { label: "An all-dark patch", set: { a: [0, 0, 0, 0] }, step: 2, html: `Every product is 0: the entry is {sum}. Nothing there.` },
+        { label: "An edge filter: (−1, 1, −1, 1)", set: { b: [-1, 1, -1, 1] }, step: 2, html: `Weights −1 on the left, +1 on the right: the result is right column minus left column = <b>{sum}</b>. On a flat patch it would be 0. Before: {sum.before}.` },
+      ],
+      whatIfReset: "Back to the picked patch",
+      why: [
+        `<b>Why only a small patch?</b> Useful picture features are local: an edge, a corner, a dot. A unit does not need the whole image to find one.`,
+        `<b>Why the same weights everywhere?</b> An edge is an edge wherever it is. One filter finds it at every position, with a handful of knobs.`,
+        `<b>Is this the "convolution" of math books?</b> Almost: theirs flips the filter first. Deep-learning libraries do not flip (it makes no difference when the weights are learned). ISLP and <code>nn.Conv2d</code> mean the version shown here.`,
+      ],
+      again: [
+        { href: "../01-math-toolkit/01-02-dot-product.html", label: "01-02 Dot product", note: "each entry is the dot product of a patch with the filter: a similarity score." },
+        { href: "../07-multimodal/07-01-vision-transformers-and-clip.html", label: "07-01 Vision Transformers", note: "the patch embedding is a convolution whose step equals its size." },
+      ],
+    });
+
+    /* 2. Knobs of a conv layer. Starts as block 1 of the book's model. */
+    const dense = (d) => (d.cin * d.side * d.side + 1) * (d.cout * d.side * d.side);
+    EX.count = AiLab.explain($("count-formula"), {
+      says: `One filter = a small block of weights plus one bias. <b>Multiply by the number of filters.</b> The image size does not appear.`,
+      readAloud: [{ say: "the knobs", key: "knobs" }, "equal", "open bracket", { say: "k times k", key: "kk" }, "times", { say: "C in", key: "cin" }, { say: "plus one", key: "one" }, "close bracket, times", { say: "C out", key: "cout" }],
+      symbols: [
+        { symbol: S.k, name: "filter size", say: "k", key: "k", means: "The filter covers k × k pixels. Almost always 3 today.", example: "<code>kernel_size=(3,3)</code>" },
+        { symbol: S.cin, name: "input channels", say: "C in", key: "cin", means: "How many sheets the incoming feature map has. 3 for a color image.", example: "<code>in_channels=3</code>" },
+        { symbol: S.cout, name: "output channels = number of filters", say: "C out", key: "cout", means: "How many filters the layer has. ISLP's K.", example: "<code>out_channels=32</code>" },
+        { symbol: "+ 1", name: "the bias", say: "plus one", key: "one", means: "Each filter adds one constant to its whole map.", example: "As for a neuron (03-01)." },
+      ],
+      symbolsRule: `<b>The rule:</b> count one filter (k·k·C<sub>in</sub> + 1), then multiply by how many there are.`,
+      parts: [
+        { key: "kk", fig: "kk", means: "The weights of one sheet of one filter.", depends: "the filter size" },
+        { key: "cin", fig: "sheet", means: "One sheet per input channel.", depends: "the layer before" },
+        { key: "one", fig: "one", means: "The filter's bias.", depends: "nothing" },
+        { key: "cout", fig: "layer", means: "The number of filters.", depends: "your choice: the width of this layer" },
+        { key: "knobs", fig: "layer", means: "What the layer has to learn.", depends: "k, C in, C out. Not the image size" },
+      ],
+      buildSteps: [
+        { math: `knobs of a neuron = in + 1`, caption: `${M0301}: one weight per input, one bias.` },
+        { math: `in = ${S.k} · ${S.k} · ${S.cin}`, caption: "A convolution unit's inputs: a k × k patch, in every input channel.", step: 1, key: "cin" },
+        { math: `one filter = ${S.k}·${S.k}·${S.cin} + 1`, caption: "All units of one map share these weights: count them once.", step: 2, key: "one" },
+        { math: `layer = ( ${S.k}·${S.k}·${S.cin} + 1 ) · ${S.cout}`, caption: "C out filters, each with its own weights and bias.", step: 3, key: "knobs" },
+        { math: `dense layer = ( in + 1 ) · out`, caption: `${M0303}: a dense layer between the same two feature maps would need one weight per (input number, output number) pair.`, step: 4 },
+      ],
+      figure: { kind: "ladder", label: "The knobs of a convolution layer, step by step, next to a dense layer between the same feature maps", digits: 0,
+        data: () => ({ k: 3, cin: 3, cout: 32, side: 32 }),
+        rows: [
+          { key: "kk", label: "k · k", kind: "neutral", calc: (d) => d.k * d.k, format: big, how: (d) => `${d.k} × ${d.k}` },
+          { key: "sheet", label: "× C in", kind: "param", unit: "f", calc: (d, v) => v.kk * d.cin, format: big, how: (d, v) => `${big(v.kk)} × ${d.cin}` },
+          { key: "one", label: "+ 1 bias", kind: "param", unit: "f", calc: (d, v) => v.sheet + 1, format: big, how: (d, v) => `${big(v.sheet)} + 1 = one filter` },
+          { key: "layer", label: "× C out", kind: "param", total: true, calc: (d, v) => v.one * d.cout, format: big, how: (d, v) => `${big(v.one)} × ${d.cout}` },
+          { key: "dense", label: "dense instead", kind: "neutral", calc: (d) => dense(d), format: big, how: (d) => `(${big(d.cin * d.side * d.side)} + 1) × ${big(d.cout * d.side * d.side)}` },
+        ],
+        results: [{ token: "layer", label: "conv layer", kind: "param", digits: 0 }] },
+      steps: [
+        { stage: "kk", title: "One sheet of one filter", html: `Block 1 of the book's model: a {k|0} × {k|0} filter has <b>{kk.text}</b> weights per sheet.` },
+        { stage: "sheet", title: "× C in: one sheet per input channel", html: `The input has {cin|0} channels, so one filter has {kk.text} × {cin|0} = <b class="s-param">{sheet.text}</b> weights.` },
+        { stage: "one", title: "+ 1: the bias", html: `{sheet.text} + 1 = <b class="s-param">{one.text}</b> knobs for one filter.` },
+        { stage: "layer", title: "× C out: all the filters", html: `{cout|0} filters: {one.text} × {cout|0} = <b class="s-param">{layer.text}</b>. The first row of the book's summary table.` },
+        { stage: "dense", title: "A dense layer for the same job", html: `Connecting every number of a [{cin|0}, {side|0}, {side|0}] map to every number of a [{cout|0}, {side|0}, {side|0}] map: <b>{dense.text}</b> knobs. Local + shared weights cut that to {layer.text}.` },
+      ],
+      whatIf: [
+        { label: "Block 2: 32 → 64 channels", set: { cin: 32, cout: 64, side: 16 }, step: 3, html: `(9 × 32 + 1) × 64 = <b class="s-param">{layer.text}</b>. Far more than block 1 ({layer.text.before}): later layers have many input channels.` },
+        { label: "Block 4: 128 → 256 channels", set: { cin: 128, cout: 256, side: 4 }, step: 3, html: `(9 × 128 + 1) × 256 = <b class="s-param">{layer.text}</b>: three quarters of all the convolution knobs of the model.` },
+        { label: "A 5 × 5 filter", set: { k: 5 }, step: 3, html: `k·k grows from 9 to {kk.text}: the layer from {layer.text.before} to <b class="s-param">{layer.text}</b>. Two 3 × 3 layers in a row see a 5 × 5 area with fewer knobs: that is ISLP's "several convolve layers before a pool".` },
+        { label: "A 224 × 224 image", set: { side: 224 }, step: 4, html: `The convolution layer: still <b class="s-param">{layer.text}</b>. The dense alternative: {dense.text}. The image size only costs time and memory for the maps, never knobs.` },
+      ],
+      whatIfReset: "Back to block 1",
+      why: [
+        `<b>Why is the image size missing?</b> The same filter is reused at every position. More positions = more work, not more knobs.`,
+        `<b>Why do later blocks cost more?</b> C in and C out both grow. The count is their product, times 9.`,
+        `<b>Why does it matter?</b> Fewer knobs need less data and overfit less (02-05). It is the reason CNNs worked on images where dense nets did not.`,
+      ],
+      again: [
+        { href: "03-03-layers-and-forward-pass.html", label: "03-03 Layers", note: "out × in + out: the dense count this one replaces." },
+        { href: "03-07-recurrent-networks.html", label: "03-07 Recurrent networks", note: "the same trick along time: one cell reused at every step." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

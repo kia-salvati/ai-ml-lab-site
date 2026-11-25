@@ -1,0 +1,1549 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>13-01 · Clustering: K-means and the dendrogram</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Cluster colors (the same six as 06-02): they only tell clusters apart. */
+    :root { --k0: #4cc9f0; --k1: #f9c74f; --k2: #f472b6; --k3: #a78bfa; --k4: #90be6d; --k5: #fb923c; --kout: #6e7681; }
+    .k0 { --c: var(--k0); } .k1 { --c: var(--k1); } .k2 { --c: var(--k2); } .k3 { --c: var(--k3); } .k4 { --c: var(--k4); } .k5 { --c: var(--k5); } .kout { --c: var(--kout); }
+    .kdot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: var(--c); vertical-align: -1px; margin-right: 4px; }
+
+    /* Scatter pictures */
+    .ob { fill: var(--c, var(--data)); stroke: var(--bg-sunken); stroke-width: 1.2; }
+    .ob.plain { fill: var(--data); }
+    .ob.drag { cursor: grab; touch-action: none; stroke: var(--text); stroke-width: 1.5; }
+    .ob.pick { stroke: var(--text); stroke-width: 3; }
+    .ob.gone { opacity: .15; }
+    .ob-label { fill: var(--text); font: 700 13px var(--mono); text-anchor: middle; pointer-events: none; }
+    .cent { fill: var(--pred); stroke: var(--bg-sunken); stroke-width: 2; }
+    .cent.k { fill: var(--c); stroke: var(--text); stroke-width: 2.5; }
+    .pair-line { stroke: var(--loss); stroke-width: 1.5; opacity: .55; }
+    .spoke { stroke: var(--loss); stroke-width: 2.5; opacity: .85; }
+    .hull { fill: color-mix(in srgb, var(--c, var(--neutral)) 14%, transparent); stroke: var(--c, var(--neutral)); stroke-width: 1.5; stroke-linejoin: round; }
+    .drag-svg { touch-action: none; user-select: none; }
+    .svg-note { fill: var(--text-dim); font: 600 12.5px var(--sans); }
+    .svg-note.loss { fill: var(--loss); } .svg-note.pred { fill: var(--pred); }
+    .mini-title { fill: var(--text-dim); font: 700 13px var(--mono); text-anchor: middle; }
+    .mini-title.best { fill: var(--pred); }
+    .mini-frame { fill: none; stroke: var(--line); stroke-width: 1; }
+    .mini-frame.best { stroke: var(--pred); stroke-width: 2; }
+
+    /* Dendrograms */
+    .dn-link { fill: none; stroke: var(--c, var(--neutral)); stroke-width: 2; stroke-linejoin: round; }
+    .dn-link.above { stroke: var(--neutral); }
+    .dn-link.on { stroke: var(--text); stroke-width: 3.5; }
+    .dn-link.bad { stroke: var(--loss); stroke-width: 3.5; }
+    .dn-link.ghost { opacity: .18; }
+    .dn-leaf { fill: var(--c, var(--data)); stroke: var(--bg-sunken); stroke-width: 1; }
+    .dn-leaf.click { cursor: pointer; }
+    .dn-leaf-label { fill: var(--text); font: 700 13px var(--mono); text-anchor: middle; cursor: pointer; }
+    .dn-leaf-label.pick { fill: var(--bg-sunken); }
+    .dn-pickbox { fill: var(--text); }
+    .dn-cut { stroke: var(--text); stroke-width: 2; stroke-dasharray: 7 5; }
+    .dn-cut-label { fill: var(--text); font: 700 12.5px var(--mono); }
+    .dn-h { stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 3 4; }
+    .ln { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+    .ln.loss { stroke: var(--loss); } .ln.o1 { stroke: var(--k0); } .ln.o2 { stroke: var(--k1); } .ln.o3 { stroke: var(--k2); }
+    .ln.dim { opacity: .2; }
+    .dot.loss { fill: var(--loss); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    @media (max-width: 640px) { .svg-note, .dn-cut-label { font-size: 15px; } .ob-label, .dn-leaf-label, .mini-title { font-size: 16px; } }
+
+    /* Bars: socks and computers (section 8), shares */
+    .shop { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; align-items: end; height: 150px; margin: 8px 0 2px; }
+    .shop .col { display: flex; gap: 2px; align-items: flex-end; height: 100%; justify-content: center; }
+    .shop .bar { width: 42%; min-height: 2px; border-radius: 3px 3px 0 0; transition: height .25s; }
+    .shop .bar.socks { background: var(--data); } .shop .bar.comp { background: color-mix(in srgb, var(--data) 45%, var(--bg-sunken)); border: 1px solid var(--data); }
+    .shop-ids { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; text-align: center; font: 700 13px var(--mono); }
+    .shop-ids span { border-radius: 6px; padding: 2px 0; background: color-mix(in srgb, var(--c) 30%, var(--bg-sunken)); border: 1.5px solid var(--c); }
+    .share { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 10px; align-items: center; font: 13.5px var(--mono); margin: 10px 0; }
+    .share .track { height: 16px; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+    .share .fill { height: 100%; background: var(--data); transition: width .2s; }
+    .share b { text-align: right; }
+
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .readout.col { flex-direction: column; gap: 4px; }
+    .readout.tight { gap: 4px 18px; }
+    .six { display: grid; gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    @media (max-width: 640px) { .six { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .six svg { display: block; width: 100%; height: auto; background: var(--bg-sunken); border-radius: 8px; }
+    .trio { display: grid; gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    @media (max-width: 760px) { .trio { grid-template-columns: 1fr; } }
+    .panel-title { font: 700 13.5px var(--sans); margin: 0 0 4px; }
+    pre.out { border-left: 3px solid var(--pred); color: var(--text-dim); }
+    td code, table .mono { white-space: nowrap; }
+    table .mono { font-family: var(--mono); font-size: 13.5px; }
+    .nci td.r, .nci th.r { white-space: nowrap; min-width: 34px; }
+    /* Explainer dictionary on a phone: a slightly smaller symbol (the symbol column itself is sized by style.css). */
+    @media (max-width: 640px) { .ex-word .ex-sym { font-size: 1.15rem; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="13-01-clustering.html">13-01 Clustering</a>
+  <a href="13-02-matrix-completion.html">13-02 Matrix completion</a>
+  <a href="13-03-multiple-testing.html">13-03 Multiple testing</a>
+  <a href="13-04-survival-curves.html">13-04 Survival curves</a>
+  <a href="13-05-cox-model.html">13-05 Cox model</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 13 · Lesson 01 · ~50 min</span>
+  <h1>Clustering: K-means and the dendrogram</h1>
+  <p class="lede">Clustering finds <b>groups</b> in data that has no labels.
+    You will read K-means the way ISLP writes it, then build a <b>dendrogram</b> fusion by fusion, cut it, and see how linkage, the distance and scaling change the answer.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: observations, features</span>
+    <span class="chip c-param">learned parameters (not on this page: clustering learns none)</span>
+    <span class="chip c-pred">computed output: centroids x̄</span>
+    <span class="chip c-loss">what is minimized: within-cluster variation W</span>
+    <span class="chip c-grad">gradient / update (not on this page)</span>
+    <span class="chip c-neutral">settings you pick: K, linkage, cut height, dissimilarity</span>
+    <span class="chip"><span class="kdot k0"></span><span class="kdot k1"></span><span class="kdot k2"></span><span class="kdot k3"></span> this page: cluster colors. They only tell clusters apart</span>
+  </div>
+
+  <div class="callout warn">
+    <strong>Letters and words that mean something else here</strong>
+    This lesson follows ISLP chapter 12 (section 12.4) and keeps its letters.
+    <div class="table-scroll"><table class="calls">
+      <tr><th>Here (ISLP)</th><th>Means</th><th>Elsewhere in this course</th></tr>
+      <tr><td><span class="s-neutral">K</span></td><td>the number of clusters</td><td>k clusters (<a href="../06-using-llms/06-02-clustering-and-topic-modeling.html#cluster">06-02</a>). ISLP also uses K for folds, neighbors and classes: read the context.</td></tr>
+      <tr><td>n observations, <span class="s-neutral">p</span> features</td><td>rows and columns of the data matrix</td><td>examples and d features (02-01). Not a probability.</td></tr>
+      <tr><td><span class="s-neutral">C<sub>k</sub></span>, |C<sub>k</sub>|</td><td>the set of rows in cluster k, and how many there are</td><td>scikit-learn's <code>labels_</code> holds the same information</td></tr>
+      <tr><td><span class="s-loss">W(C<sub>k</sub>)</span></td><td>within-cluster variation, written with <b>pairs</b> of points</td><td>inertia (06-02), written with the centroid. <b>W total = 2 × inertia</b> (<a href="#objective">section 2</a>).</td></tr>
+      <tr><td>dissimilarity</td><td>any "how different" number for two observations: Euclidean distance, or 1 − correlation</td><td>distance; 1 − cosine similarity (01-02, 06-02)</td></tr>
+      <tr><td>linkage</td><td>the rule for the dissimilarity of two <b>groups</b></td><td>new</td></tr>
+    </table></div>
+  </div>
+
+  <div class="callout why">
+    <strong>Where a backend engineer meets this</strong>
+    500 hosts, 12 metrics each: which hosts behave alike? 40,000 error lines: how many <b>kinds</b> of error are there? Customers by usage profile.
+    Nobody labeled anything. Clustering proposes the groups; you decide if they mean something.
+  </div>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="what">1. No labels, no answer key</h2>
+  <p>Supervised learning has a target <span class="s-data">y</span> to check against. Clustering has only the features
+    <span class="mexpr"><span class="s-data">X<sub>1</sub>, …, X<sub>p</sub></span></span>. The goal: split the observations into groups so that
+    rows <b>inside</b> a group are similar and rows in <b>different</b> groups are not.</p>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>PCA (<a href="../11-model-selection-and-nonlinear/11-03-principal-components.html">11-03</a>)</th><th>Clustering</th></tr>
+    <tr><td>Looks for</td><td>a few new axes that keep most of the variance</td><td>homogeneous subgroups among the rows</td></tr>
+    <tr><td>Output</td><td>a low-dimensional picture of every row</td><td>one group label per row</td></tr>
+    <tr><td>ISLP's examples</td><td>plot 6,830 genes in 2 dimensions</td><td>unknown subtypes of breast cancer from gene expression · market segmentation: groups of people likely to buy</td></tr>
+  </table></div>
+  <ul>
+    <li><b>"Similar" is your decision.</b> It depends on the domain. Sections 7 and 8 show how much the choice matters.</li>
+    <li><b>Rows or columns.</b> You can cluster the observations by their features, or the <b>features</b> by the observations: transpose the matrix, run the same code.</li>
+    <li><b>Harder than supervised learning.</b> There is no response to predict, so no test set and no cross-validation score (<a href="../10-statistical-learning/10-09-cross-validation-and-bootstrap.html#k-fold">10-09</a>): you cannot check your work. ISLP: it is part of exploratory data analysis, and often subjective.</li>
+    <li><b>ISLP's three uses.</b> Subgroups of breast-cancer patients (or of genes) from gene expression · shoppers with similar browsing and purchase histories, to show each one the items people like them bought · a search engine that picks results from the click histories of people with similar search patterns.</li>
+    <li><b>Two methods in ISLP.</b> <b>K-means</b>: you fix the number of clusters. <b>Hierarchical clustering</b>: no number up front; you get a tree for every number from 1 to n.</li>
+  </ul>
+  <div class="callout">
+    <strong>You have met K-means: 06-02</strong>
+    <a href="../06-using-llms/06-02-clustering-and-topic-modeling.html#cluster">06-02 §3</a> runs K-means on document embeddings: "each point joins its nearest centroid, each centroid moves to the mean".
+    This lesson does not repeat that. It adds what ISLP teaches on top:
+    the objective written with <b>pairs</b>, the start from <b>random labels</b> (Algorithm 12.2), <b>many starts</b> (<code>n_init</code>), and then the whole of hierarchical clustering.
+    06-02's HDBSCAN also builds a tree, but another one: single linkage (<a href="#linkage">section 6</a>) on a density-adjusted distance, condensed afterwards. You read it top-down, as clusters that split.
+  </div>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="objective">2. K-means the ISLP way: count the pairs</h2>
+  <p>K-means wants K clusters <span class="mexpr"><span class="s-neutral">C<sub>1</sub>, …, C<sub>K</sub></span></span> that follow two rules:
+    every observation is in <b>at least one</b> cluster, and no observation is in <b>more than one</b>. So: a partition.</p>
+  <p>A good partition has a small <span class="s-loss">within-cluster variation</span>. ISLP's problem (12.15) is
+    <span class="mexpr">minimize <span class="s-neutral">Σ<sub>k=1…K</sub></span> <span class="s-loss">W(C<sub>k</sub>)</span></span>, and it defines W with all <b>pairs</b> of points in the cluster (12.16).
+    The identity (12.18) turns the pairs into distances to the <span class="s-pred">centroid</span>:</p>
+  <div class="formula wrap" id="w-formula">
+    <span class="eq long"><span class="s-loss" data-sym="W">W(C<sub>k</sub>)</span> = <span data-sym="pairs"><span data-sym="frac"><span class="frac"><span>1</span><span><span class="s-neutral" data-sym="size">|C<sub>k</sub>|</span></span></span></span>
+      <span class="big s-neutral" data-sym="sumii">Σ</span><sub>i, i′ ∈ C<sub>k</sub></sub> <span class="big s-neutral">Σ</span><sub>j=1…p</sub> ( <span class="s-data" data-sym="x">x<sub>ij</sub></span> − <span class="s-data" data-sym="x">x<sub>i′j</sub></span> )<sup>2</sup></span></span>
+    <span class="eq cont">= <span data-sym="cent"><span data-sym="two">2</span> <span class="big s-neutral">Σ</span><sub>i ∈ C<sub>k</sub></sub> <span class="big s-neutral">Σ</span><sub>j=1…p</sub> ( <span class="s-data" data-sym="x">x<sub>ij</sub></span> − <span class="s-pred" data-sym="xbar">x̄<sub>kj</sub></span> )<sup>2</sup></span></span>
+    <span class="eq"><span class="live" id="w-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">x<sub>ij</sub></dt><dd>feature j of observation i.</dd>
+    <dt class="s-neutral">i, i′ ∈ C<sub>k</sub></dt><dd>every <b>ordered</b> pair of rows in cluster k: (a, b) and (b, a) both count; (a, a) adds 0.</dd>
+    <dt class="s-neutral">|C<sub>k</sub>|</dt><dd>how many rows cluster k has. Dividing by it stops big clusters from dominating.</dd>
+    <dt class="s-pred">x̄<sub>kj</sub></dt><dd>the mean of feature j over cluster k. All p of them together = the <b>centroid</b>.</dd>
+    <dt class="s-loss">W(C<sub>k</sub>)</dt><dd>how spread out cluster k is. The right-hand form is <b>2 ×</b> the cluster's share of the inertia of 06-02.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="w-svg" class="drag-svg" viewBox="0 0 560 380" role="img" aria-label="One cluster of six points, with pair lines or spokes to the centroid"></svg>
+          <p class="legendline"><span class="s-data">●</span> six rows of one cluster: drag them · <span class="s-loss">━</span> the squared lengths that are added · <span class="s-pred">◆</span> centroid</p></div>
+        <div class="btn-row pick" id="w-pick">
+          <button data-v="pairs" aria-pressed="true">pairs (12.16)</button>
+          <button data-v="cent" aria-pressed="false">to the centroid (12.18)</button>
+          <button id="w-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="readout col">
+          <span>Σ over ordered pairs of ‖x<sub>i</sub> − x<sub>i′</sub>‖² = <b id="w-sum"></b></span>
+          <span>÷ |C<sub>k</sub>| = 6 → <span class="s-loss">W</span> = <b class="s-loss" id="w-w"></b></span>
+          <span>Σ ‖x<sub>i</sub> − <span class="s-pred">x̄</span>‖² (inertia) = <b id="w-in"></b></span>
+          <span>2 × inertia = <b class="s-loss" id="w-2in"></b></span>
+        </div>
+        <p class="status" id="w-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="callout warn">
+    <strong>ISLP's objective is 2 × scikit-learn's <code>inertia_</code></strong>
+    <code>KMeans.inertia_</code> and 06-02 use the centroid form <b>without</b> the 2. Same clusters, same best partition: a constant factor moves no minimum.
+    But the numbers differ: ISLP's Fig. 12.9 prints 235.8 for its best run; scikit-learn would report half of that for the same clusters.
+  </div>
+  <div class="tryit">
+    <strong>Two ways to count, one number</strong>
+    <ol>
+      <li>Switch between <b>pairs</b> and <b>to the centroid</b>. 15 lines (each counted twice) or 6 spokes: W is the same.</li>
+      <li>Drag one point far away. Both sums grow together.</li>
+      <li>Open <b>👁 See it</b> for the arithmetic, and for why the centroid form explains the algorithm.</li>
+    </ol>
+  </div>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="algorithm">3. Algorithm 12.2: start from random labels</h2>
+  <p>There are almost <span class="mexpr"><span class="s-neutral">K</span><sup>n</sup></span> ways to put n rows into K clusters.
+    For n = 150 and K = 3 that is about 10<sup>71</sup>. Nobody checks them all. Algorithm 12.2 finds a <b>local</b> optimum:</p>
+  <div class="callout">
+    <strong>Algorithm 12.2: K-means clustering</strong>
+    <ol>
+      <li>Give every observation a <b>random</b> number from 1 to K. These are the first cluster labels.</li>
+      <li>Repeat until no label changes:
+        <br>(a) for each cluster, compute its <span class="s-pred">centroid</span>: the mean of each of the p features over its rows;
+        <br>(b) give each observation to the cluster with the <b>closest</b> centroid (Euclidean distance).</li>
+    </ol>
+  </div>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="km-svg" viewBox="0 0 560 420" role="img" aria-label="K-means on 150 simulated points"></svg>
+          <p class="legendline">● 150 simulated points, colored by their current cluster · ◆ centroids</p></div>
+        <div class="btn-row pick" id="km-k">
+          <button data-k="2" aria-pressed="false">K = 2</button>
+          <button data-k="3" aria-pressed="true">K = 3</button>
+          <button data-k="4" aria-pressed="false">K = 4</button>
+        </div>
+        <div class="btn-row">
+          <button class="primary" id="km-run">▶ Run</button>
+          <button id="km-step">Step</button>
+          <button id="km-new">🎲 New start</button>
+          <button id="km-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <p class="status" id="km-status"></p>
+        <div class="stage"><svg id="km-curve" viewBox="0 0 560 260" role="img" aria-label="The objective after each centroid step"></svg>
+          <p class="legendline"><span class="s-loss">━</span> the objective Σ W(C<sub>k</sub>) (12.17) after each step 2(a)</p></div>
+        <div class="readout tight">
+          <span>iteration <b id="km-iter"></b></span>
+          <span>labels changed <b id="km-moved"></b></span>
+          <span><span class="s-loss">Σ W</span> <b class="s-loss" id="km-obj"></b></span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <ul>
+    <li><b>Step 1 looks like confetti.</b> Random labels put all centroids almost on the same spot, the overall mean. One round of 2(b) already pulls them apart.</li>
+    <li><b>The objective never goes up.</b> By (12.18): in 2(a) the mean is the point with the smallest sum of squared distances to its rows
+      (<a href="../02-classic-ml/02-02-loss-functions.html">02-02</a>); in 2(b) each row moves to a centroid that is at least as close. Both steps can only lower the sum.</li>
+    <li><b>ISLP vs 06-02 vs scikit-learn.</b> ISLP starts from random <b>labels</b>. 06-02 starts from random <b>centroids</b>.
+      scikit-learn's default is <code>init="k-means++"</code>: centroids picked from the data, far from each other. All three then run the same loop 2(a) / 2(b).</li>
+    <li>The data here is simulated for this page (the book's Fig. 12.7–12.8 use their own 150 points).</li>
+  </ul>
+
+  <h3 id="local-optima">Local optima: run it many times</h3>
+  <p>The end result depends on step 1. So run the algorithm from several random starts and <b>keep the run with the lowest objective</b>.
+    Six starts on the same points (as ISLP's Fig. 12.9):</p>
+  <div class="card">
+    <div class="six" id="six"></div>
+    <div class="btn-row">
+      <button class="primary" id="six-new">🎲 Six new starts</button>
+      <button id="six-reset">↺ Reset</button>
+    </div>
+    <p class="status" id="six-status"></p>
+  </div>
+  <p class="muted small">In scikit-learn this is <code>n_init</code>: the number of starts. <code>KMeans</code> reports only the best one (<a href="#lab-code">section 10</a>).</p>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="dendrogram">4. Hierarchical clustering: read the tree by height</h2>
+  <p>K-means needs K before it starts. <b>Hierarchical clustering</b> does not. It builds a tree, the <b>dendrogram</b>, bottom-up
+    (<b>agglomerative</b>): each observation starts as its own leaf, and the most similar groups fuse, again and again, up to one trunk.</p>
+  <p>Nine observations (in the style of ISLP's Fig. 12.12; our own coordinates), Euclidean distance, complete linkage (<a href="#linkage">section 6</a>):</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="rd-tree" viewBox="0 0 560 380" role="img" aria-label="Dendrogram of nine observations"></svg>
+          <p class="legendline">Leaves = observations. A horizontal bar = one fusion. Its <b>height</b> = how different the two groups are.</p></div>
+        <div class="btn-row pick" id="rd-pick">
+          <button data-p="5,7">5 and 7</button>
+          <button data-p="1,6">1 and 6</button>
+          <button data-p="9,2" aria-pressed="true">9 and 2</button>
+          <button data-p="9,7">9 and 7</button>
+        </div>
+        <div class="btn-row">
+          <button class="primary" id="rd-flip">⇄ Flip a branch</button>
+          <button id="rd-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="stage"><svg id="rd-svg" viewBox="0 0 560 380" role="img" aria-label="The nine observations in the plane"></svg>
+          <p class="legendline">The raw data. Click two points (or two leaves).</p></div>
+        <p class="status" id="rd-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="callout warn">
+    <strong>Never read a dendrogram sideways</strong>
+    9 and 2 sit <b>next to each other</b> at the bottom. They are not similar: 9 is no more similar to 2 than it is to 8, 5 or 7. All four fuse with 9 at the same height.
+    <br>The rule: find the bar where the branches of the two observations <b>first join</b>. Its height is their dissimilarity.
+    <br>Why sideways means nothing: at each of the n − 1 fusions the two branches can swap places. That gives <span class="mexpr">2<sup>n−1</sup></span> drawings of the <b>same</b> tree: 2<sup>8</sup> = 256 here.
+  </div>
+  <div class="tryit">
+    <strong>Height, not neighbors</strong>
+    <ol>
+      <li><b>5 and 7</b>: they fuse first, at the lowest bar. The most similar pair.</li>
+      <li><b>9 and 2</b>, then <b>9 and 7</b>: the same bar, the same height.</li>
+      <li>Press <b>⇄ Flip a branch</b> a few times. The leaf order changes, no height does. 9 can end up far from 2.</li>
+    </ol>
+  </div>
+
+  <h3 id="cut">Cut the tree to get clusters</h3>
+  <p>A horizontal cut gives clusters: every branch hanging <b>below</b> the cut is one cluster. Cut high = few clusters, cut at 0 = n clusters.
+    The <span class="s-neutral">cut height</span> plays the role of K. One tree serves <b>every</b> K.</p>
+  <p>45 simulated observations from three classes (in the style of Fig. 12.10–12.11). Marker shape = the true class, which the algorithm never sees.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="ct-tree" viewBox="0 0 560 380" role="img" aria-label="Dendrogram of 45 observations with a cut line"></svg>
+          <p class="legendline">┅ the cut · color = the cluster below the cut · gray = above the cut</p></div>
+        <div id="ct-slider"></div>
+        <div class="btn-row pick" id="ct-k">
+          <button data-k="2">2 clusters</button>
+          <button data-k="3" aria-pressed="true">3 clusters</button>
+          <button data-k="5">5 clusters</button>
+          <button id="ct-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="stage"><svg id="ct-svg" viewBox="0 0 560 380" role="img" aria-label="The 45 observations colored by cluster"></svg>
+          <p class="legendline">● ■ ▲ true class · color = cluster from the cut</p></div>
+        <p class="status" id="ct-status"></p>
+      </div>
+    </div>
+  </div>
+  <ul>
+    <li><b>Where to cut?</b> People look for a tall gap: a range of heights where no fusion happens. Often there is no clear one. No rule decides it.</li>
+    <li><b>Nested by construction.</b> The clusters of a lower cut always sit inside the clusters of a higher cut. That is what "hierarchical" means.</li>
+    <li><b>Reality is not always nested.</b> ISLP's example: a group of men and women from three countries. The best split in two may be by gender; the best split in three by nationality.
+      Three nationality groups are not "one gender group cut in two". A tree cannot show both, so for a given K hierarchical clustering can be <b>worse</b> than K-means.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="merge">5. Algorithm 12.3: fuse the closest pair, repeat</h2>
+  <p>The same nine observations, built step by step. Every number is computed in this page.</p>
+  <div class="card">
+    <div id="hc-scene"></div>
+  </div>
+  <div class="callout">
+    <strong>Algorithm 12.3: hierarchical clustering</strong>
+    <ol>
+      <li>Start with n observations and all <span class="mexpr">n(n − 1)/2</span> pairwise dissimilarities. Each observation is its own cluster (<a href="#hc-1">steps 1–2</a>).</li>
+      <li>For i = n, n − 1, …, 2:
+        <br>(a) among the i clusters, find the two that are <b>least dissimilar</b> and fuse them. Their dissimilarity is the <b>height</b> of the bar in the dendrogram (<a href="#hc-3">step 3</a>);
+        <br>(b) compute the dissimilarities between the i − 1 clusters that are left (<a href="#hc-5">step 5</a>).</li>
+    </ol>
+  </div>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="linkage">6. Linkage: how far apart are two groups?</h2>
+  <p>Dissimilarity is defined for two <b>observations</b>. Step 2(b) needs it for two <b>groups</b>. The rule for that is the <b>linkage</b>. ISLP's Table 12.3:</p>
+  <div class="formula sm wrap" id="link-formula">
+    <span class="eq"><span data-sym="complete">complete = <span class="s-neutral">max</span> <span data-sym="d">d(i, i′)</span></span></span>
+    <span class="eq"><span data-sym="single">single = <span class="s-neutral">min</span> <span data-sym="d">d(i, i′)</span></span></span>
+    <span class="eq"><span data-sym="average">average = <span class="s-neutral">mean</span> <span data-sym="d">d(i, i′)</span></span></span>
+    <span class="eq"><span data-sym="centroid">centroid = d( <span class="s-pred" data-sym="ca">x̄<sub>A</sub></span>, <span class="s-pred" data-sym="cb">x̄<sub>B</sub></span> )</span></span>
+    <span class="eq small muted">over all pairs with i in group <span data-sym="A">A</span> and i′ in group <span data-sym="B">B</span></span>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>Linkage</th><th>Dissimilarity of groups A and B</th><th>What you get</th></tr>
+    <tr><td><b>Complete</b></td><td>the <b>largest</b> of all pairwise dissimilarities between a row of A and a row of B</td><td>balanced trees, compact clusters. Preferred.</td></tr>
+    <tr><td><b>Single</b></td><td>the <b>smallest</b> of them</td><td>long <b>trailing</b> clusters: single observations join one at a time</td></tr>
+    <tr><td><b>Average</b></td><td>the <b>mean</b> of them</td><td>balanced trees. Preferred.</td></tr>
+    <tr><td><b>Centroid</b></td><td>the dissimilarity between the two centroids (mean vectors of length p)</td><td>used in genomics. Can produce <b>inversions</b>.</td></tr>
+  </table></div>
+  <p>The same 45 observations, four linkages. The cut always gives K clusters:</p>
+  <div class="card">
+    <div class="btn-row pick" id="lk-pick">
+      <button data-l="complete" aria-pressed="true">complete</button>
+      <button data-l="average" aria-pressed="false">average</button>
+      <button data-l="single" aria-pressed="false">single</button>
+      <button data-l="centroid" aria-pressed="false">centroid</button>
+    </div>
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="lk-tree" viewBox="0 0 560 380" role="img" aria-label="Dendrogram for the chosen linkage"></svg></div>
+        <div id="lk-slider"></div>
+        <div class="btn-row"><button id="lk-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="stage"><svg id="lk-svg" viewBox="0 0 560 380" role="img" aria-label="The 45 observations colored by cluster"></svg></div>
+        <div class="readout tight"><span>cluster sizes <b id="lk-sizes"></b></span><span>inversions <b id="lk-inv"></b></span></div>
+        <p class="status" id="lk-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="pair">
+    <div class="card">
+      <h4>An inversion, close up</h4>
+      <p class="small muted" style="margin:2px 0 6px">The nine observations of section 4 with <b>centroid</b> linkage. One bar sits <b>below</b> the bar under it.</p>
+      <div class="stage"><svg id="inv-tree" viewBox="0 0 560 340" role="img" aria-label="Dendrogram with an inversion"></svg></div>
+      <p class="status" id="inv-status"></p>
+    </div>
+    <div>
+      <div class="callout why">
+        <strong>Why centroid linkage can invert</strong>
+        Fuse A and B at height h. The new centroid lies <b>between</b> them. A third group C that was a bit farther than h from both can be <b>closer than h</b> to that midpoint.
+        So the next fusion is lower than the last. The tree is hard to draw and a cut height no longer maps to one clear set of clusters.
+        <br>Max, min and mean cannot do that: they never report less than the smallest pairwise value involved.
+      </div>
+      <p class="muted small">scikit-learn's <code>AgglomerativeClustering</code> has no centroid linkage (its choices: <code>ward</code>, <code>complete</code>, <code>average</code>, <code>single</code>).
+        scipy has it: <code>scipy.cluster.hierarchy.linkage(X, "centroid")</code>. <code>ward</code>, scikit-learn's default, is not in ISLP: it fuses the pair that raises the K-means objective the least.</p>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Same data, four trees</strong>
+    <ol>
+      <li><b>complete</b> and <b>average</b> with K = 3: three groups of similar size, close to the true classes.</li>
+      <li><b>single</b>, K = 3: one huge cluster and two single points. Look at the tree: a staircase. That is "trailing".</li>
+      <li><b>centroid</b>: the inversions counter is above 0. Red bars are fusions that are lower than the one before.</li>
+    </ol>
+  </div>
+
+  <!-- ─────────────────────────────── 7 -->
+  <h2 id="dissimilarity">7. Which dissimilarity? Distance or shape</h2>
+  <p>So far: Euclidean distance. <b>Correlation-based distance</b> calls two observations similar when their features go <b>up and down together</b>,
+    even when the values are far apart. It is an unusual use of correlation: between two <b>rows</b> (their profiles over the p features), not between two columns.</p>
+  <div class="formula sm wrap" id="cor-formula">
+    <span class="eq"><span data-sym="dist">d<sub>cor</sub>(<span class="s-data" data-sym="a">x<sub>i</sub></span>, <span class="s-data" data-sym="b">x<sub>i′</sub></span>)</span> = 1 − <span data-sym="r">r</span></span>
+    <span class="eq"><span data-sym="r">r</span> = <span class="frac"><span><span data-sym="top"><span class="big s-neutral">Σ</span><sub>j</sub> ( <span class="s-data" data-sym="a">x<sub>ij</sub></span> − <span data-sym="ma">x̄<sub>i</sub></span> ) ( <span class="s-data" data-sym="b">x<sub>i′j</sub></span> − <span data-sym="mb">x̄<sub>i′</sub></span> )</span></span><span><span data-sym="len">‖x<sub>i</sub> − x̄<sub>i</sub>‖ · ‖x<sub>i′</sub> − x̄<sub>i′</sub>‖</span></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt>x̄<sub>i</sub></dt><dd>the mean of <b>row</b> i over its p features (one number per observation).</dd>
+    <dt>r</dt><dd>the correlation of the two profiles, between −1 and +1. It is the <a href="../01-math-toolkit/01-02-dot-product.html">cosine similarity</a> of the two rows <b>after centering each row</b>.</dd>
+    <dt>1 − r</dt><dd>0 = same shape · 1 = unrelated · 2 = mirror images. This is what the book's lab uses.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="pf-svg" viewBox="0 0 560 340" role="img" aria-label="Three observation profiles over 20 variables"></svg>
+          <p class="legendline"><span style="color:var(--k0)">━</span> observation 1 · <span style="color:var(--k1)">━</span> observation 2 · <span style="color:var(--k2)">━</span> observation 3, over 20 variables (in the style of Fig. 12.15; simulated here)</p></div>
+        <div class="btn-row pick" id="pf-pick">
+          <button data-p="0,1" aria-pressed="true">1 and 2</button>
+          <button data-p="0,2" aria-pressed="false">1 and 3</button>
+          <button data-p="1,2" aria-pressed="false">2 and 3</button>
+        </div>
+        <div id="pf-slider"></div>
+        <div class="btn-row"><button id="pf-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <div class="readout col">
+          <span>Euclidean distance <b id="pf-euc"></b></span>
+          <span>correlation r <b id="pf-r"></b></span>
+          <span>correlation-based distance 1 − r <b id="pf-cor"></b></span>
+        </div>
+        <p class="status" id="pf-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="callout why">
+    <strong>ISLP's shoppers</strong>
+    Rows = shoppers, columns = items, cells = how many times that shopper bought that item.
+    <ul>
+      <li><b>Euclidean distance</b> groups people who buy <b>little</b> of everything: all their counts are near 0, so they are close. Probably not what the retailer wants.</li>
+      <li><b>Correlation-based distance</b> groups people with the same <b>taste</b> (bought A and B, never C or D), whether they buy a lot or a little.</li>
+    </ul>
+    Devops version: two hosts whose CPU curves have the same shape at different load levels. Same workload pattern, or same size? The dissimilarity decides which question you ask.
+  </div>
+
+  <!-- ─────────────────────────────── 8 -->
+  <h2 id="scaling">8. Scale the features first? Socks and computers</h2>
+  <p>ISLP's eclectic retailer sells two items. A shopper buys several pairs of <span class="s-data">socks</span> a year and a <span class="s-data">computer</span> very rarely.
+    Eight shoppers (numbers made up here, in the style of Fig. 12.16). Complete linkage, cut into 2 clusters:</p>
+  <div class="card">
+    <div class="btn-row pick" id="sh-pick">
+      <button data-v="raw" aria-pressed="true">raw counts</button>
+      <button data-v="scaled" aria-pressed="false">scaled: each column ÷ its standard deviation</button>
+      <button data-v="dollars" aria-pressed="false">dollars spent</button>
+    </div>
+    <div class="two-col">
+      <div>
+        <div class="shop" id="sh-bars"></div>
+        <div class="shop-ids" id="sh-ids"></div>
+        <p class="legendline"><span class="s-data">▮</span> socks · <span class="s-data">▯</span> computers · the box color under each shopper = its cluster</p>
+      </div>
+      <div>
+        <div class="share" id="sh-share"></div>
+        <p class="status" id="sh-status"></p>
+      </div>
+    </div>
+  </div>
+  <ul>
+    <li><b>Raw counts:</b> socks have the big numbers, so socks drive every distance. Buying a computer or not hardly matters.</li>
+    <li><b>Scaled to standard deviation 1:</b> both items weigh the same. The two clusters are now "bought a computer" and "did not".</li>
+    <li><b>Dollars:</b> a computer costs far more than socks, so now computers drive everything.</li>
+    <li><b>Units too.</b> Centimeters or kilometers for one column changes the distances, and so the clusters, unless you scale.</li>
+  </ul>
+  <div class="callout warn">
+    <strong>Scaling is a decision, not a default</strong>
+    <a href="../02-classic-ml/02-01-linear-regression.html#scaling">02-01 §5</a> says scaling does not change what a plain linear model can fit. For anything built on <b>distances</b> it changes the result:
+    clustering here, k-NN (<a href="../10-statistical-learning/10-03-k-nearest-neighbors.html">10-03</a>), PCA (<a href="../11-model-selection-and-nonlinear/11-03-principal-components.html">11-03</a>).
+    ISLP: whether to scale depends on the application. It applies to K-means as much as to hierarchical clustering.
+    <br><code>StandardScaler</code> divides by the standard deviation with n in the denominator; pandas' <code>.std()</code> uses n − 1
+    (<a href="../10-statistical-learning/10-01-python-data-stack.html">10-01</a>). For clustering the difference is one common factor: no cluster changes.
+  </div>
+
+  <!-- ─────────────────────────────── 9 -->
+  <h2 id="practical">9. Practical issues: small decisions, big consequences</h2>
+  <div class="table-scroll"><table>
+    <tr><th>You must decide</th><th>Options</th></tr>
+    <tr><td>Standardize the features?</td><td>center, scale to standard deviation 1, or leave them (section 8)</td></tr>
+    <tr><td>Hierarchical: which dissimilarity?</td><td>Euclidean, correlation-based, … (section 7)</td></tr>
+    <tr><td>Hierarchical: which linkage?</td><td>complete, average, single, centroid (section 6)</td></tr>
+    <tr><td>Hierarchical: where to cut?</td><td>any height (section 4)</td></tr>
+    <tr><td>K-means: how many clusters?</td><td>any K (section 3)</td></tr>
+  </table></div>
+  <p>Each one can change the result a lot, and there is no single right answer. ISLP's advice: <b>try several choices</b> and look for patterns that keep showing up.</p>
+  <h3 id="noise">Clustering always finds clusters</h3>
+  <p>60 points drawn evenly at random in a square. There are <b>no groups</b> in them.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="nz-svg" viewBox="0 0 560 380" role="img" aria-label="Uniform noise clustered by K-means"></svg>
+          <p class="legendline">● 60 points of pure noise · ◆ centroids · faded = left out of this run</p></div>
+        <div class="btn-row">
+          <button class="primary" id="nz-run">▶ Cluster (K = 3)</button>
+          <button id="nz-drop">✂ Drop 20% and cluster again</button>
+          <button id="nz-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="readout col">
+          <span>clusters found <b id="nz-k"></b></span>
+          <span>pairs of points whose "together or apart" changed <b id="nz-flip"></b></span>
+        </div>
+        <p class="status" id="nz-status"></p>
+      </div>
+    </div>
+  </div>
+  <ul>
+    <li><b>Validation.</b> Are the clusters real subgroups, or the result of clustering noise? Would a new, independent sample show the same clusters? There are methods that give a cluster a p-value
+      (<a href="../10-statistical-learning/10-05-hypothesis-tests-for-regression.html#pipeline">10-05</a>), but no agreed best one. ISLP points to ESL (<i>The Elements of Statistical Learning</i>) for details.</li>
+    <li><b>Outliers get forced in.</b> K-means and hierarchical clustering put <b>every</b> row in a cluster. A few rows that belong nowhere can distort the clusters.
+      <b>Mixture models</b> are a soft version of K-means: each row gets a probability for each cluster instead of one label, so a row that fits nowhere shows up as such.
+      In scikit-learn: <code>sklearn.mixture.GaussianMixture</code> and <code>.predict_proba()</code>. (06-02's HDBSCAN solves it another way: label −1.)</li>
+    <li><b>Not robust.</b> Remove a random subset of the rows and cluster again: one hopes for about the same clusters. Often that is not what happens. Press ✂ above.</li>
+    <li><b>Report with care.</b> Cluster subsets of the data to see what is stable. Treat the clusters as a <b>starting point for a hypothesis</b>, to be checked on independent data. Not as the truth about the data.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 10 -->
+  <h2 id="lab-code">10. The book's code (ISLP lab 12.5.3–12.5.4)</h2>
+  <p>Outputs below were run for this course on scikit-learn 1.9.1, scipy 1.18.1 and ISLP 0.6.0. The PCA part of the lab (12.5.1) is in
+    <a href="../11-model-selection-and-nonlinear/11-03-principal-components.html">11-03</a>; matrix completion (12.5.2) is in <a href="13-02-matrix-completion.html">13-02</a>.</p>
+<pre><code>import numpy as np, pandas as pd
+import matplotlib.pyplot as plt
+from sklearn.cluster import KMeans, AgglomerativeClustering
+from sklearn.preprocessing import StandardScaler
+from sklearn.decomposition import PCA
+from scipy.cluster.hierarchy import dendrogram, cut_tree
+from ISLP import load_data
+from ISLP.cluster import compute_linkage</code></pre>
+
+  <h3 id="code-kmeans">K-means</h3>
+<pre><code>np.random.seed(0)
+X = np.random.standard_normal((50, 2))     # 50 points, 2 features
+X[:25, 0] += 3                             # shift the first 25: two true groups
+X[:25, 1] -= 4
+
+kmeans = KMeans(n_clusters=2, random_state=2, n_init=20).fit(X)
+kmeans.labels_</code></pre>
+<pre class="out"><code>array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+       1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], dtype=int32)</code></pre>
+<pre><code>kmeans1  = KMeans(n_clusters=3, random_state=3, n_init=1).fit(X)
+kmeans20 = KMeans(n_clusters=3, random_state=3, n_init=20).fit(X)
+kmeans1.inertia_, kmeans20.inertia_</code></pre>
+<pre class="out"><code>(76.85, 75.06)</code></pre>
+  <div class="table-scroll"><table class="calls">
+    <tr><th>Call / argument</th><th>What it does</th></tr>
+    <tr><td><code>KMeans(n_clusters=2)</code></td><td>K. The only thing K-means must be told.</td></tr>
+    <tr><td><code>n_init=20</code></td><td>run from 20 starts, keep the run with the lowest objective. ISLP: always use a large value, such as 20 or 50.</td></tr>
+    <tr><td><code>random_state</code></td><td>fixes the random starts, so the result can be reproduced.</td></tr>
+    <tr><td><code>.fit(X)</code></td><td>runs the algorithm. No y.</td></tr>
+    <tr><td><code>.labels_</code></td><td>the cluster number of every row. The numbers are arbitrary names: 0 and 1 can swap between runs.</td></tr>
+    <tr><td><code>.inertia_</code></td><td>the total within-cluster sum of squares in the <b>centroid</b> form: half of ISLP's objective (12.17).</td></tr>
+    <tr><td><code>.cluster_centers_</code></td><td>the K centroids (not used by the book).</td></tr>
+  </table></div>
+  <div class="callout warn">
+    <strong>The book …; today …</strong>
+    <ul>
+      <li><b>Labels.</b> The book prints 1 for the first group and 0 for the second; today it is the other way round. Same partition.</li>
+      <li><b>"Perfectly separated".</b> The book says K-means "perfectly separated the observations into two clusters". Its own output (and today's) puts observation 21 of the first 25 into the <b>other</b> cluster: 49 of 50.
+        That point landed at (1.29, −2.05), halfway between the groups.</li>
+      <li><b>Inertia.</b> The book prints <code>(78.06, 75.04)</code>; today <code>(76.85, 75.06)</code>. Other random starts.</li>
+      <li><b>"The default is 10".</b> Today <code>n_init="auto"</code>: 1 start with the default <code>init="k-means++"</code>, 10 with <code>init="random"</code>. So set <code>n_init</code> yourself.</li>
+      <li><b>"Random assignments in Step 1".</b> scikit-learn does not draw random labels. It picks starting <b>centroids</b> (k-means++). To start from random data points instead: <code>init="random"</code>.</li>
+      <li><b>Even 20 starts can miss.</b> 75.04 exists (some single starts find it), but these 20 stopped at 75.06. A local optimum that is a hair worse.</li>
+    </ul>
+  </div>
+
+  <h3 id="code-hclust">Hierarchical clustering</h3>
+<pre><code>HClust = AgglomerativeClustering            # the book's short name
+hc_comp = HClust(distance_threshold=0, n_clusters=None, linkage='complete')
+hc_comp.fit(X)
+hc_avg  = HClust(distance_threshold=0, n_clusters=None, linkage='average').fit(X)
+hc_sing = HClust(distance_threshold=0, n_clusters=None, linkage='single').fit(X)
+
+linkage_comp = compute_linkage(hc_comp)     # ISLP helper: the table scipy needs
+cargs = {'color_threshold': -np.inf, 'above_threshold_color': 'black'}
+fig, ax = plt.subplots(1, 1, figsize=(8, 8))
+dendrogram(linkage_comp, ax=ax, **cargs)    # the whole tree in black
+dendrogram(linkage_comp, ax=ax, color_threshold=4, above_threshold_color='black')   # colors below height 4
+
+cut_tree(linkage_comp, n_clusters=4).T      # labels for 4 clusters
+cut_tree(linkage_comp, height=5)            # labels for a cut at height 5: 3 clusters here</code></pre>
+<pre class="out"><code>array([[0, 1, 0, 0, 1, 1, 0, 1, 0, 0, 2, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 2, 0, 2, 2,
+        3, 2, 3, 3, 3, 3, 2, 3, 3, 3, 3, 2, 3, 3, 3, 3, 2, 3, 3, 3, 3, 3, 3, 3, 3]])</code></pre>
+  <div class="table-scroll"><table class="calls">
+    <tr><th>Call / argument</th><th>What it does</th></tr>
+    <tr><td><code>distance_threshold=0, n_clusters=None</code></td><td>"do not stop at some number of clusters": compute the <b>whole</b> tree. Needed to draw a dendrogram. The fitted object then has <code>.children_</code> (who fused) and <code>.distances_</code> (at what height).</td></tr>
+    <tr><td><code>linkage=</code></td><td><code>'complete'</code>, <code>'average'</code>, <code>'single'</code> (or <code>'ward'</code>, scikit-learn's default, not in ISLP).</td></tr>
+    <tr><td><code>metric='precomputed'</code></td><td>"X is already an n × n dissimilarity matrix". Then <code>.fit(D)</code>.</td></tr>
+    <tr><td><code>compute_linkage(hc)</code></td><td>from <code>ISLP.cluster</code>. Stacks <code>children_</code>, <code>distances_</code> and the size of each new cluster into scipy's <b>linkage matrix</b>: one row per fusion, <code>[cluster a, cluster b, height, size]</code>. Observations are 0 … n−1; the cluster made by fusion i is n + i.</td></tr>
+    <tr><td><code>dendrogram(Z, ax=, color_threshold=, above_threshold_color=)</code></td><td>scipy draws the tree. Branches below <code>color_threshold</code> get one color per cluster, bars above it <code>above_threshold_color</code>. <code>-np.inf</code> = all one color. <code>labels=</code> names the leaves.</td></tr>
+    <tr><td><code>cut_tree(Z, n_clusters=4)</code> / <code>cut_tree(Z, height=5)</code></td><td>scipy returns the label of every row for that cut, as an n × 1 array (hence <code>.T</code> or <code>.reshape(-1)</code>).</td></tr>
+    <tr><td><code>HClust(n_clusters=4)</code></td><td>the same labels without scipy, but every new cut refits the tree.</td></tr>
+  </table></div>
+  <p>A precomputed distance matrix, scaled features, and correlation-based distance:</p>
+<pre><code>D = np.zeros((X.shape[0], X.shape[0]))              # 50 × 50 Euclidean distances, by hand
+for i in range(X.shape[0]):
+    x_ = np.multiply.outer(np.ones(X.shape[0]), X[i])   # row i, repeated 50 times
+    D[i] = np.sqrt(np.sum((X - x_)**2, 1))
+hc_sing_pre = HClust(distance_threshold=0, n_clusters=None,
+                     metric='precomputed', linkage='single').fit(D)
+
+X_scale = StandardScaler().fit_transform(X)         # each column: mean 0, standard deviation 1
+hc_comp_scale = HClust(distance_threshold=0, n_clusters=None, linkage='complete').fit(X_scale)
+
+X = np.random.standard_normal((30, 3))              # correlation needs at least 3 features
+corD = 1 - np.corrcoef(X)                           # 30 × 30: one minus the correlation of each pair of ROWS
+hc_cor = HClust(linkage='complete', distance_threshold=0, n_clusters=None,
+                metric='precomputed').fit(corD)</code></pre>
+  <ul>
+    <li><code>np.corrcoef(X)</code> correlates the <b>rows</b> of X (each row is one variable for NumPy). That is what we want here: observation against observation.</li>
+    <li><b>Why at least 3 features?</b> With 2 features every profile is a line through two points: it goes up or it goes down. So r is always +1 or −1.</li>
+    <li>Shorter today: <code>scipy.spatial.distance.pdist(X)</code> or <code style="overflow-wrap: anywhere">sklearn.metrics.pairwise_distances(X)</code> give D without the loop.</li>
+  </ul>
+
+  <h3 id="nci60">NCI60: 64 cancer cell lines, 6,830 genes</h3>
+<pre><code>NCI60 = load_data('NCI60')                  # a dict
+nci_labs = NCI60['labels']                  # DataFrame, one column 'label': the cancer type
+nci_data = NCI60['data']                    # array (64, 6830): gene expression
+nci_labs.value_counts()                     # NSCLC 9, RENAL 9, MELANOMA 8, BREAST 7, COLON 7, LEUKEMIA 6, OVARIAN 6, CNS 5, PROSTATE 2, five singles
+
+nci_scaled = StandardScaler().fit_transform(nci_data)
+nci_pca = PCA()
+nci_scores = nci_pca.fit_transform(nci_scaled)      # 64 × 64 scores (PCA: 11-03)
+
+def plot_nci(linkage, ax, cut=-np.inf):
+    cargs = {'above_threshold_color': 'black', 'color_threshold': cut}
+    hc = HClust(n_clusters=None, distance_threshold=0, linkage=linkage.lower()).fit(nci_scaled)
+    linkage_ = compute_linkage(hc)
+    dendrogram(linkage_, ax=ax, labels=np.asarray(nci_labs), leaf_font_size=10, **cargs)
+    ax.set_title('%s Linkage' % linkage)
+    return hc
+
+fig, axes = plt.subplots(3, 1, figsize=(15, 30))
+hc_comp = plot_nci('Complete', axes[0]); hc_avg = plot_nci('Average', axes[1]); hc_sing = plot_nci('Single', axes[2])
+
+linkage_comp = compute_linkage(hc_comp)
+comp_cut = cut_tree(linkage_comp, n_clusters=4).reshape(-1)
+pd.crosstab(nci_labs['label'], pd.Series(comp_cut.reshape(-1), name='Complete'))</code></pre>
+  <p>The cancer types are <b>not</b> used to cluster. They are used afterwards, to see if the clusters mean something. The table that the last line prints, with the rows reordered:</p>
+  <div class="table-scroll"><table class="nums nci">
+    <tr><th>Cancer type</th><th class="r">cluster 0</th><th class="r">1</th><th class="r">2</th><th class="r">3</th></tr>
+    <tr><td>LEUKEMIA (+ K562A / K562B repro)</td><td class="r">0</td><td class="r">0</td><td class="r"><b>6 + 2</b></td><td class="r">0</td></tr>
+    <tr><td>MELANOMA</td><td class="r"><b>8</b></td><td class="r">0</td><td class="r">0</td><td class="r">0</td></tr>
+    <tr><td>BREAST</td><td class="r">2</td><td class="r">3</td><td class="r">0</td><td class="r">2</td></tr>
+    <tr><td>COLON</td><td class="r">2</td><td class="r">0</td><td class="r">0</td><td class="r">5</td></tr>
+    <tr><td>NSCLC</td><td class="r">8</td><td class="r">1</td><td class="r">0</td><td class="r">0</td></tr>
+    <tr><td>RENAL</td><td class="r">8</td><td class="r">1</td><td class="r">0</td><td class="r">0</td></tr>
+    <tr><td>OVARIAN · PROSTATE · UNKNOWN</td><td class="r">6 · 2 · 1</td><td class="r">0</td><td class="r">0</td><td class="r">0</td></tr>
+    <tr><td>CNS</td><td class="r">3</td><td class="r">2</td><td class="r">0</td><td class="r">0</td></tr>
+    <tr><td>MCF7A / MCF7D repro</td><td class="r">0</td><td class="r">0</td><td class="r">0</td><td class="r">2</td></tr>
+    <tr><th>cluster size</th><th class="r">40</th><th class="r">7</th><th class="r">8</th><th class="r">9</th></tr>
+  </table></div>
+  <ul>
+    <li><b>What the book reads from it:</b> all leukemia lines are in one cluster; breast cancer is spread over three.</li>
+    <li><b>Linkage on real data.</b> Cut into 4 clusters: complete gives sizes 40 / 7 / 8 / 9, average 54 / 8 / 1 / 1, single 61 / 1 / 1 / 1. Single linkage trails, as in section 6.</li>
+    <li><b>Scaling here is debatable.</b> The book scales the genes to standard deviation 1, and adds that one could argue against it: all genes are measured in the same units.</li>
+    <li><code>plot_nci('Complete', ax, cut=140)</code> plus <code>ax.axhline(140, c='r', linewidth=4)</code> draws the cut: a line at height 140 crosses four branches. The four top fusions are at 138.7, 142.4, 144.1 and 163.5.</li>
+  </ul>
+  <p>K-means with K = 4 on the same data, against the hierarchical clusters:</p>
+<pre><code>nci_kmeans = KMeans(n_clusters=4, random_state=0, n_init=20).fit(nci_scaled)
+pd.crosstab(pd.Series(comp_cut, name='HClust'), pd.Series(nci_kmeans.labels_, name='K-means'))</code></pre>
+<pre class="out"><code>K-means  0   1   2  3
+HClust
+0        1  20  10  9
+1        0   7   0  0
+2        8   0   0  0
+3        0   0   9  0</code></pre>
+  <div class="callout warn">
+    <strong>The book …; today …</strong>
+    The book's table is <code>[[28, 3, 9, 0], [7, 0, 0, 0], [0, 0, 0, 8], [0, 9, 0, 0]]</code>. Today's (above) is a <b>different K-means result</b>, not only other label names:
+    K-means cluster sizes 35 / 12 / 9 / 8 in the book, 9 / 27 / 19 / 9 today. <code>random_state=2</code> gives a third one (8 / 18 / 29 / 9).
+    The lesson of section 9, on real data: a clustering is not robust. What stays the same: the leukemia cluster (8 lines) is found by both methods, in the book and today.
+    <br>Read the table like the book does: a row with one non-zero cell = that hierarchical cluster sits inside one K-means cluster. Row 0 is split over three: the two methods disagree there.
+  </div>
+  <p>Last step of the lab: cluster the <b>first five principal component scores</b> instead of all 6,830 genes. The first few components act as a less noisy version of the data
+    (ISLP 12.2.5: the score matrix can replace the data matrix in regression, classification and clustering).</p>
+<pre><code>hc_pca = HClust(n_clusters=None, distance_threshold=0, linkage='complete').fit(nci_scores[:, :5])
+linkage_pca = compute_linkage(hc_pca)
+dendrogram(linkage_pca, labels=np.asarray(nci_labs), leaf_font_size=10, ax=ax, **cargs)
+pca_labels = pd.Series(cut_tree(linkage_pca, n_clusters=4).reshape(-1), name='Complete-PCA')
+pd.crosstab(nci_labs['label'], pca_labels)</code></pre>
+  <p class="muted small">Today's result: clusters of 34, 20, 6 and 4 lines. All 7 COLON lines are now together (they were split 2 / 5), and 7 of 8 MELANOMA share a cluster with 5 BREAST lines.
+    LEUKEMIA splits 4 / 2. Another reasonable answer, not a better or worse one: there is no score to settle it.</p>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>Clustering = groups without labels. No test set tells you the answer is right.</li>
+      <li><b>K-means</b> minimizes <span class="s-loss">Σ W(C<sub>k</sub>)</span>. ISLP writes W with pairs; it equals <b>2 ×</b> the centroid form (<code>inertia_</code>).</li>
+      <li>Algorithm 12.2: random labels → <span class="s-pred">centroids</span> → reassign → repeat. Never worse, but only a <b>local</b> optimum: use many starts (<code>n_init</code>).</li>
+      <li><b>Hierarchical clustering</b> fuses the closest pair again and again. The dendrogram shows every K at once.</li>
+      <li>Read a dendrogram by the <b>height</b> where two branches first join. Never by who sits next to whom.</li>
+      <li><span class="s-neutral">Linkage</span>: complete (max), single (min: trailing), average (mean), centroid (inversions).</li>
+      <li><span class="s-neutral">Dissimilarity</span>: Euclidean = close values; correlation-based = same shape. <span class="s-neutral">Scaling</span> decides which feature drives the distances.</li>
+      <li>Clustering always returns clusters, even on noise, and is not robust. Report clusters as a hypothesis.</li>
+      <li>Code: <code>KMeans(n_clusters, n_init=20)</code>, <code style="overflow-wrap: anywhere">AgglomerativeClustering(distance_threshold=0, n_clusters=None, linkage=…)</code>, <code>compute_linkage</code>, <code>dendrogram</code>, <code>cut_tree</code>.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/13-01_clustering.py</code></strong><br>
+    You code the pairwise objective and check it against 2 × inertia, Algorithm 12.2 from random labels with many starts, the four linkages, Algorithm 12.3, a tree cut and the correlation-based distance in NumPy.
+    Then you write the book's calls (<code>KMeans</code>, <code>AgglomerativeClustering</code>, <code>compute_linkage</code>, <code>cut_tree</code>) on its simulated data and on NCI60.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>ISLP, Chapter 12 (sections 12.1, 12.4.1–12.4.3, lab 12.5.3–12.5.4)</strong>
+    James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i> (2023), "Unsupervised Learning":
+    "The Challenge of Unsupervised Learning", "Clustering Methods" (K-means clustering with Algorithm 12.2, hierarchical clustering with Algorithm 12.3, Table 12.3 on linkage,
+    the choice of dissimilarity measure, "Practical Issues in Clustering") and the lab parts "Clustering" and "NCI60 Data Example".
+    The rest of the chapter: PCA (12.2) is <a href="../11-model-selection-and-nonlinear/11-03-principal-components.html">11-03</a>, matrix completion (12.3) is <a href="13-02-matrix-completion.html">13-02</a>.
+    <br><b>Substitutions:</b> the book's figures use its own simulated points; here every picture uses points simulated in this page (150 for K-means, 9 and 45 for the dendrograms, three profiles, eight shoppers).
+    The NCI60 results are from the book's own code, rerun for this course.
+    <br><b>Sources the book cites:</b> ESL: Hastie, Tibshirani &amp; Friedman, <i>The Elements of Statistical Learning</i> (for cluster validation and mixture models).
+  </div>
+
+  <div class="next-prev">
+    <a href="../12-trees-and-svms/12-05-kernels-and-svms.html"><small>◀ Previous</small>12-05 · Kernels and SVMs</a>
+    <a class="next" href="13-02-matrix-completion.html"><small>Next ▶</small>13-02 · Matrix completion</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+  /* ── Clustering in ~150 lines: K-means as ISLP's Algorithm 12.2, agglomerative clustering as Algorithm 12.3.
+     Points are [x1, x2, …] arrays. No DOM in here (the test kit runs this block in Node against scipy / scikit-learn). ── */
+  const Clu = (() => {
+    function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+    function gauss(r) { const u = Math.max(r(), 1e-12), v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+    /* groups: [{ at: [x, y], sd, n }] → { pts, truth } */
+    function blobs(groups, seed) {
+      const r = rng(seed), pts = [], truth = [];
+      groups.forEach((g, k) => { for (let i = 0; i < g.n; i += 1) { pts.push([g.at[0] + g.sd * gauss(r), g.at[1] + (g.sdY || g.sd) * gauss(r)]); truth.push(k); } });
+      return { pts, truth };
+    }
+    const d2 = (a, b) => { let s = 0; for (let j = 0; j < a.length; j += 1) s += (a[j] - b[j]) ** 2; return s; };
+    const dist = (a, b) => Math.sqrt(d2(a, b));
+    function mean(rows) { const m = new Array(rows[0].length).fill(0); for (const row of rows) row.forEach((v, j) => { m[j] += v; }); return m.map((v) => v / rows.length); }
+
+    /* ── K-means ── */
+    function centroids(pts, labels, K, previous) {
+      return Array.from({ length: K }, (_, k) => { const mine = pts.filter((_, i) => labels[i] === k); return mine.length ? mean(mine) : (previous ? previous[k] : null); });
+    }
+    function assign(pts, cents) {
+      return pts.map((p) => { let best = -1, bd = Infinity; cents.forEach((c, k) => { if (!c) return; const d = d2(p, c); if (d < bd) { bd = d; best = k; } }); return best; });
+    }
+    /* centroid form: Σ_k Σ_{i in C_k} ‖x_i − x̄_k‖²  (scikit-learn's inertia_) */
+    function inertia(pts, labels, cents) { let s = 0; pts.forEach((p, i) => { s += d2(p, cents[labels[i]]); }); return s; }
+    /* ISLP (12.16): W(C_k) = (1 / |C_k|) Σ over ALL ordered pairs i, i' in C_k of ‖x_i − x_i'‖² */
+    function pairwiseW(pts, labels, K) {
+      return Array.from({ length: K }, (_, k) => {
+        const mine = pts.filter((_, i) => labels[i] === k); let s = 0;
+        for (const a of mine) for (const b of mine) s += d2(a, b);
+        return mine.length ? s / mine.length : 0;
+      });
+    }
+    /* Algorithm 12.2. Returns the frames: { kind: "labels" | "centroids" | "assign", labels, cents, obj (pairwise form), iter } */
+    function kmeans(pts, K, seed, maxIter = 60) {
+      const r = rng(seed); let labels = pts.map(() => Math.floor(r() * K)), cents = null;
+      const frames = [{ kind: "labels", labels, cents: null, obj: null, iter: 0 }];
+      for (let iter = 1; iter <= maxIter; iter += 1) {
+        cents = centroids(pts, labels, K, cents);
+        frames.push({ kind: "centroids", labels, cents, obj: 2 * inertia(pts, labels, cents), iter });
+        const next = assign(pts, cents), moved = next.reduce((c, v, i) => c + (v !== labels[i] ? 1 : 0), 0);
+        if (!moved) break;
+        labels = next;
+        frames.push({ kind: "assign", labels, cents, obj: null, moved, iter });
+      }
+      const last = frames[frames.length - 1];
+      return { frames, labels: last.labels, cents: last.cents, obj: last.obj, iters: last.iter };
+    }
+
+    /* ── Dissimilarities ── */
+    function corr(a, b) {
+      const ma = a.reduce((s, v) => s + v, 0) / a.length, mb = b.reduce((s, v) => s + v, 0) / b.length; let sab = 0, saa = 0, sbb = 0;
+      for (let j = 0; j < a.length; j += 1) { sab += (a[j] - ma) * (b[j] - mb); saa += (a[j] - ma) ** 2; sbb += (b[j] - mb) ** 2; }
+      return saa > 0 && sbb > 0 ? sab / Math.sqrt(saa * sbb) : 0;
+    }
+    function distMatrix(rows, metric = "euclid") {
+      return rows.map((a) => rows.map((b) => (a === b ? 0 : metric === "corr" ? 1 - corr(a, b) : dist(a, b))));
+    }
+    /* columns ÷ their standard deviation (÷ n, as StandardScaler) and centered */
+    function standardize(rows) {
+      const m = mean(rows), sd = m.map((mu, j) => Math.sqrt(rows.reduce((s, row) => s + (row[j] - mu) ** 2, 0) / rows.length) || 1);
+      return rows.map((row) => row.map((v, j) => (v - m[j]) / sd[j]));
+    }
+
+    /* ── Algorithm 12.3. D = n × n dissimilarities; rows only for linkage "centroid".
+       Cluster ids as scipy: 0 … n−1 = the observations, n + i = the cluster made by fusion i.
+       Returns merges: [{ a, b, id, height, members, da, db }] ── */
+    function linkageValue(A, B, D, linkage, rows) {
+      if (linkage === "centroid") return dist(mean(A.map((i) => rows[i])), mean(B.map((i) => rows[i])));
+      let lo = Infinity, hi = -Infinity, sum = 0;
+      for (const i of A) for (const j of B) { const d = D[i][j]; if (d < lo) lo = d; if (d > hi) hi = d; sum += d; }
+      return linkage === "single" ? lo : linkage === "complete" ? hi : sum / (A.length * B.length);
+    }
+    function agglomerate(D, linkage = "complete", rows = null) {
+      const n = D.length; let live = Array.from({ length: n }, (_, i) => ({ id: i, members: [i] }));
+      const merges = [];
+      while (live.length > 1) {
+        let best = null;
+        for (let p = 0; p < live.length; p += 1) for (let q = p + 1; q < live.length; q += 1) {
+          const h = linkageValue(live[p].members, live[q].members, D, linkage, rows);
+          if (!best || h < best.h - 1e-12) best = { p, q, h };
+        }
+        const A = live[best.p], B = live[best.q], id = n + merges.length;
+        merges.push({ a: A.id, b: B.id, id, height: best.h, members: [...A.members, ...B.members], pairs: live.length * (live.length - 1) / 2 });
+        live = live.filter((_, k) => k !== best.p && k !== best.q); live.push({ id, members: merges[merges.length - 1].members });
+      }
+      return merges;
+    }
+    /* Clusters after the first `done` fusions: a list of member lists. */
+    function clustersAfter(merges, n, done) {
+      const alive = new Map(); for (let i = 0; i < n; i += 1) alive.set(i, [i]);
+      for (let k = 0; k < done; k += 1) { const m = merges[k]; alive.delete(m.a); alive.delete(m.b); alive.set(m.id, m.members); }
+      return [...alive.values()];
+    }
+    /* Cut at a height: every fusion at or below the cut is kept (scipy cut_tree(height=…)). Labels numbered by first member. */
+    function cutHeight(merges, n, height) {
+      const parent = Array.from({ length: n }, (_, i) => i), find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+      for (const m of merges) if (m.height <= height) { const root = find(m.members[0]); for (const i of m.members) parent[find(i)] = root; }
+      const seen = new Map(); return parent.map((_, i) => { const r = find(i); if (!seen.has(r)) seen.set(r, seen.size); return seen.get(r); });
+    }
+    function cutK(merges, n, K) {
+      const groups = clustersAfter(merges, n, n - K), labels = new Array(n).fill(0);
+      groups.sort((g, h) => Math.min(...g) - Math.min(...h)).forEach((g, k) => { for (const i of g) labels[i] = k; });
+      return labels;
+    }
+    const inversions = (merges) => merges.map((m, k) => (k > 0 && m.height < merges[k - 1].height - 1e-12 ? k : -1)).filter((k) => k >= 0);
+    /* Dendrogram layout: leaf order (left child first; a fusion in `flips` swaps its two branches) and an x slot for every node. */
+    function layout(merges, n, flips = new Set()) {
+      const byId = new Map(merges.map((m) => [m.id, m])), order = [], x = new Map();
+      (function walk(id) {
+        if (id < n) { x.set(id, order.length); order.push(id); return; }
+        const m = byId.get(id), kids = flips.has(id) ? [m.b, m.a] : [m.a, m.b];
+        kids.forEach(walk); x.set(id, (x.get(m.a) + x.get(m.b)) / 2);
+      })(merges[merges.length - 1].id);
+      return { order, x, height: (id) => (id < n ? 0 : byId.get(id).height) };
+    }
+    /* The fusion where observations i and j first share a branch. */
+    const firstFusion = (merges, i, j) => merges.find((m) => m.members.includes(i) && m.members.includes(j));
+
+    return { rng, gauss, blobs, d2, dist, mean, centroids, assign, inertia, pairwiseW, kmeans, corr, distMatrix, standardize, linkageValue, agglomerate, clustersAfter, cutHeight, cutK, inversions, layout, firstFusion };
+  })();
+
+  /* Nine observations in the style of ISLP Fig. 12.12 (our own coordinates): observation k is NINE[k − 1]. */
+  const NINE = [[0.95, 0.55], [0, -0.3], [0.1, 0.86], [0.9, 1.45], [-0.45, -0.95], [1.15, 0.38], [-0.3, -1.1], [-0.7, -0.75], [-1.3, 0.2]];
+  /* 45 observations from three classes, in the style of Fig. 12.10, and 150 from three groups in the style of Fig. 12.7 (simulated here). */
+  const FORTY5 = Clu.blobs([{ at: [-2.2, -1.2], sd: 1.15, n: 15 }, { at: [2.1, -1.6], sd: 1.15, n: 15 }, { at: [0.2, 2.3], sd: 1.15, n: 15 }], 18);
+  const KM150 = Clu.blobs([{ at: [-2.4, 1.5], sd: 0.75, n: 40 }, { at: [-1.6, -1.6], sd: 0.75, n: 40 }, { at: [2.2, 0.0], sd: 0.9, sdY: 2.1, n: 70 }], 9);
+  /* Three observation profiles over 20 variables, in the style of Fig. 12.15: 1 and 3 are close in value, 1 and 2 have the same shape. */
+  const PROFILES = (() => {
+    const r = Clu.rng(5), shape = Array.from({ length: 20 }, () => Clu.gauss(r));
+    const p1 = shape.map((v) => 5 + 1.6 * v + 0.25 * Clu.gauss(r));
+    const p2 = shape.map((v) => 14 + 1.9 * v + 0.25 * Clu.gauss(r));
+    const p3 = Array.from({ length: 20 }, () => 5.4 + 1.5 * Clu.gauss(r));
+    return [p1, p2, p3];
+  })();
+  /* Eight shoppers: pairs of socks and computers bought in a year (in the style of Fig. 12.16). A computer costs $1,500, a pair of socks $2. */
+  const SHOP = { socks: [7, 10, 7, 10, 8, 12, 12, 9], computers: [0, 0, 0, 0, 1, 1, 1, 1], price: [2, 1500] };
+</script>
+<script>
+  const { $, setText, setHtml, clamp, fmt, num, svg } = AiLab;
+  AiLab.markCurrentNav();
+
+  const EX = {};
+  const f1 = (v) => fmt(v, 1), f2 = (v) => fmt(v, 2), f3 = (v) => fmt(v, 3);
+  const sum = (list) => list.reduce((s, v) => s + v, 0);
+  const kcls = (k) => `k${((k % 6) + 6) % 6}`;
+  const refresh = (...keys) => { for (const key of keys) if (EX[key]) EX[key].refresh(); };
+  const onPick = (id, attr, fn) => $(id).addEventListener("click", (e) => { const b = e.target.closest(`button[${attr}]`); if (b) fn(b.getAttribute(attr)); });
+
+  /* ── Shared drawing ── */
+  function scatter(svgNode, win, ticks) {
+    svgNode.replaceChildren();
+    return AiLab.plot(svgNode, { ...win, xTicks: ticks, yTicks: ticks, pad: { left: 34, right: 10, top: 10, bottom: 26 } });
+  }
+  /* true class as a marker shape: 0 = circle, 1 = square, 2 = triangle */
+  function marker(parent, shape, cx, cy, r, cls) {
+    if (shape === 1) return svg("rect", { class: cls, x: cx - r * 0.9, y: cy - r * 0.9, width: r * 1.8, height: r * 1.8 }, parent);
+    if (shape === 2) return svg("polygon", { class: cls, points: `${cx},${cy - r * 1.15} ${cx + r * 1.1},${cy + r * 0.85} ${cx - r * 1.1},${cy + r * 0.85}` }, parent);
+    return svg("circle", { class: cls, cx, cy, r }, parent);
+  }
+  const diamond = (parent, cx, cy, r, cls) => svg("polygon", { class: cls, points: `${cx},${cy - r} ${cx + r},${cy} ${cx},${cy + r} ${cx - r},${cy}` }, parent);
+  function niceStep(span) { const raw = span / 4, pow = 10 ** Math.floor(Math.log10(raw)), m = raw / pow; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * pow; }
+
+  /* One dendrogram drawer for the whole page.
+     o: { labels, flips, color(leaf) → class, below(merge, k) → true when the bar is under the cut, cut (height of the dashed line), cutText,
+          bad: Set of fusion indexes, pick: [i, j], onLeaf(i), leafR } */
+  function dendro(svgNode, merges, n, o = {}) {
+    svgNode.replaceChildren();
+    const [, , W, H] = svgNode.getAttribute("viewBox").split(/\s+/).map(Number);
+    const pad = { left: 44, right: 12, top: 16, bottom: o.labels ? 40 : 20 };
+    const lay = Clu.layout(merges, n, o.flips), top = Math.max(...merges.map((m) => m.height)) * 1.06;
+    const X = (slot) => pad.left + ((slot + 0.5) / n) * (W - pad.left - pad.right);
+    const Y = (h) => H - pad.bottom - (h / top) * (H - pad.top - pad.bottom);
+    const step = niceStep(top);
+    for (let t = 0; t <= top; t += step) {
+      svg("line", { class: "gridline", x1: pad.left, x2: W - pad.right, y1: Y(t), y2: Y(t) }, svgNode);
+      svg("text", { class: "tick", x: pad.left - 7, y: Y(t) + 4, "text-anchor": "end" }, svgNode).textContent = num(t, 2);
+    }
+    const color = o.color || (() => "");
+    const hit = o.pick && o.pick.length === 2 ? Clu.firstFusion(merges, o.pick[0], o.pick[1]) : null;
+    merges.forEach((m, k) => {
+      const xa = X(lay.x.get(m.a)), xb = X(lay.x.get(m.b)), yh = Y(m.height);
+      const under = o.below ? o.below(m, k) : false;
+      let cls = `dn-link ${under ? color(m.members[0]) : "above"}`;
+      if (o.bad && o.bad.has(k)) cls += " bad";
+      if (hit && (m === hit || (m.height <= hit.height && m.members.some((i) => o.pick.includes(i)) && hit.members.includes(m.members[0])))) cls += " on";
+      svg("path", { class: cls, d: `M${xa},${Y(lay.height(m.a))} V${yh} H${xb} V${Y(lay.height(m.b))}` }, svgNode);
+    });
+    if (hit) {
+      svg("line", { class: "dn-h", x1: pad.left, x2: W - pad.right, y1: Y(hit.height), y2: Y(hit.height) }, svgNode);
+      svg("text", { class: "dn-cut-label", x: W - pad.right - 4, y: Y(hit.height) - 6, "text-anchor": "end" }, svgNode).textContent = `first joined at ${f2(hit.height)}`;
+    }
+    if (o.cut !== undefined && o.cut !== null) {
+      svg("line", { class: "dn-cut", x1: pad.left, x2: W - pad.right, y1: Y(o.cut), y2: Y(o.cut) }, svgNode);
+      if (o.cutText) svg("text", { class: "dn-cut-label", x: W - pad.right - 4, y: Y(o.cut) - 6, "text-anchor": "end" }, svgNode).textContent = o.cutText;
+    }
+    lay.order.forEach((leaf, slot) => {
+      const picked = o.pick && o.pick.includes(leaf);
+      if (o.labels) {
+        if (picked) svg("rect", { class: "dn-pickbox", x: X(slot) - 12, y: Y(0) + 8, width: 24, height: 22, rx: 5 }, svgNode);
+        const text = svg("text", { class: `dn-leaf-label${picked ? " pick" : ""}`, x: X(slot), y: Y(0) + 24 }, svgNode);
+        text.textContent = o.labels[leaf];
+        if (o.onLeaf) text.addEventListener("click", () => o.onLeaf(leaf));
+      }
+      const dot = svg("circle", { class: `dn-leaf ${color(leaf)}${o.onLeaf ? " click" : ""}`, cx: X(slot), cy: Y(0), r: o.leafR || 4.5 }, svgNode);
+      if (o.onLeaf) dot.addEventListener("click", () => o.onLeaf(leaf));
+    });
+    return lay;
+  }
+  /* cluster numbers in the order the clusters appear in the tree, left to right (so colors run left to right) */
+  function byTreeOrder(labels, order) {
+    const seen = new Map(); for (const leaf of order) if (!seen.has(labels[leaf])) seen.set(labels[leaf], seen.size);
+    return labels.map((k) => seen.get(k));
+  }
+  const sizesOf = (labels) => { const c = []; for (const k of labels) c[k] = (c[k] || 0) + 1; return c; };
+
+  /* ══ 2. W(C_k): pairs or spokes ══ */
+  const W0 = [[1.2, 1.4], [2.1, 3.3], [3.4, 2.3], [2.6, 0.9], [4.3, 3.6], [4.6, 1.5]];
+  const wState = { pts: W0.map((q) => [...q]), view: "pairs" };
+  function wStats(pts) {
+    let pairSum = 0; for (const a of pts) for (const b of pts) pairSum += Clu.d2(a, b);
+    const c = Clu.mean(pts), inert = sum(pts.map((q) => Clu.d2(q, c)));
+    return { pairSum, n: pts.length, inert, c };
+  }
+  (function pairsWidget() {
+    const node = $("w-svg"), win = { xMin: 0, xMax: 6, yMin: 0, yMax: 5 };
+    const p = scatter(node, win, [0, 1, 2, 3, 4, 5, 6]);
+    const lines = svg("g", {}, p.layer), dots = svg("g", {}, p.layer);
+    function render() {
+      const s = wStats(wState.pts); lines.replaceChildren(); dots.replaceChildren();
+      if (wState.view === "pairs") {
+        wState.pts.forEach((a, i) => wState.pts.forEach((b, j) => { if (j > i) svg("line", { class: "pair-line", x1: p.x(a[0]), y1: p.y(a[1]), x2: p.x(b[0]), y2: p.y(b[1]) }, lines); }));
+      } else {
+        for (const a of wState.pts) svg("line", { class: "spoke", x1: p.x(a[0]), y1: p.y(a[1]), x2: p.x(s.c[0]), y2: p.y(s.c[1]) }, lines);
+        diamond(lines, p.x(s.c[0]), p.y(s.c[1]), 9, "cent");
+      }
+      wState.pts.forEach((a, i) => svg("circle", { class: "ob plain drag", cx: p.x(a[0]), cy: p.y(a[1]), r: 9, "data-i": i }, dots));
+      setText("w-sum", f2(s.pairSum)); setText("w-w", f2(s.pairSum / s.n)); setText("w-in", f2(s.inert)); setText("w-2in", f2(2 * s.inert));
+      setHtml("w-live", `${f2(s.pairSum)} ÷ ${s.n} = <span class="s-loss">${f2(s.pairSum / s.n)}</span> = 2 × ${f2(s.inert)}`);
+      setText("w-status", wState.view === "pairs" ? "15 lines. Each pair is counted twice: (a, b) and (b, a)." : "6 spokes to the centroid. Twice their squared lengths gives the same W.");
+      refresh("w");
+    }
+    let dragging = null;
+    node.addEventListener("pointerdown", (e) => { const c = e.target.closest("circle[data-i]"); if (!c) return; dragging = Number(c.dataset.i); node.setPointerCapture(e.pointerId); e.preventDefault(); });
+    node.addEventListener("pointermove", (e) => { if (dragging === null) return; const [x, y] = AiLab.pointerToData(node, p, e, win); wState.pts[dragging] = [clamp(x, 0.15, 5.85), clamp(y, 0.15, 4.85)]; render(); });
+    const drop = () => { dragging = null; };
+    node.addEventListener("pointerup", drop); node.addEventListener("pointercancel", drop);
+    onPick("w-pick", "data-v", (v) => { wState.view = v; AiLab.pressOne($("w-pick"), "data-v", v); render(); });
+    $("w-reset").addEventListener("click", () => { wState.pts = W0.map((q) => [...q]); wState.view = "pairs"; AiLab.pressOne($("w-pick"), "data-v", "pairs"); render(); });
+    render();
+  })();
+
+  /* ══ 3. Algorithm 12.2 ══ */
+  const KWIN = { xMin: -5, xMax: 5, yMin: -5.5, yMax: 5.5 };
+  (function kmeansWidget() {
+    const pts = KM150.pts, st = { K: 3, seed: 1, run: null, f: 0 };
+    const p = scatter($("km-svg"), KWIN, [-4, -2, 0, 2, 4]);
+    const dots = svg("g", {}, p.layer), cents = svg("g", {}, p.layer);
+    const circles = pts.map((q) => svg("circle", { class: "ob", cx: p.x(q[0]), cy: p.y(q[1]), r: 5 }, dots));
+    function curve() {
+      const node = $("km-curve"); node.replaceChildren();
+      const all = st.run.frames.filter((fr) => fr.kind === "centroids"), shown = st.run.frames.slice(0, st.f + 1).filter((fr) => fr.kind === "centroids");
+      const hi = Math.max(...all.map((fr) => fr.obj)) * 1.05, lo = Math.min(...all.map((fr) => fr.obj)) * 0.9, n = Math.max(all.length, 2);
+      const step = niceStep(hi - lo), yTicks = []; for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) yTicks.push(t);
+      const c = AiLab.plot(node, { xMin: 0.5, xMax: n + 0.5, yMin: lo, yMax: hi, xTicks: Array.from({ length: n }, (_, i) => i + 1), yTicks, xLabel: "iteration", pad: { left: 58, right: 12, top: 12, bottom: 44 } });
+      if (shown.length > 1) svg("polyline", { class: "ln loss", points: shown.map((fr) => `${c.x(fr.iter)},${c.y(fr.obj)}`).join(" ") }, c.layer);
+      for (const fr of shown) svg("circle", { class: "dot loss", cx: c.x(fr.iter), cy: c.y(fr.obj), r: 5 }, c.layer);
+    }
+    function render() {
+      const fr = st.run.frames[st.f], last = st.f === st.run.frames.length - 1;
+      circles.forEach((c, i) => c.setAttribute("class", `ob ${kcls(fr.labels[i])}`));
+      cents.replaceChildren();
+      if (fr.cents) fr.cents.forEach((c, k) => { if (c) diamond(cents, p.x(c[0]), p.y(c[1]), 11, `cent k ${kcls(k)}`); });
+      const objNow = [...st.run.frames.slice(0, st.f + 1)].reverse().find((x) => x.obj !== null);
+      setText("km-iter", fr.iter || "–"); setText("km-moved", fr.kind === "assign" ? fr.moved : fr.kind === "labels" ? "–" : 0); setText("km-obj", objNow ? f1(objNow.obj) : "–");
+      const text = fr.kind === "labels" ? "Step 1: every point gets a random label. No structure yet."
+        : fr.kind === "centroids" ? (last ? `Done after ${fr.iter} iterations: no label changed. A local optimum, Σ W = ${f1(fr.obj)}.` : `Step 2(a), iteration ${fr.iter}: each centroid moves to the mean of its points.`)
+        : `Step 2(b), iteration ${fr.iter}: ${fr.moved} points switch to a closer centroid.`;
+      const status = $("km-status"); status.textContent = text; status.className = `status${last ? " good" : ""}`;
+      curve();
+    }
+    const go = (f) => { st.f = clamp(f, 0, st.run.frames.length - 1); render(); };
+    const start = () => { st.run = Clu.kmeans(pts, st.K, st.seed); go(0); };
+    const play = AiLab.player($("km-run"), "▶ Run", () => { if (st.f >= st.run.frames.length - 1) return false; go(st.f + 1); return st.f < st.run.frames.length - 1; }, 650);
+    $("km-run").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (st.f >= st.run.frames.length - 1) go(0); play.start(); });
+    $("km-step").addEventListener("click", () => { play.stop(); go(st.f >= st.run.frames.length - 1 ? 0 : st.f + 1); });
+    $("km-new").addEventListener("click", () => { play.stop(); st.seed += 1; start(); });
+    $("km-reset").addEventListener("click", () => { play.stop(); st.seed = 1; st.K = 3; AiLab.pressOne($("km-k"), "data-k", "3"); start(); });
+    onPick("km-k", "data-k", (k) => { play.stop(); st.K = Number(k); AiLab.pressOne($("km-k"), "data-k", k); start(); });
+    start();
+  })();
+
+  (function sixStarts() {
+    const pts = KM150.pts, host = $("six"); let base = 1;
+    const nodes = Array.from({ length: 6 }, () => { const node = svg("svg", { viewBox: "0 0 240 210", role: "img" }, host); return node; });
+    const X = (v) => 8 + ((v - KWIN.xMin) / (KWIN.xMax - KWIN.xMin)) * 224, Y = (v) => 204 - ((v - KWIN.yMin) / (KWIN.yMax - KWIN.yMin)) * 176;
+    function render() {
+      const runs = nodes.map((_, i) => Clu.kmeans(pts, 3, base + i)), best = Math.min(...runs.map((r) => r.obj));
+      const isBest = (r) => r.obj <= best * 1.005;
+      runs.forEach((run, i) => {
+        const node = nodes[i]; node.replaceChildren(); node.setAttribute("aria-label", `Start ${base + i}: objective ${f1(run.obj)}`);
+        svg("rect", { class: `mini-frame${isBest(run) ? " best" : ""}`, x: 1, y: 1, width: 238, height: 208, rx: 8 }, node);
+        svg("text", { class: `mini-title${isBest(run) ? " best" : ""}`, x: 120, y: 18 }, node).textContent = `Σ W = ${f1(run.obj)}${isBest(run) ? " ✓" : ""}`;
+        pts.forEach((q, j) => svg("circle", { class: `ob ${kcls(run.labels[j])}`, cx: X(q[0]), cy: Y(q[1]), r: 3 }, node));
+      });
+      const good = runs.filter(isBest).length, kinds = new Set(runs.map((r) => Math.round(r.obj))).size;
+      setText("six-status", `${good} of 6 starts end at or within 0.5% of the lowest objective (${f1(best)}): green. ${good < 6 ? `The other ${6 - good} stopped in a clearly worse local optimum.` : "This time all six agree."}`);
+    }
+    $("six-new").addEventListener("click", () => { base += 6; render(); });
+    $("six-reset").addEventListener("click", () => { base = 1; render(); });
+    render();
+  })();
+
+  /* ══ 4. Reading a dendrogram ══ */
+  const D9 = Clu.distMatrix(NINE), M9 = Clu.agglomerate(D9, "complete"), LAB9 = NINE.map((_, i) => String(i + 1));
+  (function readWidget() {
+    const st = { pick: [8, 1], flips: new Set(), turn: 0 };
+    const flipOrder = [15, 16, 12, 14, 11, 13, 10, 9];
+    const win = { xMin: -1.8, xMax: 1.8, yMin: -1.5, yMax: 1.9 };
+    const p = scatter($("rd-svg"), win, [-1, 0, 1]), layer = svg("g", {}, p.layer);
+    function choose(i) { if (st.pick.includes(i)) return; st.pick = [st.pick[1], i]; AiLab.pressOne($("rd-pick"), "data-p", ""); render(); }
+    function render() {
+      dendro($("rd-tree"), M9, 9, { labels: LAB9, flips: st.flips, pick: st.pick, onLeaf: choose });
+      layer.replaceChildren();
+      const hit = Clu.firstFusion(M9, st.pick[0], st.pick[1]);
+      svg("line", { class: "dn-h", x1: p.x(NINE[st.pick[0]][0]), y1: p.y(NINE[st.pick[0]][1]), x2: p.x(NINE[st.pick[1]][0]), y2: p.y(NINE[st.pick[1]][1]) }, layer);
+      NINE.forEach((q, i) => {
+        const c = svg("circle", { class: `ob plain${st.pick.includes(i) ? " pick" : ""}`, cx: p.x(q[0]), cy: p.y(q[1]), r: 13, style: "cursor:pointer" }, layer);
+        c.addEventListener("click", () => choose(i));
+        svg("text", { class: "ob-label", x: p.x(q[0]), y: p.y(q[1]) + 4.5 }, layer).textContent = i + 1;
+      });
+      const [a, b] = st.pick.map((i) => i + 1), direct = D9[st.pick[0]][st.pick[1]];
+      const group = hit.members.map((i) => i + 1).sort((x, y) => x - y).join(", ");
+      setText("rd-status", `${a} and ${b} first share a branch at height ${f2(hit.height)}: the fusion that makes {${group}}. Their own distance is ${f2(direct)}.${st.flips.size ? ` Drawing changed by ${st.flips.size} flip${st.flips.size > 1 ? "s" : ""}: one of 256 drawings of this tree.` : ""}`);
+    }
+    onPick("rd-pick", "data-p", (v) => { st.pick = v.split(",").map((t) => Number(t) - 1); AiLab.pressOne($("rd-pick"), "data-p", v); render(); });
+    $("rd-flip").addEventListener("click", () => { const id = flipOrder[st.turn % flipOrder.length]; st.turn += 1; if (st.flips.has(id)) st.flips.delete(id); else st.flips.add(id); render(); });
+    $("rd-reset").addEventListener("click", () => { st.pick = [8, 1]; st.flips = new Set(); st.turn = 0; AiLab.pressOne($("rd-pick"), "data-p", "9,2"); render(); });
+    render();
+  })();
+
+  /* ══ 4b. Cut the tree · 6. linkage ══ */
+  const WIN45 = { xMin: -5.2, xMax: 5.2, yMin: -5.2, yMax: 5.2 }, D45 = Clu.distMatrix(FORTY5.pts);
+  function drawClusters(node, labels) {
+    const p = scatter(node, WIN45, [-4, -2, 0, 2, 4]);
+    FORTY5.pts.forEach((q, i) => marker(p.layer, FORTY5.truth[i], p.x(q[0]), p.y(q[1]), 7, `ob ${kcls(labels[i])}`));
+  }
+  const purity = (labels) => { const table = {}; labels.forEach((k, i) => { table[k] = table[k] || [0, 0, 0]; table[k][FORTY5.truth[i]] += 1; }); return sum(Object.values(table).map((row) => Math.max(...row))); };
+  (function cutWidget() {
+    const M = Clu.agglomerate(D45, "complete"), top = M[M.length - 1].height, n = 45;
+    const midFor = (K) => (M[n - K - 1].height + M[n - K].height) / 2;
+    let slider = null;
+    function render(h) {
+      const raw = Clu.cutHeight(M, n, h), order = Clu.layout(M, n).order, labels = byTreeOrder(raw, order), sizes = sizesOf(labels), K = sizes.length;
+      dendro($("ct-tree"), M, n, { color: (leaf) => kcls(labels[leaf]), below: (m) => m.height <= h, cut: h, cutText: `cut at ${f2(h)} → ${K} cluster${K > 1 ? "s" : ""}` });
+      drawClusters($("ct-svg"), labels);
+      const pressed = [2, 3, 5].find((k) => k === K && Math.abs(h - midFor(k)) < 0.006);
+      AiLab.pressOne($("ct-k"), "data-k", pressed ? String(pressed) : "");
+      setText("ct-status", K > 6 ? `${K} clusters: the colors repeat after six. Cut at 0 and every observation is alone.`
+        : `Cut at ${f2(h)}: ${K} cluster${K > 1 ? "s" : ""}, sizes ${sizes.join(" / ")}. ${purity(labels)} of 45 rows sit in a cluster where their true class is the majority.`);
+    }
+    slider = AiLab.slider($("ct-slider"), { label: "cut height", kind: "neutral", min: 0, max: Math.ceil(top * 100) / 100, step: 0.01, value: midFor(3), format: f2, onInput: render });
+    const set = (h) => { slider.set(h); render(slider.value); };
+    onPick("ct-k", "data-k", (k) => set(midFor(Number(k))));
+    $("ct-reset").addEventListener("click", () => set(midFor(3)));
+    set(midFor(3));
+  })();
+
+  const lkState = { l: "complete", K: 3 };
+  (function linkageWidget() {
+    const n = 45, cache = {};
+    const tree = (l) => (cache[l] = cache[l] || Clu.agglomerate(D45, l, FORTY5.pts));
+    let slider = null;
+    function render() {
+      const M = tree(lkState.l), K = lkState.K, bad = new Set(Clu.inversions(M));
+      const order = Clu.layout(M, n).order, labels = byTreeOrder(Clu.cutK(M, n, K), order), sizes = sizesOf(labels).sort((a, b) => b - a);
+      const lo = M[n - K - 1].height, hi = M[n - K].height;
+      dendro($("lk-tree"), M, n, { color: (leaf) => kcls(labels[leaf]), below: (m, k) => k < n - K, bad, cut: hi > lo && !bad.size ? (lo + hi) / 2 : null, cutText: `${K} clusters` });
+      drawClusters($("lk-svg"), labels);
+      setText("lk-sizes", sizes.join(" / ")); setText("lk-inv", bad.size);
+      const status = $("lk-status"), lonely = sizes.filter((s) => s <= 2).length;
+      status.className = `status${bad.size ? " bad" : ""}`;
+      status.textContent = lkState.l === "single" ? `Single linkage: ${lonely} of the ${K} clusters have at most 2 points. Points join the big cluster one by one: trailing.`
+        : lkState.l === "centroid" ? `Centroid linkage: ${bad.size} inversion${bad.size === 1 ? "" : "s"} (red). A fusion below the one before it: no clean cut line can be drawn.`
+        : `${lkState.l === "complete" ? "Complete" : "Average"} linkage: a balanced tree. ${purity(labels)} of 45 rows are in a cluster where their true class is the majority.`;
+    }
+    slider = AiLab.slider($("lk-slider"), { symbol: "K", label: "clusters after the cut", kind: "neutral", min: 2, max: 6, step: 1, value: 3, format: (v) => String(v), onInput: (v) => { lkState.K = v; render(); } });
+    onPick("lk-pick", "data-l", (l) => { lkState.l = l; AiLab.pressOne($("lk-pick"), "data-l", l); render(); });
+    $("lk-reset").addEventListener("click", () => { lkState.l = "complete"; lkState.K = 3; slider.set(3); AiLab.pressOne($("lk-pick"), "data-l", "complete"); render(); });
+    render();
+  })();
+
+  const M9C = Clu.agglomerate(D9, "centroid", NINE), INV9 = Clu.inversions(M9C);
+  (function inversionPicture() {
+    dendro($("inv-tree"), M9C, 9, { labels: LAB9, bad: new Set(INV9) });
+    const k = INV9[0], status = $("inv-status"); status.className = "status bad";
+    status.textContent = `Fusion ${k + 1} is at ${f2(M9C[k].height)}; fusion ${k} before it was at ${f2(M9C[k - 1].height)}. The tree goes down while it should go up.`;
+  })();
+
+  /* ══ 7. Distance or shape ══ */
+  const pfState = { pair: [0, 1], lift: 0 };
+  const pfRows = () => [PROFILES[0], PROFILES[1].map((v) => v + pfState.lift), PROFILES[2]];
+  function corData(a, b) {
+    const ma = sum(a) / a.length, mb = sum(b) / b.length;
+    const top = sum(a.map((v, j) => (v - ma) * (b[j] - mb))), la = Math.sqrt(sum(a.map((v) => (v - ma) ** 2))), lb = Math.sqrt(sum(b.map((v) => (v - mb) ** 2)));
+    return { ma, mb, top, la, lb, euc: Clu.dist(a, b) };
+  }
+  (function profileWidget() {
+    const node = $("pf-svg"); let slider = null;
+    function render() {
+      node.replaceChildren();
+      const p = AiLab.plot(node, { xMin: 0.5, xMax: 20.5, yMin: 0, yMax: 22, xTicks: [1, 5, 10, 15, 20], yTicks: [0, 5, 10, 15, 20], xLabel: "variable index j", pad: { left: 40, right: 12, top: 12, bottom: 44 } });
+      const rows = pfRows();
+      rows.forEach((row, i) => svg("polyline", { class: `ln o${i + 1}${pfState.pair.includes(i) ? "" : " dim"}`, points: row.map((v, j) => `${p.x(j + 1)},${p.y(clamp(v, 0, 22))}`).join(" ") }, p.layer));
+      const [i, j] = pfState.pair, d = corData(rows[i], rows[j]), r = d.top / (d.la * d.lb);
+      setText("pf-euc", f1(d.euc)); setText("pf-r", f2(r)); setText("pf-cor", f2(1 - r));
+      setText("pf-status", r > 0.8 && d.euc > 20 ? "Far apart in value, same shape. Euclidean: very different. Correlation-based: almost identical."
+        : r > 0.8 ? "Same shape and now close in value: both measures call them similar."
+        : d.euc < 12 ? "Close in value, unrelated shape. Euclidean: similar. Correlation-based: different." : "Far apart in value and unrelated in shape: different by both measures.");
+      refresh("cor");
+    }
+    slider = AiLab.slider($("pf-slider"), { label: "move observation 2 up or down", kind: "neutral", min: -10, max: 4, step: 0.5, value: 0, format: (v) => (v > 0 ? "+" : "") + num(v, 1), onInput: (v) => { pfState.lift = v; render(); } });
+    onPick("pf-pick", "data-p", (v) => { pfState.pair = v.split(",").map(Number); AiLab.pressOne($("pf-pick"), "data-p", v); render(); });
+    $("pf-reset").addEventListener("click", () => { pfState.pair = [0, 1]; pfState.lift = 0; slider.set(0); AiLab.pressOne($("pf-pick"), "data-p", "0,1"); render(); });
+    render();
+  })();
+
+  /* ══ 8. Socks and computers ══ */
+  (function shopWidget() {
+    const raw = SHOP.socks.map((s, i) => [s, SHOP.computers[i]]);
+    const sd = (col) => { const m = sum(col) / col.length; return Math.sqrt(sum(col.map((v) => (v - m) ** 2)) / col.length); };
+    const sds = [sd(raw.map((r) => r[0])), sd(raw.map((r) => r[1]))];
+    const views = {
+      raw: { rows: raw, unit: (v) => num(v, 0), name: "raw counts" },
+      scaled: { rows: raw.map((r) => [r[0] / sds[0], r[1] / sds[1]]), unit: (v) => f2(v), name: "scaled" },
+      dollars: { rows: raw.map((r) => [r[0] * SHOP.price[0], r[1] * SHOP.price[1]]), unit: (v) => `$${num(v, 0)}`, name: "dollars" },
+    };
+    function render(key) {
+      const view = views[key], rows = view.rows, hi = Math.max(...rows.flat());
+      const labels = Clu.cutK(Clu.agglomerate(Clu.distMatrix(rows), "complete"), 8, 2);
+      setHtml("sh-bars", rows.map((r, i) => `<div class="col" title="shopper ${i + 1}: socks ${view.unit(r[0])}, computers ${view.unit(r[1])}"><div class="bar socks" style="height:${(r[0] / hi) * 100}%"></div><div class="bar comp" style="height:${(r[1] / hi) * 100}%"></div></div>`).join(""));
+      setHtml("sh-ids", rows.map((_, i) => `<span class="${kcls(labels[i])}">${i + 1}</span>`).join(""));
+      let s0 = 0, s1 = 0; for (const a of rows) for (const b of rows) { s0 += (a[0] - b[0]) ** 2; s1 += (a[1] - b[1]) ** 2; }
+      const share = (s0 / (s0 + s1)) * 100;
+      setHtml("sh-share", `<span>socks</span><div class="track"><div class="fill" style="width:${share}%"></div></div><b>${f1(share)}%</b><span>computers</span><div class="track"><div class="fill" style="width:${100 - share}%"></div></div><b>${f1(100 - share)}%</b>`);
+      const groups = [0, 1].map((k) => labels.map((l, i) => (l === k ? i + 1 : 0)).filter(Boolean)), buyers = SHOP.computers.map((c, i) => (c ? i + 1 : 0)).filter(Boolean);
+      const byComputer = groups.some((g) => g.join() === buyers.join());
+      setText("sh-status", `Share of all squared distances that comes from each item (${view.name}). Clusters: {${groups[0].join(", ")}} and {${groups[1].join(", ")}}. ${byComputer ? "That is exactly: bought a computer, or not." : "Shoppers 5 to 8 bought a computer: the clusters ignore that."}`);
+    }
+    onPick("sh-pick", "data-v", (v) => { AiLab.pressOne($("sh-pick"), "data-v", v); render(v); });
+    render("raw");
+  })();
+
+  /* ══ 9. Noise ══ */
+  (function noiseWidget() {
+    const r = Clu.rng(21), all = Array.from({ length: 60 }, () => [0.3 + r() * 9.4, 0.3 + r() * 6.4]);
+    const win = { xMin: 0, xMax: 10, yMin: 0, yMax: 7 }, p = scatter($("nz-svg"), win, [0, 2, 4, 6, 8, 10]);
+    const dots = svg("g", {}, p.layer), cents = svg("g", {}, p.layer);
+    const circles = all.map((q) => svg("circle", { class: "ob plain", cx: p.x(q[0]), cy: p.y(q[1]), r: 6.5 }, dots));
+    const st = { full: null, drops: 0 };
+    function best(pts, seed) { let top = null; for (let s = 0; s < 5; s += 1) { const run = Clu.kmeans(pts, 3, seed * 10 + s); if (!top || run.obj < top.obj) top = run; } return top; }
+    /* rename the new clusters so that they overlap the old ones as much as possible */
+    function match(newLabels, oldLabels) {
+      const perms = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]; let top = perms[0], score = -1;
+      for (const perm of perms) { const s = newLabels.reduce((c, k, i) => c + (perm[k] === oldLabels[i] ? 1 : 0), 0); if (s > score) { score = s; top = perm; } }
+      return top;
+    }
+    function show(labels, keep, cs) {
+      circles.forEach((c, i) => c.setAttribute("class", keep[i] ? `ob ${labels[i] === null ? "plain" : kcls(labels[i])}` : "ob plain gone"));
+      cents.replaceChildren(); (cs || []).forEach((c, k) => diamond(cents, p.x(c[0]), p.y(c[1]), 10, `cent k ${kcls(k)}`));
+    }
+    function reset() { st.full = null; st.drops = 0; show(all.map(() => null), all.map(() => true)); setText("nz-k", "–"); setText("nz-flip", "–"); const s = $("nz-status"); s.className = "status"; s.textContent = "No clusters asked for yet."; }
+    function cluster() {
+      st.full = best(all, 1); st.drops = 0; show(st.full.labels, all.map(() => true), st.full.cents);
+      setText("nz-k", 3); setText("nz-flip", "–");
+      const s = $("nz-status"); s.className = "status bad"; s.textContent = "K-means returns 3 tidy clusters. The data has none. You asked for 3, so you got 3.";
+    }
+    function drop() {
+      if (!st.full) cluster();
+      st.drops += 1; const rr = Clu.rng(100 + st.drops), keep = all.map(() => rr() >= 0.2), idx = all.map((_, i) => i).filter((i) => keep[i]);
+      const run = best(idx.map((i) => all[i]), 50 + st.drops), old = idx.map((i) => st.full.labels[i]), perm = match(run.labels, old);
+      const labels = all.map(() => null); idx.forEach((i, j) => { labels[i] = perm[run.labels[j]]; });
+      const cs = []; run.cents.forEach((c, k) => { cs[perm[k]] = c; });
+      let changed = 0, pairs = 0;
+      for (let a = 0; a < idx.length; a += 1) for (let b = a + 1; b < idx.length; b += 1) { pairs += 1; if ((old[a] === old[b]) !== (run.labels[a] === run.labels[b])) changed += 1; }
+      show(labels, keep, cs); setText("nz-k", 3); setText("nz-flip", `${changed} of ${pairs} (${f1((changed / pairs) * 100)}%)`);
+      const s = $("nz-status"); s.className = "status";
+      s.textContent = `${60 - idx.length} points removed at random, ${idx.length} clustered again. ${changed === 0 ? "This time the grouping of the kept points is the same." : "The kept points are grouped differently: the borders moved."}`;
+    }
+    $("nz-run").addEventListener("click", cluster); $("nz-drop").addEventListener("click", drop); $("nz-reset").addEventListener("click", reset);
+    reset();
+  })();
+
+  /* ══ 5. Scene: Algorithm 12.3 on the nine observations ══ */
+  (function mergeScene() {
+    const set = (members) => `{${members.map((i) => i + 1).sort((a, b) => a - b).join(", ")}}`;
+    const side = (id) => (id < 9 ? `{${id + 1}}` : set(M9[id - 9].members));
+    const pairsSorted = []; for (let i = 0; i < 9; i += 1) for (let j = i + 1; j < 9; j += 1) pairsSorted.push({ i, j, d: D9[i][j] });
+    pairsSorted.sort((a, b) => a.d - b.d);
+    const line = (m, k, cls = "") => `<span class="ln${cls}">fusion ${k + 1}: <span class="in">${side(m.a)}</span> + <span class="in">${side(m.b)}</span> at height <span class="out">${f2(m.height)}</span></span>`;
+    const list = (upTo, current) => M9.slice(0, upTo).map((m, k) => line(m, k, k === current ? " on" : "")).join("\n");
+    const m3 = M9[2], single8 = m3.a < 9 ? m3.a : m3.b, pair57 = M9[0].members, d58 = D9[pair57[0]][single8], d78 = D9[pair57[1]][single8];
+    const cutH = (M9[5].height + M9[6].height) / 2, cutGroups = Clu.clustersAfter(M9, 9, 6).map(set).join(" · ");
+    const inv = INV9[0], cBefore = M9C[inv - 1], cBad = M9C[inv];
+    const sideC = (id) => (id < 9 ? `{${id + 1}}` : set(M9C[id - 9].members));
+    const lineC = (m, k) => `<span class="ln${k === inv ? " bad" : ""}">fusion ${k + 1}: <span class="in">${sideC(m.a)}</span> + <span class="in">${sideC(m.b)}</span> at height <span class="${k === inv ? "bad" : "out"}">${f2(m.height)}</span>${k === inv ? "   ← lower than the fusion before" : ""}</span>`;
+    /* A tile holds about 10 characters on a phone: a set of 4 or more points is shown as its size ("5 obs."); the detail box lists the members. */
+    const Mx = (clusters, pairs, fused, height) => ({ clusters, pairs, fused: (fused.match(/\d+/g) || []).length > 3 ? `${fused.match(/\d+/g).length} obs.` : fused, height });
+    const loopFlows = [{ path: ["o-d", "d-c", "c-f"], packet: "d", count: 3, period: 3 }, { wire: "f-t", packet: "bar", count: 1, period: 2 }];
+    AiLab.scene($("hc-scene"), {
+      id: "hc", label: "Hierarchical clustering builds a dendrogram, one fusion at a time", size: { w: 620, h: 400 }, narrow: "column",
+      nodes: [
+        { id: "obs", x: 80, y: 100, kind: "data", icon: "table", shape: "cylinder", label: "Observations", sub: "9 rows, 2 features" },
+        { id: "diss", x: 250, y: 100, kind: "data", icon: "table", shape: "flat", label: "Dissimilarities", sub: "between clusters" },
+        { id: "close", x: 430, y: 100, kind: "neutral", icon: "search", label: "Closest pair", sub: "the smallest value" },
+        { id: "fuse", x: 430, y: 300, kind: "pred", icon: "loop", label: "Fuse", sub: "two clusters → one" },
+        { id: "link", x: 250, y: 215, kind: "neutral", icon: "knobs", label: "Linkage", sub: "complete: the max", labelAt: "left" },
+        { id: "tree", x: 80, y: 300, kind: "pred", icon: "target", label: "Dendrogram", sub: "one bar per fusion" },
+      ],
+      wires: [
+        { id: "o-d", from: "obs", to: "diss" }, { id: "d-c", from: "diss", to: "close" }, { id: "c-f", from: "close", to: "fuse" },
+        { id: "f-l", from: "fuse", to: "link" }, { id: "l-d", from: "link", to: "diss" }, { id: "f-t", from: "fuse", to: "tree" },
+      ],
+      packets: { d: { kind: "data", label: "dissimilarities" }, set: { kind: "neutral", label: "a setting applied: the linkage rule" }, bar: { kind: "pred", label: "a fusion: one bar of the tree" } },
+      metrics: [{ id: "clusters", label: "Clusters" }, { id: "pairs", label: "Pairs left" }, { id: "fused", label: "Fused now" }, { id: "height", label: "Height", digits: 2, fixed: true }],
+      detailTitle: "The fusions so far", detailClass: "code",
+      steps: [
+        { name: "9 leaves", title: "Start: every observation is its own cluster",
+          body: ["Nine observations, nine clusters of one. The dendrogram is nine leaves at height 0.", "Nothing has been compared yet."],
+          metrics: Mx(9, "–", "–", "–"),
+          detail: `<span class="ln">clusters: <span class="in">{1} {2} {3} {4} {5} {6} {7} {8} {9}</span></span>`,
+          state: { focus: ["obs", "tree"], nodes: { tree: { badge: "9 leaves" } } } },
+        { name: "36 pairs", title: "All pairwise dissimilarities",
+          body: ["Step 1 of the algorithm: the Euclidean distance for every pair of observations. n(n − 1)/2 = 9 · 8 / 2 = <b>36</b> numbers.", "Between two single observations no linkage rule is needed yet."],
+          metrics: Mx(9, 36, "–", "–"),
+          detail: pairsSorted.slice(0, 4).map((q, k) => `<span class="ln${k === 0 ? " on" : ""}">d(<span class="in">${q.i + 1}</span>, <span class="in">${q.j + 1}</span>) = ${f2(q.d)}${k === 0 ? "   ← the smallest of the 36" : ""}</span>`).join("\n") + `\n<span class="ln">… 32 more, up to ${f2(pairsSorted[35].d)}</span>`,
+          state: { focus: ["obs", "diss"], nodes: { diss: { badge: "36 values" } }, flows: [{ wire: "o-d", packet: "d", count: 4, period: 2.2 }] } },
+        { name: "Fuse 1", title: `The closest pair fuses: ${side(M9[0].a)} and ${side(M9[0].b)}`,
+          body: [`Step 2(a): the smallest of the 36 values is ${f2(M9[0].height)}. Those two clusters become one.`, `The dendrogram gets its first bar, at height <b>${f2(M9[0].height)}</b>: the dissimilarity of what was fused.`],
+          changes: [["+", `cluster ${set(M9[0].members)}`], ["~", "clusters 9 → 8"]],
+          metrics: Mx(8, 36, set(M9[0].members), M9[0].height), detail: list(1, 0),
+          state: { focus: ["diss", "close", "fuse", "tree"], nodes: { fuse: { badge: set(M9[0].members) }, tree: { badge: "1 bar" } }, flows: loopFlows } },
+        { name: "Fuse 2", title: `Again: ${side(M9[1].a)} and ${side(M9[1].b)}`,
+          body: [`8 clusters are left, so 8 · 7 / 2 = 28 values to compare. The smallest: ${f2(M9[1].height)}.`, "A second bar, a little higher. Bars can only be added at or above the last one (with this linkage)."],
+          changes: [["+", `cluster ${set(M9[1].members)}`], ["~", "clusters 8 → 7"]],
+          metrics: Mx(7, 28, set(M9[1].members), M9[1].height), detail: list(2, 1),
+          state: { focus: ["diss", "close", "fuse", "tree"], nodes: { fuse: { badge: set(M9[1].members) }, tree: { badge: "2 bars" } }, flows: loopFlows } },
+        { name: "Linkage", tag: "idea", title: `How far is ${set(pair57)} from {${single8 + 1}}?`,
+          body: [`Step 2(b): a cluster of two has two distances to observation ${single8 + 1}: ${f2(d58)} and ${f2(d78)}. Which one counts?`,
+            `The <b>linkage</b> decides. Complete linkage takes the <b>largest</b>: ${f2(Math.max(d58, d78))}. That is still the smallest of the 21 values on the table, so they fuse.`],
+          tip: `Single linkage would say ${f2(Math.min(d58, d78))}, average ${f2((d58 + d78) / 2)}. Same data, other heights.`,
+          changes: [["+", `cluster ${set(m3.members)}`], ["~", "clusters 7 → 6"]],
+          metrics: Mx(6, 21, set(m3.members), m3.height),
+          detail: `<span class="ln">d(<span class="in">${pair57[0] + 1}</span>, <span class="in">${single8 + 1}</span>) = ${f2(d58)}</span>\n<span class="ln">d(<span class="in">${pair57[1] + 1}</span>, <span class="in">${single8 + 1}</span>) = ${f2(d78)}</span>\n<span class="ln on">complete = max = <span class="out">${f2(m3.height)}</span></span>\n${line(m3, 2)}`,
+          state: { focus: ["fuse", "link", "diss", "close"], nodes: { link: { badge: "max" }, fuse: { badge: set(m3.members) } },
+            flows: [{ wire: "f-l", packet: "set", count: 1, period: 2 }, { wire: "l-d", packet: "d", count: 2, period: 2, phase: 0.4 }, { path: ["d-c", "c-f"], packet: "d", count: 2, period: 2.6 }] } },
+        { name: "Repeat", title: "Fuse, update, fuse, update",
+          body: ["Four more rounds of the same loop. Every round: one cluster fewer, one bar more, and the bars climb.", `The loner 9 joins last among the left group, at ${f2(M9[6].height)}: it is far from everything.`],
+          changes: [["~", "clusters 6 → 2"], ["+", "4 bars"]],
+          metrics: Mx(2, 3, set(M9[6].members), M9[6].height), detail: list(7, -1),
+          state: { nodes: { tree: { badge: "7 bars" }, fuse: { badge: "4 fusions" } }, flows: [...loopFlows, { path: ["f-l", "l-d"], packet: "set", count: 1, period: 3 }] } },
+        { name: "Trunk", title: "The last fusion: one cluster",
+          body: [`Two clusters are left: one value to check. They fuse at <b>${f2(M9[7].height)}</b>, the largest distance between a point of one and a point of the other.`, "n − 1 = 8 fusions in total, always. The dendrogram is complete."],
+          changes: [["~", "clusters 2 → 1"], ["+", "the trunk"]],
+          metrics: Mx(1, 1, "all 9", M9[7].height), detail: list(8, 7),
+          state: { focus: ["fuse", "tree"], nodes: { tree: { badge: "8 bars: done" } }, flows: [{ wire: "f-t", packet: "bar", count: 1, period: 2 }] } },
+        { name: "Cut", tag: "technique", title: `Cut at ${f2(cutH)}: three clusters`,
+          body: [`A cut between fusion 6 (${f2(M9[5].height)}) and fusion 7 (${f2(M9[6].height)}) keeps the first six fusions and undoes the last two.`, `What hangs below the cut: ${cutGroups}.`, "Another height, another K. No refit needed."],
+          metrics: Mx(3, "–", "–", cutH),
+          detail: M9.map((m, k) => (k < 6 ? line(m, k) : `<span class="ln cut">fusion ${k + 1}: ${side(m.a)} + ${side(m.b)} at height ${f2(m.height)}</span>`)).join("\n"),
+          state: { focus: ["tree"], nodes: { tree: { badge: "3 clusters" } } } },
+        { name: "Centroid", tag: "problem", title: "Break it: centroid linkage inverts",
+          body: [`Same data, linkage switched to <b>centroid</b>: the distance between the two mean points.`, `Fusion ${inv} happens at ${f2(cBefore.height)}. The new centroid sits between its members, closer to a neighbor than either part was. Fusion ${inv + 1} happens at <b>${f2(cBad.height)}</b>: <b>below</b> the bar before.`,
+            "A bar under its own branches: hard to draw, and a cut height no longer means one set of clusters."],
+          changes: [["!", `height ${f2(cBefore.height)} → ${f2(cBad.height)}: the tree goes down`]],
+          metrics: { clusters: 9 - inv - 1, pairs: "–", fused: Mx(0, 0, set(cBad.members), 0).fused, height: { value: cBad.height, tone: "loss" } },
+          detail: M9C.slice(0, inv + 1).map(lineC).join("\n"),
+          state: { focus: ["link", "fuse", "tree"], nodes: { link: { sub: "centroid: mean to mean", badge: "centroid", tone: "loss" }, tree: { badge: "inversion", tone: "loss" } },
+            wires: { "f-t": { tone: "loss" } }, flows: [{ wire: "f-l", packet: "set", count: 1, period: 2 }, { wire: "f-t", packet: "bar", count: 1, period: 2 }] } },
+        { name: "Fixed", tag: "fix", title: "Fix: complete or average linkage",
+          body: ["Max, min and mean of pairwise values can never report less than what was just fused. So the heights only rise.", "ISLP: average and complete are generally preferred. Single avoids inversions too, but trails (section 6)."],
+          changes: [["~", "linkage: centroid → complete"], ["~", `fusion ${inv + 1}: ${f2(cBad.height)} → ${f2(M9[inv].height)}`]],
+          metrics: Mx(9 - inv - 1, "–", set(M9[inv].members), M9[inv].height), detail: list(inv + 1, inv),
+          state: { focus: ["link", "fuse", "tree"], nodes: { link: { badge: "complete" }, tree: { badge: "heights rise" } }, flows: [{ wire: "f-l", packet: "set", count: 1, period: 2 }, { wire: "f-t", packet: "bar", count: 1, period: 2 }] } },
+      ],
+    });
+  })();
+
+  /* ══ Formula explainers ══ */
+  const L0602 = { href: "../06-using-llms/06-02-clustering-and-topic-modeling.html#cluster", label: "06-02 · Clustering and topic modeling", note: "K-means on embeddings, with the inertia in its centroid form." };
+  const L0102 = { href: "../01-math-toolkit/01-02-dot-product.html", label: "01-02 · Dot product", note: "the dot product, lengths and cosine similarity." };
+
+  /* 2. W(C_k), eq. 12.16 and 12.18 */
+  const wNums = (pts = wState.pts) => { const s = wStats(pts); return { pairSum: s.pairSum, n: s.n, inert: s.inert }; };
+  EX.w = AiLab.explain($("w-formula"), {
+    says: "How spread out is one cluster? Add the squared distance of every pair of its points and divide by the number of points. You get the same number from twice the squared distances to the centroid.",
+    readAloud: [{ say: "W of cluster k", key: "W" }, "equals", { say: "one over the size of the cluster", key: "frac" }, { say: "times the sum over all pairs i, i-prime in the cluster", key: "sumii" }, { say: "of the squared differences, feature by feature", key: "x" },
+      "which equals", { say: "two", key: "two" }, { say: "times the sum over the points of the cluster of the squared distance to the centroid", key: "cent" }],
+    symbols: [
+      { symbol: `<span class="s-loss">W(C<sub>k</sub>)</span>`, name: "within-cluster variation", say: "W of C k", means: "one number: how much the rows of cluster k differ from each other", example: "8.4 for a tight cluster, 60 for a loose one", key: "W" },
+      { symbol: `<span class="s-neutral">|C<sub>k</sub>|</span>`, name: "cluster size", say: "the size of C k", means: "how many rows are in cluster k", example: "6", key: "size" },
+      { symbol: `<span class="s-neutral">Σ</span><sub>i, i′ ∈ C<sub>k</sub></sub>`, name: "sum over pairs", say: "sum over i and i-prime in C k", means: "a double loop over the rows of the cluster: every ordered pair", example: "a self-join: <code>FROM c a JOIN c b</code>", key: "sumii" },
+      { symbol: `<span class="s-neutral">Σ</span><sub>j=1…p</sub>`, name: "sum over features", say: "sum over j from 1 to p", means: "add the squared difference of every feature: the squared Euclidean distance", example: "(Δx)² + (Δy)² in 2 dimensions", key: "pairs" },
+      { symbol: `<span class="s-data">x<sub>ij</sub></span>`, name: "one value", say: "x i j", means: "feature j of row i", example: "cpu of host 17", key: "x" },
+      { symbol: `<span class="s-pred">x̄<sub>kj</sub></span>`, name: "cluster mean", say: "x-bar k j", means: "the mean of feature j over the rows of cluster k", example: "the centroid's j-th coordinate", key: "xbar" },
+    ],
+    symbolsRule: `<b>The rule:</b> a set under a Σ is a filter. "i ∈ C<sub>k</sub>" = only the rows of cluster k. Two indexes under one Σ = a double loop.`,
+    parts: [
+      { key: "pairs", symbol: `<span class="frac"><span>1</span><span><span class="s-neutral">|C<sub>k</sub>|</span></span></span> <span class="big s-neutral">Σ</span><sub>i, i′</sub> <span class="big s-neutral">Σ</span><sub>j</sub> ( <span class="s-data">x<sub>ij</sub></span> − <span class="s-data">x<sub>i′j</sub></span> )<sup>2</sup>`, fig: "pairs W", means: "The pair form (12.16): all squared distances inside the cluster, ÷ its size. The sums run over every pair of rows i, i′ in C<sub>k</sub> and the p columns j.", depends: "the rows of the cluster" },
+      { key: "size", fig: "W", means: "Turns a total over n² pairs into something that grows like n.", depends: "how many rows the cluster has" },
+      { key: "xbar", fig: "inert", means: "The centroid: the mean point of the cluster.", depends: "the rows of the cluster" },
+      { key: "cent", symbol: `2 <span class="big s-neutral">Σ</span><sub>i</sub> <span class="big s-neutral">Σ</span><sub>j</sub> ( <span class="s-data">x<sub>ij</sub></span> − <span class="s-pred">x̄<sub>kj</sub></span> )<sup>2</sup>`, fig: "inert twice", means: "The centroid form (12.18): squared distances to the centroid, × 2. The sums run over the rows i in C<sub>k</sub> and the p columns j.", depends: "the rows and their mean" },
+    ],
+    buildSteps: [
+      { math: `‖x<sub>i</sub> − x<sub>i′</sub>‖² = <span class="s-neutral">Σ</span><sub>j</sub> ( <span class="s-data">x<sub>ij</sub></span> − <span class="s-data">x<sub>i′j</sub></span> )²`, caption: "The squared distance between two rows: differences per feature, squared, added.", key: "x" },
+      { math: `<span class="s-neutral">Σ</span><sub>i, i′ ∈ C<sub>k</sub></sub> ‖x<sub>i</sub> − x<sub>i′</sub>‖²`, caption: "Add it up for every ordered pair in the cluster.", step: 1, key: "sumii" },
+      { math: `<span class="s-loss">W(C<sub>k</sub>)</span> = that ÷ <span class="s-neutral">|C<sub>k</sub>|</span>`, caption: "Divide by the cluster size (12.16).", step: 2, key: "size" },
+      { math: `= 2 <span class="s-neutral">Σ</span><sub>i ∈ C<sub>k</sub></sub> ‖x<sub>i</sub> − <span class="s-pred">x̄<sub>k</sub></span>‖²`, caption: "The identity (12.18): the same number from the centroid.", step: 4, key: "cent" },
+      { math: `minimize <span class="s-neutral">Σ</span><sub>k=1…K</sub> <span class="s-loss">W(C<sub>k</sub>)</span>`, caption: "K-means looks for the partition with the smallest total (12.17).", key: "W" },
+    ],
+    figure: { kind: "ladder", label: "W of one cluster, counted two ways", digits: 2, data: () => wNums(),
+      rows: [
+        { key: "pairs", label: "Σ over pairs", kind: "loss", unit: "v", calc: (d) => d.pairSum, how: (d) => `${d.n} × ${d.n} = ${d.n * d.n} ordered pairs (${d.n} of them a point with itself: 0)` },
+        { key: "W", label: "÷ |C| = W", kind: "loss", unit: "v", calc: (d, v) => v.pairs / d.n, how: (d, v, t) => `${t(v.pairs)} ÷ ${d.n}` },
+        { key: "inert", label: "Σ to centroid", kind: "pred", unit: "v", calc: (d) => d.inert, how: (d) => `${d.n} squared distances to the mean point` },
+        { key: "twice", label: "2 × that", kind: "loss", unit: "v", total: true, calc: (d, v) => 2 * v.inert, how: (d, v, t) => `2 × ${t(v.inert)}` },
+      ] },
+    steps: [
+      { stage: "start", title: "The cluster of the widget", html: "{n|0} points in one cluster. Drag them in the widget: these numbers follow." },
+      { stage: "pairs", title: "Every pair, squared", html: `All ordered pairs: the squared distances add up to <b class="s-loss">{pairs}</b>.` },
+      { stage: "W", title: "Divide by the size", html: `{pairs} ÷ {n|0} = <b class="s-loss">{W}</b>. This is W(C<sub>k</sub>) as ISLP defines it.` },
+      { stage: "inert", title: "The other way: to the centroid", html: `The squared distances from each point to the mean point: <b class="s-pred">{inert}</b>. This is the cluster's inertia.` },
+      { stage: "twice", title: "Twice that is W", html: `2 × {inert} = <b class="s-loss">{twice}</b>. The same as {W}. Always.` },
+    ],
+    whatIf: [
+      { label: "One point moves far away", set: { fn: () => wNums(wState.pts.map((q, i) => (i === 0 ? [q[0] - 4, q[1] - 3] : q))) }, step: 4, html: `W: {W.before} → <b class="s-loss">{W}</b>. One far point is in ${wState.pts.length - 1} pairs (twice each), so both forms grow, and stay equal: {twice}.` },
+      { label: "Every distance × 2 (other units)", set: { fn: (d) => ({ pairSum: d.pairSum * 4, n: d.n, inert: d.inert * 4 }) }, step: 4, html: `Squared distances × 4, so W: {W.before} → <b class="s-loss">{W}</b>. The units of a feature change W a lot: section 8.` },
+      { label: "A copy of every point (|C| doubles)", set: { fn: (d) => ({ pairSum: d.pairSum * 4, n: d.n * 2, inert: d.inert * 2 }) }, step: 4, html: `Four times as many pairs, twice the size: W {W.before} → <b class="s-loss">{W}</b>, exactly double, like the centroid sum ({inert.before} → {inert}). Without the ÷ |C<sub>k</sub>| it would have grown × 4.` },
+    ],
+    whatIfReset: "Back to the widget's points",
+    why: [
+      `<b>Why pairs?</b> "Points in a cluster are similar to each other" is a statement about pairs. No centroid is needed to say it.`,
+      `<b>Why the centroid form matters.</b> It shows that both steps of the algorithm lower the sum: the mean is the best center for fixed labels, and the closest centroid is the best label for fixed centers.`,
+      `<b>Why the 2 is harmless.</b> A constant factor changes the value of the objective, never which partition is best. scikit-learn's <code>inertia_</code> leaves it out.`,
+    ],
+    again: [L0602, { href: "../02-classic-ml/02-02-loss-functions.html", label: "02-02 · Loss functions", note: "the mean is the constant with the smallest sum of squared misses." }],
+  });
+
+  /* 6. Linkage, Table 12.3: groups A = {1, 6} and B = {3, 4} of the nine observations */
+  const linkNums = (pts = NINE) => {
+    const A = [0, 5], B = [2, 3], d = (i, j) => Clu.dist(pts[i], pts[j]);
+    return { d13: d(0, 2), d14: d(0, 3), d63: d(5, 2), d64: d(5, 3), cen: Clu.dist(Clu.mean(A.map((i) => pts[i])), Clu.mean(B.map((i) => pts[i]))) };
+  };
+  const four = (v) => [v.d13, v.d14, v.d63, v.d64];
+  EX.link = AiLab.explain($("link-formula"), {
+    says: "Two groups have many point-to-point dissimilarities. The linkage turns them into one number: the largest, the smallest, the mean, or the distance between the two mean points.",
+    readAloud: [{ say: "complete linkage is the largest dissimilarity between a row of A and a row of B", key: "complete" }, { say: "single linkage is the smallest", key: "single" }, { say: "average linkage is their mean", key: "average" }, { say: "centroid linkage is the dissimilarity between the two centroids", key: "centroid" }],
+    symbols: [
+      { symbol: "A, B", name: "two clusters", say: "A and B", means: "two groups of observations that might be fused next", example: "A = {1, 6}, B = {3, 4}", key: "A" },
+      { symbol: "d(i, i′)", name: "dissimilarity", say: "d of i and i-prime", means: "how different observation i (in A) and observation i′ (in B) are", example: "Euclidean distance 0.90", key: "d" },
+      { symbol: `<span class="s-neutral">max</span>, <span class="s-neutral">min</span>, <span class="s-neutral">mean</span>`, name: "how to combine", say: "max, min, mean", means: "taken over all |A| × |B| pairs", example: "2 × 2 = 4 pairs here", key: "complete" },
+      { symbol: `<span class="s-pred">x̄<sub>A</sub></span>, <span class="s-pred">x̄<sub>B</sub></span>`, name: "centroids", say: "x-bar A, x-bar B", means: "the mean point of each group", example: "the midpoint of 1 and 6", key: "ca" },
+    ],
+    symbolsRule: `<b>The rule:</b> a linkage is an aggregate over a cross join: <code>SELECT MAX(d) FROM A CROSS JOIN B</code>. Swap MAX for MIN or AVG.`,
+    parts: [
+      { key: "d", fig: "d13 d14 d63 d64", means: "One dissimilarity per pair (a row of A, a row of B).", depends: "the data and the dissimilarity measure" },
+      { key: "complete", means: "The worst case: the two farthest members.", depends: "the largest pairwise value" },
+      { key: "single", means: "The best case: the two nearest members.", depends: "the smallest pairwise value" },
+      { key: "average", means: "Every pair has a say.", depends: "all pairwise values" },
+      { key: "centroid", means: "Compare the mean points only.", depends: "the coordinates (not only the pairwise values)" },
+    ],
+    buildSteps: [
+      { math: "d(i, i′) for every i in A, i′ in B", caption: "Start from the table of pairwise dissimilarities: |A| × |B| numbers.", step: 1, key: "d" },
+      { math: `complete(A, B) = <span class="s-neutral">max</span> d(i, i′)`, caption: "Complete linkage: two groups are close only when all their members are close.", step: 2, key: "complete" },
+      { math: `single(A, B) = <span class="s-neutral">min</span> d(i, i′)`, caption: "Single linkage: one close pair is enough.", step: 3, key: "single" },
+      { math: `average(A, B) = <span class="s-neutral">mean</span> d(i, i′)`, caption: "Average linkage: in between.", step: 4, key: "average" },
+      { math: `centroid(A, B) = d( <span class="s-pred">x̄<sub>A</sub></span>, <span class="s-pred">x̄<sub>B</sub></span> )`, caption: "Centroid linkage: one distance, between the two mean points.", step: 5, key: "centroid" },
+    ],
+    figure: { kind: "ladder", label: "Four linkages for A = {1, 6} and B = {3, 4}", digits: 2, data: () => linkNums(),
+      rows: [
+        { key: "d13", label: "d(1, 3)", kind: "data", unit: "d", calc: (d) => d.d13 },
+        { key: "d14", label: "d(1, 4)", kind: "data", unit: "d", calc: (d) => d.d14 },
+        { key: "d63", label: "d(6, 3)", kind: "data", unit: "d", calc: (d) => d.d63 },
+        { key: "d64", label: "d(6, 4)", kind: "data", unit: "d", calc: (d) => d.d64 },
+        { key: "complete", label: "complete: max", kind: "neutral", unit: "d", total: true, calc: (d, v) => Math.max(...four(v)), how: () => "the largest of the four" },
+        { key: "single", label: "single: min", kind: "neutral", unit: "d", calc: (d, v) => Math.min(...four(v)), how: () => "the smallest of the four" },
+        { key: "average", label: "average: mean", kind: "neutral", unit: "d", calc: (d, v) => sum(four(v)) / 4, how: () => "the sum of the four ÷ 4" },
+        { key: "centroid", label: "centroid", kind: "pred", unit: "d", calc: (d) => d.cen, how: () => "the distance between the two mean points" },
+      ],
+      results: [{ token: "complete", label: "complete" }, { token: "single", label: "single" }, { token: "average", label: "average" }, { token: "centroid", label: "centroid", kind: "pred" }] },
+    steps: [
+      { stage: "start", title: "Two groups of the nine observations", html: "A = {1, 6} and B = {3, 4} (the dendrogram of section 4 fuses them at its sixth bar)." },
+      { stage: "d64", title: "Four pairwise distances", html: "2 × 2 pairs: {d13}, {d14}, {d63}, {d64}." },
+      { stage: "complete", title: "Complete: the largest", html: `<b>{complete}</b>. That is the height of the bar in section 4.` },
+      { stage: "single", title: "Single: the smallest", html: `<b>{single}</b>. One near pair decides.` },
+      { stage: "average", title: "Average: the mean", html: `<b>{average}</b>: between the two.` },
+      { stage: "centroid", title: "Centroid: mean point to mean point", html: `<b class="s-pred">{centroid}</b>. It can even be smaller than the smallest pairwise value: that is where inversions come from.` },
+    ],
+    whatIf: [
+      { label: "Observation 4 moves far away", set: { fn: () => linkNums(NINE.map((q, i) => (i === 3 ? [q[0] + 1.5, q[1] + 1.5] : q))) }, step: 5, html: `Complete: {complete.before} → <b>{complete}</b>. Single stays {single}: it only looks at the nearest pair. Complete linkage notices one stray member; single does not.` },
+      { label: "Observation 3 moves next to 1", set: { fn: () => linkNums(NINE.map((q, i) => (i === 2 ? [0.9, 0.62] : q))) }, step: 5, html: `Single: {single.before} → <b>{single}</b>: the groups now "touch" and would fuse at once. Complete hardly moves: {complete.before} → {complete}. This is how single linkage chains clusters together.` },
+      { label: "Group B moves away as a whole", set: { fn: () => linkNums(NINE.map((q, i) => (i === 2 || i === 3 ? [q[0] - 4, q[1] + 3] : q))) }, step: 5, html: `Far apart, the four rules nearly agree: {single} · {average} · {complete} · {centroid}. Linkage matters most while clusters are close.` },
+    ],
+    whatIfReset: "Back to the nine observations",
+    why: [
+      `<b>Why a rule is needed.</b> A dissimilarity is defined for two rows. After the first fusion the algorithm must compare groups.`,
+      `<b>Why complete and average are preferred.</b> They look at all members, so clusters stay compact and the tree balanced.`,
+      `<b>Why not always centroid.</b> It needs coordinates (a precomputed dissimilarity matrix is not enough) and it can invert.`,
+    ],
+    again: [L0102, { href: "#merge", label: "Section 5 · the scene", note: "step 5 applies complete linkage to {5, 7} and {8}." }],
+  });
+
+  /* 7. Correlation-based distance */
+  const corNums = (shift = (b) => b) => { const rows = pfRows(), [i, j] = pfState.pair; return corData(rows[i], shift(rows[j])); };
+  EX.cor = AiLab.explain($("cor-formula"), {
+    says: "Center each of the two rows on its own mean, then measure how well their ups and downs line up. One minus that correlation is the dissimilarity.",
+    readAloud: [[{ say: "the correlation-based distance of rows i and i-prime", key: "dist" }, "is one minus", { say: "their correlation r", key: "r" }],
+      [{ say: "r", key: "r" }, "is", { say: "the sum over the features of the products of the two centered values", key: "top" }, "divided by", { say: "the product of the lengths of the two centered rows", key: "len" }]],
+    symbols: [
+      { symbol: `<span class="s-data">x<sub>ij</sub></span>`, name: "one value", say: "x i j", means: "feature j of observation i", example: "how often shopper i bought item j", key: "a" },
+      { symbol: "x̄<sub>i</sub>", name: "row mean", say: "x-bar i", means: "the mean of row i over its p features", example: "a shopper's average count per item", key: "ma" },
+      { symbol: `<span class="s-neutral">Σ</span><sub>j</sub>`, name: "sum over features", say: "sum over j", means: "one term per feature", example: "20 terms for 20 variables", key: "top" },
+      { symbol: "‖ · ‖", name: "length", say: "the length of", means: "square root of the sum of squares", example: "‖(3, 4)‖ = 5", key: "len" },
+      { symbol: "r", name: "correlation", say: "r", means: "+1 same shape · 0 unrelated · −1 opposite shape", example: "0.98", key: "r" },
+    ],
+    symbolsRule: `<b>The rule:</b> correlation = cosine similarity after centering. Here each <b>row</b> is centered, not each column.`,
+    parts: [
+      { key: "ma", fig: "ma", means: "The level of the first row. It is subtracted, so it cannot matter.", depends: "the first row" },
+      { key: "mb", fig: "mb", means: "The level of the second row.", depends: "the second row" },
+      { key: "top", fig: "top", means: "Positive when both rows are above (or below) their own mean at the same features.", depends: "both rows" },
+      { key: "len", fig: "len", means: "Removes the size of the swings.", depends: "the spread of each row" },
+      { key: "r", fig: "r", means: "Shape agreement, between −1 and 1.", depends: "top ÷ lengths" },
+      { key: "dist", fig: "dist", means: "Turned into a dissimilarity: 0 … 2.", depends: "r" },
+    ],
+    buildSteps: [
+      { math: `<span class="s-data">x<sub>ij</sub></span> − x̄<sub>i</sub>`, caption: "Center each row on its own mean: the level is gone, the shape stays.", step: 2, key: "ma" },
+      { math: `<span class="s-neutral">Σ</span><sub>j</sub> ( <span class="s-data">x<sub>ij</sub></span> − x̄<sub>i</sub> ) ( <span class="s-data">x<sub>i′j</sub></span> − x̄<sub>i′</sub> )`, caption: "Multiply the centered values feature by feature and add: a dot product.", step: 3, key: "top" },
+      { math: "÷ ( ‖x<sub>i</sub> − x̄<sub>i</sub>‖ · ‖x<sub>i′</sub> − x̄<sub>i′</sub>‖ )", caption: "Divide by both lengths: the size of the swings is gone too. This is r.", step: 5, key: "len" },
+      { math: "d<sub>cor</sub> = 1 − r", caption: "Similar shape → r near 1 → dissimilarity near 0.", step: 6, key: "dist" },
+    ],
+    figure: { kind: "ladder", label: "Correlation-based distance of the two rows picked in the widget", digits: 2, data: () => corNums(),
+      rows: [
+        { key: "ma", label: "mean, row 1", kind: "data", unit: "x", calc: (d) => d.ma },
+        { key: "mb", label: "mean, row 2", kind: "data", unit: "x", calc: (d) => d.mb },
+        { key: "top", label: "Σ products", kind: "neutral", calc: (d) => d.top, how: () => "centered value × centered value, over the 20 variables" },
+        { key: "len", label: "length × length", kind: "neutral", calc: (d) => d.la * d.lb, how: (d, v, t) => `${t(d.la)} × ${t(d.lb)}` },
+        { key: "r", label: "r", kind: "neutral", digits: 3, full: () => 1, calc: (d, v) => v.top / v.len, how: (d, v, t) => `${t(v.top)} ÷ ${t(v.len)}` },
+        { key: "dist", label: "1 − r", kind: "neutral", digits: 3, total: true, full: () => 2, calc: (d, v) => 1 - v.r },
+        { key: "euc", label: "Euclidean", kind: "data", calc: (d) => d.euc, how: () => "for comparison: the plain distance between the two rows" },
+      ],
+      results: [{ token: "dist", label: "1 − r", digits: 3 }, { token: "euc", label: "Euclidean", kind: "data" }] },
+    steps: [
+      { stage: "start", title: "Two rows from the widget", html: "The pair picked in the widget, 20 variables each." },
+      { stage: "ma", title: "The level of the first row", html: "Its mean over the 20 variables: {ma}." },
+      { stage: "mb", title: "The level of the second row", html: "{mb}. Both means are subtracted before anything else." },
+      { stage: "top", title: "Do they move together?", html: "Centered values multiplied and added: {top}. Positive = above and below their means at the same variables." },
+      { stage: "len", title: "The size of the swings", html: "The product of the two lengths: {len}." },
+      { stage: "r", title: "r = {r|3}", html: "{top} ÷ {len} = <b>{r|3}</b>." },
+      { stage: "dist", title: "The dissimilarity: {dist|3}", html: "1 − {r|3} = <b>{dist|3}</b>." },
+      { stage: "euc", title: "Compare: Euclidean", html: "The plain distance between the same two rows: <b>{euc}</b>. It looks at values, not at shape." },
+    ],
+    whatIf: [
+      { label: "Add 9 to every value of row 2", set: { fn: () => corNums((b) => b.map((v) => v + 9)) }, step: 7, html: `Euclidean: {euc.before} → <b>{euc}</b>. Correlation-based: {dist.before|3} → <b>{dist|3}</b>: no change. A level shift is invisible to correlation.` },
+      { label: "Row 2 swings 3 × as much", set: { fn: () => corNums((b) => { const m = sum(b) / b.length; return b.map((v) => m + 3 * (v - m)); }) }, step: 7, html: `Its length triples and so does Σ products: r stays {r|3}, the distance stays {dist|3}. Euclidean: {euc.before} → {euc}.` },
+      { label: "Row 2 mirrored around its mean", set: { fn: () => corNums((b) => { const m = sum(b) / b.length; return b.map((v) => 2 * m - v); }) }, step: 7, html: `r flips its sign: {r.before|3} → <b>{r|3}</b>. Distance {dist.before|3} → <b>{dist|3}</b>. Opposite shapes are as dissimilar as it gets (2 at most).` },
+    ],
+    whatIfReset: "Back to the widget's rows",
+    why: [
+      `<b>Why subtract the row mean?</b> So that a heavy shopper and a light shopper with the same taste look alike.`,
+      `<b>Why divide by the lengths?</b> So that the size of the swings does not matter either: only the pattern is left.`,
+      `<b>Why 1 − r?</b> Clustering wants a dissimilarity: small = alike. (Some people use 1 − |r| when an opposite pattern should count as related.)`,
+    ],
+    again: [L0102, { href: "../10-statistical-learning/10-01-python-data-stack.html", label: "10-01 · The Python data stack", note: "<code>np.corrcoef</code> and friends." }],
+  });
+</script>
+</body>
+</html>
