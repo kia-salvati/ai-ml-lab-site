@@ -1,0 +1,1048 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>03-03 · Layers: stacking neurons into a network</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local color: the inner sizes that must match (same pink as 01-03) */
+    :root { --inner: #db61a2; }
+    .c-inner { --c: var(--inner); } .s-inner { color: var(--inner); font-weight: 700; }
+
+    /* Matrices drawn as grids of numbers (same look as 01-03) */
+    .mat { display: inline-grid; gap: 3px; padding: 5px 9px; position: relative; font: 600 15px var(--mono);
+      color: var(--c, var(--text)); vertical-align: middle; }
+    .mat::before, .mat::after { content: ""; position: absolute; top: 0; bottom: 0; width: 7px;
+      border: 2px solid var(--c, var(--text-dim)); }
+    .mat::before { left: 0; border-right: 0; border-radius: 4px 0 0 4px; }
+    .mat::after { right: 0; border-left: 0; border-radius: 0 4px 4px 0; }
+    .mat span { min-width: 2.6em; text-align: center; padding: 3px 5px; border-radius: 6px; transition: background .2s, opacity .2s; }
+    .mat span.hl { background: color-mix(in srgb, var(--c) 30%, transparent); box-shadow: 0 0 0 1.5px var(--c); }
+    .mat span.dim { opacity: .3; }
+    .mat-row { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+    .mat-row .op { font: 700 20px var(--mono); color: var(--text-dim); }
+    .mat-label { display: block; text-align: center; font: 12px var(--mono); color: var(--text-dim); margin-top: 4px; }
+    .mat-wrap { text-align: center; }
+
+    /* Network diagram */
+    .net-edge { stroke: var(--param); opacity: .5; fill: none; transition: opacity .2s; }
+    .net-edge.neg { stroke-dasharray: 7 5; }
+    .net-edge.on { opacity: 1; }
+    .net-edge.off { opacity: .12; }
+    .net-wlabel { font: 700 14px var(--mono); fill: var(--param); display: none; paint-order: stroke;
+      stroke: var(--bg-sunken); stroke-width: 5px; }
+    .net-wlabel.on { display: inline; }
+    .net-node { cursor: pointer; }
+    .net-node.fixed { cursor: default; }
+    .net-node circle { fill: color-mix(in srgb, var(--c) 13%, var(--bg-sunken)); stroke: var(--c); stroke-width: 2.5; transition: all .2s; }
+    .net-node.on circle { stroke-width: 5; fill: color-mix(in srgb, var(--c) 32%, var(--bg-sunken)); }
+    .net-node:not(.fixed):hover circle { stroke-width: 4; }
+    .net-node .val { font: 700 17px var(--mono); fill: var(--c); }
+    .net-node .pre { font: 600 12.5px var(--mono); fill: var(--neutral); }
+    .net-name { font: italic 700 18px var(--math); fill: var(--text); }
+    .net-bias { font: 600 12.5px var(--mono); fill: var(--param); }
+    .net-col { font: 600 13px var(--sans); fill: var(--text-dim); }
+    .net-dot { stroke: #0d1117; stroke-width: 1.5; }
+    .pick-layout .stage { max-width: 640px; margin-left: auto; margin-right: auto; }
+    .calc { font: 14px var(--mono); line-height: 1.9; min-height: 7.6em; margin: 8px 0; overflow-wrap: anywhere; }
+    .calc div { opacity: .25; transition: opacity .3s; }
+    .calc div.on { opacity: 1; }
+
+    /* Shape blocks */
+    .shape-fig { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; min-height: 150px; }
+    .shape-fig .op { font: 700 20px var(--mono); color: var(--text-dim); }
+    .blocks { display: inline-grid; gap: 2px; }
+    .blocks i { width: 13px; height: 13px; border-radius: 3px; background: color-mix(in srgb, var(--c) 55%, transparent);
+      border: 1px solid var(--c); }
+    .blocks i.more { background: none; border: 0; color: var(--c); font: 700 11px/13px var(--mono); text-align: center; font-style: normal; }
+    .shape-item { text-align: center; }
+    .shape-item.bad .blocks i { background: color-mix(in srgb, var(--loss) 45%, transparent); border-color: var(--loss); }
+    .shape-text { font: 700 1.1rem var(--mono); text-align: center; margin: 8px 0; line-height: 1.9; }
+    .shape-text .ok { color: var(--pred); } .shape-text .bad { color: var(--loss); }
+
+    /* XOR + capacity pictures */
+    .pt-yes { fill: var(--data); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .pt-no { fill: var(--bg-sunken); stroke: var(--data); stroke-width: 2.5; }
+    .pt-wrong { fill: none; stroke: var(--loss); stroke-width: 2.5; }
+    .pt-tag { font: 700 12px var(--mono); fill: var(--text); paint-order: stroke; stroke: var(--bg-sunken); stroke-width: 4px; }
+    .cut { stroke: var(--param); stroke-width: 3; stroke-linecap: round; }
+    .cut.second { stroke-dasharray: 9 6; }
+    .cut.outcut { stroke-dasharray: 2 6; stroke-width: 4; }
+    .cut-tag { font: italic 700 15px var(--math); fill: var(--param); paint-order: stroke; stroke: var(--bg-sunken); stroke-width: 4px; }
+    .knob-group h4 { font-size: .95rem; margin: 0 0 4px; }
+    .knob-group { display: grid; gap: 6px; align-content: start; }
+    .mini-edge { stroke: var(--param); stroke-width: 1; opacity: .35; }
+    .mini-node { stroke-width: 2; fill: var(--bg-sunken); }
+    @media (max-width: 640px) {
+      .pt-tag { font-size: 16px; } .cut-tag { font-size: 19px; }
+      .net-node .val { font-size: 19px; } .net-node .pre { font-size: 14px; } .net-bias, .net-col { font-size: 15px; }
+      .net-wlabel { font-size: 17px; }
+      .mat { font-size: 13.5px; } .mat span { min-width: 2.1em; padding: 3px 2px; }
+    }
+
+    /* Parameter counter */
+    .total { font: 700 2rem var(--mono); color: var(--param); }
+    .scale-row { display: grid; grid-template-columns: minmax(0, 9.5em) 1fr; gap: 4px 10px; align-items: center; font: 13px var(--mono); margin: 4px 0; }
+    .scale-row .bar { height: 14px; border-radius: 7px; background: var(--param); min-width: 3px; transition: width .25s; opacity: .45; }
+    .scale-row .bar.me { opacity: 1; }
+    .scale-row span.n { color: var(--text-dim); }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="03-01-the-neuron.html">03-01 Neuron</a>
+  <a href="03-02-activation-functions.html">03-02 Activations</a>
+  <a href="03-03-layers-and-forward-pass.html">03-03 Layers</a>
+  <a href="03-04-backpropagation.html">03-04 Backprop</a>
+  <a href="03-05-training-loop-in-pytorch.html">03-05 PyTorch loop</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 03 · Lesson 03 · ~35 min</span>
+  <h1>Layers: stacking neurons into a network</h1>
+  <p class="lede">One neuron draws one straight cut. It can't do XOR (03-01). The fix: put neurons <b>side by side</b> (a layer),
+    then put layers <b>one after another</b> (a network). Running numbers through it is the <b>forward pass</b>.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data / input x</span>
+    <span class="chip c-param">parameters W, b · the cuts they draw</span>
+    <span class="chip c-pred">output of a layer h · prediction ŷ</span>
+    <span class="chip c-loss">error / wrong calls</span>
+    <span class="chip c-grad">gradient / update</span>
+    <span class="chip c-neutral">helpers: z before the activation · settings (batch B, width, depth)</span>
+    <span class="chip c-inner">inner sizes that must match</span>
+  </div>
+
+  <!-- ─────────────────────────────── 1. A layer -->
+  <h2>1. A layer = many neurons that share the same inputs</h2>
+  <p>One neuron (03-01): <span class="mexpr"><span class="s-pred">h</span> = act( <span class="s-param">w</span>·<span class="s-data">x</span> + <span class="s-param">b</span> )</span>.
+    A layer runs several of them on the <b>same</b> <span class="s-data">x</span>. Stack their weight vectors as rows and you get a matrix:</p>
+  <div class="formula" id="layer-formula">
+    <span class="eq"><span class="s-neutral" data-sym="z">z</span> = <span data-sym="Wx"><span class="s-param" data-sym="W">W</span> <span class="s-data" data-sym="x">x</span></span> + <span class="s-param" data-sym="b">b</span></span>
+    <span class="eq"><span class="s-pred" data-sym="h">h</span> = <span data-sym="act">act</span>( <span class="s-neutral" data-sym="z">z</span> )</span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">x</dt><dd>input vector. Here 2 numbers.</dd>
+    <dt class="s-param">W</dt><dd>weight matrix. <b>One row per neuron</b>, one column per input. Here shape (3, 2). This is <span class="mexpr">y = Wx + b</span> from <a href="../01-math-toolkit/01-03-matrices.html">01-03</a>.</dd>
+    <dt class="s-param">b</dt><dd>one bias per neuron.</dd>
+    <dt class="s-neutral">z</dt><dd>the raw sums, before the activation ("pre-activation").</dd>
+    <dt>act</dt><dd>the activation from 03-02 (here ReLU), applied to each number on its own. Without it, layers collapse into one.</dd>
+    <dt class="s-pred">h</dt><dd>the layer's output, one number per neuron. "h" for <b>hidden</b>: you never see it in the data.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="pick-layout">
+      <div class="stage"><svg id="pick-svg" viewBox="0 0 580 372" role="img" aria-label="Network with 2 inputs, 3 hidden neurons and 1 output. Click a neuron."></svg></div>
+      <div>
+        <div class="mat-row">
+          <div class="mat-wrap"><span id="pick-W1" class="mat c-param" style="grid-template-columns:auto auto"></span><span class="mat-label">W¹ · (3, 2)</span></div>
+          <div class="mat-wrap"><span id="pick-b1" class="mat c-param"></span><span class="mat-label">b¹ · (3)</span></div>
+          <span class="op">&nbsp;</span>
+          <div class="mat-wrap"><span id="pick-W2" class="mat c-param" style="grid-template-columns:auto auto auto"></span><span class="mat-label">W² · (1, 3)</span></div>
+          <div class="mat-wrap"><span id="pick-b2" class="mat c-param"></span><span class="mat-label">b² · (1)</span></div>
+        </div>
+        <div class="btn-row" id="pick-buttons" style="justify-content:center">
+          <button data-pick="h0">h₁</button><button data-pick="h1">h₂</button><button data-pick="h2">h₃</button>
+          <button data-pick="o0">ŷ</button><button data-pick="">↺ Reset</button>
+        </div>
+      </div>
+    </div>
+    <p class="status" id="pick-text"></p>
+  </div>
+  <p class="muted small">Click a neuron (or a button). Its lines light up, and so does <b>its row</b> of <span class="s-param">W</span>.
+    Thick line = big weight. Dashed = negative weight.</p>
+
+  <div class="callout why">
+    <strong>Why a matrix and not a loop over neurons?</strong>
+    Same answer as in 01-03: one matrix multiply does every neuron at once, and GPUs are matrix-multiply machines.
+    A layer is one line of code: <code>h = act(W @ x + b)</code>.
+  </div>
+
+  <h3>A network = layers in a pipeline</h3>
+  <p>The output of layer 1 is the input of layer 2. Like services in a request path: each hop takes the previous hop's response.</p>
+  <div class="flow">
+    <div class="box c-data"><b>x</b><small>input<br>2 numbers</small></div><span class="arrow">→</span>
+    <div class="box c-param"><b>layer 1</b><small>W¹, b¹, ReLU<br>"hidden layer"</small></div><span class="arrow">→</span>
+    <div class="box c-pred"><b>h</b><small>hidden values<br>3 numbers</small></div><span class="arrow">→</span>
+    <div class="box c-param"><b>layer 2</b><small>W², b², sigmoid<br>"output layer"</small></div><span class="arrow">→</span>
+    <div class="box c-pred"><b>ŷ</b><small>prediction<br>1 number</small></div>
+  </div>
+  <p class="muted small">Names you will meet: this is a "2-3-1 network", a "fully connected" or "dense" net, an "MLP" (multi-layer perceptron).
+    The input is not counted as a layer: it has no knobs.</p>
+
+  <!-- ─────────────────────────────── 2. Forward pass -->
+  <h2>2. The forward pass: values flow left → right</h2>
+  <p>Nothing new to compute. Layer by layer: multiply, add, activate. Hand the result to the next layer.</p>
+  <div class="card">
+    <div class="stage"><svg id="fw-svg" viewBox="0 0 580 372" role="img" aria-label="Forward pass through a 2-3-1 network with live numbers"></svg>
+      <p class="stage-caption"><span class="s-neutral">small gray</span> = z, the raw sum ·
+        <span class="s-pred">big green</span> = after the activation · numbers on the lines = <span class="s-param">weights</span></p>
+    </div>
+    <div class="controls"><div id="fw-x1"></div><div id="fw-x2"></div></div>
+    <div class="btn-row">
+      <button class="primary" id="fw-play">▶ Forward pass</button>
+      <button id="fw-reset">↺ Reset</button>
+    </div>
+    <div class="calc" id="fw-calc"></div>
+  </div>
+  <div class="tryit">
+    <strong>Watch a neuron switch off</strong>
+    <ol>
+      <li>Press <b>Forward pass</b>. Read the four lines under the picture as they light up.</li>
+      <li><span class="s-pred">h₃</span> is 0: its raw sum is negative and ReLU clips it. That neuron is "off" for this input.</li>
+      <li>Drag <span class="s-data">x₂</span> up. <span class="s-pred">h₃</span> wakes up, <span class="s-pred">h₁</span> goes dark. Different inputs use different neurons.</li>
+    </ol>
+  </div>
+
+  <!-- ─────────────────────────────── 3. Shapes -->
+  <h2>3. Shapes through the network</h2>
+  <p>Real code never feeds one sample. It feeds a <b>batch</b>: <span class="s-neutral">B</span> samples stacked as rows (01-03).
+    Then every layer is <span class="mexpr"><span class="s-pred">H</span> = act( <span class="s-data">X</span> <span class="s-param">W</span><sup>T</sup> + <span class="s-param">b</span> )</span>, and the shapes must chain:</p>
+  <div class="card">
+    <div class="shape-fig" id="sh-fig"></div>
+    <p class="shape-text" id="sh-text"></p>
+    <div class="controls"><div id="sh-batch"></div><div id="sh-width"></div></div>
+    <div class="btn-row">
+      <button id="sh-break">Send 3 features instead of 2</button>
+      <button id="sh-reset">↺ Reset</button>
+    </div>
+    <p class="status" id="sh-note"></p>
+  </div>
+  <div class="callout math">
+    <strong>Two rules cover every shape bug</strong>
+    <dl class="legend">
+      <dt class="s-inner">inner</dt><dd>The <a href="../01-math-toolkit/01-03-matrices.html">shape rule from 01-03</a>: (m, <span class="s-inner">n</span>) · (<span class="s-inner">n</span>, p) → (m, p).
+        The columns of what comes in must equal the inputs the layer expects.</dd>
+      <dt class="s-neutral">B</dt><dd>The batch size rides along untouched, first in every shape. The network never mixes rows: each sample is computed on its own.</dd>
+    </dl>
+    <p class="muted small">Devops view: a layer has a schema. "(B, 2) in, (B, 3) out." A shape error is a schema mismatch between two services. It is the most common bug you will hit, and the error message tells you both shapes.</p>
+  </div>
+
+  <!-- ─────────────────────────────── 4. XOR -->
+  <h2>4. XOR, solved</h2>
+  <p>XOR: output 1 when <b>exactly one</b> input is 1. No single straight cut separates ● from ○ (03-01).
+    A 2-2-1 network uses <b>two</b> cuts, then combines them.</p>
+  <div class="card">
+    <div class="pair">
+      <div>
+        <div class="stage"><svg id="xor-in" viewBox="0 0 380 360" role="img" aria-label="Input space: the four XOR points, the two hidden cuts and the output heatmap"></svg></div>
+        <p class="stage-caption"><b>Input space.</b> Solid / dashed <span class="s-param">orange</span> = the cuts of h₁ / h₂ · <span class="s-pred">green</span> = where the net says 1</p>
+      </div>
+      <div>
+        <div class="stage"><svg id="xor-hid" viewBox="0 0 380 360" role="img" aria-label="Hidden space: the same four points placed at (h1, h2), and the output neuron's cut"></svg></div>
+        <p class="stage-caption"><b>Hidden space.</b> The same 4 points, placed at (<span class="s-pred">h₁</span>, <span class="s-pred">h₂</span>) · dotted = the output neuron's one cut</p>
+      </div>
+    </div>
+    <div class="btn-row pick" id="xor-presets" style="--pick: var(--param)">
+      <button data-preset="zero">Blank (all zeros)</button>
+      <button data-preset="one">One hidden neuron</button>
+      <button data-preset="hand">Hand-made: OR + NAND → AND</button>
+      <button class="primary" data-preset="trained">Load a trained solution</button>
+    </div>
+    <div class="controls">
+      <div class="knob-group"><h4>Hidden neuron h₁ <span class="muted small">(solid cut)</span></h4><div id="xk-w11"></div><div id="xk-w12"></div><div id="xk-b1"></div></div>
+      <div class="knob-group"><h4>Hidden neuron h₂ <span class="muted small">(dashed cut)</span></h4><div id="xk-w21"></div><div id="xk-w22"></div><div id="xk-b2"></div></div>
+      <div class="knob-group"><h4>Output neuron ŷ <span class="muted small">(dotted cut)</span></h4><div id="xk-v1"></div><div id="xk-v2"></div><div id="xk-c"></div></div>
+    </div>
+    <div class="table-scroll"><table class="nums" id="xor-table" aria-label="The four XOR rows with hidden values and prediction"></table></div>
+    <p class="status" id="xor-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>See the trick</strong>
+    <ol>
+      <li><b>One hidden neuron</b>: one cut. Best case 3 of 4 right. The 03-01 wall.</li>
+      <li><b>Hand-made</b>: h₁ = OR ("at least one"), h₂ = NAND ("not both"). The output is AND of the two: "at least one, and not both" = XOR.</li>
+      <li>Look right: in hidden space the two ● land in the same corner. Now <b>one straight cut</b> separates them. The hidden layer moved the points until the problem became easy.</li>
+      <li><b>Load a trained solution</b>: different numbers, same picture. Gradient descent found these (next lesson). There are many solutions.</li>
+      <li>Drag any slider and break it.</li>
+    </ol>
+  </div>
+  <div class="callout why">
+    <strong>Why layers work</strong>
+    Each hidden neuron draws one straight cut. The next layer combines the cuts into a bent region.
+    More neurons = more cuts. More layers = cuts of cuts. Every layer still does only <span class="mexpr">act(Wx + b)</span>.
+  </div>
+
+  <!-- ─────────────────────────────── 5. Width and depth -->
+  <h2>5. Width and depth = capacity</h2>
+  <p><b>Width</b> = neurons per hidden layer. <b>Depth</b> = number of hidden layers. Both are settings you pick (gray).
+    More of either lets the network bend its boundary more.</p>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="cap-svg" viewBox="0 0 460 440" role="img" aria-label="Two classes of points and the boundary a small network learns"></svg></div>
+      <div>
+        <div class="btn-row pick" id="cap-data">
+          <button data-set="circles">Rings</button><button data-set="spiral">Spiral</button>
+        </div>
+        <div id="cap-width"></div>
+        <div id="cap-depth" style="margin-top:10px"></div>
+        <div class="stage"><svg id="cap-mini" viewBox="0 0 300 130" role="img" aria-label="Sketch of the network's layers"></svg></div>
+        <div class="readout">
+          <span>knobs <b class="s-param" id="cap-params"></b></span>
+          <span>step <b id="cap-step"></b></span>
+          <span>loss <b class="s-loss" id="cap-loss"></b></span>
+          <span>right <b class="s-pred" id="cap-acc"></b></span>
+        </div>
+        <div class="btn-row">
+          <button class="primary" id="cap-run">▶ Train</button>
+          <button id="cap-reset">↺ Reset</button>
+        </div>
+        <p class="status" id="cap-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Grow the network</strong>
+    <ol>
+      <li>Press <b>Train</b> after every change. Rings, width 1: one cut. Width 2: a wedge. Width 3: three cuts close a triangle around the middle. Solved.</li>
+      <li>Spiral, 1 layer: needs about 8 neurons. Then try depth 2 with width 6: fewer neurons per layer, same job (more knobs in total: 67 vs 33).</li>
+      <li>Spiral, width 2, depth 3: deep but too thin. Depth can't rescue a layer that squeezes everything through 2 numbers.</li>
+    </ol>
+  </div>
+  <p class="muted small">The page trains each network right here in your browser (tanh hidden layers, sigmoid output, Adam from 02-03).
+    tanh here: tiny nets on smooth 2-D data train more smoothly with it; ReLU is the default for big nets (<a href="03-02-activation-functions.html">03-02</a>).
+    <b>How</b> it finds the knobs is the next two lessons: <a href="03-04-backpropagation.html">03-04</a> (backpropagation) and
+    <a href="03-05-training-loop-in-pytorch.html">03-05</a> (the PyTorch loop). More capacity also means easier overfitting (02-05).</p>
+
+  <!-- ─────────────────────────────── 6. Parameter count -->
+  <h2>6. Counting the knobs</h2>
+  <p>Every layer owns one <span class="s-param">W</span> and one <span class="s-param">b</span>:</p>
+  <div class="formula" id="count-formula">
+    <span data-sym="knobs">knobs of a layer</span> = <span class="s-param" data-sym="weights">out × in</span> + <span class="s-param" data-sym="biases">out</span>
+  </div>
+  <dl class="legend">
+    <dt class="s-param">out × in</dt><dd>entries of <span class="s-param">W</span>: one weight for every line in the picture.</dd>
+    <dt class="s-param">out</dt><dd>entries of <span class="s-param">b</span>: one bias per neuron.</dd>
+  </dl>
+  <div class="card">
+    <div class="btn-row pick" id="pc-presets" style="--pick: var(--param)">
+      <button data-sizes="2,2,1">XOR net 2-2-1</button>
+      <button data-sizes="2,3,1">This lesson 2-3-1</button>
+      <button data-sizes="784,128,64,10">Digit reader 784-128-64-10</button>
+      <button data-sizes="">↺ Reset</button>
+    </div>
+    <div class="controls"><div id="pc-in"></div><div id="pc-width"></div><div id="pc-depth"></div><div id="pc-out"></div></div>
+    <div class="table-scroll"><table class="nums" id="pc-table" aria-label="Parameters per layer"></table></div>
+    <p class="center">total: <span class="total" id="pc-total"></span> <span class="muted">knobs</span> · <span class="muted small" id="pc-bytes"></span></p>
+    <div id="pc-scale" role="img" aria-label="Your network next to famous models, on a log scale"></div>
+    <p class="muted small">Bars are on a log scale: each step right is ×10. The famous sizes are the ones from the table in
+      <a href="../00-big-picture/00-01-ai-ml-dl-llm.html">00-01</a>.</p>
+  </div>
+  <div class="callout why">
+    <strong>Why count?</strong>
+    Knobs = memory and compute. Stored as 32-bit floats, each knob is 4 bytes: a "7B" LLM is ~28 GB before any tricks.
+    Width costs the most: doubling a hidden width roughly <b>×4</b> the weights between two hidden layers (out × in). Try it with the sliders.
+    An LLM is this same count, with far bigger layers, plus a few special layer types (Module 05).
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>A <b>layer</b> = neurons sharing one input: <span class="mexpr"><span class="s-pred">h</span> = act( <span class="s-param">W</span><span class="s-data">x</span> + <span class="s-param">b</span> )</span>. One row of <span class="s-param">W</span> per neuron.</li>
+      <li>A <b>network</b> = layers in a pipeline. The <b>forward pass</b> runs them left → right.</li>
+      <li>Shapes: (B, in) → (B, out) per layer. Inner sizes must match. The batch size B rides along.</li>
+      <li>Hidden neurons draw straight cuts. The next layer combines them. That bends the boundary and solves XOR.</li>
+      <li><b>Width</b> and <b>depth</b> = capacity. More knobs, more bending, more risk of overfitting.</li>
+      <li>Knobs per layer = out × in + out. Add up the layers. LLMs: same sum, billions.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/03-03_layers_and_forward_pass.py</code></strong><br>
+    You code a dense layer, the forward pass of a 2-3-1 net on a batch, the shape trace, the parameter count, and XOR with the weights from this page.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="03-02-activation-functions.html"><small>◀ Previous</small>03-02 · Activation functions</a>
+    <a class="next" href="03-04-backpropagation.html"><small>Next ▶</small>03-04 · Backpropagation</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, clamp, fmt, num, signed, svg, math } = AiLab;
+  const sigmoid = math.sigmoid, relu = (z) => Math.max(0, z);
+  const big = (n) => Math.round(n).toLocaleString("en-US");
+  const LIVE = {}, EX = {};                                // the widgets' live numbers, and the formula explainers that read them (end of this script)
+  const follow = (name, numbers) => { LIVE[name] = numbers; if (EX[name]) EX[name].refresh(); };
+
+  /* NET-BEGIN  Tiny fully-connected network: hidden layers use one activation, the output neuron is a sigmoid. */
+  const Net = {
+    /* each activation: f(z), and its slope d(a) written with the OUTPUT a = f(z) */
+    acts: {
+      tanh: { f: Math.tanh, d: (a) => 1 - a * a },
+      sigmoid: { f: (z) => 1 / (1 + Math.exp(-z)), d: (a) => a * (1 - a) },
+      relu: { f: (z) => Math.max(0, z), d: (a) => (a > 0 ? 1 : 0) },
+    },
+    /* sizes = [2, 3, 1]. W[l][i][j] = weight from input j to neuron i of layer l. */
+    create(sizes, random, hidden = "tanh", scale = 1) {
+      const W = [], b = [];
+      for (let l = 1; l < sizes.length; l += 1) {
+        const spread = scale * Math.sqrt(1 / sizes[l - 1]);
+        W.push(Array.from({ length: sizes[l] }, () => Array.from({ length: sizes[l - 1] }, () => random.normal() * spread)));
+        b.push(new Array(sizes[l]).fill(0));
+      }
+      return { sizes, hidden, W, b };
+    },
+    /* forward pass → [x, h¹, h², …, ŷ]  (every layer's output) */
+    forward(net, x) {
+      const outs = [x], last = net.W.length - 1;
+      for (let l = 0; l <= last; l += 1) {
+        const f = l === last ? Net.acts.sigmoid.f : Net.acts[net.hidden].f, input = outs[l];
+        outs.push(net.W[l].map((row, i) => f(row.reduce((sum, w, j) => sum + w * input[j], net.b[l][i]))));
+      }
+      return outs;
+    },
+    predict: (net, x) => { const outs = Net.forward(net, x); return outs[outs.length - 1][0]; },
+    /* mean cross-entropy over data [{ x: [..], y: 0 | 1 }] */
+    loss(net, data) {
+      let total = 0;
+      for (const row of data) {
+        const p = Math.min(1 - 1e-12, Math.max(1e-12, Net.predict(net, row.x)));
+        total -= row.y * Math.log(p) + (1 - row.y) * Math.log(1 - p);
+      }
+      return total / data.length;
+    },
+    /* backprop → { loss, dW, db }, averaged over the data */
+    grads(net, data) {
+      const dW = net.W.map((layer) => layer.map((row) => row.map(() => 0))), db = net.b.map((layer) => layer.map(() => 0));
+      const slope = Net.acts[net.hidden].d;
+      for (const row of data) {
+        const outs = Net.forward(net, row.x);
+        let delta = [outs[outs.length - 1][0] - row.y];           // sigmoid + cross-entropy: δ = ŷ − y
+        for (let l = net.W.length - 1; l >= 0; l -= 1) {
+          const input = outs[l], before = new Array(input.length).fill(0);
+          for (let i = 0; i < delta.length; i += 1) {
+            db[l][i] += delta[i] / data.length;
+            for (let j = 0; j < input.length; j += 1) {
+              dW[l][i][j] += delta[i] * input[j] / data.length;     // dL/dW = δ · inputᵀ
+              before[j] += net.W[l][i][j] * delta[i];               // Wᵀ δ
+            }
+          }
+          delta = l > 0 ? before.map((value, j) => value * slope(input[j])) : before;   // ⊙ act′
+        }
+      }
+      return { loss: Net.loss(net, data), dW, db };
+    },
+    count: (sizes) => sizes.slice(1).reduce((sum, n, l) => sum + n * sizes[l] + n, 0),
+  };
+  /* NET-END */
+
+  /* Paints f(x, y) in 0 … 1 as a green heatmap on a <canvas> that sits behind the plot area of the <svg>. Returns paint(f).
+     (A canvas, not an <image href="data:…">: no big data URL to rebuild on every frame.) */
+  function heatLayer(svgNode, p, win, cols, rows) {
+    const wrap = document.createElement("div"), canvas = document.createElement("canvas");
+    wrap.style.position = "relative";
+    svgNode.parentNode.insertBefore(wrap, svgNode);
+    canvas.width = cols; canvas.height = rows;
+    const left = p.x(win.xMin), top = p.y(win.yMax), percent = (value, whole) => `${value / whole * 100}%`;
+    Object.assign(canvas.style, { position: "absolute", left: percent(left, p.width), top: percent(top, p.height),
+      width: percent(p.x(win.xMax) - left, p.width), height: percent(p.y(win.yMin) - top, p.height) });
+    wrap.append(canvas, svgNode);
+    svgNode.style.position = "relative";
+    const ctx = canvas.getContext("2d"), pixels = ctx.createImageData(cols, rows);
+    const LOW = [12, 18, 28], HIGH = [38, 122, 62];
+    return (f) => {
+      for (let row = 0; row < rows; row += 1) for (let col = 0; col < cols; col += 1) {
+        const x = win.xMin + (col + 0.5) / cols * (win.xMax - win.xMin), y = win.yMax - (row + 0.5) / rows * (win.yMax - win.yMin);
+        const t = clamp(f(x, y), 0, 1), k = (row * cols + col) * 4;
+        for (let ch = 0; ch < 3; ch += 1) pixels.data[k + ch] = LOW[ch] + (HIGH[ch] - LOW[ch]) * t;
+        pixels.data[k + 3] = 255;
+      }
+      ctx.putImageData(pixels, 0, 0);
+    };
+  }
+
+  /* ── The 2-3-1 network of sections 1 and 2 (ReLU hidden, sigmoid output) ── */
+  const DEMO = { W1: [[1, -1], [0.5, 1], [-1.5, 0.5]], b1: [0, -0.5, 1], W2: [[2, -1, 1.5]], b2: [0.3] };
+  function demoForward(x) {
+    const z1 = DEMO.W1.map((row, i) => row[0] * x[0] + row[1] * x[1] + DEMO.b1[i]), h = z1.map(relu);
+    const z2 = DEMO.W2[0].reduce((sum, w, i) => sum + w * h[i], DEMO.b2[0]);
+    return { z1, h, z2, y: sigmoid(z2) };
+  }
+
+  /* Draws the 2-3-1 diagram. Returns its parts: edges, nodes, weight labels. */
+  function buildNet(node, { clickable = false, onPick = () => {} } = {}) {
+    const POS = { x: [[90, 115], [90, 235]], h: [[290, 62], [290, 175], [290, 288]], o: [[490, 175]] }, R = 33;
+    const edgeLayer = svg("g", {}, node), labelLayer = svg("g", {}, node), dotLayer = svg("g", {}, node);
+    const edges = {}, labels = {}, nodes = {};
+    const link = (key, from, to, weight, labelAt) => {
+      edges[key] = svg("line", { class: `net-edge${weight < 0 ? " neg" : ""}`, x1: from[0] + R, y1: from[1], x2: to[0] - R, y2: to[1],
+        "stroke-width": 1.5 + 2.2 * Math.abs(weight) }, edgeLayer);
+      edges[key].ends = [from[0] + R, from[1], to[0] - R, to[1]];
+      const lx = from[0] + R + (to[0] - from[0] - 2 * R) * labelAt, ly = from[1] + (to[1] - from[1]) * labelAt;
+      labels[key] = svg("text", { class: "net-wlabel", x: lx, y: ly - 6, "text-anchor": "middle" }, labelLayer);
+      labels[key].textContent = num(weight);
+    };
+    DEMO.W1.forEach((row, i) => row.forEach((weight, j) => link(`h${i}x${j}`, POS.x[j], POS.h[i], weight, j === 0 ? 0.62 : 0.36)));
+    DEMO.W2[0].forEach((weight, i) => link(`o0h${i}`, POS.h[i], POS.o[0], weight, 0.4));
+    const make = (key, [cx, cy], kind, name, bias) => {
+      const group = svg("g", { class: `net-node c-${kind}${clickable && kind !== "data" ? "" : " fixed"}`, "data-key": key }, node);
+      svg("circle", { cx, cy, r: R }, group);
+      const pre = svg("text", { class: "pre", x: cx, y: cy - 11, "text-anchor": "middle" }, group);
+      const val = svg("text", { class: "val", x: cx, y: cy + (kind === "data" ? 6 : 13), "text-anchor": "middle" }, group);
+      svg("text", { class: "net-name", x: kind === "data" ? cx - R - 12 : cx, y: kind === "data" ? cy + 6 : cy - R - 7, "text-anchor": kind === "data" ? "end" : "middle" }, node).textContent = name;
+      if (bias !== undefined) svg("text", { class: "net-bias", x: cx, y: cy + R + 15, "text-anchor": "middle" }, node).textContent = `b = ${num(bias)}`;
+      nodes[key] = { group, pre, val };
+      if (clickable && kind !== "data") group.addEventListener("click", () => onPick(key));
+    };
+    POS.x.forEach((at, j) => make(`x${j}`, at, "data", `x${"₁₂"[j]}`));
+    POS.h.forEach((at, i) => make(`h${i}`, at, "pred", `h${"₁₂₃"[i]}`, DEMO.b1[i]));
+    make("o0", POS.o[0], "pred", "ŷ", DEMO.b2[0]);
+    [["input", 90], ["hidden layer · ReLU", 290], ["output · sigmoid", 490]].forEach(([text, x]) => {
+      svg("text", { class: "net-col", x, y: 362, "text-anchor": "middle" }, node).textContent = text;
+    });
+    return { edges, labels, nodes, dotLayer };
+  }
+
+  /* ── 1. Click a neuron → its row of W ── */
+  {
+    const X = [1, 0.5], values = demoForward(X);
+    const fill = (id, list) => { $(id).innerHTML = list.map((v) => `<span>${num(v)}</span>`).join(""); };
+    fill("pick-W1", DEMO.W1.flat()); fill("pick-b1", DEMO.b1); fill("pick-W2", DEMO.W2[0]); fill("pick-b2", DEMO.b2);
+    const cells = { W1: [...$("pick-W1").children], b1: [...$("pick-b1").children], W2: [...$("pick-W2").children], b2: [...$("pick-b2").children] };
+    const net = buildNet($("pick-svg"), { clickable: true, onPick: pick });
+    net.nodes.x0.val.textContent = fmt(X[0]); net.nodes.x1.val.textContent = fmt(X[1]);
+    values.h.forEach((h, i) => { net.nodes[`h${i}`].val.textContent = fmt(h); net.nodes[`h${i}`].pre.textContent = fmt(values.z1[i]); });
+    net.nodes.o0.val.textContent = fmt(values.y); net.nodes.o0.pre.textContent = fmt(values.z2);
+
+    function pick(key) {
+      AiLab.pressOne($("pick-buttons"), "data-pick", key || "none");
+      const isHidden = key.startsWith("h"), index = Number(key.slice(1) || 0);
+      Object.entries(net.edges).forEach(([name, edge]) => {
+        const mine = key !== "" && name.startsWith(key);
+        edge.classList.toggle("on", mine); edge.classList.toggle("off", key !== "" && !mine);
+        net.labels[name].classList.toggle("on", mine);
+      });
+      Object.entries(net.nodes).forEach(([name, part]) => part.group.classList.toggle("on", name === key));
+      const mark = (list, test) => list.forEach((cell, k) => { cell.classList.toggle("hl", key !== "" && test(k)); cell.classList.toggle("dim", key !== "" && !test(k)); });
+      mark(cells.W1, (k) => isHidden && Math.floor(k / 2) === index);
+      mark(cells.b1, (k) => isHidden && k === index);
+      mark(cells.W2, () => key === "o0");
+      mark(cells.b2, () => key === "o0");
+      const text = $("pick-text");
+      if (key === "") { text.className = "status muted"; text.textContent = "Click a neuron in the picture."; return; }
+      text.className = "status";
+      if (isHidden) {
+        const row = DEMO.W1[index];
+        text.innerHTML = `Row ${index + 1} of <span class="s-param">W¹</span> is neuron h${"₁₂₃"[index]}'s weight vector: `
+          + `<span class="s-neutral">z</span> = <span class="s-param">${signed(row[0], 1)}</span>·<span class="s-data">${fmt(X[0])}</span> + <span class="s-param">${signed(row[1], 1)}</span>·<span class="s-data">${fmt(X[1])}</span> + <span class="s-param">${signed(DEMO.b1[index], 1)}</span> = ${fmt(values.z1[index])}`
+          + ` → ReLU → <span class="s-pred">${fmt(values.h[index])}</span>`;
+      } else {
+        text.innerHTML = `<span class="s-param">W²</span> has one row: the output neuron. Its inputs are the three <span class="s-pred">h</span>: `
+          + `<span class="s-neutral">z</span> = ${DEMO.W2[0].map((w, i) => `<span class="s-param">${signed(w, 1)}</span>·<span class="s-pred">${fmt(values.h[i])}</span>`).join(" + ")} + <span class="s-param">${fmt(DEMO.b2[0], 1)}</span> = ${fmt(values.z2)}`
+          + ` → sigmoid → <span class="s-pred">${fmt(values.y)}</span>`;
+      }
+    }
+    $("pick-buttons").addEventListener("click", (event) => { const button = event.target.closest("[data-pick]"); if (button) pick(button.dataset.pick); });
+    pick("");
+  }
+
+  /* ── 2. Animated forward pass ── */
+  {
+    const net = buildNet($("fw-svg"));
+    Object.values(net.labels).forEach((label) => label.classList.add("on"));
+    const calc = $("fw-calc");
+    let token = 0, stage = 0;   // stage: 0 = only inputs shown … 4 = everything shown
+    const x = () => [sliderX1.value, sliderX2.value];
+
+    /* Shows everything up to the current stage. 1 = z¹, 2 = h, 3 = z², 4 = ŷ. */
+    function render() {
+      const input = x(), v = demoForward(input);
+      net.nodes.x0.val.textContent = fmt(input[0]); net.nodes.x1.val.textContent = fmt(input[1]);
+      v.h.forEach((h, i) => {
+        net.nodes[`h${i}`].pre.textContent = stage >= 1 ? fmt(v.z1[i]) : "";
+        net.nodes[`h${i}`].val.textContent = stage >= 2 ? fmt(h) : "?";
+      });
+      net.nodes.o0.pre.textContent = stage >= 3 ? fmt(v.z2) : "";
+      net.nodes.o0.val.textContent = stage >= 4 ? fmt(v.y) : "?";
+      const list = (values, cls) => `[${values.map((value) => `<span class="${cls}">${fmt(value)}</span>`).join(", ")}]`;
+      const lines = [
+        `<span class="s-neutral">z¹</span> = <span class="s-param">W¹</span><span class="s-data">x</span> + <span class="s-param">b¹</span> = ${list(v.z1, "s-neutral")}`,
+        `<span class="s-pred">h</span> = ReLU(<span class="s-neutral">z¹</span>) = ${list(v.h, "s-pred")}`,
+        `<span class="s-neutral">z²</span> = <span class="s-param">W²</span><span class="s-pred">h</span> + <span class="s-param">b²</span> = <span class="s-neutral">${fmt(v.z2)}</span>`,
+        `<span class="s-pred">ŷ</span> = sigmoid(<span class="s-neutral">z²</span>) = <span class="s-pred">${fmt(v.y)}</span>`,
+      ];
+      calc.innerHTML = lines.map((line, k) => `<div class="${k < stage ? "on" : ""}">${k + 1}. ${line}</div>`).join("");
+      follow("layer", { x: input });
+    }
+    const light = (keys) => Object.entries(net.nodes).forEach(([key, part]) => part.group.classList.toggle("on", keys.includes(key)));
+    /* A dot flies along one line. */
+    function fly(edge, color, myToken) {
+      const [x1, y1, x2, y2] = edge.ends, dot = svg("circle", { class: "net-dot", r: 7, fill: color, cx: x1, cy: y1 }, net.dotLayer);
+      return new Promise((resolve) => {
+        const began = performance.now(), duration = 650;
+        const timer = setInterval(() => {   // setInterval keeps going in a background tab
+          const t = Math.min(1, (performance.now() - began) / duration);
+          dot.setAttribute("cx", x1 + (x2 - x1) * t); dot.setAttribute("cy", y1 + (y2 - y1) * t);
+          if (t >= 1 || myToken !== token) { clearInterval(timer); dot.remove(); resolve(); }
+        }, 16);
+      });
+    }
+    function stop() { token += 1; net.dotLayer.innerHTML = ""; light([]); }
+    async function play() {
+      stop(); stage = 0; render();
+      const my = token, alive = () => my === token;
+      const firstEdges = Object.entries(net.edges).filter(([key]) => key.startsWith("h")).map(([, edge]) => edge);
+      const secondEdges = Object.entries(net.edges).filter(([key]) => key.startsWith("o")).map(([, edge]) => edge);
+      light(["x0", "x1"]);
+      await AiLab.sleep(400); if (!alive()) return;
+      await Promise.all(firstEdges.map((edge) => fly(edge, "var(--data)", my))); if (!alive()) return;
+      stage = 1; render(); light(["h0", "h1", "h2"]);
+      await AiLab.sleep(900); if (!alive()) return;
+      stage = 2; render();
+      await AiLab.sleep(900); if (!alive()) return;
+      await Promise.all(secondEdges.map((edge) => fly(edge, "var(--pred)", my))); if (!alive()) return;
+      stage = 3; render(); light(["o0"]);
+      await AiLab.sleep(900); if (!alive()) return;
+      stage = 4; render();
+      await AiLab.sleep(700); if (!alive()) return;
+      light([]);
+    }
+    const onInput = () => { if (stage > 0 && stage < 4) { stop(); stage = 4; } render(); };
+    const sliderX1 = AiLab.slider($("fw-x1"), { symbol: "x₁", label: "first input", kind: "data", min: -2, max: 2, step: 0.05, value: 1, onInput });
+    const sliderX2 = AiLab.slider($("fw-x2"), { symbol: "x₂", label: "second input", kind: "data", min: -2, max: 2, step: 0.05, value: 0.5, onInput });
+    $("fw-play").addEventListener("click", play);
+    $("fw-reset").addEventListener("click", () => { stop(); sliderX1.reset(); sliderX2.reset(); stage = 0; render(); });
+    render();
+  }
+
+  /* ── 3. Shapes ── */
+  {
+    let broken = false;
+    /* A matrix drawn as small squares. At most 6 rows and 8 columns are drawn; "⋮" marks the rest. */
+    function blocks(rows, cols, kind, label, bad) {
+      const showRows = Math.min(rows, 6), showCols = Math.min(cols, 8);
+      let cells = "";
+      for (let k = 0; k < showRows * showCols; k += 1) cells += "<i></i>";
+      if (rows > showRows) for (let k = 0; k < showCols; k += 1) cells += '<i class="more">⋮</i>';
+      return `<div class="shape-item${bad ? " bad" : ""}"><div class="blocks c-${kind}" style="grid-template-columns:repeat(${showCols}, 13px)">${cells}</div>`
+        + `<span class="mat-label">${label}</span></div>`;
+    }
+    function render() {
+      const B = batch.value, n = width.value, features = broken ? 3 : 2;
+      const inner = (value) => `<span class="s-inner">${value}</span>`, batchTag = `<span class="s-neutral">${B}</span>`;
+      const op = (text) => `<span class="op">${text}</span>`;
+      let figure = blocks(B, features, "data", `X · (${B}, ${features})`, broken) + op("·") + blocks(2, n, "param", `W¹ᵀ · (2, ${n})`, broken);
+      if (!broken) {
+        figure += op("→") + blocks(B, n, "pred", `H · (${B}, ${n})`) + op("·") + blocks(n, 1, "param", `W²ᵀ · (${n}, 1)`) + op("→") + blocks(B, 1, "pred", `Ŷ · (${B}, 1)`);
+      }
+      setHtml("sh-fig", figure);
+      if (broken) {
+        setHtml("sh-text", `(${batchTag}, <span class="bad">3</span>) · (<span class="bad">2</span>, ${n}) <span class="bad">✗ 3 ≠ 2</span>`);
+        $("sh-note").className = "status bad";
+        $("sh-note").textContent = "The layer expects 2 features per sample and got 3. NumPy and PyTorch stop here with a shape error that names both shapes.";
+      } else {
+        setHtml("sh-text", `<span class="s-data">X</span> (${batchTag}, ${inner(2)}) · (${inner(2)}, ${n}) → <span class="s-pred">H</span> (${batchTag}, ${n}) <span class="ok">✓</span><br>`
+          + `<span class="s-pred">H</span> (${batchTag}, ${inner(n)}) · (${inner(n)}, 1) → <span class="s-pred">Ŷ</span> (${batchTag}, 1) <span class="ok">✓</span>`);
+        $("sh-note").className = "status muted";
+        $("sh-note").textContent = `${B} sample${B === 1 ? "" : "s"} in, ${B} prediction${B === 1 ? "" : "s"} out. Changing B changes no knob: W¹ stays (${n}, 2), W² stays (1, ${n}).`;
+      }
+      $("sh-break").textContent = broken ? "Back to 2 features" : "Send 3 features instead of 2";
+    }
+    const batch = AiLab.slider($("sh-batch"), { symbol: "B", label: "batch size (samples at once)", min: 1, max: 64, step: 1, value: 4, format: (v) => String(v), onInput: render });
+    const width = AiLab.slider($("sh-width"), { symbol: "", label: "hidden width (neurons in layer 1)", min: 1, max: 8, step: 1, value: 3, format: (v) => String(v), onInput: render });
+    $("sh-break").addEventListener("click", () => { broken = !broken; render(); });
+    $("sh-reset").addEventListener("click", () => { broken = false; batch.reset(); width.reset(); render(); });
+    render();
+  }
+
+  /* ── 4. XOR with a 2-2-1 network (sigmoid everywhere) ── */
+  {
+    const ROWS = [[0, 0, 0], [0, 1, 1], [1, 0, 1], [1, 1, 0]];
+    const KEYS = ["w11", "w12", "b1", "w21", "w22", "b2", "v1", "v2", "c"];
+    const PRESETS = {
+      zero:    [0, 0, 0,  0, 0, 0,  0, 0, 0],
+      one:     [6, 6, -3,  0, 0, 0,  8, 0, -4],
+      hand:    [6, 6, -3,  -6, -6, 9,  8, 8, -12],
+      trained: [7.6, 7.6, -3.5,  5.7, 5.7, -8.8,  13.3, -14.1, -6.2],   // gradient descent, 4500 steps, rounded
+    };
+    const NAMES = { w11: ["w₁₁", "weight on x₁"], w12: ["w₁₂", "weight on x₂"], b1: ["b₁", "bias"], w21: ["w₂₁", "weight on x₁"], w22: ["w₂₂", "weight on x₂"], b2: ["b₂", "bias"],
+      v1: ["v₁", "weight on h₁"], v2: ["v₂", "weight on h₂"], c: ["c", "bias"] };
+    const knobs = {};
+    const run = (x1, x2) => {
+      const h1 = sigmoid(knobs.w11 * x1 + knobs.w12 * x2 + knobs.b1), h2 = sigmoid(knobs.w21 * x1 + knobs.w22 * x2 + knobs.b2);
+      return { h1, h2, y: sigmoid(knobs.v1 * h1 + knobs.v2 * h2 + knobs.c) };
+    };
+    const WIN_IN = { xMin: -0.45, xMax: 1.45, yMin: -0.45, yMax: 1.45 }, WIN_HID = { xMin: -0.2, xMax: 1.2, yMin: -0.2, yMax: 1.2 };
+    const pad = { left: 44, right: 12, top: 12, bottom: 42 };
+    const pIn = AiLab.plot($("xor-in"), { ...WIN_IN, xTicks: [0, 1], yTicks: [0, 1], xLabel: "x₁", yLabel: "x₂", pad });
+    const pHid = AiLab.plot($("xor-hid"), { ...WIN_HID, xTicks: [0, 0.5, 1], yTicks: [0, 1], xLabel: "h₁", yLabel: "h₂", pad });
+    const paintIn = heatLayer($("xor-in"), pIn, WIN_IN, 64, 64), paintHid = heatLayer($("xor-hid"), pHid, WIN_HID, 48, 48);
+    const cut1 = svg("line", { class: "cut" }, pIn.layer), cut2 = svg("line", { class: "cut second" }, pIn.layer);
+    const tag1 = svg("text", { class: "cut-tag", "text-anchor": "middle" }, pIn.layer), tag2 = svg("text", { class: "cut-tag", "text-anchor": "middle" }, pIn.layer);
+    const cutOut = svg("line", { class: "cut outcut" }, pHid.layer);
+    const dots = (p) => ROWS.map(([x1, x2, target]) => ({
+      ring: svg("circle", { class: "pt-wrong", r: 13 }, p.layer),
+      dot: svg("circle", { class: target ? "pt-yes" : "pt-no", r: 8 }, p.layer),
+      tag: svg("text", { class: "pt-tag", "text-anchor": "middle" }, p.layer),
+    }));
+    const dotsIn = dots(pIn), dotsHid = dots(pHid);
+    /* Put a <line> on w·[x, y] + b = 0. Hidden when w ≈ 0. Returns the point of the line nearest the window's middle. */
+    function placeLine(node, p, win, w, b) {
+      const size = w[0] * w[0] + w[1] * w[1];
+      if (size < 1e-6) { node.style.display = "none"; return false; }
+      node.style.display = "";
+      const mid = [(win.xMin + win.xMax) / 2, (win.yMin + win.yMax) / 2], shift = (w[0] * mid[0] + w[1] * mid[1] + b) / size;
+      const foot = [mid[0] - shift * w[0], mid[1] - shift * w[1]], length = Math.sqrt(size), dir = [-w[1] / length, w[0] / length];
+      node.setAttribute("x1", p.x(foot[0] - 9 * dir[0])); node.setAttribute("y1", p.y(foot[1] - 9 * dir[1]));
+      node.setAttribute("x2", p.x(foot[0] + 9 * dir[0])); node.setAttribute("y2", p.y(foot[1] + 9 * dir[1]));
+      return foot;
+    }
+    function placeTag(tag, foot, text, win) {
+      const inside = foot && foot[0] > win.xMin + 0.1 && foot[0] < win.xMax - 0.1 && foot[1] > win.yMin + 0.1 && foot[1] < win.yMax - 0.1;
+      tag.style.display = inside ? "" : "none";
+      if (inside) { tag.setAttribute("x", pIn.x(foot[0]) + 14); tag.setAttribute("y", pIn.y(foot[1]) - 8); tag.textContent = text; }
+    }
+    function render() {
+      paintIn((x1, x2) => run(x1, x2).y);
+      paintHid((h1, h2) => sigmoid(knobs.v1 * h1 + knobs.v2 * h2 + knobs.c));
+      placeTag(tag1, placeLine(cut1, pIn, WIN_IN, [knobs.w11, knobs.w12], knobs.b1), "h₁", WIN_IN);
+      placeTag(tag2, placeLine(cut2, pIn, WIN_IN, [knobs.w21, knobs.w22], knobs.b2), "h₂", WIN_IN);
+      placeLine(cutOut, pHid, WIN_HID, [knobs.v1, knobs.v2], knobs.c);
+      let right = 0, table = "<tr><th>x₁</th><th>x₂</th><th class='r'>h₁</th><th class='r'>h₂</th><th class='r'>ŷ</th><th>says</th><th>XOR</th><th></th></tr>";
+      ROWS.forEach(([x1, x2, target], k) => {
+        const out = run(x1, x2), says = out.y > 0.5 ? 1 : 0, ok = says === target;
+        right += ok ? 1 : 0;
+        dotsIn[k].dot.setAttribute("cx", pIn.x(x1)); dotsIn[k].dot.setAttribute("cy", pIn.y(x2));
+        dotsIn[k].ring.setAttribute("cx", pIn.x(x1)); dotsIn[k].ring.setAttribute("cy", pIn.y(x2));
+        dotsIn[k].tag.setAttribute("x", pIn.x(x1)); dotsIn[k].tag.setAttribute("y", pIn.y(x2) + (x2 ? -17 : 27));
+        dotsIn[k].tag.textContent = `${x1},${x2}`;
+        dotsHid[k].dot.setAttribute("cx", pHid.x(out.h1)); dotsHid[k].dot.setAttribute("cy", pHid.y(out.h2));
+        dotsHid[k].ring.setAttribute("cx", pHid.x(out.h1)); dotsHid[k].ring.setAttribute("cy", pHid.y(out.h2));
+        dotsHid[k].tag.setAttribute("x", pHid.x(out.h1) + [0, -24, 24, 0][k]); dotsHid[k].tag.setAttribute("y", pHid.y(out.h2) + [27, -17, 27, -17][k]);
+        dotsHid[k].tag.textContent = `${x1},${x2}`;
+        [dotsIn[k].ring, dotsHid[k].ring].forEach((ring) => { ring.style.display = ok ? "none" : ""; });
+        table += `<tr><td class="s-data">${x1}</td><td class="s-data">${x2}</td><td class="r s-pred">${fmt(out.h1)}</td><td class="r s-pred">${fmt(out.h2)}</td>`
+          + `<td class="r s-pred">${fmt(out.y)}</td><td>${says}</td><td>${target}</td><td class="${ok ? "s-pred" : "s-loss"}">${ok ? "✓" : "✗"}</td></tr>`;
+      });
+      setHtml("xor-table", table);
+      const status = $("xor-status");
+      status.className = `status ${right === 4 ? "good" : "bad"}`;
+      status.textContent = right === 4 ? "4 of 4 right. XOR solved with two cuts and one combiner." : `${right} of 4 right. Red rings = wrong calls.`;
+    }
+    const sliders = {};
+    KEYS.forEach((key) => {
+      sliders[key] = AiLab.slider($(`xk-${key}`), { symbol: NAMES[key][0], label: NAMES[key][1], kind: "param", min: -15, max: 15, step: 0.1, value: PRESETS.hand[KEYS.indexOf(key)],
+        format: (v) => fmt(v, 1), onInput: (v) => { knobs[key] = v; AiLab.pressOne($("xor-presets"), "data-preset", ""); render(); } });
+    });
+    function load(name) {
+      KEYS.forEach((key, k) => { knobs[key] = PRESETS[name][k]; sliders[key].set(knobs[key]); });
+      AiLab.pressOne($("xor-presets"), "data-preset", name);
+      render();
+    }
+    $("xor-presets").addEventListener("click", (event) => { const button = event.target.closest("[data-preset]"); if (button) load(button.dataset.preset); });
+    load("one");
+  }
+
+  /* ── 5. Width and depth on a toy problem ── */
+  {
+    const WIN = { xMin: -1.5, xMax: 1.5, yMin: -1.5, yMax: 1.5 }, MAX_STEPS = 1200, PER_TICK = 12, RATE = 0.03;
+    const make = {
+      circles(random) {
+        const points = [];
+        for (let k = 0; k < 60; k += 1) { const angle = random() * 2 * Math.PI, radius = 0.45 * Math.sqrt(random()); points.push({ x: [radius * Math.cos(angle), radius * Math.sin(angle)], y: 1 }); }
+        for (let k = 0; k < 60; k += 1) { const angle = random() * 2 * Math.PI, radius = 0.95 + 0.3 * random(); points.push({ x: [radius * Math.cos(angle), radius * Math.sin(angle)], y: 0 }); }
+        return points;
+      },
+      spiral(random) {
+        const points = [];
+        for (let arm = 0; arm < 2; arm += 1) for (let k = 0; k < 70; k += 1) {
+          const t = k / 69, angle = t * 1.25 * 2 * Math.PI + arm * Math.PI, radius = 0.15 + 1.15 * t;
+          points.push({ x: [radius * Math.cos(angle) + random.normal() * 0.03, radius * Math.sin(angle) + random.normal() * 0.03], y: arm });
+        }
+        return points;
+      },
+    };
+    const DATA = { circles: make.circles(AiLab.rng(11)), spiral: make.spiral(AiLab.rng(11)) };
+    const p = AiLab.plot($("cap-svg"), { ...WIN, xTicks: [-1, 0, 1], yTicks: [-1, 0, 1], xLabel: "x₁", yLabel: "x₂", pad: { left: 44, right: 12, top: 12, bottom: 42 } });
+    const paint = heatLayer($("cap-svg"), p, WIN, 56, 56), pointLayer = svg("g", {}, p.layer), mini = $("cap-mini");
+    let setName = "circles", net, adam, step = 0, lastLoss = 0;
+
+    /* Adam (02-03): one m and one v per knob. */
+    function createAdam(model) {
+      const zeros = () => ({ W: model.W.map((layer) => layer.map((row) => row.map(() => 0))), b: model.b.map((layer) => layer.map(() => 0)) });
+      const m = zeros(), v = zeros();
+      let t = 0;
+      const update = (knob, grad, mk, vk, i) => {
+        mk[i] = 0.9 * mk[i] + 0.1 * grad[i]; vk[i] = 0.999 * vk[i] + 0.001 * grad[i] * grad[i];
+        knob[i] -= RATE * (mk[i] / (1 - 0.9 ** t)) / (Math.sqrt(vk[i] / (1 - 0.999 ** t)) + 1e-8);
+      };
+      return (grads) => {
+        t += 1;
+        model.W.forEach((layer, l) => layer.forEach((row, i) => {
+          row.forEach((_, j) => update(row, grads.dW[l][i], m.W[l][i], v.W[l][i], j));
+          update(model.b[l], grads.db[l], m.b[l], v.b[l], i);
+        }));
+      };
+    }
+    function drawMini(sizes) {
+      mini.innerHTML = "";
+      const colX = (l) => 30 + l * (240 / (sizes.length - 1)), rowY = (n, i) => 65 + (i - (n - 1) / 2) * Math.min(18, 104 / n);
+      for (let l = 1; l < sizes.length; l += 1) for (let i = 0; i < sizes[l]; i += 1) for (let j = 0; j < sizes[l - 1]; j += 1) {
+        svg("line", { class: "mini-edge", x1: colX(l - 1), y1: rowY(sizes[l - 1], j), x2: colX(l), y2: rowY(sizes[l], i) }, mini);
+      }
+      sizes.forEach((n, l) => { for (let i = 0; i < n; i += 1) {
+        svg("circle", { class: "mini-node", cx: colX(l), cy: rowY(n, i), r: Math.min(6, 40 / n + 1.5), stroke: l === 0 ? "var(--data)" : "var(--pred)" }, mini);
+      } });
+    }
+    function show() {
+      paint((x1, x2) => Net.predict(net, [x1, x2]));
+      const data = DATA[setName], right = data.filter((row) => (Net.predict(net, row.x) > 0.5) === (row.y === 1)).length;
+      setText("cap-step", String(step)); setText("cap-loss", fmt(lastLoss, 3)); setText("cap-acc", `${right} / ${data.length}`);
+      return right;
+    }
+    function reset() {
+      runner.stop();
+      const sizes = [2, ...new Array(depth.value).fill(width.value), 1];
+      net = Net.create(sizes, AiLab.rng(5), "tanh"); adam = createAdam(net); step = 0;
+      lastLoss = Net.loss(net, DATA[setName]);
+      pointLayer.innerHTML = "";
+      DATA[setName].forEach((row) => svg("circle", { class: row.y ? "pt-yes" : "pt-no", cx: p.x(row.x[0]), cy: p.y(row.x[1]), r: 4.5 }, pointLayer));
+      drawMini(sizes); setText("cap-params", big(Net.count(sizes)));
+      show();
+      $("cap-status").className = "status muted";
+      $("cap-status").textContent = `Network ${sizes.join("-")}, random knobs. Press Train.`;
+    }
+    const runner = AiLab.player($("cap-run"), "▶ Train", () => {
+      const data = DATA[setName];
+      for (let k = 0; k < PER_TICK; k += 1) { const grads = Net.grads(net, data); lastLoss = grads.loss; adam(grads); step += 1; }
+      const right = show(), status = $("cap-status");
+      status.className = "status muted"; status.textContent = "Training…";
+      if (step >= MAX_STEPS || lastLoss < 0.01) {
+        const all = right === data.length;
+        status.className = `status ${all ? "good" : "slow"}`;
+        status.textContent = all ? `All ${data.length} points right after ${step} steps. Enough capacity.`
+          : `Stopped at ${step} steps with ${data.length - right} wrong. Not enough capacity for this shape: add width or depth.`;
+        return false;
+      }
+      return true;
+    }, 30);
+    const width = AiLab.slider($("cap-width"), { symbol: "", label: "width (neurons per hidden layer)", min: 1, max: 12, step: 1, value: 2, format: (v) => String(v), onInput: () => reset() });
+    const depth = AiLab.slider($("cap-depth"), { symbol: "", label: "depth (hidden layers)", min: 1, max: 3, step: 1, value: 1, format: (v) => String(v), onInput: () => reset() });
+    $("cap-run").addEventListener("click", () => {
+      if (runner.running) { runner.stop(); return; }
+      if (step >= MAX_STEPS || lastLoss < 0.01) reset(false);
+      runner.start();
+    });
+    $("cap-reset").addEventListener("click", () => { width.reset(); depth.reset(); reset(false); });
+    $("cap-data").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-set]"); if (!button) return;
+      setName = button.dataset.set; AiLab.pressOne($("cap-data"), "data-set", setName); reset(false);
+    });
+    AiLab.pressOne($("cap-data"), "data-set", setName);
+    reset(false);
+  }
+
+  /* ── 6. Parameter counter ── */
+  {
+    const FAMOUS = [["AlexNet (2012)", 60e6, "~60 million"], ["GPT-2 small", 124e6, "124 million"], ["a \"7B\" LLM", 7e9, "7 billion"]];
+    const LOG_MAX = 11;   // bars end at 10¹¹
+    let preset = "";
+    const sizes = () => (preset ? preset.split(",").map(Number) : [inputs.value, ...new Array(depth.value).fill(width.value), outputs.value]);
+    const bytes = (n) => (n * 4 < 1024 ? `${n * 4} bytes` : n * 4 < 1024 ** 2 ? `${num(n * 4 / 1024, 1)} KB` : n * 4 < 1024 ** 3 ? `${num(n * 4 / 1024 ** 2, 1)} MB` : `${num(n * 4 / 1024 ** 3, 1)} GB`);
+    function render() {
+      const list = sizes();
+      let total = 0, table = "<tr><th>layer</th><th>in → out</th><th>W shape</th><th class='r'>weights</th><th class='r'>biases</th><th class='r'>sum</th></tr>";
+      for (let l = 1; l < list.length; l += 1) {
+        const before = list[l - 1], here = list[l], sum = here * before + here;
+        total += sum;
+        table += `<tr><td>${l === list.length - 1 ? "output" : `hidden ${l}`}</td><td>${before} → ${here}</td><td class="s-param">(${here}, ${before})</td>`
+          + `<td class="r">${here} × ${before} = <span class="s-param">${big(here * before)}</span></td><td class="r s-param">${big(here)}</td><td class="r s-param">${big(sum)}</td></tr>`;
+      }
+      setHtml("pc-table", table);
+      setText("pc-total", big(total));
+      setText("pc-bytes", `network ${list.join("-")} · ${bytes(total)} as 32-bit floats`);
+      const row = (name, count, text, me) => `<div class="scale-row"><span>${name}</span><span><span class="bar${me ? " me" : ""}" style="display:block;width:${clamp(Math.log10(count) / LOG_MAX * 100, 1, 100)}%"></span>`
+        + `<span class="n">${text}</span></span></div>`;
+      setHtml("pc-scale", row("your network", total, big(total), true) + FAMOUS.map(([name, count, text]) => row(name, count, text, false)).join(""));
+      AiLab.pressOne($("pc-presets"), "data-sizes", preset || "none");
+      follow("count", { sizes: list, bytes });
+    }
+    const custom = () => { preset = ""; render(); };
+    const whole = (v) => String(v);
+    const inputs = AiLab.slider($("pc-in"), { symbol: "", label: "inputs", kind: "data", min: 1, max: 784, step: 1, value: 2, format: whole, onInput: custom });
+    const width = AiLab.slider($("pc-width"), { symbol: "", label: "hidden width", min: 1, max: 512, step: 1, value: 3, format: whole, onInput: custom });
+    const depth = AiLab.slider($("pc-depth"), { symbol: "", label: "hidden layers", min: 1, max: 6, step: 1, value: 1, format: whole, onInput: custom });
+    const outputs = AiLab.slider($("pc-out"), { symbol: "", label: "outputs", kind: "pred", min: 1, max: 10, step: 1, value: 1, format: whole, onInput: custom });
+    $("pc-presets").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-sizes]"); if (!button) return;
+      preset = button.dataset.sizes;
+      if (preset) {   // move the sliders to match where they can
+        const list = preset.split(",").map(Number);
+        inputs.set(list[0]); width.set(list[1]); depth.set(list.length - 2); outputs.set(list[list.length - 1]);
+      } else { inputs.reset(); width.reset(); depth.reset(); outputs.reset(); }
+      render();
+    });
+    render();
+  }
+
+  AiLab.wireAnimations();
+
+  /* ── Formula explainers ("👁 See it" under a formula). Data only: the spec format is in the assets/lab.js header.
+   *    They read the widgets' live numbers from LIVE (filled by follow() in each render function above). ── */
+  {
+    const P = (cls, text) => `<span class="s-${cls}">${text}</span>`;
+    const SYM = { x: P("data", "x"), W: P("param", "W"), b: P("param", "b"), w: P("param", "w"), z: P("neutral", "z"), h: P("pred", "h"), out: P("param", "out"), inn: P("param", "in") };
+    const sub = (symbol, i) => symbol.replace("</span>", `${"₁₂₃"[i - 1]}</span>`);
+    const AGAIN = {
+      backprop: { href: "03-04-backpropagation.html", label: "03-04 · Backpropagation", note: "the same layers, walked backwards, to find a gradient for every entry of W and b." },
+      torch: { href: "03-05-training-loop-in-pytorch.html", label: "03-05 · Training loop in PyTorch" },
+      block: { href: "../05-transformers/05-02-multi-head-attention-and-transformer-block.html", label: "05-02 · The transformer block" },
+    };
+
+    /* 1. One layer: z = Wx + b, h = act(z). W¹ and b¹ of the 2-3-1 network, x from the sliders of the forward-pass widget. One row of W per step. */
+    EX.layer = AiLab.explain($("layer-formula"), {
+      says: `Every neuron of the layer runs its own “weigh, add, add the bias” on the same input. <b>Then each sum is bent on its own.</b>`,
+      readAloud: [
+        [{ say: "z", key: "z" }, "equals", { say: "W times x", key: "Wx" }, "plus", { say: "b", key: "b" }],
+        [{ say: "h", key: "h" }, "equals", { say: "act of", key: "act" }, { say: "z", key: "z" }],
+      ],
+      symbols: [
+        { symbol: SYM.x, name: "input vector", say: "x", key: "x", means: "The numbers going in. Here 2. Every neuron of the layer gets the same ones.", example: "One request, fanned out to 3 workers." },
+        { symbol: SYM.W, name: "weight matrix", say: "W (capital: a matrix)", key: "W", means: "One row per neuron, one column per input. Here 3 rows × 2 columns.",
+          example: `A table: row = neuron, column = input. Matrices: <a href="../01-math-toolkit/01-03-matrices.html">01-03</a>.` },
+        { symbol: SYM.b, name: "bias vector", say: "b", key: "b", means: "One bias per neuron. Here 3 numbers.", example: "One threshold per worker." },
+        { symbol: SYM.z, name: "pre-activations", say: "z", key: "z", means: "The raw sums, one per neuron, before bending.", example: "Three scores." },
+        { symbol: "act", name: "activation function", say: "act of …", key: "act", means: `The bend from <a href="03-02-activation-functions.html">03-02</a> (here ReLU). Applied to each number on its own.`, example: "<code>map(relu, z)</code>" },
+        { symbol: SYM.h, name: "hidden output", say: "h", key: "h", means: "The layer's result: one number per neuron. The next layer's input.", example: "The response this hop hands to the next hop." },
+      ],
+      symbolsRule: `<b>The rule:</b> a matrix next to a vector means “one dot product per row”. ${SYM.W}${SYM.x} has as many numbers as ${SYM.W} has rows.`,
+      parts: [
+        { key: "Wx", fig: "prod sum", means: "Each row of W, multiplied pair by pair with x and added up.", depends: "the weights and the input" },
+        { key: "W", fig: "a", means: "The knobs: one row = one neuron's weight vector.", depends: "training" },
+        { key: "x", fig: "b", means: "The shared input.", depends: "the data, or the layer before" },
+        { key: "b", fig: "bias", means: "Shifts each neuron's sum on its own.", depends: "training" },
+        { key: "z", fig: "sum bias", means: "The three raw sums.", depends: "W, x and b" },
+        { key: "act", fig: "post", means: "Bends each sum. ReLU: negative → 0.", depends: "your choice, fixed before training" },
+        { key: "h", fig: "result", means: "What the layer hands on.", depends: "everything above" },
+      ],
+      buildSteps: [
+        { math: `${SYM.h} = act( ${SYM.w}·${SYM.x} + ${SYM.b} )`, caption: `<a href="03-01-the-neuron.html">03-01</a>: one neuron. A dot product, a bias, one bend.`, step: 3 },
+        { math: `${sub(SYM.h, 1)} = act( ${sub(SYM.w, 1)}·${SYM.x} + ${sub(SYM.b, 1)} )<br>${sub(SYM.h, 2)} = act( ${sub(SYM.w, 2)}·${SYM.x} + ${sub(SYM.b, 2)} )<br>${sub(SYM.h, 3)} = act( ${sub(SYM.w, 3)}·${SYM.x} + ${sub(SYM.b, 3)} )`,
+          caption: "Three neurons side by side. Same x, their own weights and bias.", step: 5 },
+        { math: `${SYM.W} = rows ${sub(SYM.w, 1)}, ${sub(SYM.w, 2)}, ${sub(SYM.w, 3)}`, caption: `Stack the three weight vectors as the rows of one matrix (<a href="../01-math-toolkit/01-03-matrices.html">01-03</a>).`, key: "W" },
+        { math: `${SYM.z} = ${SYM.W}${SYM.x} + ${SYM.b}`, caption: "Matrix × vector does all three dot products at once. b holds the three biases.", step: 2, key: "z" },
+        { math: `${SYM.h} = act( ${SYM.z} )`, caption: `Bend every number of z on its own (<a href="03-02-activation-functions.html">03-02</a>). Without this step, stacked layers collapse into one.`, step: 5, key: "act" },
+      ],
+      figure: { kind: "dotSum", label: "One layer: each row of W times the input, plus its bias, then ReLU",
+        data: () => ({ b: LIVE.layer.x, rows: DEMO.W1.map((row, i) => ({ a: row, bias: DEMO.b1[i], label: `row ${i + 1} of W`, out: `h${"₁₂₃"[i]}` })) }),
+        aLabel: "W", bLabel: "x", aKind: "param", bKind: "data", names: ["input 1", "input 2"], resultKind: "pred", biasLabel: "b", post: { label: "ReLU", fn: relu } },
+      steps: [
+        { stage: "pairs", row: 0, title: `Row 1 of ${SYM.W} meets ${SYM.x}`,
+          html: `${SYM.x} = [ {b1}, {b2} ]: the sliders of Section 2 below. Row 1 of ${SYM.W} = [ {a1}, {a2} ] is the weight vector of neuron h₁.` },
+        { stage: "multiply", row: 0, title: "× : pair by pair", html: `{a1} × {b1|s} = {p1}. &nbsp;{a2|s} × {b2|s} = {p2}.` },
+        { stage: "bias", row: 0, title: `+ ${SYM.b}: the raw sum`, html: `The products add up to {sum}. Plus this neuron's bias {bias}: <b class="s-neutral">z₁ = {total}</b>.` },
+        { stage: "post", row: 0, title: "act: bend it", html: `ReLU( {total} ) = <b class="s-pred">h₁ = {result}</b>. Negative sums become 0. Positive ones pass unchanged.` },
+        { stage: "post", row: 1, title: `Row 2: the same ${SYM.x}, other weights`, html: `Row 2 = [ {r2.a1}, {r2.a2} ], bias {r2.bias}: z₂ = {r2.total}, so <b class="s-pred">h₂ = {r2.result}</b>.` },
+        { stage: "post", row: 2, title: "Row 3: the layer is done",
+          html: `Row 3 = [ {r3.a1}, {r3.a2} ], bias {r3.bias}: z₃ = {r3.total}, so h₃ = {r3.result}. The layer's output: <b class="s-pred">h = [ {r1.result}, {r2.result}, {r3.result} ]</b>. With the sliders' x, that is line 2 under the forward-pass picture.` },
+      ],
+      whatIf: [
+        { label: "Input x = (0, 0)", set: { b: [0, 0] }, step: 5,
+          html: `Every product is 0. Each sum is just its bias: z = [ {r1.total}, {r2.total}, {r3.total} ]. After ReLU: h = [ {r1.result}, {r2.result}, {r3.result} ]. With no input, only the biases speak.` },
+        { label: "Double x", set: { scaleB: 2 }, step: 5,
+          html: `Every product doubles. The biases do not. z = [ {r1.total}, {r2.total}, {r3.total} ], h = [ {r1.result}, {r2.result}, {r3.result} ]. Before: h₁ = {r1.result.before}, h₂ = {r2.result.before}, h₃ = {r3.result.before}.` },
+        { label: "Flip the sign of x", set: { scaleB: -1 }, step: 5,
+          html: `Every product changes sign: z = [ {r1.total}, {r2.total}, {r3.total} ]. Other neurons are on now: h = [ {r1.result}, {r2.result}, {r3.result} ]. Different inputs wake up different neurons.` },
+        { label: "Swap x₁ and x₂", set: { fn: (row) => ({ b: [row.b[1], row.b[0]] }) }, step: 5,
+          html: `Now x = [ {b1}, {b2} ]. Same weights, new result: h = [ {r1.result}, {r2.result}, {r3.result} ]. The order matters: each column of W belongs to one input.` },
+      ],
+      whatIfReset: "Back to the sliders",
+      why: [
+        `<b>Why the same x for every neuron?</b> Each row looks for a different pattern in the same data. Three rows = three questions about one input.`,
+        `<b>Why a matrix, not a loop?</b> One matrix multiply does all neurons at once. GPUs are built for exactly that.`,
+        `<b>Why bend each number on its own?</b> It is cheap, and it is enough: the mixing already happened in Wx.`,
+      ],
+      again: [
+        AGAIN.backprop,
+        { ...AGAIN.torch, note: "<code>nn.Linear(2, 3)</code> holds exactly this W and b." },
+        { ...AGAIN.block, note: "the feed-forward part of every block is two of these layers." },
+      ],
+    });
+
+    /* 2. Counting the knobs. The network of the parameter counter (sliders or preset). Layer 1 is counted step by step. */
+    const text = (v) => big(v), countOf = (d) => Net.count(d.sizes);
+    const hiddenTimes = (factor) => (d) => ({ sizes: d.sizes.map((n, i) => (i > 0 && i < d.sizes.length - 1 ? n * factor : n)) });
+    EX.count = AiLab.explain($("count-formula"), {
+      says: `Every neuron has one weight per input, plus one bias. <b>Count the neurons, multiply, add.</b>`,
+      readAloud: [{ say: "the knobs of a layer", key: "knobs" }, "equal", { say: "out times in", key: "weights" }, "plus", { say: "out", key: "biases" }],
+      symbols: [
+        { symbol: "knobs", name: "parameters", say: "knobs (or “parameters”)", key: "knobs", means: "The numbers that training tunes: every weight and every bias.", example: "The “7B” in a model name: 7 billion of these." },
+        { symbol: SYM.inn, name: "inputs of the layer", say: "in", means: "How many numbers come in = the columns of W.", example: "The column count of a table." },
+        { symbol: SYM.out, name: "neurons of the layer", say: "out", means: "How many numbers go out = the rows of W = the entries of b.", example: "The row count of a table." },
+        { symbol: "×", name: "times", say: "times", means: "Rows × columns = cells.", example: "A 3 × 2 table has 6 cells." },
+      ],
+      symbolsRule: `<b>The rule:</b> the count only needs the shapes. ${SYM.W} is (out, in), ${SYM.b} is (out). The values inside do not matter.`,
+      parts: [
+        { key: "weights", fig: "in out w", means: "The entries of W: one weight for every line in the picture.", depends: "both sizes. Doubling either one doubles it" },
+        { key: "biases", fig: "b", means: "The entries of b: one per neuron.", depends: "only the number of neurons" },
+        { key: "knobs", fig: "l1", means: "Everything this layer has to learn.", depends: "the two sizes. Not the data, not the batch size" },
+      ],
+      buildSteps: [
+        { math: `knobs of a neuron = ${SYM.inn} + 1`, caption: `<a href="03-01-the-neuron.html">03-01</a>: one neuron has one weight per input and one bias. 2 inputs: 2 + 1 = 3.` },
+        { math: `knobs of a layer = ${SYM.out} × ( ${SYM.inn} + 1 )`, caption: "A layer is “out” such neurons. They share the input, not the knobs.", step: 0 },
+        { math: `= ${SYM.out} × ${SYM.inn} + ${SYM.out}`, caption: `Multiply out. The first part is W, with shape (out, in) (<a href="../01-math-toolkit/01-03-matrices.html">01-03</a>). The second part is b.`, step: 3, key: "weights" },
+        { math: `knobs of a network = layer 1 + layer 2 + …`, caption: "Layers share nothing. Add them up. The “out” of one layer is the “in” of the next.", step: 4 },
+        { math: `memory = knobs × 4 bytes`, caption: "Each knob is stored as a 32-bit float.", step: 5 },
+      ],
+      figure: { kind: "ladder", label: "The parameter count of layer 1, then of the whole network, then its memory", digits: 0,
+        data: () => ({ sizes: LIVE.count.sizes }),
+        rows: [
+          { key: "in", label: "inputs (in)", kind: "data", calc: (d) => d.sizes[0], format: text, how: () => "what layer 1 receives" },
+          { key: "out", label: "neurons (out)", kind: "neutral", calc: (d) => d.sizes[1], format: text, how: () => "the size of layer 1" },
+          { key: "w", label: "weights", kind: "param", unit: "k", calc: (d, v) => v.out * v.in, format: text, how: (d, v) => `out × in = ${big(v.out)} × ${big(v.in)}` },
+          { key: "b", label: "biases", kind: "param", unit: "k", calc: (d, v) => v.out, format: text, how: () => "out: one per neuron" },
+          { key: "l1", label: "layer 1", kind: "param", unit: "k", total: true, calc: (d, v) => v.w + v.b, format: text, how: (d, v) => `${big(v.w)} + ${big(v.b)}` },
+          { key: "rest", label: "other layers", kind: "param", unit: "k", calc: (d, v) => countOf(d) - v.l1, format: text, how: () => "counted the same way" },
+          { key: "total", label: "all layers", kind: "param", unit: "k", total: true, calc: (d) => countOf(d), format: text, how: (d, v) => `${big(v.l1)} + ${big(v.rest)}` },
+          { key: "mem", label: "memory", kind: "neutral", calc: (d, v) => v.total * 4, format: (value) => LIVE.count.bytes(Math.round(value) / 4), how: (d, v) => `${big(v.total)} × 4 bytes` },
+        ],
+        results: [{ token: "l1", label: "layer 1", kind: "param", digits: 0 }, { token: "total", label: "all layers", kind: "param", digits: 0 }] },
+      steps: [
+        { stage: "out", title: "Layer 1: two sizes", html: `The network of the counter below. Its first layer receives <b>{in.text}</b> numbers and has <b>{out.text}</b> neurons.` },
+        { stage: "w", title: `${SYM.out} × ${SYM.inn}: the weights`, html: `Every neuron has one weight per input: {out.text} × {in.text} = <b class="s-param">{w.text}</b>. One for every line between the two columns of the picture.` },
+        { stage: "b", title: `+ ${SYM.out}: the biases`, html: `One bias per neuron: <b class="s-param">{b.text}</b>. Next to the weights the bar is short: biases are the small part.` },
+        { stage: "l1", title: "The layer", html: `{w.text} + {b.text} = <b class="s-param">{l1.text}</b> knobs. That is the first row of the table below.` },
+        { stage: "total", title: "The whole network", html: `The other layers, counted the same way: {rest.text}. All together: <b class="s-param">{total.text}</b>. The “total” below.` },
+        { stage: "mem", title: "In memory", html: `Each knob is a 32-bit float: 4 bytes. {total.text} × 4 = <b>{mem.text}</b>.` },
+      ],
+      whatIf: [
+        { label: "Double every hidden width", set: { fn: hiddenTimes(2) }, step: 4,
+          html: `Layer 1: {l1.text.before} → {l1.text}, about ×2 (only its “out” grew). The other layers: {rest.text.before} → {rest.text}. Between two hidden layers both “out” and “in” double: ×4. Total: {total.text.before} → <b class="s-param">{total.text}</b>.` },
+        { label: "Double the inputs", set: { fn: (d) => ({ sizes: d.sizes.map((n, i) => (i === 0 ? n * 2 : n)) }) }, step: 4,
+          html: `Only layer 1 sees the inputs. Its weights: {w.text.before} → {w.text}. Its biases stay {b.text}. The other layers stay {rest.text}. Total: {total.text.before} → <b class="s-param">{total.text}</b>.` },
+        { label: "One more hidden layer", set: { fn: (d) => ({ sizes: [...d.sizes.slice(0, -1), d.sizes[d.sizes.length - 2], d.sizes[d.sizes.length - 1]] }) }, step: 4,
+          html: `Layer 1 does not change: {l1.text}. The new layer is added to the others: {rest.text.before} → {rest.text}. Total: {total.text.before} → <b class="s-param">{total.text}</b>.` },
+        { label: "One LLM-sized layer: 4096 → 4096", set: { fn: () => ({ sizes: [4096, 4096] }) }, step: 5,
+          html: `{out.text} × {in.text} = {w.text} weights, plus {b.text} biases: <b class="s-param">{l1.text}</b> knobs, {mem.text}. For one layer. An LLM stacks hundreds of layers like it.` },
+      ],
+      whatIfReset: "Back to the counter's network",
+      why: [
+        `<b>Why out × in?</b> The layer is fully connected: every neuron listens to every input. One weight per pair.`,
+        `<b>Why count at all?</b> Knobs = memory and compute. And more knobs can memorize more, so they need more data (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html">02-05</a>).`,
+        `<b>Why is width expensive?</b> Width sits in two places: as “out” of one layer and “in” of the next. Double it and those weights go ×4.`,
+      ],
+      again: [
+        { ...AGAIN.torch, note: "<code>sum(p.numel() for p in model.parameters())</code> is this count." },
+        { href: "../04-tokens-and-embeddings/04-04-the-llm-landscape.html", label: "04-04 · The LLM landscape", note: "“7B”, “70B”: model sizes are parameter counts." },
+        { ...AGAIN.block, note: "the same sum, with far bigger layers." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

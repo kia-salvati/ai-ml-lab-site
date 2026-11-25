@@ -1,0 +1,1535 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>02-05 · Overfitting: memorizing vs learning</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Which data an error was measured on: the shared --train / --val / --test colors (style.css). */
+    .truth-line { stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 7 6; fill: none; }
+    .pt-test { fill: none; stroke: var(--test); stroke-width: 1.5; opacity: .8; }
+    .pt-val { fill: none; stroke: var(--val); stroke-width: 1.5; opacity: .85; }
+    .ghost-fit { stroke: var(--pred); stroke-width: 1.3; fill: none; opacity: .28; }
+    .mean-fit { stroke: var(--text); stroke-width: 2.2; fill: none; stroke-dasharray: 3 5; stroke-linecap: round; }
+    .probe { stroke: var(--neutral); stroke-width: 1.2; stroke-dasharray: 2 5; }
+    .probe-label { font: 700 13px var(--mono); fill: var(--text-dim); }
+
+    .ln { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+    .ln.train { stroke: var(--train); } .ln.val { stroke: var(--val); } .ln.test { stroke: var(--test); }
+    .ln.faint { opacity: .28; }
+    .dot.train { fill: var(--train); } .dot.val { fill: var(--val); } .dot.test { fill: var(--test); }
+    .dot { stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .up.train { fill: var(--train); } .up.val { fill: var(--val); } .up.test { fill: var(--test); }
+    .up { font: 700 12px var(--mono); }
+    .cursor { stroke: var(--text); stroke-width: 1.5; opacity: .55; }
+    .star { fill: var(--text); font: 700 15px var(--sans); }
+    .zone { font: 600 12.5px var(--sans); fill: var(--text-dim); }
+    .floor { stroke: var(--neutral); stroke-width: 1.5; stroke-dasharray: 4 5; }
+    .stop-line { stroke: var(--loss); stroke-width: 2.5; }
+    .stop-text { fill: var(--loss); font: 700 13px var(--sans); }
+    @media (max-width: 640px) { .zone, .up, .probe-label, .stop-text { font-size: 16px; } .star { font-size: 19px; } }
+
+    .readout.tight { gap: 4px 18px; }
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+
+    /* Dartboards */
+    .board-ring { fill: none; stroke: var(--line); stroke-width: 1.5; }
+    .board-bg { fill: color-mix(in srgb, var(--neutral) 7%, var(--bg-sunken)); stroke: var(--neutral); stroke-width: 1.5; }
+    .bull { fill: var(--text); }
+    .dart { fill: var(--pred); stroke: var(--bg-sunken); stroke-width: 1.2; }
+    .dart.new { animation: pop-in .35s cubic-bezier(.2,.9,.3,1.2) both; transform-box: fill-box; transform-origin: center; }
+    .bias-line { stroke: var(--loss); stroke-width: 3; stroke-linecap: round; }
+    .var-ring { fill: color-mix(in srgb, var(--loss) 10%, transparent); stroke: var(--loss); stroke-width: 1.8; stroke-dasharray: 5 5; }
+    .mean-x { stroke: var(--text); stroke-width: 2.5; stroke-linecap: round; }
+    .board-text { font: 600 12.5px var(--sans); fill: var(--text-dim); }
+    .mini-boards { display: grid; gap: 10px; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 12px 0; }
+    .mini-boards figure { margin: 0; text-align: center; font-size: 12.5px; color: var(--text-dim); line-height: 1.3; }
+    .mini-boards svg { width: 100%; max-width: 130px; height: auto; }
+    .mini-boards b { display: block; color: var(--text); }
+    @media (max-width: 640px) { .mini-boards { grid-template-columns: repeat(2, minmax(0, 1fr)); } .board-text { font-size: 15px; } }
+
+    /* Weight bars */
+    .wbar { fill: var(--param); transition: y .15s, height .15s; }
+    .wname { font: 12px var(--mono); fill: var(--param); }
+    @media (max-width: 640px) { .wname { font-size: 15px; } }
+
+    /* L1 / L2 picture */
+    .geo-svg { touch-action: none; user-select: none; cursor: crosshair; }
+    .region { fill: color-mix(in srgb, var(--param) 20%, transparent); stroke: var(--param); stroke-width: 2; }
+    .level { fill: none; stroke: var(--loss); stroke-width: 1.2; opacity: .5; }
+    .level.touch { stroke-width: 2.5; opacity: 1; }
+    .handle { fill: var(--bg-sunken); stroke: var(--loss); stroke-width: 3; cursor: grab; touch-action: none; }
+    .answer { fill: var(--param); stroke: #0d1117; stroke-width: 2; }
+    .geo-label { font: 700 13px var(--sans); fill: var(--text); }
+    .zero-hit { color: var(--param); font-weight: 700; }
+    @media (max-width: 640px) { .geo-label { font-size: 17px; } }
+
+    .sym { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+    .sym .card { margin: 0; }
+    .sym .big-emoji { font-size: 1.6rem; line-height: 1; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="02-01-linear-regression.html">02-01 Linear regression</a>
+  <a href="02-02-loss-functions.html">02-02 Loss functions</a>
+  <a href="02-03-gradient-descent-deep-dive.html">02-03 Gradient descent</a>
+  <a href="02-04-logistic-regression.html">02-04 Logistic regression</a>
+  <a href="02-05-overfitting-and-regularization.html">02-05 Overfitting</a>
+  <a href="02-06-train-val-test-and-metrics.html">02-06 Train/val/test</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 02 · Lesson 05 · ~40 min</span>
+  <h1>Overfitting: memorizing vs learning</h1>
+  <p class="lede">A model can score perfectly on the data it trained on and still be useless on new data.
+    It <b>memorized</b> instead of <b>learning the pattern</b>. Here you see it happen, and three fixes (plus a toolbox) to stop it.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data / true y</span>
+    <span class="chip c-param">parameters (knobs)</span>
+    <span class="chip c-pred">prediction / fit</span>
+    <span class="chip c-loss">error / loss</span>
+    <span class="chip c-grad">gradient / update</span>
+    <span class="chip c-neutral">settings you pick: degree, λ · hidden truth</span>
+    <span class="chip c-train">this page: measured on training data</span>
+    <span class="chip c-val">this page: on validation data</span>
+    <span class="chip c-test">this page: on test data</span>
+  </div>
+
+  <div class="callout why">
+    <strong>You have shipped this bug</strong>
+    A test suite that only passes on its fixture data. A service tuned for one load-test profile that falls over on real traffic.
+    Both look great on what they were tuned on. Neither <b>generalizes</b>. Overfitting is the same thing in ML.
+  </div>
+
+  <!-- ─────────────────────────────── 1. Main demo -->
+  <h2>1. Turn up the model's flexibility</h2>
+  <p>15 noisy <span class="s-data">points</span> from a <span class="s-neutral">hidden curve</span>. We fit a polynomial.
+    It is still linear regression (02-01): the features are <span class="s-data">x</span>, <span class="s-data">x²</span>, <span class="s-data">x³</span> …</p>
+  <div class="formula" id="poly-formula">
+    <span class="eq"><span class="s-pred" data-sym="yhat">ŷ</span> = <span class="s-param" data-sym="w0">w<sub>0</sub></span> + <span data-sym="t1"><span class="s-param">w<sub>1</sub></span>·<span class="s-data">x</span></span></span>
+    <span class="eq cont">+ <span data-sym="t2"><span class="s-param">w<sub>2</sub></span>·<span class="s-data">x²</span></span> + <span data-sym="rest">… + <span class="s-param">w<sub><span class="s-neutral" data-sym="d">d</span></sub></span>·<span class="s-data">x<sup><span class="s-neutral" data-sym="d">d</span></sup></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">d</dt><dd><b>degree</b>. How many bends the curve may have. More degree = more <span class="s-param">knobs</span> = more flexible. You pick it; the machine does not learn it.</dd>
+    <dt class="s-param">w<sub>j</sub></dt><dd>one knob per power of x. Found by least squares (lowest MSE on the training points).</dd>
+    <dt class="s-train">train</dt><dd><span class="s-loss">MSE</span> on the 15 points the model saw.</dd>
+    <dt class="s-val">val</dt><dd><span class="s-loss">MSE</span> on 60 held-out <b>validation</b> points it never saw. You use it to <b>pick</b> <span class="s-neutral">d</span>.</dd>
+    <dt class="s-test">test</dt><dd><span class="s-loss">MSE</span> on 200 fresh points it never saw: "the future". <b>This is the one that matters.</b> You look at it <b>once</b>, after you picked.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="fit-svg" viewBox="0 0 560 400" role="img" aria-label="Noisy points and the fitted polynomial"></svg>
+          <p class="legendline"><span class="s-data">●</span> training points · <span class="s-pred">━</span> the fit ·
+            <span class="s-neutral">┅</span> hidden truth · <span class="s-val">○</span> validation points</p></div>
+        <div id="fit-degree"></div>
+        <div class="btn-row">
+          <button class="primary" id="fit-sweep">▶ Sweep degree 1 → 12</button>
+          <button id="fit-new">🎲 New training data</button>
+          <button id="fit-reset">↺ Reset</button>
+        </div>
+        <div class="btn-row">
+          <button id="fit-truth" aria-pressed="true">hidden truth</button>
+          <button id="fit-val" aria-pressed="false">validation points</button>
+        </div>
+      </div>
+      <div>
+        <div class="readout tight">
+          <span><span class="s-param">knobs</span> <b class="s-param" id="fit-knobs"></b></span>
+          <span><span class="s-train">train</span> MSE <b class="s-train" id="fit-train"></b></span>
+          <span><span class="s-val">val</span> MSE <b class="s-val" id="fit-valmse"></b></span>
+        </div>
+        <p class="status" id="fit-status"></p>
+        <div class="stage"><svg id="u-svg" viewBox="0 0 560 340" role="img" aria-label="Train and validation error for every degree"></svg>
+          <p class="legendline"><span class="s-train">━</span> train error · <span class="s-val">━</span> validation error ·
+            ★ lowest validation error = the degree you pick · ▲ off the chart</p></div>
+        <div class="readout tight">
+          <span>Final score, measured once: <span class="s-test">test</span> MSE of ★ (degree <b class="s-neutral" id="fit-pick"></b>) <b class="s-test" id="fit-testmse"></b></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="tryit">
+    <strong>Find the sweet spot</strong>
+    <ol>
+      <li>Degree 1: a straight line. It cannot bend. <b>Both</b> errors are high.</li>
+      <li>Drag up to 3–5. The fit follows the hidden curve. Both errors are low.</li>
+      <li>Drag to 12. The fit hits every point (<span class="s-train">train</span> error far below the noise floor: lower than the true curve itself would score) and goes wild between them (<span class="s-val">validation</span> error explodes).</li>
+      <li>Watch the right chart: <span class="s-train">train</span> only goes down. <span class="s-val">validation</span> makes a <b>U</b>.</li>
+      <li>★ = the bottom of the U = the degree you pick. Only then read the <span class="s-test">test</span> score below the chart.</li>
+    </ol>
+  </div>
+
+  <div class="sym">
+    <div class="card"><span class="big-emoji">📏</span><h4>Underfit</h4>
+      Too simple. Misses the pattern.<br><span class="s-train">train</span> high · <span class="s-test">test</span> high.</div>
+    <div class="card"><span class="big-emoji">✅</span><h4>Good fit</h4>
+      Learned the pattern, ignored the noise.<br><span class="s-train">train</span> low · <span class="s-test">test</span> low.</div>
+    <div class="card"><span class="big-emoji">🌀</span><h4>Overfit</h4>
+      Memorized the noise too.<br><span class="s-train">train</span> far below the noise floor · <span class="s-test">test</span> high. <b>The gap is the symptom.</b></div>
+  </div>
+
+  <div class="callout why">
+    <strong>Why can't we just watch the training error?</strong>
+    Because it always improves with more knobs. With 15 points and enough knobs the curve can pass through every point, noise included.
+    Only data the model <b>did not train on</b> shows if it learned or memorized.
+  </div>
+  <div class="callout warn">
+    <strong>Pick with validation, score with test</strong>
+    <span class="s-val">Validation</span> error stands in for <span class="s-test">test</span> error while you choose: both are measured on points the model did not train on, so both make the U.<br>
+    <b>Never pick the degree (or any setting) on the test set.</b> The winner would partly be the one that got lucky on those 200 points.
+    The test set has then <b>leaked</b> into your choice, and its score looks better than real life
+    (<a href="02-06-train-val-test-and-metrics.html#leak-k">02-06 · Leak 5</a>).<br>
+    So: <span class="s-train">train</span> fits the knobs, <span class="s-val">validation</span> picks the settings, <span class="s-test">test</span> is touched <b>once</b>, at the end.
+    Too little data to spare a validation pile? <a href="02-06-train-val-test-and-metrics.html#kf-svg">k-fold cross-validation (02-06 §3)</a> takes turns inside the training data instead.
+  </div>
+
+  <!-- ─────────────────────────────── 2. Bias / variance -->
+  <h2>2. Two ways to miss: bias and variance</h2>
+  <p>Imagine training the same model on many different samples of data. Each trained model is one <span class="s-pred">dart</span>. The bullseye is the truth.</p>
+  <div class="mini-boards" id="mini-boards"></div>
+  <dl class="legend">
+    <dt class="s-loss">bias</dt><dd>the darts land in the <b>same wrong place</b>. The model is too stiff to reach the truth. = underfit.</dd>
+    <dt class="s-loss">variance</dt><dd>the darts are <b>scattered</b>. The model changes a lot when the data changes a little. = overfit.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="btn-row" id="bv-degrees">
+      <span class="muted small">Model:</span>
+      <button data-deg="1">degree 1</button>
+      <button data-deg="4">degree 4</button>
+      <button data-deg="12">degree 12</button>
+    </div>
+    <div class="two-col">
+      <div class="stage"><svg id="bv-svg" viewBox="0 0 560 400" role="img" aria-label="Many fits, one per re-sampled dataset"></svg>
+        <p class="legendline"><span class="s-pred">━</span> newest fit · thin green = earlier fits ·
+          <b>┅</b> white = average of all fits · A, B = where the dart is measured</p></div>
+      <div>
+        <div class="stage"><svg id="bv-board" viewBox="0 0 320 320" role="img" aria-label="Dartboard of prediction errors"></svg>
+          <p class="legendline">dart = (<span class="s-loss">error</span> at A, <span class="s-loss">error</span> at B) of one fit ·
+            ✕ = average dart · <span class="s-loss">━</span> bias · <span class="s-loss">◌</span> spread (variance)</p></div>
+        <div class="formula sm" style="white-space: normal">
+          <span class="eq"><span class="s-loss">average miss²</span> = <span class="s-loss">bias²</span> + <span class="s-loss">variance</span></span>
+          <span class="eq"><span class="live" id="bv-live"></span></span>
+        </div>
+        <p class="status" id="bv-status"></p>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="bv-one">🎲 Re-sample the data</button>
+      <button id="bv-many">▶ 30 re-samples</button>
+      <button id="bv-reset">↺ Reset</button>
+      <span class="muted small" id="bv-count"></span>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Throw darts</strong>
+    <ol>
+      <li><b>Degree 1</b>, 30 re-samples. Tight cluster, far from the bullseye. All lines look the same, all wrong. High bias.</li>
+      <li><b>Degree 12</b>. The fit jumps around with every new sample. Darts everywhere. High variance.</li>
+      <li><b>Degree 4</b>. Tight <b>and</b> centered. The white average sits on the hidden truth.</li>
+    </ol>
+  </div>
+  <p>The darts measure the miss against the hidden truth. Real test points are noisy themselves, so one more part is added:</p>
+  <div class="formula sm" id="bv-formula">
+    <span class="eq"><span class="s-test" data-sym="test">test error</span> = <span class="s-loss" data-sym="bias">bias²</span> + <span class="s-loss" data-sym="var">variance</span></span>
+    <span class="eq cont">+ <span class="s-neutral" data-sym="noise">noise</span></span>
+  </div>
+  <div class="callout math">
+    <strong>The bias–variance trade-off</strong>
+    <span class="mexpr"><span class="s-test">test error</span> = <span class="s-loss">bias²</span> + <span class="s-loss">variance</span> + <span class="s-neutral">noise</span></span>.
+    More flexible → bias falls, variance rises. That is why test error is a <b>U</b>.
+    <span class="s-neutral">Noise</span> is the randomness in the data itself. No model can remove it.
+  </div>
+
+  <!-- ─────────────────────────────── 3. More data -->
+  <h2>3. Fix 1: more data</h2>
+  <p>A flexible model memorizes when it has few points. Give it many points and the noise averages out. It has to follow the pattern.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="nd-svg" viewBox="0 0 560 400" role="img" aria-label="Degree 9 fit with more and more points"></svg></div>
+        <div id="nd-slider"></div>
+        <div class="btn-row">
+          <button class="primary" id="nd-play">▶ Add data</button>
+          <button id="nd-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="readout tight">
+          <span>degree <b class="s-neutral">9</b></span>
+          <span><span class="s-train">train</span> MSE <b class="s-train" id="nd-train"></b></span>
+          <span><span class="s-test">test</span> MSE <b class="s-test" id="nd-test"></b></span>
+        </div>
+        <p class="status" id="nd-status"></p>
+        <div class="stage"><svg id="nd-chart" viewBox="0 0 560 340" role="img" aria-label="Train and test error against the number of training points"></svg>
+          <p class="legendline"><span class="s-train">━</span> train · <span class="s-test">━</span> test ·
+            <span class="s-neutral">┅</span> noise floor (best possible) · ▲ off the chart</p></div>
+      </div>
+    </div>
+  </div>
+  <div class="callout why">
+    <strong>Read this chart like a dashboard</strong>
+    It is called a <b>learning curve</b>. A big gap between <span class="s-train">train</span> and <span class="s-test">test</span> = overfitting → more data helps.
+    Both lines high and close together = underfitting → more data will <b>not</b> help; use a more flexible model.
+  </div>
+
+  <!-- ─────────────────────────────── 4. Regularization -->
+  <h2 id="regularization">4. Fix 2: regularization (punish big weights)</h2>
+  <p>Look at what the wild degree-12 fit needs: <span class="s-param">weights</span> in the hundreds and thousands, one huge plus cancelling one huge minus.
+    Idea: make big weights <b>cost</b> something. Add a penalty to the loss.</p>
+  <div class="formula" id="ridge-formula">
+    <span class="eq"><span class="s-loss" data-sym="loss">Loss</span> = <span class="s-loss" data-sym="mse">MSE</span></span>
+    <span class="eq cont">+ <span data-sym="pen"><span class="s-neutral" data-sym="lam">λ</span> · <span data-sym="sumsq"><span class="big s-neutral">Σ</span> <span class="s-param">w<sub>j</sub></span><sup>2</sup></span></span></span>
+    <span class="eq"><span class="live" id="rg-live"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-loss">MSE</dt><dd>"fit the training data". Same as before.</dd>
+    <dt class="s-param">Σ w<sub>j</sub>²</dt><dd>"keep the weights small". Sum of squared weights, also written ‖w‖² (the <b>squared</b> ℓ2 norm). (w<sub>0</sub>, the intercept, is left out: it is only the base level of <span class="s-data">y</span>, not a link between a feature and <span class="s-data">y</span>.)</dd>
+    <dt class="s-neutral">λ</dt><dd><b>lambda</b>. The exchange rate between the two goals. 0 = no penalty. Big = flat line. You pick it, on <span class="s-val">validation</span> data.</dd>
+  </dl>
+  <p class="muted small">This is <b>L2 regularization</b>. With linear regression it is called <b>ridge</b>. In deep learning the same idea is called <b>weight decay</b>.</p>
+
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="rg-svg" viewBox="0 0 560 400" role="img" aria-label="Degree 12 fit with a ridge penalty"></svg></div>
+        <div id="rg-slider"></div>
+        <div class="btn-row">
+          <button class="primary" id="rg-play">▶ Sweep λ</button>
+          <button id="rg-best">★ Best λ</button>
+          <button id="rg-reset">↺ Reset</button>
+        </div>
+        <div class="readout tight">
+          <span>degree <b class="s-neutral">12</b></span>
+          <span><span class="s-train">train</span> MSE <b class="s-train" id="rg-train"></b></span>
+          <span><span class="s-val">val</span> MSE <b class="s-val" id="rg-val"></b></span>
+        </div>
+        <p class="status" id="rg-status"></p>
+        <div class="readout tight">
+          <span>Final score, measured once: <span class="s-test">test</span> MSE of ★ (λ = <b class="s-neutral" id="rg-pick"></b>) <b class="s-test" id="rg-test"></b></span>
+        </div>
+      </div>
+      <div>
+        <div class="stage"><svg id="rg-bars" viewBox="0 0 560 300" role="img" aria-label="Bar chart of the 12 weights"></svg>
+          <p class="legendline"><span class="s-param">▮</span> the weights w<sub>1</sub> … w<sub>12</sub>. The axis is a log scale: each line is 10× bigger.</p></div>
+        <div class="stage"><svg id="rg-chart" viewBox="0 0 560 300" role="img" aria-label="Train and validation error against lambda"></svg>
+          <p class="legendline"><span class="s-train">━</span> train · <span class="s-val">━</span> validation · ★ lowest validation error = the λ you pick · ▲ off the chart</p></div>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Shrink the wiggle</strong>
+    <ol>
+      <li>λ = 0: the wild fit from section 1. Bars in the thousands.</li>
+      <li>Drag λ up slowly. The bars shrink, the curve calms down, <span class="s-val">validation</span> error drops.</li>
+      <li>Keep going. Now the penalty wins: the curve goes flat and underfits. <span class="s-val">Validation</span> error is a U again.</li>
+      <li>Press <b>★ Best λ</b>: the bottom of the U on the <span class="s-val">validation</span> points (the same 60 as in section 1). Only then read the <span class="s-test">test</span> score.</li>
+    </ol>
+  </div>
+  <div class="callout why">
+    <strong>Why do small weights mean a smooth curve?</strong>
+    A sharp wiggle needs a steep slope, and steep slopes need big weights. Cap the weights and the model can only draw gentle shapes.
+    Like a rate limiter: the model may still react to the data, just not violently.
+  </div>
+  <div class="callout warn">
+    <strong>How to choose λ: validation or k-fold, never the test set</strong>
+    Try a grid of λ values. Measure each on <span class="s-val">validation</span> data, or with
+    <a href="02-06-train-val-test-and-metrics.html#kf-svg">k-fold cross-validation (02-06 §3)</a> when data is scarce. Keep the λ with the lowest error.
+    Then refit with that λ on all the non-test data, and score <b>once</b> on the <span class="s-test">test</span> set.<br>
+    Picking λ on the test set <b>leaks</b>: the test score then flatters the model (<a href="02-06-train-val-test-and-metrics.html#leak-k">02-06 · Leak 5</a>).
+  </div>
+  <div class="callout book">
+    <strong>ISLP writes the same thing differently</strong>
+    ISLP = James, Witten, Hastie, Tibshirani &amp; Taylor, <i>An Introduction to Statistical Learning, with Applications in Python</i>, section 6.2. Its weights are β<sub>j</sub>, its intercept β<sub>0</sub>.
+    <ul>
+      <li><b>RSS instead of MSE.</b> ISLP: RSS + λ·Σβ<sub>j</sub>², with RSS = the <b>sum</b> of squared misses. Here: <span class="s-loss">MSE</span> + <span class="s-neutral">λ</span>·Σ<span class="s-param">w<sub>j</sub></span>², and MSE = RSS ÷ n.
+        Same best weights when <b>λ here = λ in ISLP ÷ n</b>. So the same number is n times stronger here.
+        This page: n = <span id="x2-n"></span>, so ★ λ = <span class="s-neutral" id="x2-ours"></span> here is λ = <span class="s-neutral" id="x2-islp"></span> in ISLP.</li>
+      <li><b>Names for λ.</b> ISLP: the <b>tuning parameter</b>. scikit-learn: <code>alpha</code>. <code>Ridge(alpha=…)</code> uses ISLP's scale (alpha = n · our λ).
+        <code>Lasso(alpha=…)</code> minimizes RSS ÷ (2n) + alpha·Σ|w|, so alpha = our λ ÷ 2.</li>
+      <li><b>The intercept is not penalized</b> in ISLP either. Its reason: β<sub>0</sub> is just the mean level of y when every feature is 0. With centered features (each column has mean 0), β<sub>0</sub> = the mean of y for every λ.</li>
+      <li><b>Choosing λ.</b> ISLP: cross-validation error for a grid of λ, pick the lowest, refit on all the data. Here: one validation pile of 60 points, to keep the picture simple.</li>
+      <li><b>The general shape</b> is "loss + λ · penalty". Ridge and lasso are two cases; the loss can be any loss (ISLP eq. 9.26).</li>
+    </ul>
+  </div>
+
+  <h3>L1 (lasso): some weights become exactly 0</h3>
+  <p>Change the penalty from squares to absolute values: <span class="mexpr"><span class="s-neutral">λ</span> · Σ |<span class="s-param">w<sub>j</sub></span>|</span>.
+    Small change, different result: L1 switches useless weights <b>off</b>. Picture it with two weights.</p>
+  <div class="formula sm" id="l1-formula">
+    <span class="eq"><span class="s-loss" data-sym="loss">Loss</span> = <span class="s-loss" data-sym="mse">MSE</span></span>
+    <span class="eq cont">+ <span data-sym="pen"><span class="s-neutral" data-sym="lam">λ</span> · <span data-sym="sum"><span class="big s-neutral">Σ</span> <span data-sym="abs">|<span class="s-param">w<sub>j</sub></span>|</span></span></span></span>
+  </div>
+  <div class="card">
+    <div class="grid">
+      <div>
+        <div class="stage"><svg class="geo-svg" id="geo-l2" viewBox="0 0 360 360" role="img" aria-label="L2: loss contours touching a circle"></svg></div>
+        <div class="readout tight"><b>L2 · circle</b> <span id="geo-l2-out"></span></div>
+      </div>
+      <div>
+        <div class="stage"><svg class="geo-svg" id="geo-l1" viewBox="0 0 360 360" role="img" aria-label="L1: loss contours touching a diamond"></svg></div>
+        <div class="readout tight"><b>L1 · diamond</b> <span id="geo-l1-out"></span></div>
+      </div>
+    </div>
+    <p class="legendline"><span class="s-loss">rings</span> = equal training loss, lowest at the <span class="s-loss">○</span> (drag it) ·
+      <span class="s-param">shaded</span> = weights the penalty allows · <span class="s-param">●</span> = the answer: lowest loss inside the shape</p>
+    <div class="controls"><div id="geo-size"></div></div>
+    <div class="btn-row"><button id="geo-reset">↺ Reset</button></div>
+  </div>
+  <div class="callout math">
+    <strong>Why the diamond gives zeros</strong>
+    The answer is where the smallest <span class="s-loss">ring</span> touches the <span class="s-param">shape</span>.
+    A circle is round, so the touch point is almost never on an axis. A diamond has <b>corners on the axes</b>, and a ring usually hits a corner first.
+    On a corner one weight is exactly 0. That feature is dropped: free <b>feature selection</b>.
+    With more than two weights the circle becomes a ball and the diamond a shape with many corners (a polytope). The corners still sit where weights are 0.
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>Penalty</th><th>Effect on weights</th><th>Use when</th></tr>
+    <tr><td><b>L2</b> · ridge</td><td><span class="mexpr">λ · Σ <span class="s-param">w</span>²</span></td><td>all shrink, none hit 0</td><td>default choice</td></tr>
+    <tr><td><b>L1</b> · lasso</td><td><span class="mexpr">λ · Σ |<span class="s-param">w</span>|</span></td><td>some become exactly 0</td><td>many features, few matter</td></tr>
+  </table></div>
+
+  <!-- ─────────────────────────────── 5. Early stopping -->
+  <h2>5. Fix 3: early stopping</h2>
+  <p>Same 15 points, same degree 12. This time we train with gradient descent (<a href="02-03-gradient-descent-deep-dive.html">02-03</a>), step by step.
+    GD learns the big pattern first and the noise later. So: watch the loss on held-out <span class="s-val">validation</span> data and <b>stop when it starts rising</b>.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="es-svg" viewBox="0 0 560 400" role="img" aria-label="The fit at the current epoch"></svg>
+          <p class="legendline"><span class="s-data">●</span> training points · <span class="s-val">○</span> validation points · <span class="s-pred">━</span> fit at this epoch</p></div>
+        <div id="es-epoch"></div>
+        <div id="es-patience" style="margin-top:8px"></div>
+      </div>
+      <div>
+        <div class="stage"><svg id="es-chart" viewBox="0 0 560 340" role="img" aria-label="Train and validation loss against epochs"></svg>
+          <p class="legendline"><span class="s-train">━</span> train loss · <span class="s-val">━</span> validation loss ·
+            ★ best checkpoint · <span class="s-loss">┃</span> stop · epoch axis: each line = 10× more</p></div>
+        <div class="readout tight">
+          <span>epoch <b id="es-ep"></b></span>
+          <span><span class="s-train">train</span> <b class="s-train" id="es-train"></b></span>
+          <span><span class="s-val">val</span> <b class="s-val" id="es-val"></b></span>
+        </div>
+        <p class="status" id="es-status"></p>
+        <div class="btn-row">
+          <button class="primary" id="es-play">▶ Train</button>
+          <button id="es-more">▶▶ Keep training anyway</button>
+          <button id="es-reset">↺ Reset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <dl class="legend">
+    <dt class="s-val">val</dt><dd>loss on 60 points that are <b>not</b> used for training. A live preview of the test error.</dd>
+    <dt class="s-neutral">patience</dt><dd>how many checks without a new best we tolerate before stopping. Curves are bumpy; do not stop on the first bad check.</dd>
+    <dt>★</dt><dd>the <b>best checkpoint</b>. Save the weights there. After stopping, roll back to it.</dd>
+  </dl>
+  <div class="callout why">
+    <strong>It is a canary rollback</strong>
+    Deploy step by step, watch a metric that the rollout cannot game, stop when it degrades, roll back to the last good build.
+    <span class="s-train">Train</span> loss is the build's own unit tests. <span class="s-val">Validation</span> loss is the canary.
+  </div>
+  <p class="muted small">Detail: for gradient descent the features are Chebyshev polynomials, a better-scaled version of x, x², x³ …
+    Same curves are possible; GD just moves faster. Validation vs test: next lesson.</p>
+
+  <!-- ─────────────────────────────── 6. Toolbox -->
+  <h2>6. The anti-overfitting toolbox</h2>
+  <div class="table-scroll"><table>
+    <tr><th>Tool</th><th>What it does</th><th>Dev analogy</th></tr>
+    <tr><td><b>More data</b></td><td>noise averages out; memorizing gets too expensive</td><td>more test cases, more traffic profiles</td></tr>
+    <tr><td><b>Simpler model</b></td><td>fewer knobs, less room to memorize</td><td>fewer config flags to mis-tune</td></tr>
+    <tr><td><b>L2 / L1 penalty</b></td><td>keeps weights small (L1: switches some off)</td><td>rate limiter / resource quota</td></tr>
+    <tr><td><b>Early stopping</b></td><td>stop training when validation loss rises</td><td>canary + rollback</td></tr>
+    <tr><td><b>Dropout</b></td><td>randomly mutes parts of a neural network while training</td><td>chaos testing · module 03</td></tr>
+  </table></div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Overfitting</b> = memorizing the training data, noise included. <span class="s-train">Train</span> error low, <span class="s-test">test</span> error high.</li>
+      <li><b>Underfitting</b> = model too simple. Both errors high.</li>
+      <li>More flexibility: <span class="s-train">train</span> error only falls; <span class="s-test">test</span> error is a <b>U</b>. Aim for the bottom of the U.</li>
+      <li><span class="s-loss">Bias</span> = always wrong the same way. <span class="s-loss">Variance</span> = result jumps when the data changes. Test error = bias² + variance + noise.</li>
+      <li>More data shrinks variance. It does not fix bias.</li>
+      <li><b>L2</b>: <span class="mexpr"><span class="s-loss">Loss</span> = <span class="s-loss">MSE</span> + <span class="s-neutral">λ</span>·Σ<span class="s-param">w</span>²</span>. Shrinks all weights. <b>L1</b>: Σ|<span class="s-param">w</span>| pushes some to exactly 0.</li>
+      <li><b>Early stopping</b>: stop when <span class="s-val">validation</span> loss rises; keep the best checkpoint.</li>
+      <li>Degree, λ and patience are <span class="s-neutral">settings you choose</span> (hyperparameters). Pick them on <span class="s-val">validation</span> data or with k-fold. The <span class="s-test">test</span> set only gives the final score, once. More: next lesson.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/02-05_overfitting_and_regularization.py</code></strong><br>
+    You code polynomial features, least squares, the ridge solution and early stopping, then print the U-curve for this lesson's data, pick the degree and λ on validation data and score them once on the test set.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="02-04-logistic-regression.html"><small>◀ Previous</small>02-04 · Logistic regression</a>
+    <a class="next" href="02-06-train-val-test-and-metrics.html"><small>Next ▶</small>02-06 · Train / validation / test, and how to measure a model</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+/* Pure math for this lesson. No DOM, so it can be tested from node against NumPy
+   (there: globalThis.AiLab = require("assets/lab.js") first). */
+const Fit = (() => {
+  const { rng } = AiLab;   // seeded random numbers: every reload shows the same data
+
+  const NOISE = 0.25;                            // standard deviation of the noise
+  const truth = (x) => Math.sin(Math.PI * x);    // the hidden curve
+
+  /* n noisy points. spread = true: one point in every equal slice of x. */
+  function sample(n, seed, spread = true) {
+    const r = rng(seed);
+    const points = [];
+    for (let i = 0; i < n; i += 1) {
+      const x = spread ? -1 + (2 * (i + r())) / n : -1 + 2 * r();
+      points.push({ x, y: truth(x) + NOISE * r.normal() });
+    }
+    return points;
+  }
+
+  /* Least squares  min ‖A·w − b‖²  by Householder QR. Stable: it never forms AᵀA. */
+  function lstsq(A, b) {
+    const m = A.length, n = A[0].length;
+    const R = A.map((row) => row.slice());
+    const q = b.slice();
+    for (let k = 0; k < n; k += 1) {
+      let norm = 0;
+      for (let i = k; i < m; i += 1) norm += R[i][k] * R[i][k];
+      norm = Math.sqrt(norm);
+      if (norm === 0) continue;
+      const alpha = R[k][k] > 0 ? -norm : norm;
+      const v = new Array(m).fill(0);
+      v[k] = R[k][k] - alpha;
+      for (let i = k + 1; i < m; i += 1) v[i] = R[i][k];
+      let vv = 0;
+      for (let i = k; i < m; i += 1) vv += v[i] * v[i];
+      if (vv === 0) continue;
+      for (let j = k; j < n; j += 1) {
+        let dot = 0;
+        for (let i = k; i < m; i += 1) dot += v[i] * R[i][j];
+        const f = (2 * dot) / vv;
+        for (let i = k; i < m; i += 1) R[i][j] -= f * v[i];
+      }
+      let dot = 0;
+      for (let i = k; i < m; i += 1) dot += v[i] * q[i];
+      const f = (2 * dot) / vv;
+      for (let i = k; i < m; i += 1) q[i] -= f * v[i];
+    }
+    const w = new Array(n).fill(0);
+    for (let k = n - 1; k >= 0; k -= 1) {
+      let s = q[k];
+      for (let j = k + 1; j < n; j += 1) s -= R[k][j] * w[j];
+      w[k] = R[k][k] === 0 ? 0 : s / R[k][k];
+    }
+    return w;
+  }
+
+  /* Fit  ŷ = w0 + w1·x + … + wd·x^d  by minimizing  MSE + λ·Σ w_j²  (j ≥ 1; w0 is not punished).
+     MSE = (1/n)·‖Xw − y‖², so this equals least squares with d extra rows  √(n·λ)·w_j = 0. */
+  function polyfit(points, degree, lambda = 0) {
+    const A = points.map((p) => {
+      const row = [1];
+      for (let j = 1; j <= degree; j += 1) row.push(row[j - 1] * p.x);
+      return row;
+    });
+    const b = points.map((p) => p.y);
+    if (lambda > 0) {
+      const strength = Math.sqrt(points.length * lambda);
+      for (let j = 1; j <= degree; j += 1) {
+        const row = new Array(degree + 1).fill(0);
+        row[j] = strength;
+        A.push(row);
+        b.push(0);
+      }
+    }
+    return lstsq(A, b);
+  }
+
+  function polyval(w, x) {
+    let y = 0;
+    for (let j = w.length - 1; j >= 0; j -= 1) y = y * x + w[j];
+    return y;
+  }
+
+  function mse(points, w, predict = polyval) {
+    let sum = 0;
+    for (const p of points) sum += (predict(w, p.x) - p.y) ** 2;
+    return sum / points.length;
+  }
+
+  /* Chebyshev features T0..Td (better scaled than x, x², …) for the gradient-descent demo. */
+  function chebRow(x, degree) {
+    const row = [1, x];
+    for (let j = 2; j <= degree; j += 1) row.push(2 * x * row[j - 1] - row[j - 2]);
+    return row.slice(0, degree + 1);
+  }
+  function chebval(w, x) {
+    const row = chebRow(x, w.length - 1);
+    let y = 0;
+    for (let j = 0; j < w.length; j += 1) y += w[j] * row[j];
+    return y;
+  }
+
+  /* Plain gradient descent on the training MSE, from w = 0. Returns a snapshot at every epoch in `epochs`. */
+  function gdTrajectory(train, val, degree, learningRate, epochs) {
+    const k = degree + 1, n = train.length;
+    const X = train.map((p) => chebRow(p.x, degree));
+    const G = Array.from({ length: k }, () => new Array(k).fill(0));   // XᵀX / n
+    const c = new Array(k).fill(0);                                     // Xᵀy / n
+    X.forEach((row, i) => {
+      for (let a = 0; a < k; a += 1) {
+        c[a] += (row[a] * train[i].y) / n;
+        for (let b2 = 0; b2 < k; b2 += 1) G[a][b2] += (row[a] * row[b2]) / n;
+      }
+    });
+    let w = new Array(k).fill(0);
+    const snapshots = [];
+    let next = 0;
+    const last = epochs[epochs.length - 1];
+    for (let epoch = 0; epoch <= last; epoch += 1) {
+      if (epoch === epochs[next]) {
+        snapshots.push({ epoch, w: w.slice(), train: mse(train, w, chebval), val: mse(val, w, chebval) });
+        next += 1;
+      }
+      const stepped = new Array(k);
+      for (let a = 0; a < k; a += 1) {
+        let gradient = -c[a];
+        for (let b2 = 0; b2 < k; b2 += 1) gradient += G[a][b2] * w[b2];
+        stepped[a] = w[a] - learningRate * 2 * gradient;                // ∂MSE/∂w = 2·(G·w − c)
+      }
+      w = stepped;
+    }
+    return snapshots;
+  }
+
+  /* Early stopping. losses[i] = validation loss at check i.
+     best = check with the lowest loss so far; stop at the first check that is `patience` checks past the best. */
+  function earlyStop(losses, patience) {
+    let best = 0;
+    for (let i = 1; i < losses.length; i += 1) {
+      if (losses[i] < losses[best]) best = i;
+      else if (i - best >= patience) return { best, stop: i, stopped: true };
+    }
+    return { best, stop: losses.length - 1, stopped: false };
+  }
+
+  /* Two weights. Minimize the bowl  (w − c)ᵀ·A·(w − c)  inside a circle (L2) or a diamond (L1) of the given size. */
+  function bowl(A, c, w) {
+    const dx = w[0] - c[0], dy = w[1] - c[1];
+    return A[0][0] * dx * dx + 2 * A[0][1] * dx * dy + A[1][1] * dy * dy;
+  }
+  function constrained(A, c, size, kind) {
+    const inside = kind === "l1" ? Math.abs(c[0]) + Math.abs(c[1]) <= size : Math.hypot(c[0], c[1]) <= size;
+    if (inside) return [c[0], c[1]];
+    let best = null, bestLoss = Number.MAX_VALUE;
+    const consider = (w) => { const loss = bowl(A, c, w); if (loss < bestLoss) { bestLoss = loss; best = w; } };
+    if (kind === "l1") {
+      const corners = [[size, 0], [0, size], [-size, 0], [0, -size]];
+      for (let e = 0; e < 4; e += 1) {
+        const p = corners[e], q = corners[(e + 1) % 4];
+        const d = [q[0] - p[0], q[1] - p[1]], r = [p[0] - c[0], p[1] - c[1]];
+        const dAd = A[0][0] * d[0] * d[0] + 2 * A[0][1] * d[0] * d[1] + A[1][1] * d[1] * d[1];
+        const dAr = A[0][0] * d[0] * r[0] + A[0][1] * (d[0] * r[1] + d[1] * r[0]) + A[1][1] * d[1] * r[1];
+        const s = Math.max(0, Math.min(1, -dAr / dAd));               // exact best point on this edge
+        consider(s === 0 ? p : s === 1 ? q : [p[0] + s * d[0], p[1] + s * d[1]]);
+      }
+    } else {
+      const steps = 7200;
+      for (let i = 0; i < steps; i += 1) {
+        const angle = (2 * Math.PI * i) / steps;
+        consider([size * Math.cos(angle), size * Math.sin(angle)]);
+      }
+    }
+    return best;
+  }
+
+  return { rng, truth, sample, lstsq, polyfit, polyval, mse, chebRow, chebval, gdTrajectory, earlyStop, bowl, constrained, NOISE };
+})();
+if (typeof module !== "undefined") module.exports = Fit;
+</script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, clamp, fmt, svg } = AiLab;
+  const EX = {};   // the formula explainers (end of this script). Each render function below refreshes its own: the numbers stay live.
+
+  /* Error numbers range from 0.003 to millions: pick the digits by size. */
+  function num(value) {
+    if (value < 10) return fmt(value, 3);
+    if (value < 1000) return fmt(value, 1);
+    return Math.round(value).toLocaleString("en-US");
+  }
+
+  const X_LO = -1.07, X_HI = 1.07;
+  function pathOf(p, fn) {
+    let d = "";
+    for (let i = 0; i <= 260; i += 1) {
+      const x = X_LO + ((X_HI - X_LO) * i) / 260;
+      d += `${i ? "L" : "M"}${p.x(x).toFixed(1)},${p.y(clamp(fn(x), -40, 40)).toFixed(1)}`;
+    }
+    return d;
+  }
+  function drawDots(group, p, points, className, radius) {
+    group.replaceChildren();
+    for (const point of points) svg("circle", { class: className, cx: p.x(point.x).toFixed(1), cy: p.y(clamp(point.y, -9, 9)).toFixed(1), r: radius }, group);
+  }
+
+  /* The x–y picture used in every section: hidden truth, extra points, the fit, the training points. */
+  function fitPicture(svgNode) {
+    const p = AiLab.plot(svgNode, { xMin: X_LO, xMax: X_HI, yMin: -2.2, yMax: 2.2,
+      xTicks: [-1, -0.5, 0, 0.5, 1], yTicks: [-2, -1, 0, 1, 2], xLabel: "x (scaled to −1 … 1)", yLabel: "y" });
+    const truthLine = svg("path", { class: "truth-line", d: pathOf(p, Fit.truth) }, p.layer);
+    const under = svg("g", {}, p.layer);
+    const extra = svg("g", {}, p.layer);
+    const curve = svg("path", { class: "fit-line" }, p.layer);
+    const dots = svg("g", {}, p.layer);
+    return { p, truthLine, under, extra, curve, dots,
+      fit(fn) { curve.setAttribute("d", pathOf(p, fn)); },
+      points(points, radius = 5.5) { drawDots(dots, p, points, "pt", radius); } };
+  }
+
+  /* Small line chart: one polyline per series over fixed x positions, a cursor, a star, ▲ for off-chart values. */
+  function lineChart(svgNode, { count, labels, yMax, yTicks, xLabel, yLabel, series }) {
+    const p = AiLab.plot(svgNode, { xMin: -0.6, xMax: count - 0.4, yMin: 0, yMax, yTicks, xLabel, yLabel,
+      pad: { left: 50, right: 12, top: 22, bottom: 42 } });
+    labels.forEach((label, i) => {
+      if (label === "") return;
+      svg("line", { class: "gridline", x1: p.x(i), x2: p.x(i), y1: p.y(0), y2: p.y(yMax) }, svgNode);
+      svg("text", { class: "tick", x: p.x(i), y: p.y(0) + 15, "text-anchor": "middle" }, svgNode).textContent = label;
+    });
+    const extras = svg("g", {}, svgNode);
+    const lines = series.map((name) => svg("polyline", { class: `ln ${name}` }, p.layer));
+    const ups = svg("g", {}, svgNode);
+    const cursor = svg("line", { class: "cursor", y1: p.y(0), y2: p.y(yMax) }, svgNode);
+    const dots = series.map((name) => svg("circle", { class: `dot ${name}`, r: 5.5 }, svgNode));
+    const star = svg("text", { class: "star", "text-anchor": "middle" }, svgNode);
+    let data = series.map(() => []);
+    return { p, extras,
+      set(values) {
+        data = values;
+        ups.replaceChildren();
+        values.forEach((list, s) => {
+          lines[s].setAttribute("points", list.map((v, i) => `${p.x(i).toFixed(1)},${p.y(Math.min(v, yMax * 1.5)).toFixed(1)}`).join(" "));
+          list.forEach((v, i) => { if (v > yMax) svg("text", { class: `up ${series[s]}`, x: p.x(i), y: p.y(yMax) + 12, "text-anchor": "middle" }, ups).textContent = "▲"; });
+        });
+      },
+      cursor(index) {
+        cursor.setAttribute("x1", p.x(index)); cursor.setAttribute("x2", p.x(index));
+        dots.forEach((dot, s) => { dot.setAttribute("cx", p.x(index)); dot.setAttribute("cy", p.y(Math.min(data[s][index], yMax))); });
+      },
+      star(index, value) { star.setAttribute("x", p.x(index)); star.setAttribute("y", p.y(Math.min(value, yMax)) - 9); star.textContent = "★"; } };
+  }
+  const argmin = (list) => list.reduce((best, v, i) => (v < list[best] ? i : best), 0);
+  function toggleButton(id, onChange) {
+    const button = $(id);
+    button.addEventListener("click", () => {
+      const on = button.getAttribute("aria-pressed") !== "true";
+      button.setAttribute("aria-pressed", String(on));
+      onChange(on);
+    });
+    return { set(on) { button.setAttribute("aria-pressed", String(on)); onChange(on); } };
+  }
+
+  const TRAIN_SEED = 42, MAX_DEGREE = 12;
+  const TEST = Fit.sample(200, 1042, false);      // 200 fresh points: "the future". Never used to pick a setting (sections 1 and 4 score only the picked model on it).
+  const VAL = Fit.sample(60, 542, false);         // 60 held-out points: they pick the degree, λ and the early stop
+
+  /* ── 1. Degree slider + U chart ── */
+  const fitPic = fitPicture($("fit-svg"));
+  drawDots(fitPic.extra, fitPic.p, VAL, "pt-val", 3.5);
+  const uChart = lineChart($("u-svg"), { count: MAX_DEGREE, labels: Array.from({ length: MAX_DEGREE }, (_, i) => i + 1),
+    yMax: 0.6, yTicks: [0, 0.2, 0.4, 0.6], xLabel: "degree d  (flexibility →)", yLabel: "MSE", series: ["train", "val"] });
+  svg("text", { class: "zone", x: uChart.p.x(0) - 8, y: 14 }, $("u-svg")).textContent = "underfit";
+  svg("text", { class: "zone", x: uChart.p.x(MAX_DEGREE - 1) + 8, y: 14, "text-anchor": "end" }, $("u-svg")).textContent = "overfit";
+  let fitState;
+
+  function fitRefit() {
+    fitState.train = Fit.sample(15, fitState.seed);
+    fitState.weights = []; fitState.trainErr = []; fitState.valErr = [];
+    for (let degree = 1; degree <= MAX_DEGREE; degree += 1) {
+      const w = Fit.polyfit(fitState.train, degree);
+      fitState.weights.push(w);
+      fitState.trainErr.push(Fit.mse(fitState.train, w));
+      fitState.valErr.push(Fit.mse(VAL, w));
+    }
+    fitState.best = argmin(fitState.valErr);                                // picked on validation data …
+    fitState.finalTest = Fit.mse(TEST, fitState.weights[fitState.best]);    // … then the test set is used once, for that one model
+    fitPic.points(fitState.train);
+    uChart.set([fitState.trainErr, fitState.valErr]);
+    uChart.star(fitState.best, fitState.valErr[fitState.best]);
+    setText("fit-pick", fitState.best + 1); setText("fit-testmse", num(fitState.finalTest));
+  }
+  function fitRender() {
+    const i = fitDegree.value - 1;
+    const w = fitState.weights[i];
+    fitPic.fit((x) => Fit.polyval(w, x));
+    uChart.cursor(i);
+    setText("fit-knobs", i + 2);
+    setText("fit-train", num(fitState.trainErr[i]));
+    setText("fit-valmse", num(fitState.valErr[i]));
+    const status = $("fit-status");
+    const ratio = fitState.valErr[i] / fitState.valErr[fitState.best];
+    if (ratio <= 1.35) { status.className = "status good"; status.textContent = `Good fit. Validation error is near its lowest (★ = degree ${fitState.best + 1}).`; }
+    else if (i < fitState.best) { status.className = "status slow"; status.textContent = "Underfit. Too stiff to follow the curve. Both errors are high."; }
+    else { status.className = "status bad"; status.textContent = `Overfit. Train error looks great, validation error is ${fmt(fitState.valErr[i] / Math.max(fitState.trainErr[i], 1e-9), 0)}× bigger.`; }
+    if (EX.poly) EX.poly.refresh();
+  }
+  const fitDegree = AiLab.slider($("fit-degree"), { symbol: "d", label: "degree (flexibility)", kind: "neutral",
+    min: 1, max: MAX_DEGREE, step: 1, value: 1, format: (v) => String(v), onInput: fitRender });
+  const fitSweep = AiLab.ticker(() => {
+    if (fitDegree.value >= MAX_DEGREE) { fitSweepStop(); return false; }
+    fitDegree.set(fitDegree.value + 1); fitRender();
+    return true;
+  }, 650);
+  function fitSweepStop() { fitSweep.stop(); $("fit-sweep").textContent = "▶ Sweep degree 1 → 12"; }
+  $("fit-sweep").addEventListener("click", () => {
+    if (fitSweep.running) { fitSweepStop(); return; }
+    fitDegree.set(1); fitRender();
+    $("fit-sweep").textContent = "❚❚ Pause";
+    fitSweep.start();
+  });
+  $("fit-new").addEventListener("click", () => { fitState.seed += 1; fitRefit(); fitRender(); });
+  const truthToggle = toggleButton("fit-truth", (on) => { fitPic.truthLine.style.display = on ? "" : "none"; });
+  const valToggle = toggleButton("fit-val", (on) => { fitPic.extra.style.display = on ? "" : "none"; });
+  function fitReset() {
+    fitSweepStop();
+    fitState = { seed: TRAIN_SEED };
+    fitRefit(); fitDegree.reset(); truthToggle.set(true); valToggle.set(false); fitRender();
+  }
+  $("fit-reset").addEventListener("click", fitReset);
+  fitReset();
+
+  /* ── 2. Bias and variance ── */
+  function drawBoard(svgNode, size, darts, radius) {
+    const center = size / 2, outer = size * 0.44;
+    svg("circle", { class: "board-bg", cx: center, cy: center, r: outer }, svgNode);
+    [0.66, 0.33].forEach((f) => svg("circle", { class: "board-ring", cx: center, cy: center, r: outer * f }, svgNode));
+    svg("circle", { class: "bull", cx: center, cy: center, r: radius }, svgNode);
+    darts.forEach(([dx, dy]) => svg("circle", { class: "dart", cx: center + dx * outer, cy: center - dy * outer, r: radius }, svgNode));
+  }
+  (function miniBoards() {
+    const r = Fit.rng(9);
+    const cloud = (cx, cy, spread) => Array.from({ length: 9 }, () => [cx + spread * r.normal(), cy + spread * r.normal()].map((v) => clamp(v, -0.9, 0.9)));
+    const boards = [
+      ["low bias · low variance", "the goal", cloud(0, 0, 0.09)],
+      ["high bias · low variance", "underfit", cloud(0.5, 0.42, 0.09)],
+      ["low bias · high variance", "overfit", cloud(0, 0, 0.42)],
+      ["high bias · high variance", "worst of both", cloud(0.4, 0.3, 0.36)],
+    ];
+    for (const [title, sub, darts] of boards) {
+      const figure = AiLab.el("figure", "", `<svg viewBox="0 0 120 120" role="img" aria-label="${title}"></svg><b>${title}</b>${sub}`);
+      drawBoard(figure.querySelector("svg"), 120, darts, 4);
+      $("mini-boards").append(figure);
+    }
+  })();
+
+  const PROBE_A = -0.5, PROBE_B = 0.5, BOARD_UNITS = 1.0, BV_KEEP = 60;
+  const bvPic = fitPicture($("bv-svg"));
+  const bvMean = svg("path", { class: "mean-fit" }, bvPic.p.layer);
+  bvPic.p.layer.insertBefore(bvMean, bvPic.curve);
+  [[PROBE_A, "A"], [PROBE_B, "B"]].forEach(([x, name]) => {
+    svg("line", { class: "probe", x1: bvPic.p.x(x), x2: bvPic.p.x(x), y1: bvPic.p.y(-2.2), y2: bvPic.p.y(2.2) }, bvPic.under);
+    svg("text", { class: "probe-label", x: bvPic.p.x(x) + 5, y: bvPic.p.y(2.2) + 16 }, bvPic.under).textContent = name;
+  });
+  const boardSvg = $("bv-board"), BOARD = 320, BOARD_R = BOARD * 0.44;
+  drawBoard(boardSvg, BOARD, [], 5);
+  svg("text", { class: "board-text", x: BOARD - 4, y: BOARD - 6, "text-anchor": "end" }, boardSvg).textContent = "error at A →";
+  svg("text", { class: "board-text", x: 4, y: 14 }, boardSvg).textContent = "↑ error at B";
+  svg("text", { class: "board-text", x: BOARD / 2 - 9, y: BOARD / 2 - 9, "text-anchor": "end" }, boardSvg).textContent = "truth";
+  const varRing = svg("circle", { class: "var-ring" }, boardSvg);
+  const dartLayer = svg("g", {}, boardSvg);
+  const biasLine = svg("line", { class: "bias-line" }, boardSvg);
+  const meanMark = svg("path", { class: "mean-x" }, boardSvg);
+  const ghostLayer = svg("g", {}, bvPic.under);
+  let bv;
+  const boardXY = (a, b) => {                       // error pair → board pixels, kept on the board
+    const length = Math.hypot(a, b), limit = BOARD_UNITS * 1.08;
+    const k = length > limit ? limit / length : 1;
+    return [BOARD / 2 + (a * k / BOARD_UNITS) * BOARD_R, BOARD / 2 - (b * k / BOARD_UNITS) * BOARD_R];
+  };
+  function bvThrow(animated) {
+    const points = Fit.sample(15, 9000 + bv.degree * 1000 + bv.fits.length * 17);
+    const w = Fit.polyfit(points, bv.degree);
+    const dart = [Fit.polyval(w, PROBE_A) - Fit.truth(PROBE_A), Fit.polyval(w, PROBE_B) - Fit.truth(PROBE_B)];
+    bv.fits.push({ w, dart });
+    bv.points = points;
+    const path = pathOf(bvPic.p, (x) => Fit.polyval(w, x));
+    svg("path", { class: "ghost-fit", d: path }, ghostLayer);
+    const [cx, cy] = boardXY(dart[0], dart[1]);
+    svg("circle", { class: animated ? "dart new" : "dart", cx: cx.toFixed(1), cy: cy.toFixed(1), r: 5 }, dartLayer);
+    bvRender();
+  }
+  function bvRender() {
+    const n = bv.fits.length;
+    const last = bv.fits[n - 1];
+    bvPic.points(bv.points);
+    bvPic.fit((x) => Fit.polyval(last.w, x));
+    bvMean.setAttribute("d", pathOf(bvPic.p, (x) => bv.fits.reduce((sum, f) => sum + Fit.polyval(f.w, x), 0) / n));
+    const meanA = bv.fits.reduce((s, f) => s + f.dart[0], 0) / n, meanB = bv.fits.reduce((s, f) => s + f.dart[1], 0) / n;
+    const bias2 = meanA * meanA + meanB * meanB;
+    const variance = bv.fits.reduce((s, f) => s + (f.dart[0] - meanA) ** 2 + (f.dart[1] - meanB) ** 2, 0) / n;
+    const miss2 = bv.fits.reduce((s, f) => s + f.dart[0] ** 2 + f.dart[1] ** 2, 0) / n;
+    const [mx, my] = boardXY(meanA, meanB);
+    biasLine.setAttribute("x1", BOARD / 2); biasLine.setAttribute("y1", BOARD / 2);
+    biasLine.setAttribute("x2", mx.toFixed(1)); biasLine.setAttribute("y2", my.toFixed(1));
+    meanMark.setAttribute("d", `M${mx - 6},${my - 6} L${mx + 6},${my + 6} M${mx - 6},${my + 6} L${mx + 6},${my - 6}`);
+    varRing.setAttribute("cx", mx.toFixed(1)); varRing.setAttribute("cy", my.toFixed(1));
+    varRing.setAttribute("r", Math.min((Math.sqrt(variance) / BOARD_UNITS) * BOARD_R, BOARD).toFixed(1));
+    $("bv-live").innerHTML = `${num(miss2)} = <span class="s-loss">${num(bias2)}</span> + <span class="s-loss">${num(variance)}</span>`;
+    setText("bv-count", `${n} dataset${n === 1 ? "" : "s"} · degree ${bv.degree}`);
+    const status = $("bv-status");
+    if (n < 8) { status.className = "status muted"; status.textContent = "Throw more darts to see the pattern."; }
+    else if (bias2 > 2 * variance) { status.className = "status slow"; status.textContent = "High bias: a tight cluster in the wrong place. Underfit."; }
+    else if (variance > 0.06) { status.className = "status bad"; status.textContent = "High variance: the fit depends on which sample it got. Overfit."; }
+    else { status.className = "status good"; status.textContent = "Low bias and low variance: tight and on target."; }
+    if (EX.bv) EX.bv.refresh();
+  }
+  const bvRun = AiLab.ticker(() => {
+    bvThrow(true);
+    bv.left -= 1;
+    if (bv.left <= 0 || bv.fits.length >= BV_KEEP) { bvRunStop(); return false; }
+    return true;
+  }, 110);
+  function bvRunStop() { bvRun.stop(); $("bv-many").textContent = "▶ 30 re-samples"; }
+  function bvStart(degree, preload) {
+    bvRunStop();
+    bv = { degree, fits: [], points: [], left: 0 };
+    ghostLayer.replaceChildren(); dartLayer.replaceChildren();
+    document.querySelectorAll("#bv-degrees button").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.deg) === degree)));
+    for (let i = 0; i < preload; i += 1) bvThrow(false);
+  }
+  document.querySelectorAll("#bv-degrees button").forEach((b) => b.addEventListener("click", () => bvStart(Number(b.dataset.deg), 1)));
+  $("bv-one").addEventListener("click", () => { if (bv.fits.length < BV_KEEP) bvThrow(true); else setText("bv-count", `${BV_KEEP} datasets is enough. Press Reset to start again.`); });
+  $("bv-many").addEventListener("click", () => {
+    if (bvRun.running) { bvRunStop(); return; }
+    if (bv.fits.length >= BV_KEEP) bvStart(bv.degree, 1);
+    bv.left = 30;
+    $("bv-many").textContent = "❚❚ Pause";
+    bvRun.start();
+  });
+  $("bv-reset").addEventListener("click", () => bvStart(12, 10));
+  bvStart(12, 10);
+
+  /* ── 3. More data ── */
+  const ND_SIZES = [15, 20, 30, 50, 80, 120, 200, 300], ND_DEGREE = 9;
+  const ND_POOL = Fit.sample(300, 77, false);
+  const ndPic = fitPicture($("nd-svg"));
+  const ndFits = ND_SIZES.map((n) => { const part = ND_POOL.slice(0, n); const w = Fit.polyfit(part, ND_DEGREE); return { w, train: Fit.mse(part, w), test: Fit.mse(TEST, w) }; });
+  const ndChart = lineChart($("nd-chart"), { count: ND_SIZES.length, labels: ND_SIZES, yMax: 0.4, yTicks: [0, 0.1, 0.2, 0.3, 0.4],
+    xLabel: "number of training points", yLabel: "MSE", series: ["train", "test"] });
+  svg("line", { class: "floor", x1: ndChart.p.x(-0.6), x2: ndChart.p.x(ND_SIZES.length - 0.4), y1: ndChart.p.y(Fit.NOISE ** 2), y2: ndChart.p.y(Fit.NOISE ** 2) }, ndChart.extras);
+  ndChart.set([ndFits.map((f) => f.train), ndFits.map((f) => f.test)]);
+  function ndRender() {
+    const i = ndSlider.value, n = ND_SIZES[i], f = ndFits[i];
+    ndPic.points(ND_POOL.slice(0, n), n > 100 ? 3 : n > 40 ? 4 : 5.5);
+    ndPic.fit((x) => Fit.polyval(f.w, x));
+    ndChart.cursor(i);
+    setText("nd-train", num(f.train)); setText("nd-test", num(f.test));
+    const status = $("nd-status"), gap = f.test - f.train;
+    if (gap > 0.1) { status.className = "status bad"; status.textContent = "Huge gap: 10 knobs can memorize a handful of points."; }
+    else if (gap > 0.02) { status.className = "status slow"; status.textContent = "The gap is closing. Too many points to memorize."; }
+    else { status.className = "status good"; status.textContent = `Train ≈ test ≈ the noise floor (${fmt(Fit.NOISE ** 2, 4)}). Same model, no overfitting.`; }
+  }
+  const ndSlider = AiLab.slider($("nd-slider"), { symbol: "n", label: "training points", kind: "data",
+    min: 0, max: ND_SIZES.length - 1, step: 1, value: 0, format: (v) => String(ND_SIZES[v]), onInput: ndRender });
+  const ndRun = AiLab.ticker(() => {
+    if (ndSlider.value >= ND_SIZES.length - 1) { ndStop(); return false; }
+    ndSlider.set(ndSlider.value + 1); ndRender();
+    return true;
+  }, 800);
+  function ndStop() { ndRun.stop(); $("nd-play").textContent = "▶ Add data"; }
+  $("nd-play").addEventListener("click", () => {
+    if (ndRun.running) { ndStop(); return; }
+    ndSlider.set(0); ndRender();
+    $("nd-play").textContent = "❚❚ Pause";
+    ndRun.start();
+  });
+  $("nd-reset").addEventListener("click", () => { ndStop(); ndSlider.reset(); ndRender(); });
+  ndRender();
+
+  /* ── 4a. Ridge ── */
+  const RG_TRAIN = Fit.sample(15, TRAIN_SEED), RG_DEGREE = 12;
+  /* slider position 0 = no penalty; 1…37 = λ from 10⁻⁸ to 10 in quarter-decade steps */
+  const RG_LAMBDAS = [0, ...Array.from({ length: 37 }, (_, i) => 10 ** (-8 + i * 0.25))];
+  const rgFits = RG_LAMBDAS.map((lambda) => {
+    const w = Fit.polyfit(RG_TRAIN, RG_DEGREE, lambda);
+    return { lambda, w, train: Fit.mse(RG_TRAIN, w), val: Fit.mse(VAL, w), sumSq: w.slice(1).reduce((s, v) => s + v * v, 0) };
+  });
+  const rgBest = argmin(rgFits.map((f) => f.val));              // λ is picked on validation data …
+  const RG_FINAL_TEST = Fit.mse(TEST, rgFits[rgBest].w);        // … and only that one fit is scored on the test set
+  function lambdaText(lambda) {
+    if (lambda === 0) return "0 (off)";
+    if (lambda >= 0.001) return String(Number(lambda.toPrecision(2)));
+    const exponent = Math.floor(Math.log10(lambda) + 1e-9);
+    const mantissa = lambda / 10 ** exponent;
+    const sup = String(exponent).replace("-", "⁻").replace(/\d/g, (d) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[d]);
+    return `${mantissa.toFixed(1)}×10${sup}`;
+  }
+  const rgPic = fitPicture($("rg-svg"));
+  rgPic.points(RG_TRAIN);
+  const rgChart = lineChart($("rg-chart"), { count: RG_LAMBDAS.length,
+    labels: RG_LAMBDAS.map((l, i) => (i === 0 ? "0" : i > 1 && (i - 1) % 8 === 0 ? ["10⁻⁶", "10⁻⁴", "10⁻²", "1"][(i - 9) / 8] : "")),
+    yMax: 0.6, yTicks: [0, 0.2, 0.4, 0.6], xLabel: "λ  (penalty strength →)", yLabel: "MSE", series: ["train", "val"] });
+  rgChart.set([rgFits.map((f) => f.train), rgFits.map((f) => f.val)]);
+  rgChart.star(rgBest, rgFits[rgBest].val);
+  setText("rg-pick", lambdaText(rgFits[rgBest].lambda)); setText("rg-test", num(RG_FINAL_TEST));
+  /* ISLP note: RSS + λ·penalty there, MSE + λ·penalty here  →  λ(ISLP) = n · λ(here) */
+  setText("x2-n", RG_TRAIN.length); setText("x2-ours", lambdaText(rgFits[rgBest].lambda)); setText("x2-islp", lambdaText(RG_TRAIN.length * rgFits[rgBest].lambda));
+  /* weight bars on a signed log scale: height = log10(1 + |w|) */
+  const barSvg = $("rg-bars"), BAR_MAX = 3.7;
+  const barPlot = AiLab.plot(barSvg, { xMin: 0.3, xMax: RG_DEGREE + 0.7, yMin: -BAR_MAX, yMax: BAR_MAX, yLabel: "weight (log scale)",
+    pad: { left: 62, right: 10, top: 10, bottom: 30 } });
+  const signedLog = (v) => Math.sign(v) * Math.log10(1 + Math.abs(v));
+  [-1000, -100, -10, 0, 10, 100, 1000].forEach((tick) => {
+    svg("line", { class: "gridline", x1: barPlot.x(0.3), x2: barPlot.x(RG_DEGREE + 0.7), y1: barPlot.y(signedLog(tick)), y2: barPlot.y(signedLog(tick)) }, barSvg);
+    svg("text", { class: "tick", x: barPlot.x(0.3) - 6, y: barPlot.y(signedLog(tick)) + 4, "text-anchor": "end" }, barSvg).textContent = tick === 0 ? "0" : (tick < 0 ? "−" : "") + Math.abs(tick);
+  });
+  const bars = [];
+  for (let j = 1; j <= RG_DEGREE; j += 1) {
+    bars.push(svg("rect", { class: "wbar", x: barPlot.x(j - 0.36), width: barPlot.x(0.72) - barPlot.x(0), rx: 2 }, barSvg));
+    svg("text", { class: "wname", x: barPlot.x(j), y: 296, "text-anchor": "middle" }, barSvg).textContent = `w${j}`;
+  }
+  function rgRender() {
+    const f = rgFits[rgSlider.value];
+    rgPic.fit((x) => Fit.polyval(f.w, x));
+    rgChart.cursor(rgSlider.value);
+    const zero = barPlot.y(0);
+    bars.forEach((bar, j) => {
+      const tip = barPlot.y(clamp(signedLog(f.w[j + 1]), -BAR_MAX, BAR_MAX));
+      bar.setAttribute("y", Math.min(zero, tip).toFixed(1));
+      bar.setAttribute("height", Math.max(1.5, Math.abs(tip - zero)).toFixed(1));
+    });
+    setText("rg-train", num(f.train)); setText("rg-val", num(f.val));
+    const penalty = f.lambda * f.sumSq;
+    $("rg-live").innerHTML = `= <span class="s-loss">${num(f.train)}</span> + <span class="s-neutral">${lambdaText(f.lambda).replace(" (off)", "")}</span> × <span class="s-param">${num(f.sumSq)}</span> = <span class="s-loss">${num(f.train + penalty)}</span>`;
+    const status = $("rg-status");
+    const ratio = f.val / rgFits[rgBest].val;
+    if (ratio <= 1.35) { status.className = "status good"; status.textContent = "Calm curve, small weights, low validation error. Same 13 knobs as before."; }
+    else if (rgSlider.value < rgBest) { status.className = "status bad"; status.textContent = "Penalty too weak: big weights, wild curve. Overfit."; }
+    else { status.className = "status slow"; status.textContent = "Penalty too strong: weights squeezed to ~0, curve nearly flat. Underfit."; }
+    if (EX.ridge) EX.ridge.refresh();
+  }
+  const rgSlider = AiLab.slider($("rg-slider"), { symbol: "λ", label: "penalty strength", kind: "neutral",
+    min: 0, max: RG_LAMBDAS.length - 1, step: 1, value: 0, format: (v) => lambdaText(RG_LAMBDAS[v]), onInput: rgRender });
+  const rgRun = AiLab.ticker(() => {
+    if (rgSlider.value >= RG_LAMBDAS.length - 1) { rgStop(); return false; }
+    rgSlider.set(rgSlider.value + 1); rgRender();
+    return true;
+  }, 190);
+  function rgStop() { rgRun.stop(); $("rg-play").textContent = "▶ Sweep λ"; }
+  $("rg-play").addEventListener("click", () => {
+    if (rgRun.running) { rgStop(); return; }
+    rgSlider.set(0); rgRender();
+    $("rg-play").textContent = "❚❚ Pause";
+    rgRun.start();
+  });
+  $("rg-best").addEventListener("click", () => { rgStop(); rgSlider.set(rgBest); rgRender(); });
+  $("rg-reset").addEventListener("click", () => { rgStop(); rgSlider.reset(); rgRender(); });
+  rgRender();
+
+  /* ── 4b. L1 diamond vs L2 circle ── */
+  const GEO_A = [[1.0, 0.55], [0.55, 1.3]], GEO_START = [1.9, 0.3], GEO_RANGE = 2.6, GEO_SIZE = 360;
+  const geoX = (v) => GEO_SIZE / 2 + (v / GEO_RANGE) * (GEO_SIZE / 2 - 8);
+  const geoY = (v) => GEO_SIZE / 2 - (v / GEO_RANGE) * (GEO_SIZE / 2 - 8);
+  /* Ring of the bowl at a given loss: w = c + √loss · L⁻ᵀ·u(angle), with A = L·Lᵀ (Cholesky). */
+  const L11 = Math.sqrt(GEO_A[0][0]), L21 = GEO_A[0][1] / L11, L22 = Math.sqrt(GEO_A[1][1] - L21 * L21);
+  function ringPath(c, loss) {
+    const radius = Math.sqrt(loss);
+    let d = "";
+    for (let i = 0; i <= 72; i += 1) {
+      const angle = (2 * Math.PI * i) / 72, ux = Math.cos(angle), uy = Math.sin(angle);
+      const wy = uy / L22, wx = (ux - L21 * wy) / L11;
+      d += `${i ? "L" : "M"}${geoX(c[0] + radius * wx).toFixed(1)},${geoY(c[1] + radius * wy).toFixed(1)}`;
+    }
+    return `${d}Z`;
+  }
+  let geoCenter = GEO_START.slice();
+  const geoPanels = ["l2", "l1"].map((kind) => {
+    const node = $(`geo-${kind}`);
+    svg("line", { class: "axis", x1: geoX(-GEO_RANGE), x2: geoX(GEO_RANGE), y1: geoY(0), y2: geoY(0) }, node);
+    svg("line", { class: "axis", x1: geoX(0), x2: geoX(0), y1: geoY(-GEO_RANGE), y2: geoY(GEO_RANGE) }, node);
+    svg("text", { class: "geo-label s-param", x: GEO_SIZE - 6, y: geoY(0) - 8, "text-anchor": "end", style: "fill: var(--param)" }, node).textContent = "w₁";
+    svg("text", { class: "geo-label", x: geoX(0) + 8, y: 16, style: "fill: var(--param)" }, node).textContent = "w₂";
+    const region = svg(kind === "l1" ? "polygon" : "circle", { class: "region" }, node);
+    const rings = [0, 1, 2, 3].map(() => svg("path", { class: "level" }, node));
+    const touch = svg("path", { class: "level touch" }, node);
+    const answer = svg("circle", { class: "answer", r: 7 }, node);
+    const handle = svg("circle", { class: "handle", r: 9 }, node);
+    const move = (event) => {
+      const box = node.getBoundingClientRect();
+      const px = ((event.clientX - box.left) / box.width) * GEO_SIZE, py = ((event.clientY - box.top) / box.height) * GEO_SIZE;
+      geoCenter = [clamp(((px - GEO_SIZE / 2) / (GEO_SIZE / 2 - 8)) * GEO_RANGE, -2.4, 2.4), clamp(((GEO_SIZE / 2 - py) / (GEO_SIZE / 2 - 8)) * GEO_RANGE, -2.4, 2.4)];
+      geoRender();
+    };
+    let dragging = false;
+    node.addEventListener("pointerdown", (event) => { dragging = true; node.setPointerCapture?.(event.pointerId); move(event); event.preventDefault(); });
+    node.addEventListener("pointermove", (event) => { if (dragging) move(event); });
+    ["pointerup", "pointercancel"].forEach((type) => node.addEventListener(type, () => { dragging = false; }));
+    return { kind, region, rings, touch, answer, handle };
+  });
+  function geoRender() {
+    const size = geoSize.value;
+    for (const panel of geoPanels) {
+      if (panel.kind === "l1") panel.region.setAttribute("points", [[size, 0], [0, size], [-size, 0], [0, -size]].map(([a, b]) => `${geoX(a).toFixed(1)},${geoY(b).toFixed(1)}`).join(" "));
+      else { panel.region.setAttribute("cx", geoX(0)); panel.region.setAttribute("cy", geoY(0)); panel.region.setAttribute("r", (geoX(size) - geoX(0)).toFixed(1)); }
+      const w = Fit.constrained(GEO_A, geoCenter, size, panel.kind);
+      const loss = Fit.bowl(GEO_A, geoCenter, w);
+      panel.touch.setAttribute("d", ringPath(geoCenter, loss));
+      panel.touch.style.display = loss > 1e-9 ? "" : "none";
+      panel.rings.forEach((ring, i) => ring.setAttribute("d", ringPath(geoCenter, Math.max(loss, 0.05) * [0.12, 0.4, 1.9, 3.2][i])));
+      panel.answer.setAttribute("cx", geoX(w[0]).toFixed(1)); panel.answer.setAttribute("cy", geoY(w[1]).toFixed(1));
+      panel.handle.setAttribute("cx", geoX(geoCenter[0]).toFixed(1)); panel.handle.setAttribute("cy", geoY(geoCenter[1]).toFixed(1));
+      const show = (v, name) => (v === 0 ? `<span class="zero-hit">${name} = 0 exactly</span>` : `<span class="s-param">${name}</span> = <b class="s-param">${fmt(v, 2)}</b>`);
+      $(`geo-${panel.kind}-out`).innerHTML = `${show(w[0], "w₁")} · ${show(w[1], "w₂")}`;
+    }
+    if (EX.l1) EX.l1.refresh();
+  }
+  const geoSize = AiLab.slider($("geo-size"), { label: "allowed size (bigger λ → smaller shape)", kind: "neutral",
+    min: 0.3, max: 2.4, step: 0.05, value: 1.2, onInput: geoRender });
+  $("geo-reset").addEventListener("click", () => { geoCenter = GEO_START.slice(); geoSize.reset(); geoRender(); });
+  geoRender();
+
+  /* ── 5. Early stopping ── */
+  const ES_VAL = VAL;   // the same 60 validation points as in sections 1 and 4
+  const ES_EPOCHS = [...new Set([0, ...Array.from({ length: 61 }, (_, i) => Math.round(10 ** (i / 12)))])];   // 0, then 1 … 100 000, 12 checks per 10×
+  const esRun = Fit.gdTrajectory(RG_TRAIN, ES_VAL, RG_DEGREE, 0.1, ES_EPOCHS);
+  const esValLosses = esRun.map((s) => s.val);
+  const esPic = fitPicture($("es-svg"));
+  esPic.truthLine.style.display = "none";
+  esPic.points(RG_TRAIN);
+  drawDots(esPic.extra, esPic.p, ES_VAL, "pt-val", 3.5);
+  const ES_YMAX = 0.6;
+  const esPlot = AiLab.plot($("es-chart"), { xMin: -0.25, xMax: 5.1, yMin: 0, yMax: ES_YMAX, yTicks: [0, 0.2, 0.4, 0.6],
+    xLabel: "epoch (log scale)", yLabel: "loss (MSE)", pad: { left: 50, right: 12, top: 22, bottom: 42 } });
+  ["1", "10", "100", "1k", "10k", "100k"].forEach((label, i) => {
+    svg("line", { class: "gridline", x1: esPlot.x(i), x2: esPlot.x(i), y1: esPlot.y(0), y2: esPlot.y(ES_YMAX) }, $("es-chart"));
+    svg("text", { class: "tick", x: esPlot.x(i), y: esPlot.y(0) + 15, "text-anchor": "middle" }, $("es-chart")).textContent = label;
+  });
+  const esX = (epoch) => esPlot.x(epoch < 1 ? -0.2 : Math.log10(epoch));
+  const esPoints = (key, upTo) => esRun.slice(0, upTo + 1).map((s) => `${esX(s.epoch).toFixed(1)},${esPlot.y(Math.min(s[key], ES_YMAX * 1.5)).toFixed(1)}`).join(" ");
+  svg("polyline", { class: "ln train faint", points: esPoints("train", esRun.length - 1) }, esPlot.layer);
+  svg("polyline", { class: "ln val faint", points: esPoints("val", esRun.length - 1) }, esPlot.layer);
+  const esTrainLine = svg("polyline", { class: "ln train" }, esPlot.layer);
+  const esValLine = svg("polyline", { class: "ln val" }, esPlot.layer);
+  const esStopLine = svg("line", { class: "stop-line", y1: esPlot.y(0), y2: esPlot.y(ES_YMAX) }, $("es-chart"));
+  const esStopText = svg("text", { class: "stop-text", y: 14, "text-anchor": "middle" }, $("es-chart"));
+  const esCursor = svg("line", { class: "cursor", y1: esPlot.y(0), y2: esPlot.y(ES_YMAX) }, $("es-chart"));
+  const esDots = ["train", "val"].map((name) => svg("circle", { class: `dot ${name}`, r: 5.5 }, $("es-chart")));
+  const esStar = svg("text", { class: "star", "text-anchor": "middle" }, $("es-chart"));
+  let esRule;
+  function esRender() {
+    const i = esEpoch.value, snap = esRun[i];
+    esRule = Fit.earlyStop(esValLosses, esPatience.value);
+    esPic.fit((x) => Fit.chebval(snap.w, x));
+    esTrainLine.setAttribute("points", esPoints("train", i));
+    esValLine.setAttribute("points", esPoints("val", i));
+    esCursor.setAttribute("x1", esX(snap.epoch)); esCursor.setAttribute("x2", esX(snap.epoch));
+    esDots[0].setAttribute("cx", esX(snap.epoch)); esDots[0].setAttribute("cy", esPlot.y(Math.min(snap.train, ES_YMAX)));
+    esDots[1].setAttribute("cx", esX(snap.epoch)); esDots[1].setAttribute("cy", esPlot.y(Math.min(snap.val, ES_YMAX)));
+    const best = esRun[esRule.best], stop = esRun[esRule.stop];
+    esStar.setAttribute("x", esX(best.epoch)); esStar.setAttribute("y", esPlot.y(best.val) - 9); esStar.textContent = "★";
+    esStopLine.setAttribute("x1", esX(stop.epoch)); esStopLine.setAttribute("x2", esX(stop.epoch));
+    esStopText.setAttribute("x", clamp(esX(stop.epoch), 70, 500)); esStopText.textContent = esRule.stopped ? `stop · epoch ${stop.epoch.toLocaleString("en-US")}` : "never stops";
+    setText("es-ep", snap.epoch.toLocaleString("en-US"));
+    setText("es-train", num(snap.train)); setText("es-val", num(snap.val));
+    const status = $("es-status");
+    if (i < esRule.best) { status.className = "status muted"; status.textContent = "Both losses fall. The model is learning the pattern."; }
+    else if (i === esRule.best) { status.className = "status good"; status.textContent = `★ Best checkpoint: epoch ${best.epoch.toLocaleString("en-US")}, validation loss ${num(best.val)}. Save these weights.`; }
+    else if (i < esRule.stop) { status.className = "status slow"; status.textContent = `No new best for ${i - esRule.best} check${i - esRule.best === 1 ? "" : "s"} (patience ${esPatience.value}). Train loss still falls: it is learning noise.`; }
+    else if (i === esRule.stop && esRule.stopped) { status.className = "status bad"; status.textContent = `Stop. Roll back to ★ (epoch ${best.epoch.toLocaleString("en-US")}). We skip ${(ES_EPOCHS.at(-1) - stop.epoch).toLocaleString("en-US")} useless epochs.`; }
+    else { status.className = "status bad"; status.textContent = `Past the stop. Validation loss is ${fmt(snap.val / best.val, 1)}× the best. Pure memorizing.`; }
+  }
+  const esEpoch = AiLab.slider($("es-epoch"), { label: "training progress (check number)", kind: "neutral",
+    min: 0, max: esRun.length - 1, step: 1, value: 0, format: (v) => `${v} / ${esRun.length - 1}`, onInput: () => { esStop(); esRender(); } });
+  const esPatience = AiLab.slider($("es-patience"), { label: "patience (checks without a new best)", kind: "neutral",
+    min: 1, max: 30, step: 1, value: 6, format: (v) => String(v), onInput: () => { esStop(); esRender(); } });
+  let esLimit = 0;
+  const esTicker = AiLab.ticker(() => {
+    if (esEpoch.value >= esLimit) { esStop(); return false; }
+    esEpoch.set(esEpoch.value + 1); esRender();
+    return true;
+  }, 130);
+  function esStop() { esTicker.stop(); $("es-play").textContent = "▶ Train"; $("es-more").textContent = "▶▶ Keep training anyway"; }
+  $("es-play").addEventListener("click", () => {
+    if (esTicker.running) { esStop(); return; }
+    esEpoch.set(0); esRender();
+    esLimit = esRule.stop;
+    $("es-play").textContent = "❚❚ Pause";
+    esTicker.start();
+  });
+  $("es-more").addEventListener("click", () => {
+    if (esTicker.running) { esStop(); return; }
+    if (esEpoch.value >= esRun.length - 1) esEpoch.set(esRule.stop);
+    esRender();
+    esLimit = esRun.length - 1;
+    $("es-more").textContent = "❚❚ Pause";
+    esTicker.start();
+  });
+  $("es-reset").addEventListener("click", () => { esStop(); esEpoch.reset(); esPatience.reset(); esRender(); });
+  esRender();
+  /* ── Formula explainers ("👁 See it" under a formula). Data only: the spec format is in the assets/lab.js header.
+   *    Every figure reads the live state of its widget (fitState, bv, rgSlider, geoCenter …); the render functions above call EX.….refresh(). ── */
+  {
+    const frac = (a, b, cls = "s-neutral") => `<span class="frac ${cls}"><span>${a}</span><span>${b}</span></span>`;
+    const SYM = {
+      yhat: `<span class="s-pred">ŷ</span>`, x: `<span class="s-data">x</span>`, y: `<span class="s-data">y</span>`, w: `<span class="s-param">w</span>`, d: `<span class="s-neutral">d</span>`,
+      lam: `<span class="s-neutral">λ</span>`, loss: `<span class="s-loss">Loss</span>`, mse: `<span class="s-loss">MSE</span>`, sum: `<span class="big s-neutral">Σ</span>`,
+      bias: `<span class="s-loss">bias²</span>`, vari: `<span class="s-loss">variance</span>`, noise: `<span class="s-neutral">noise</span>`, test: `<span class="s-test">test error</span>`,
+    };
+    SYM.wj = (j) => `<span class="s-param">w<sub>${j}</sub></span>`;
+    SYM.pow = (power) => `<span class="s-data">x<sup>${power}</sup></span>`;
+    SYM.sumSq = `${SYM.sum} ${SYM.wj("j")}<sup>2</sup>`;
+    SYM.sumAbs = `${SYM.sum} |${SYM.wj("j")}|`;
+    const DICT = {   // symbol dictionary entries shared by several explainers
+      loss: { symbol: SYM.loss, name: "loss", say: "loss", key: "loss", means: "The one number that training makes as small as it can.", example: "The objective. Like “cost” in a query planner." },
+      mse: { symbol: SYM.mse, name: "mean squared error", say: "M S E", key: "mse", means: "“Fit the training data”: the average squared miss on the training points.",
+        example: `Square, then <code>AVG()</code>. See <a href="02-02-loss-functions.html">02-02</a>.` },
+      lam: { symbol: SYM.lam, name: "lambda", say: "lambda", key: "lam", means: "The price of big weights. 0 = free. You pick it; the machine does not learn it.", example: "A setting, like a rate limit: how strict the limiter is." },
+      sum: { symbol: `<span class="s-neutral">Σ</span>`, name: "sigma", say: "sum of", means: "Add up the thing behind it, once for every j.", example: "<code>SUM()</code> in SQL, or a for-loop with <code>+=</code>." },
+      wj: { symbol: SYM.wj("j"), name: "weight number j", say: "w j", means: "One of the knobs. j = 1, 2, … d. The intercept w₀ is left out of the penalty.", example: "<code>w[j]</code>: one entry of the weights array." },
+    };
+    const word = (cls, text) => `<span class="${cls}" style="display:inline-block;font-size:.62em;line-height:1.15;white-space:normal">${text}</span>`;   // a word as a dictionary symbol: small, may wrap
+    const lamShort = (lambda) => lambdaText(lambda).replace(" (off)", "");
+
+    /* 1. The polynomial model, computed at one x. Weights: the fit of the degree slider (also after "New training data"). */
+    const POLY_X = 0.5;
+    function polyAt(degree, x) {
+      const w = fitState.weights[clamp(Math.round(degree), 1, MAX_DEGREE) - 1];
+      const out = { x, xx: x * x, deg: w.length - 1, knobs: w.length, w0: w[0], w1: w[1], w2: w[2] || 0, restPlus: 0, restMinus: 0, truth: Fit.truth(x) };
+      for (let j = 3; j < w.length; j += 1) out[w[j] * x ** j >= 0 ? "restPlus" : "restMinus"] += w[j] * x ** j;
+      return out;
+    }
+    EX.poly = AiLab.explain($("poly-formula"), {
+      says: `Take ${SYM.x}, ${SYM.x}², ${SYM.x}³ … as separate inputs. Give each its own weight. <b>Add everything up: a line that can bend.</b>`,
+      readAloud: [{ say: "y hat", key: "yhat" }, "equals", { say: "w zero", key: "w0" }, "plus", { say: "w one times x", key: "t1" }, "plus", { say: "w two times x squared", key: "t2" },
+        { say: "and so on, up to w d times x to the d", key: "rest" }],
+      symbols: [
+        { symbol: SYM.yhat, name: "prediction", say: "y hat", key: "yhat", means: "The model's guess for y at this x. The hat means “estimated”.", example: "The return value of <code>predict(x)</code>." },
+        { symbol: SYM.x, name: "input", say: "x", means: "The one input. Here scaled to −1 … 1.", example: "One column of a row." },
+        { symbol: SYM.pow(SYM.d), name: "powers of x", say: "x squared … x to the d", key: "rest", means: "x multiplied by itself. New inputs made from the old one.",
+          example: "Computed columns: <code>SELECT x, x*x, x*x*x</code>." },
+        { symbol: SYM.wj("j"), name: "weight number j", say: "w j", means: "One knob per power. Training finds them.", example: "<code>w[j]</code>: the j-th entry of the weights array." },
+        { symbol: SYM.wj("0"), name: "intercept", say: "w zero", key: "w0", means: "The weight with no x. The height of the curve at x = 0.", example: "The b of a line, renamed. A default value." },
+        { symbol: SYM.d, name: "degree", say: "d", key: "d", means: "The highest power. A setting you pick. d + 1 knobs in total.", example: "A config value, like the number of retries." },
+        { symbol: "…", name: "ellipsis", say: "and so on", key: "rest", means: "The same pattern goes on: w₃·x³, w₄·x⁴ …", example: "A loop: <code>for j in 3..d</code>." },
+      ],
+      symbolsRule: `<b>The rule:</b> the small number below a ${SYM.w} says which power it belongs to. ${SYM.wj("3")} always goes with ${SYM.pow("3")}.`,
+      parts: [
+        { key: "w0", fig: "w0", means: "Where the curve starts: its height at x = 0.", depends: "training" },
+        { key: "t1", fig: "t1", means: "The straight part. Alone with w₀ it is the line from 02-01.", depends: "w₁ and x" },
+        { key: "t2", fig: "t2", means: "The first bend: a parabola part.", depends: "w₂ and x" },
+        { key: "rest", fig: "plus minus", means: "All higher powers. Each allows one more bend.", depends: "the degree you picked, the weights and x" },
+        { key: "d", fig: "plus minus", means: "How many powers there are. More = more flexible.", depends: "you" },
+        { key: "yhat", fig: "yhat", means: "Everything added up: the height of the fitted curve at this x.", depends: "all weights and x" },
+      ],
+      buildSteps: [
+        { math: `${SYM.yhat} = ${SYM.w} · ${SYM.x} + <span class="s-param">b</span>`, caption: `<a href="02-01-linear-regression.html">02-01</a>: a straight line. Two knobs.` },
+        { math: `${SYM.yhat} = ${SYM.wj("0")} + ${SYM.wj("1")}·${SYM.x}`, caption: "Rename the knobs: b → w₀, w → w₁. Still the same line.", step: 1, key: "t1" },
+        { math: `+ ${SYM.wj("2")}·${SYM.pow("2")}`, caption: "Add a new input, made from the old one: x². One more knob. Now the curve can bend once.", step: 2, key: "t2" },
+        { math: `+ … + ${SYM.wj(SYM.d)}·${SYM.pow(SYM.d)}`, caption: "Keep adding powers, up to the degree d you picked. That makes d + 1 knobs.", step: 3, key: "rest" },
+        { math: `${SYM.yhat} = <span class="s-param"><b>w</b></span> · [ 1, ${SYM.x}, ${SYM.pow("2")}, …, ${SYM.pow(SYM.d)} ]`,
+          caption: `Weights times inputs, added up: still a dot product (<a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>). So it is still linear regression, and least squares still finds the best weights.`, step: 4, key: "yhat" },
+      ],
+      figure: { kind: "ladder", label: "The polynomial, term by term, at one x", digits: 3, data: () => polyAt(fitDegree.value, POLY_X),
+        rows: [
+          { key: "w0", label: "w₀", kind: "param", unit: "y", calc: (d) => d.w0 },
+          { key: "t1", label: "w₁ · x", kind: "pred", unit: "y", calc: (d) => d.w1 * d.x, how: (d, v, t) => `${t(d.w1)} × ${t(d.x)}` },
+          { key: "t2", label: "w₂ · x²", kind: "pred", unit: "y", calc: (d) => d.w2 * d.xx, how: (d, v, t) => `${t(d.w2)} × ${t(d.xx)}` },
+          { key: "plus", label: "rest: plus", kind: "pred", unit: "y", calc: (d) => d.restPlus, how: () => "every higher term (x³ and up) that is positive, added up" },
+          { key: "minus", label: "rest: minus", kind: "pred", unit: "y", calc: (d) => d.restMinus, how: () => "every higher term (x³ and up) that is negative, added up" },
+          { key: "yhat", label: "ŷ", kind: "pred", unit: "y", total: true, calc: (d, v) => v.w0 + v.t1 + v.t2 + v.plus + v.minus, how: () => "all the rows above, added up" },
+        ],
+        results: [{ token: "yhat", label: "ŷ", kind: "pred" }] },
+      steps: [
+        { stage: "w0", title: `Start at ${SYM.wj("0")} = {w0}`,
+          html: `The fit of the widget below: degree {deg|0}, so {knobs|0} knobs. We predict at ${SYM.x} = {x|1}. ${SYM.wj("0")} is the height of the curve at x = 0.` },
+        { stage: "t1", title: `Add the straight part: ${SYM.wj("1")} · ${SYM.x}`, html: `{w1|s} × {x|1} = <b>{t1}</b>. With only these two rows you have the line from 02-01.` },
+        { stage: "t2", title: `Add the first bend: ${SYM.wj("2")} · ${SYM.x}²`, html: `x² = {xx|2}. {w2|s} × {xx|2} = <b>{t2}</b>. At degree 1 there is no ${SYM.wj("2")}, and this row is 0.` },
+        { stage: "minus", title: "All the higher powers",
+          html: `The terms with x³ and up, sorted by sign. The plus ones add up to {plus}. The minus ones add up to {minus}. Below degree 3 both are 0. A calm fit has small numbers here.` },
+        { stage: "yhat", title: `Add everything: ${SYM.yhat} = {yhat}`,
+          html: `{w0} + {t1|s} + {t2|s} + {plus|s} + {minus|s} = <b class="s-pred">{yhat}</b>. That is the height of the green curve at x = {x|1}. The hidden truth there is {truth}.` },
+      ],
+      whatIf: [
+        { label: "Degree 1", set: { fn: (d) => polyAt(1, d.x) }, step: 4,
+          html: `Only two rows are left: ŷ = {w0} + {t1|s} = <b class="s-pred">{yhat}</b>. The truth is {truth}. A line cannot bend, whatever the weights. Underfit.` },
+        { label: "Degree 4", set: { fn: (d) => polyAt(4, d.x) }, step: 4,
+          html: `Five knobs. The higher terms stay small: {plus} and {minus}. ŷ = <b class="s-pred">{yhat}</b>, the truth is {truth}.` },
+        { label: "Degree 12", set: { fn: (d) => polyAt(12, d.x) }, step: 4,
+          html: `13 knobs. The higher terms: {plus} and {minus}. Big numbers that nearly cancel. ŷ = <b class="s-pred">{yhat}</b>. A small change in the data tips that balance, and the curve goes wild.` },
+        { label: "Degree 12, near the edge (x = 0.95)", set: { fn: () => polyAt(12, 0.95) }, step: 4,
+          html: `High powers of a number near 1 do not shrink. So the higher terms are at full size here: {plus} and {minus}. ŷ = <b class="s-pred">{yhat}</b>, the truth is {truth}. Wild fits are wildest at the edges.` },
+        { label: "At x = 0", set: { fn: (d) => polyAt(d.deg, 0) }, step: 4,
+          html: `Every power of 0 is 0. All rows vanish but the first: ŷ = ${SYM.wj("0")} = <b class="s-pred">{yhat}</b>. That is why ${SYM.wj("0")} is called the intercept.` },
+      ],
+      whatIfReset: "Back to the degree slider",
+      why: [
+        `<b>Why powers of x?</b> It is the cheapest way to let a line bend: new inputs made from the old one. The model stays linear in its knobs, so the best weights are still found in one shot.`,
+        `<b>Why is ${SYM.d} a setting?</b> More degree always lowers the training error. Left alone, the machine would always pick the highest one. You must choose it with data it did not train on (02-06).`,
+        `<b>Why can it go wild?</b> Sharp wiggles need huge weights with opposite signs. That is the handle regularization grabs (Section 4).`,
+      ],
+      again: [
+        { href: "02-06-train-val-test-and-metrics.html", label: "02-06 · Train / val / test and metrics", note: "how to pick the degree fairly: with validation data." },
+        { href: "../03-neural-networks/03-02-activation-functions.html", label: "03-02 · Activation functions", note: "another way to bend a line, without hand-made powers." },
+        { href: "../03-neural-networks/03-03-layers-and-forward-pass.html", label: "03-03 · Layers and the forward pass", note: "a network builds its own inputs, layer by layer, instead of x², x³ …" },
+      ],
+    });
+
+    /* 2. Bias² + variance (+ noise). The darts of the bias / variance widget: one dart = one fit's miss at A and at B. */
+    const NOISE_AB = 2 * Fit.NOISE ** 2;   // a noisy test point at A and one at B: 0.25² each
+    function dartStats(darts, degree) {
+      const n = darts.length, meanA = darts.reduce((s, dart) => s + dart[0], 0) / n, meanB = darts.reduce((s, dart) => s + dart[1], 0) / n;
+      return { meanA, meanB, spread: darts.reduce((s, dart) => s + (dart[0] - meanA) ** 2 + (dart[1] - meanB) ** 2, 0) / n, noise: NOISE_AB, count: n, deg: degree };
+    }
+    const simCache = {};
+    function simDarts(degree, count) {   // the same datasets the widget uses for this degree
+      const key = `${degree}/${count}`;
+      if (!simCache[key]) {
+        simCache[key] = dartStats(Array.from({ length: count }, (_, i) => {
+          const w = Fit.polyfit(Fit.sample(15, 9000 + degree * 1000 + i * 17), degree);
+          return [Fit.polyval(w, PROBE_A) - Fit.truth(PROBE_A), Fit.polyval(w, PROBE_B) - Fit.truth(PROBE_B)];
+        }), degree);
+      }
+      return simCache[key];
+    }
+    EX.bv = AiLab.explain($("bv-formula"), {
+      says: `A model misses for three reasons. <b>It is too stiff (bias). It depends on the luck of its sample (variance). The data itself is noisy.</b> The three add up.`,
+      readAloud: [{ say: "test error", key: "test" }, "equals", { say: "bias squared", key: "bias" }, "plus", { say: "variance", key: "var" }, "plus", { say: "noise", key: "noise" }],
+      symbols: [
+        { symbol: word("s-test", "test error"), name: "expected test error", say: "test error", key: "test", means: "The average squared miss on fresh data, averaged over many training samples.", example: "The error rate in production, not in the test fixture." },
+        { symbol: word("s-loss", "bias"), name: "bias", say: "bias", key: "bias", means: "The miss of the <b>average</b> model: train many, average their predictions, compare with the truth.", example: "A clock that is always 5 minutes late. Consistent, and wrong." },
+        { symbol: `<span class="s-loss">²</span>`, name: "squared", say: "squared", key: "bias", means: "Times itself. So plus and minus misses both count, and all three parts have the same unit.", example: "<code>miss * miss</code>." },
+        { symbol: word("s-loss", "variance"), name: "variance", say: "variance", key: "var", means: "How much the model's answer jumps from one training sample to the next. An average of squares already.", example: "A flaky test: same code, different result per run." },
+        { symbol: word("s-neutral", "noise"), name: "noise", say: "noise", key: "noise", means: "The randomness in the labels. Here every y is the truth plus a random bit with spread 0.25.", example: "Jitter in a latency measurement. No code change removes it." },
+      ],
+      symbolsRule: `<b>The rule:</b> all three parts are averages of squares. That is why they can simply be added.`,
+      parts: [
+        { key: "bias", fig: "ma mb bias2", means: "How far the center of the dart cloud is from the bullseye.", depends: "how stiff the model is" },
+        { key: "var", fig: "var", means: "How wide the dart cloud is.", depends: "how flexible the model is, and how little data it gets" },
+        { key: "noise", fig: "noise", means: "The part no model can remove.", depends: "only the data" },
+        { key: "test", fig: "test", means: "What you really pay on new data.", depends: "all three" },
+      ],
+      buildSteps: [
+        { math: `miss = ${SYM.yhat} − truth`, caption: "One trained model, one point: how far off is it? One dart on the board is two such misses (at A and at B)." },
+        { math: `miss = average miss + ( miss − average miss )`, caption: "Split every dart in two: the center of the cloud, and the dart's own offset from that center.", step: 0 },
+        { math: `average of miss² = ( average miss )² + average of offset²`,
+          caption: `Square and average (as MSE does, <a href="02-02-loss-functions.html">02-02</a>). The mixed term drops out, because the offsets average to 0.`, step: 3 },
+        { math: `= ${SYM.bias} + ${SYM.vari}`, caption: "Give the two parts their names.", step: 3, key: "bias" },
+        { math: `${SYM.y} = truth + ${SYM.noise}`, caption: "A real test label is not the hidden truth. It has its own random bit, and the model cannot know it." },
+        { math: `${SYM.test} = ${SYM.bias} + ${SYM.vari} + ${SYM.noise}`, caption: "That bit is independent of the model, so its average square is just added on top.", step: 4, key: "test" },
+      ],
+      figure: { kind: "ladder", label: "Bias squared, variance and noise, added up", digits: 3, data: () => dartStats(bv.fits.map((f) => f.dart), bv.degree),
+        rows: [
+          { key: "ma", label: "avg miss at A", kind: "loss", unit: "miss", calc: (d) => d.meanA, how: (d) => `the misses at A of all ${Math.round(d.count)} fits, averaged` },
+          { key: "mb", label: "avg miss at B", kind: "loss", unit: "miss", calc: (d) => d.meanB, how: (d) => `the misses at B of all ${Math.round(d.count)} fits, averaged` },
+          { key: "bias2", label: "bias²", kind: "loss", unit: "sq", format: num, calc: (d, v) => v.ma ** 2 + v.mb ** 2, how: (d, v, t) => `${t(v.ma)}² + ${t(v.mb)}²` },
+          { key: "var", label: "variance", kind: "loss", unit: "sq", format: num, calc: (d) => d.spread, how: () => "the average squared distance of the darts from their center ✕" },
+          { key: "miss2", label: "avg miss²", kind: "loss", unit: "sq", format: num, total: true, calc: (d, v) => v.bias2 + v.var, how: (d, v) => `${num(v.bias2)} + ${num(v.var)}` },
+          { key: "noise", label: "noise", kind: "neutral", unit: "sq", calc: (d) => d.noise, how: () => "0.25² at A + 0.25² at B" },
+          { key: "test", label: "test error", kind: "test", unit: "sq", format: num, total: true, calc: (d, v) => v.miss2 + v.noise, how: (d, v, t) => `${num(v.miss2)} + ${t(v.noise)}` },
+        ],
+        results: [{ token: "bias2", label: "bias²", kind: "loss" }, { token: "var", label: "variance", kind: "loss" }, { token: "test", label: "test error", kind: "test" }] },
+      steps: [
+        { stage: "mb", title: "Where the darts land on average",
+          html: `The widget above: {count|0} datasets, so {count|0} fits of degree {deg|0}. Each fit misses the truth at A and at B. The average miss is {ma|+} at A and {mb|+} at B. That is the ✕ on the board.` },
+        { stage: "bias2", title: "Bias²: how far the ✕ is from the bullseye",
+          html: `{ma|s}² + {mb|s}² = <b class="s-loss">{bias2.text}</b>. This part stays, even if you average many models. A big value means: the model is too stiff to reach the truth.` },
+        { stage: "var", title: "Variance: how scattered the darts are",
+          html: `The average squared distance of the darts from the ✕: <b class="s-loss">{var.text}</b>. This part is the luck of the draw: which sample did the model get?` },
+        { stage: "miss2", title: "Add them: the average miss²",
+          html: `{bias2.text} + {var.text} = <b class="s-loss">{miss2.text}</b>. The same three numbers as in the widget above. It is the average squared distance from dart to bullseye, and it is always exactly this sum.` },
+        { stage: "test", title: "Real test data adds noise",
+          html: `A test point is not the hidden truth. It is noisy itself: 0.25² at A plus 0.25² at B = {noise}. Test error = {miss2.text} + {noise} = <b class="s-test">{test.text}</b>. No model can go below {noise} here.` },
+      ],
+      whatIf: [
+        { label: "Degree 1 (stiff)", set: { fn: () => simDarts(1, 30) }, step: 4,
+          html: `Not the {count.before|0} darts on the board now: the widget's first {count|0} datasets for degree 1, so {count|0} straight lines. They all miss the same way: bias² = <b class="s-loss">{bias2.text}</b>. They hardly differ from each other: variance = {var.text}. Test error {test.text}. Underfit.` },
+        { label: "Degree 4", set: { fn: () => simDarts(4, 30) }, step: 4,
+          html: `The widget's first {count|0} datasets for degree 4 (now on the board: {count.before|0}). Bias² = {bias2.text}, variance = {var.text}. Both small. Test error <b class="s-test">{test.text}</b>: close to the noise ({noise}), the best any model can do.` },
+        { label: "Degree 12 (wild)", set: { fn: () => simDarts(12, 30) }, step: 4,
+          html: `The widget's first {count|0} datasets for degree 12 (now on the board: {count.before|0}), so {count|0} wild curves. Each single fit can be far off: variance = <b class="s-loss">{var.text}</b>. That is much more than the bias² of {bias2.text}. Test error {test.text}. Overfit.` },
+        { label: "Only 1 dataset", set: { fn: () => dartStats([bv.fits[0].dart], bv.degree) }, step: 3,
+          html: `One dart is its own center. So the variance is {var.text}, and the whole miss looks like bias: {bias2.text}. From a single training run you cannot tell bias and variance apart.` },
+      ],
+      whatIfReset: "Back to the widget's darts",
+      why: [
+        `<b>Why split the error?</b> The two parts need opposite cures. High bias → a more flexible model. High variance → more data, a simpler model, or regularization.`,
+        `<b>Why squares?</b> Only with squares is the split exact: center² plus spread, like the two legs of a right triangle.`,
+        `<b>Why is it a trade-off?</b> More flexibility lowers the bias and raises the variance. Their sum is the U-curve of Section 1.`,
+      ],
+      again: [
+        { href: "02-06-train-val-test-and-metrics.html", label: "02-06 · Train / val / test and metrics", note: "how to measure the test error honestly, and why one split is itself a noisy measurement." },
+        { href: "../03-neural-networks/03-05-training-loop-in-pytorch.html", label: "03-05 · Training loop in PyTorch", note: "the gap between the training curve and the validation curve is variance at work." },
+        { href: "../06-using-llms/06-01-text-classification.html", label: "06-01 · Text classification", note: "a small model on frozen embeddings: more bias, far less variance than a fine-tuned LLM on little data." },
+      ],
+    });
+
+    /* 3. The ridge loss. The fit of the λ slider: the same numbers as the live line in the formula. */
+    const ridgeAt = (index) => {
+      const f = rgFits[index];
+      return { train: f.train, sumSq: f.sumSq, lambda: f.lambda, lamText: lamShort(f.lambda), valText: num(f.val), valWas: num(rgFits[rgSlider.value].val), testText: num(RG_FINAL_TEST) };
+    };
+    EX.ridge = AiLab.explain($("ridge-formula"), {
+      says: `Two goals in one number: fit the data, <b>and</b> keep the weights small. ${SYM.lam} says how much the second goal counts.`,
+      readAloud: [{ say: "loss", key: "loss" }, "equals", { say: "M S E", key: "mse" }, "plus", { say: "lambda", key: "lam" }, "times", { say: "the sum of the squared weights", key: "sumsq" }],
+      symbols: [
+        DICT.loss, DICT.mse, DICT.lam, { ...DICT.sum, key: "sumsq" }, { ...DICT.wj, key: "sumsq" },
+        { symbol: `${SYM.wj("j")}<sup>2</sup>`, name: "squared weight", say: "w j squared", key: "sumsq", means: "The weight times itself. Never negative. Big weights count far more than small ones.", example: "<code>w[j] ** 2</code>." },
+        { symbol: `‖<span class="s-param"><b>w</b></span>‖²`, name: "squared length of w", say: "norm of w, squared", key: "sumsq", means: "Another way to write Σ w<sub>j</sub>²: the weights as one vector, its length squared.",
+          example: `A vector dotted with itself (<a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>).` },
+      ],
+      symbolsRule: `<b>The rule:</b> a loss of the shape “error + ${SYM.lam} · size of the weights” is a <b>regularized</b> loss. Only the way to measure the size changes (squares here, absolute values for L1).`,
+      parts: [
+        { key: "mse", fig: "mse", means: "Goal 1: pass close to the training points.", depends: "the weights and the 15 training points" },
+        { key: "sumsq", fig: "sumsq", means: "How big the weights are, as one number.", depends: "only the weights" },
+        { key: "lam", fig: "pen", means: "The exchange rate between the two goals.", depends: "you" },
+        { key: "pen", fig: "pen", means: "The penalty: what the current weights cost.", depends: "λ and the weights" },
+        { key: "loss", fig: "loss", means: "What training really minimizes.", depends: "both goals" },
+      ],
+      buildSteps: [
+        { math: `${SYM.mse} = ${frac("1", "<i>n</i>")} ${SYM.sum} ( ${SYM.yhat}<sub>i</sub> − ${SYM.y}<sub>i</sub> )<sup>2</sup>`,
+          caption: `The loss so far (<a href="02-02-loss-functions.html">02-02</a>). It knows one goal only: fit the training points.`, step: 1, key: "mse" },
+        { math: `${SYM.sumSq} = ${SYM.wj("1")}<sup>2</sup> + ${SYM.wj("2")}<sup>2</sup> + … + ${SYM.wj(SYM.d)}<sup>2</sup>`,
+          caption: `One number for “how big are the weights”: the squared length of the weight vector (<a href="../01-math-toolkit/01-01-vectors.html">01-01</a>).`, step: 2, key: "sumsq" },
+        { math: `${SYM.lam} · ${SYM.sumSq}`, caption: "Put a price on it. λ = 0: big weights are free. Big λ: they are expensive.", step: 3, key: "pen" },
+        { math: `${SYM.loss} = ${SYM.mse} + ${SYM.lam} · ${SYM.sumSq}`, caption: "Add the price to the old loss. Training now has to balance both.", step: 4, key: "loss" },
+        { math: `slope of ${SYM.lam} · ${SYM.wj("j")}<sup>2</sup> &nbsp;=&nbsp; 2 ${SYM.lam} ${SYM.wj("j")}`,
+          caption: `The power rule (<a href="../01-math-toolkit/01-04-derivatives.html">01-04</a>). In gradient descent every step now also pulls each weight towards 0, in proportion to its size. Hence the name “weight decay”.` },
+      ],
+      figure: { kind: "ladder", label: "The ridge loss: fit error plus the price of the weights", digits: 3, data: () => ridgeAt(rgSlider.value),
+        rows: [
+          { key: "mse", label: "MSE (fit)", kind: "loss", unit: "loss", format: num, calc: (d) => d.train, how: () => "the average squared miss on the 15 training points" },
+          { key: "sumsq", label: "Σ w²", kind: "param", format: num, calc: (d) => d.sumSq, how: () => "w₁² + w₂² + … + w₁₂² (w₀ is left out)" },
+          { key: "pen", label: "λ · Σ w²", kind: "neutral", unit: "loss", format: num, calc: (d, v) => d.lambda * v.sumsq, how: (d, v) => `${lamShort(d.lambda)} × ${num(v.sumsq)}` },
+          { key: "loss", label: "Loss", kind: "loss", unit: "loss", format: num, total: true, calc: (d, v) => v.mse + v.pen, how: (d, v) => `${num(v.mse)} + ${num(v.pen)}` },
+        ],
+        results: [{ token: "loss", label: "Loss", kind: "loss", digits: 3 }] },
+      steps: [
+        { stage: "start", title: "Two goals, one number",
+          html: `The widget below: degree 12 and ${SYM.lam} = {lamText}. The loss has two parts. Training makes their <b>sum</b> as small as it can.` },
+        { stage: "mse", title: "Goal 1: fit the data", html: `The MSE on the 15 training points: <b class="s-loss">{mse.text}</b>. Low = the curve passes close to every point.` },
+        { stage: "sumsq", title: "Goal 2: keep the weights small",
+          html: `Square each of the 12 weights and add them up: <b class="s-param">{sumsq.text}</b>. A squared weight is never negative, and one big weight counts more than many small ones.` },
+        { stage: "pen", title: `${SYM.lam} sets the price`, html: `{lamText} × {sumsq.text} = <b>{pen.text}</b>. That is the penalty. ${SYM.lam} is the exchange rate between the two goals.` },
+        { stage: "loss", title: `Add them: ${SYM.loss} = {loss.text}`,
+          html: `{mse.text} + {pen.text} = <b class="s-loss">{loss.text}</b>. The same numbers as the live line in the formula above. On the 60 validation points this fit scores {valText}.` },
+      ],
+      whatIf: [
+        { label: "No penalty (λ = 0)", set: { fn: () => ridgeAt(0) }, step: 4,
+          html: `Penalty: {pen.text}. Only goal 1 counts, so the weights grow as big as they like: Σ w² = <b class="s-param">{sumsq.text}</b>. Train MSE {mse.text}, validation MSE {valText}. Overfit.` },
+        { label: "Best λ ★", set: { fn: () => ridgeAt(rgBest) }, step: 4,
+          html: `${SYM.lam} = {lamText}. The fit is a bit worse on the training points: MSE {mse.text}. But the weights are small: Σ w² = <b class="s-param">{sumsq.text}</b>. Validation MSE: {valWas} → <b class="s-val">{valText}</b>, the lowest of all λ: that is why ★ sits here. Only this fit goes to the 200 test points, once: <b class="s-test">{testText}</b>.` },
+        { label: "Far too strong (λ = 10)", set: { fn: () => ridgeAt(RG_LAMBDAS.length - 1) }, step: 4,
+          html: `Goal 2 wins. The weights are squeezed to almost nothing: Σ w² = <b class="s-param">{sumsq.text}</b>. The curve is nearly flat, so the MSE rises to {mse.text}. Validation MSE {valText}. Underfit.` },
+        { label: "Same weights, a higher λ", set: { fn: (d) => { const lambda = Math.max(100 * d.lambda, 1e-6); return { lambda, lamText: lamShort(lambda) }; } }, step: 4,
+          html: `Keep the weights, raise ${SYM.lam} to {lamText}. They now cost {lamText} × {sumsq.text} = {pen.text}. Loss: {loss.text.before} → <b class="s-loss">{loss.text}</b>. From here the cheapest way down is to shrink the weights. That is all a penalty does.` },
+      ],
+      whatIfReset: "Back to the λ slider",
+      why: [
+        `<b>Why squares?</b> Big weights are punished much more than small ones, and the slope 2λw is smooth and simple.`,
+        `<b>Why is w₀ left out?</b> It only moves the whole curve up or down. It cannot make a wiggle. It is the base level of y, not a link between a feature and y, so there is nothing to shrink.`,
+        `<b>Why is ${SYM.lam} a setting?</b> The two goals pull against each other. The training data cannot tell you the right balance: on it, λ = 0 always looks best. Validation data can (02-06). The test data must not: picking λ there leaks it into the model.`,
+      ],
+      again: [
+        { href: "02-06-train-val-test-and-metrics.html", label: "02-06 · Train / val / test and metrics", note: "how to pick λ: try several, keep the one with the lowest validation (or k-fold) error. Never the test error." },
+        { href: "../03-neural-networks/03-05-training-loop-in-pytorch.html", label: "03-05 · Training loop in PyTorch", note: "the same idea as “weight decay”: one setting of the optimizer." },
+        { href: "../06-using-llms/06-01-text-classification.html", label: "06-01 · Text classification", note: "scikit-learn's logistic regression has this penalty switched on by default." },
+      ],
+    });
+
+    /* 4. The L1 (lasso) loss with two weights: the L1 answer of the diamond picture. The picture uses a size limit, not λ; here λ is an example value. */
+    const L1_LAMBDA = 0.5;
+    const l1At = (w1, w2) => ({ w1, w2, fit: Fit.bowl(GEO_A, geoCenter, [w1, w2]), lambda: L1_LAMBDA, sq: w1 * w1 + w2 * w2 });
+    const geoAnswer = (kind) => l1At(...Fit.constrained(GEO_A, geoCenter, geoSize.value, kind));
+    EX.l1 = AiLab.explain($("l1-formula"), {
+      says: `The same two goals as ridge. Only the size of the weights is measured differently: <b>drop the signs and add</b>, no squares.`,
+      readAloud: [{ say: "loss", key: "loss" }, "equals", { say: "M S E", key: "mse" }, "plus", { say: "lambda", key: "lam" }, "times", { say: "the sum of the absolute weights", key: "sum" }],
+      symbols: [
+        DICT.loss, DICT.mse, DICT.lam, { ...DICT.sum, key: "sum" }, { ...DICT.wj, key: "abs" },
+        { symbol: `|${SYM.wj("j")}|`, name: "absolute value", say: "absolute value of w j", key: "abs", means: "The size without the sign. |−3| = 3, |3| = 3.", example: "<code>Math.abs(w[j])</code>." },
+        { symbol: `‖<span class="s-param"><b>w</b></span>‖₁`, name: "L1 norm", say: "L one norm of w", key: "sum", means: "Another way to write Σ |w<sub>j</sub>|. Hence “L1”. (Ridge uses the L2 norm, squared.)",
+          example: "Taxi distance: blocks east plus blocks north." },
+      ],
+      symbolsRule: `<b>The rule:</b> the bars | | are not brackets. They mean “make it positive”.`,
+      parts: [
+        { key: "mse", fig: "fit", means: "Goal 1: fit the training data. In the picture below: the red rings.", depends: "the weights and the data" },
+        { key: "abs", fig: "a1 a2", means: "The size of one weight, sign dropped.", depends: "that weight" },
+        { key: "sum", fig: "sum", means: "The sizes of all weights added up. In the picture: the diamond is “Σ |w| up to a limit”.", depends: "only the weights" },
+        { key: "lam", fig: "pen", means: "The price per unit of weight.", depends: "you" },
+        { key: "pen", fig: "pen", means: "The penalty: what the current weights cost.", depends: "λ and the weights" },
+        { key: "loss", fig: "loss", means: "What training minimizes.", depends: "both goals" },
+      ],
+      buildSteps: [
+        { math: `${SYM.loss} = ${SYM.mse} + ${SYM.lam} · ${SYM.sumSq}`, caption: "Ridge, from the formula above." },
+        { math: `${SYM.wj("j")}<sup>2</sup> &nbsp;→&nbsp; |${SYM.wj("j")}|`, caption: "Change one thing: measure each weight by its absolute value, not by its square.", step: 0, key: "abs" },
+        { math: `${SYM.loss} = ${SYM.mse} + ${SYM.lam} · ${SYM.sumAbs}`, caption: "That is the L1 loss. With linear regression it is called lasso.", step: 4, key: "loss" },
+        { math: `slope of ${SYM.wj("j")}<sup>2</sup> = 2 ${SYM.wj("j")}`,
+          caption: `The pull of the L2 penalty (<a href="../01-math-toolkit/01-04-derivatives.html">01-04</a>). It fades as the weight gets small. So small weights stay small, but never reach 0.` },
+        { math: `slope of |${SYM.wj("j")}| = +1 or −1`, caption: "The pull of the L1 penalty. The same strength at every size. It does not fade, so it can push a weight all the way to exactly 0." },
+        { math: `|${SYM.wj("1")}| + |${SYM.wj("2")}| = size`, caption: "With two weights, all points with the same L1 size form a diamond. Its corners sit on the axes: the picture below.", step: 1, key: "sum" },
+      ],
+      figure: { kind: "ladder", label: "The L1 loss with two weights", digits: 2, data: () => geoAnswer("l1"),
+        rows: [
+          { key: "a1", label: "|w₁|", kind: "param", unit: "w", calc: (d) => Math.abs(d.w1), how: (d, v, t) => `|${t(d.w1)}|: drop the sign` },
+          { key: "a2", label: "|w₂|", kind: "param", unit: "w", calc: (d) => Math.abs(d.w2), how: (d, v, t) => `|${t(d.w2)}|: drop the sign` },
+          { key: "sum", label: "Σ |w|", kind: "param", unit: "w", calc: (d, v) => v.a1 + v.a2, how: (d, v, t) => `${t(v.a1)} + ${t(v.a2)}` },
+          { key: "pen", label: "λ · Σ |w|", kind: "neutral", unit: "loss", calc: (d, v) => d.lambda * v.sum, how: (d, v, t) => `${t(d.lambda, 1)} × ${t(v.sum)}` },
+          { key: "fit", label: "training loss", kind: "loss", unit: "loss", calc: (d) => d.fit, how: () => "the red ring this answer sits on (0 at the ○)" },
+          { key: "loss", label: "Loss", kind: "loss", unit: "loss", total: true, calc: (d, v) => v.fit + v.pen, how: (d, v, t) => `${t(v.fit)} + ${t(v.pen)}` },
+        ],
+        results: [{ token: "sum", label: "Σ |w|", kind: "param" }, { token: "loss", label: "Loss", kind: "loss" }] },
+      steps: [
+        { stage: "a2", title: "Drop the signs",
+          html: `The L1 answer of the picture below (the ● in the diamond): w₁ = {w1}, w₂ = {w2}. Absolute value = the size without the sign: {a1} and {a2}.` },
+        { stage: "sum", title: `Add them up: Σ |w| = {sum}`,
+          html: `{a1} + {a2} = <b class="s-param">{sum}</b>. This is the “size” the diamond limits. Every point on the edge of one diamond has the same sum.` },
+        { stage: "pen", title: `${SYM.lam} sets the price`,
+          html: `Take ${SYM.lam} = {lambda|1} as an example: {lambda|1} × {sum} = <b>{pen}</b>. (The picture works with a size limit, not with λ. A bigger λ means a smaller diamond.)` },
+        { stage: "fit", title: "The other goal: fit the data",
+          html: `The red rings: the training loss at this answer is <b class="s-loss">{fit}</b>. It is 0 only at the ○, and grows ring by ring.` },
+        { stage: "loss", title: `${SYM.loss} = {loss}`, html: `{fit} + {pen} = <b class="s-loss">{loss}</b>. Training trades one part against the other.` },
+      ],
+      whatIf: [
+        { label: "Take the L2 answer", set: { fn: () => geoAnswer("l2") }, step: 4,
+          html: `The ● of the circle: w₁ = {w1}, w₂ = {w2}. Its L1 size: Σ |w| = <b class="s-param">{sum}</b> (the diamond's answer: {sum.before}). A circle has no corners, so it almost never lands on a weight of exactly 0.` },
+        { label: "Halve both weights", set: { fn: (d) => l1At(d.w1 / 2, d.w2 / 2) }, step: 1,
+          html: `Σ |w| halves: {sum.before} → <b class="s-param">{sum}</b>. With squares it would drop to a quarter: {sq.before} → {sq}. L2 rewards shrinking a big weight the most. L1 pays the same for every bit.` },
+        { label: "One tiny weight (0.1)", set: { fn: () => l1At(0.1, 0) }, step: 1,
+          html: `|0.1| = {a1}: L1 still charges it in full. Squared it is only {sq}: L2 has nearly stopped caring. So L2 leaves small weights small. L1 keeps pushing until they are exactly 0.` },
+        { label: "Flip the sign of w₁", set: { fn: (d) => l1At(-d.w1, d.w2) }, step: 1,
+          html: `w₁ = {w1}, but |w₁| is still {a1}. Σ |w| = <b class="s-param">{sum}</b>, as before. The penalty only sees the size, never the direction.` },
+      ],
+      whatIfReset: "Back to the picture's answer",
+      why: [
+        `<b>Why absolute values?</b> Their pull is the same at every size. It can push a useless weight to exactly 0, and that input is dropped: free feature selection.`,
+        `<b>Why not always L1?</b> |w| has a kink at 0, which is harder to optimize. L2 is smooth, so it is the default.`,
+        `<b>Why are zeros useful?</b> A smaller model, and a readable one: you see which inputs matter.`,
+      ],
+      again: [
+        { href: "02-06-train-val-test-and-metrics.html", label: "02-06 · Train / val / test and metrics", note: "λ and the kind of penalty are settings. You pick them with validation data." },
+        { href: "../03-neural-networks/03-05-training-loop-in-pytorch.html", label: "03-05 · Training loop in PyTorch", note: "neural networks mostly use the L2 kind, called weight decay." },
+        { href: "../06-using-llms/06-01-text-classification.html", label: "06-01 · Text classification", note: "a classifier on hundreds of embedding numbers: a penalty keeps it from memorizing." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

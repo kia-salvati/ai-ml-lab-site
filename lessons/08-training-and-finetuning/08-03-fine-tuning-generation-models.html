@@ -1,0 +1,1551 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>08-03 · Fine-tuning LLMs: SFT, LoRA, QLoRA</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page colors (same rule as 08-02): trained weights = orange (LoRA's B, A and ΔW = B·A; adapters). Frozen base weights W = gray, dashed.
+       Settings you pick (r, α, bits, dropout, batch size) = gray. Purple = the gradient / update step and η (learning rate) only.
+       In section 5 a single weight value (w, q, ŵ) is orange, as everywhere in the course. */
+    .s-neutral { color: var(--neutral); font-weight: 700; }
+    .calc { font: 14.5px/1.9 var(--mono); color: var(--text-dim); margin: 8px 0; overflow-wrap: anywhere; }
+    .calc b { font-size: 1.05rem; color: var(--text); }
+    .pane-title { font: 700 14px var(--sans); margin: 0 0 4px; }
+    .keyline { display: flex; gap: 6px 16px; flex-wrap: wrap; font: 13px var(--mono); color: var(--text-dim); margin: 6px 0; }
+    .keyline b { color: var(--c); }
+    pre.code { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; margin: 10px 0; }
+    .cm { color: var(--text-dim); } .k-data { color: var(--data); } .k-set { color: var(--neutral); font-weight: 700; }
+    .k-param { color: var(--param); } .k-grad { color: var(--grad); } .k-pred { color: var(--pred); }
+    .raw { font: 13.5px/1.7 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; overflow-wrap: anywhere; white-space: pre-wrap; min-height: 44px; }
+    .raw .sp { color: var(--neutral); } .raw .u { color: var(--data); } .raw .a { color: var(--pred); }
+    .args td:first-child, .args td:nth-child(2) { font-family: var(--mono); font-size: 13px; }
+    .args td:first-child { color: var(--text); font-weight: 700; white-space: nowrap; }
+    .args td { vertical-align: top; }
+    .checks { display: flex; gap: 6px 16px; flex-wrap: wrap; font: 13.5px var(--mono); margin: 8px 0; }
+    .checks label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+    .flow .box { min-width: 0; padding: 6px 9px; } .flow .box b { font-size: 13.5px; }
+
+    /* bar rows: name | track | number */
+    .wbars { display: grid; gap: 7px; margin: 10px 0; }
+    .wbars > div { display: grid; grid-template-columns: var(--name, 8em) minmax(0, 1fr) var(--numw, 8em); gap: 8px; align-items: center; font: 13.5px var(--mono); }
+    .wbars .track { position: relative; height: 16px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .wbars .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 8px; background: var(--c, var(--pred)); transition: width .25s, background .2s; min-width: 2px; }
+    .wbars b { text-align: right; color: var(--text); }
+    .wbars .name { color: var(--text); font-weight: 700; } .wbars .name small { display: block; font-weight: 400; color: var(--text-dim); font-size: 11.5px; }
+
+    /* 1. three steps */
+    #ts-out { min-height: 92px; }
+    /* 2. SFT cursor */
+    #sm-toks .tok { opacity: .3; } #sm-toks .tok.ctx { opacity: 1; } #sm-toks .tok.tgt { opacity: 1; box-shadow: 0 0 0 3px var(--pred); }
+    #sm-toks .tok.skip { opacity: .3; outline: 1.5px dashed var(--neutral); }
+    /* 3. adapters */
+    .blocks { display: grid; gap: 8px; margin: 8px 0; }
+    .tblock { border: 1.5px solid var(--line); border-radius: 10px; padding: 6px 8px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; align-items: stretch; }
+    .tblock span { border-radius: 7px; padding: 5px 4px; text-align: center; font: 700 12px/1.25 var(--mono); border: 1.5px solid var(--c); color: var(--c); background: color-mix(in srgb, var(--c) 10%, transparent); overflow-wrap: anywhere; transition: all .3s; }
+    .tblock span small { display: block; font-weight: 400; color: var(--text-dim); font-size: 10.5px; }
+    .tblock .fz { --c: var(--neutral); border-style: dashed; }
+    .tblock .ad { --c: var(--param); } .tblock .ad.none { --c: var(--neutral); border-style: dotted; opacity: .4; }
+    .tblock .ad.a2 { --c: var(--vec2); }
+    .bneck { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; margin: 8px 0; font: 700 12px var(--mono); }
+    .bneck i { display: inline-block; width: 26px; border-radius: 5px; background: var(--param); font-style: normal; }
+    /* 4. LoRA matrices */
+    .lora-eq { display: flex; gap: 8px 10px; flex-wrap: wrap; align-items: center; justify-content: center; margin: 10px 0; --cell: 13px; }
+    .mx { text-align: center; } .mx p { font: 700 12.5px var(--mono); margin: 0 0 4px; color: var(--c); } .mx p small { display: block; color: var(--text-dim); font-weight: 400; font-size: 11px; }
+    .cells { display: inline-grid; gap: 1px; grid-template-columns: repeat(var(--cols), var(--cell)); padding: 3px; border: 2px solid var(--c); border-radius: 6px; background: var(--bg-sunken); transition: opacity .4s, box-shadow .4s; }
+    .cells i { width: var(--cell); height: var(--cell); border-radius: 2px; background: color-mix(in srgb, var(--c) calc(var(--v) * 100%), var(--bg-sunken)); }
+    .cells i.neg { background-image: repeating-linear-gradient(45deg, transparent 0 2px, rgba(0, 0, 0, .55) 2px 3.5px); }
+    .mx.frozen { --c: var(--neutral); } .mx.frozen .cells { border-style: dashed; } .mx.lora { --c: var(--param); } .mx.goal { --c: var(--vec2); }
+    .mx.gone .cells { opacity: .18; } .mx.flash .cells { box-shadow: 0 0 0 4px color-mix(in srgb, var(--param) 55%, transparent); }
+    .lora-eq .op { font: 700 18px var(--math); color: var(--text-dim); }
+    /* 5. float bits */
+    .bits { display: flex; flex-wrap: wrap; gap: 1px; margin: 2px 0 2px; }
+    .bits i { font: 700 11px/1 var(--mono); font-style: normal; padding: 3px 2px; border-radius: 2px; background: color-mix(in srgb, var(--c) 22%, var(--bg-sunken)); color: var(--c); }
+    /* page-local neutral shades: these three only mark the bit fields, they are not the course's error / data / weight colors */
+    .bits .b-s { background: var(--text); color: var(--bg); }
+    .bits .b-e { background: color-mix(in srgb, var(--neutral) 45%, var(--bg-sunken)); color: var(--text); }
+    .bits .b-m { background: color-mix(in srgb, var(--neutral) 13%, var(--bg-sunken)); color: var(--text-dim); }
+    .bitkey i { font: 700 11px/1 var(--mono); font-style: normal; padding: 2px 5px; border-radius: 2px; }
+    .bitkey .b-s { background: var(--text); color: var(--bg); }
+    .bitkey .b-e { background: color-mix(in srgb, var(--neutral) 45%, var(--bg-sunken)); color: var(--text); }
+    .bitkey .b-m { background: color-mix(in srgb, var(--neutral) 13%, var(--bg-sunken)); color: var(--text-dim); }
+    .frow { border-left: 4px solid var(--line); padding: 4px 10px; margin: 8px 0; font: 13.5px var(--mono); overflow-wrap: anywhere; }
+    .frow b { color: var(--text); } .frow .bad { color: var(--loss); }
+    /* 6. quantization lines */
+    #qz-svg .level { stroke: var(--neutral); stroke-width: 1; opacity: .75; }
+    #qz-svg .axisl { stroke: var(--line); stroke-width: 1; }
+    #qz-svg .orig { fill: none; stroke: var(--param); stroke-width: 1.6; }
+    #qz-svg .quant { fill: var(--param); stroke: #0d1117; stroke-width: .8; }
+    #qz-svg .err { stroke: var(--loss); stroke-width: 2.5; }
+    #qz-svg text { font: 8.5px var(--mono); fill: var(--text-dim); }
+    #qz-svg .blk { fill: color-mix(in srgb, var(--neutral) 9%, transparent); stroke: var(--line); }
+    /* schedule */
+    #sc-svg .lr { fill: none; stroke: var(--grad); stroke-width: 2.5; }
+    #sc-svg .dot { fill: var(--grad); stroke: #0d1117; stroke-width: 1.5; }
+    #sc-svg .warm { fill: color-mix(in srgb, var(--neutral) 16%, transparent); }
+    .accum { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; font: 700 12px var(--mono); margin: 6px 0; }
+    .accum i { font-style: normal; padding: 3px 6px; border-radius: 5px; border: 1.5px solid var(--data); color: var(--data); }
+    .accum u { text-decoration: none; padding: 3px 6px; border-radius: 5px; border: 1.5px solid var(--grad); color: var(--grad); }
+
+    /* explainer figures (page-local) */
+    .xfig { display: grid; gap: 7px; padding: 8px 6px; font: 13px var(--mono); }
+    .xfig [data-fig] { transition: opacity .15s; } .xfig.ex-dim [data-fig]:not(.ex-glow) { opacity: .22; }
+    .xrow { display: grid; grid-template-columns: 6.2em minmax(0, 1fr); gap: 8px; align-items: center; min-height: 26px; }
+    .xrow > span:first-child { color: var(--text-dim); font-size: 12px; text-align: right; }
+    .xrow.new { animation: fade-in .5s; }
+    .nchips { display: flex; gap: 4px; flex-wrap: wrap; }
+    .nchips i { font: 700 12.5px var(--mono); font-style: normal; min-width: 3.3em; text-align: center; padding: 3px 5px; border-radius: 6px; border: 1.5px solid var(--c); color: var(--c); background: color-mix(in srgb, var(--c) 10%, transparent); }
+    .nchips i.hit { box-shadow: 0 0 0 2.5px var(--text); }
+    .xnote { color: var(--text-dim); font-size: 12px; min-height: 18px; overflow-wrap: anywhere; } .xnote b { color: var(--text); }
+    .area { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; justify-content: center; min-height: 150px; }
+    .area div { text-align: center; font-size: 11.5px; color: var(--text-dim); }
+    .area i { display: block; margin: 0 auto 4px; background: color-mix(in srgb, var(--c) 45%, var(--bg-sunken)); border: 1.5px solid var(--c); border-radius: 3px; min-width: 3px; min-height: 3px; }
+
+    @media (max-width: 640px) {
+      .wbars > div { --name: 5.8em; --numw: 6.6em; gap: 5px; font-size: 12px; }
+      .lora-eq { --cell: 9px; gap: 6px; }
+      #qz-svg text { font-size: 13px; }
+      .tblock span { font-size: 10.5px; }
+      .xrow { grid-template-columns: 4.6em minmax(0, 1fr); } .nchips i { min-width: 2.9em; font-size: 11.5px; padding: 3px 3px; }
+    }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="08-01-creating-text-embedding-models.html">08-01 Embedding models</a>
+  <a href="08-02-fine-tuning-for-classification.html">08-02 Fine-tune BERT</a>
+  <a href="08-03-fine-tuning-generation-models.html">08-03 Fine-tune LLMs</a>
+  <a href="08-04-preference-tuning-and-evaluation.html">08-04 Preference tuning</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 08 · Lesson 03 · ~60 min</span>
+  <h1>Fine-tuning LLMs: SFT, LoRA, QLoRA</h1>
+  <p class="lede">A pretrained LLM only <b>continues text</b>. Fine-tuning turns it into a model that <b>follows instructions</b>, or one that speaks your domain.
+    Updating all 1.1 billion weights is expensive. <b>LoRA</b> trains a few small matrices instead, and <b>QLoRA</b> also squeezes the frozen model into 4 bits so it fits a small GPU.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: text, instructions, training examples</span>
+    <span class="chip c-param">trained weights 🔥: LoRA's B, A and ΔW = B·A</span>
+    <span class="chip c-neutral">frozen weights ❄: the base W</span>
+    <span class="chip c-grad">gradient · η learning rate</span>
+    <span class="chip c-pred">output: what the model generates</span>
+    <span class="chip c-loss">error: loss, rounding error</span>
+    <span class="chip c-neutral">settings you pick: r, α, bits, dropout, batch size</span>
+  </div>
+  <p class="muted small">Same color rule as <a href="08-02-fine-tuning-for-classification.html">08-02</a>: B and A are <b>learned parameters</b>, so they are orange like every trainable weight. Frozen weights are gray. Purple is only for the gradient and η.
+    In §5 a single weight value (w, q, ŵ) is orange, as everywhere in the course.</p>
+  <p class="muted small">Model outputs on this page are <b>illustrative</b> (written by hand) unless marked "book output".</p>
+
+  <div class="table-scroll"><table>
+    <tr><th>word</th><th>one line</th><th>dev analogy</th></tr>
+    <tr><td><b>SFT</b></td><td>supervised fine-tuning: keep training on labeled examples (instruction → answer)</td><td>onboarding a new hire with worked tickets</td></tr>
+    <tr><td><b>PEFT</b></td><td>parameter-efficient fine-tuning: train a tiny part, freeze the rest</td><td>a plugin, not a fork</td></tr>
+    <tr><td><b>LoRA</b></td><td>the change to a weight matrix, stored as two thin matrices</td><td>a small patch file next to a big binary</td></tr>
+    <tr><td><b>QLoRA</b></td><td>LoRA on top of a base model stored in 4 bits</td><td>a patch for a compressed image</td></tr>
+  </table></div>
+
+  <!-- ─────────────────────────────── 1. Three steps -->
+  <h2 id="three-steps">1. The three LLM training steps</h2>
+  <p>A good chat model is made in <b>three steps</b>. Each step uses less data and is more specific.
+    <a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#paradigm">04-04 §3</a> showed the first two; <a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#chatgpt">04-04 §5</a> named the third.</p>
+  <div class="card">
+    <div id="ts-scene"></div>
+    <p class="muted small">One set of weights, trained three times. The box under the picture shows the training data of the step and what the model writes for the prompt "What is an LLM?" (illustrative outputs).</p>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>step</th><th>data</th><th>labels?</th><th>objective</th><th>result</th><th>in this course</th></tr>
+    <tr><td><b>① language modeling</b></td><td>massive raw text</td><td>none: <b>self-supervised</b>. The next token is the label.</td><td>predict the next token</td><td>base model</td><td><a href="../05-transformers/05-03-generating-text.html">05-03</a>, <a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#paradigm">04-04</a></td></tr>
+    <tr><td><b>② SFT</b></td><td>smaller, <b>labeled</b>: instruction + answer</td><td>yes: the answer. The book: "in a sense, the label is the user's input".</td><td>still next token, now <b>given the user's input</b></td><td>instruction / chat model</td><td>this page</td></tr>
+    <tr><td><b>③ preference tuning</b></td><td>prompt + a preferred and a rejected answer</td><td>yes: which answer is better</td><td>make the preferred answer more likely</td><td>aligned model</td><td><a href="08-04-preference-tuning-and-evaluation.html#preference">08-04</a></td></tr>
+  </table></div>
+  <ul>
+    <li><b>Base models</b> are the key artifact of training, but hard for an end user: they complete, they don't answer.</li>
+    <li>SFT can also train other tasks (classification, as in 08-02). Here it turns a base generative model into an instruction model.</li>
+    <li>Preference tuning <b>is</b> a form of fine-tuning. It distills "which output do we prefer" into the weights: human taste, safety rules.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 2. SFT -->
+  <h2 id="sft">2. Supervised fine-tuning: same loss, new data</h2>
+  <p>SFT does not use a new kind of training. It is <b>next-token prediction</b> with <b>cross-entropy</b> (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-cross-entropy">01-06 §6</a>),
+    run on text that looks like <span class="s-data">instruction</span> → <span class="s-pred">answer</span>. After enough of these, an answer is the most likely continuation of a question.</p>
+  <div class="card">
+    <p class="pane-title">One training example, token by token <span class="muted small">(tokens simplified to words)</span></p>
+    <div class="toks" id="sm-toks"></div>
+    <div class="keyline"><span><b class="c-data">solid</b> = context the model reads</span><span><b class="c-pred">green ring</b> = the token it must predict now</span><span><b class="c-neutral">dashed</b> = no loss counted here</span></div>
+    <div class="checks"><label><input type="checkbox" id="sm-only"> count the loss on the assistant's answer only</label></div>
+    <div class="btn-row">
+      <button class="primary" id="sm-play">▶ Play</button>
+      <button id="sm-step">Step ▶</button>
+      <button id="sm-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="sm-status"></p>
+  </div>
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr))">
+    <div class="card"><h4>Full fine-tuning</h4>
+      <p>The most common way: update <b>all</b> parameters, exactly like pretraining. The difference is the data: <b>smaller, labeled</b>.</p>
+      <p class="muted small">Any labeled data works, so it also teaches <b>domain language</b> (legal, medical). For instruction following you need question-response data, covering many different tasks.</p></div>
+    <div class="card"><h4>What it costs</h4>
+      <p>The book lists three problems: <b>costly</b> to train, <b>slow</b>, and <b>large storage</b>.</p>
+      <p class="muted small">Numbers for TinyLlama (1.1 B weights): every weight needs a gradient and two Adam moments (<a href="../02-classic-ml/02-03-gradient-descent-deep-dive.html">02-03</a>): about 4× the model in float32 ≈ 16 GB. And each fine-tuned task is a full 2 GB copy (fp16).</p></div>
+  </div>
+  <div class="callout">
+    <strong>Caveat: which tokens count?</strong>
+    The book says full fine-tuning "applies next-token prediction on the output (response)". The book's <code>SFTTrainer</code> call, as written, computes the loss on <b>every</b> token of the templated text, the user's part too.
+    Loss on the answer only is an option of the trainer (a "completion only" setting, name depends on the TRL version). Tick the box above to see the difference.
+  </div>
+
+  <!-- ─────────────────────────────── 3. PEFT: adapters -->
+  <h2 id="peft">3. PEFT: train a small part, freeze the rest</h2>
+  <p><b>Parameter-efficient fine-tuning (PEFT)</b> gets most of the quality at a fraction of the compute. The first big idea: <b>adapters</b>.
+    Small new layers are added <b>inside</b> every Transformer block (<a href="../05-transformers/05-02-multi-head-attention-and-transformer-block.html#block">05-02 §4</a>). Only they are trained.</p>
+  <div class="card">
+    <div class="btn-row pick" id="ad-pick">
+      <button data-ad="none">no adapter</button>
+      <button data-ad="a1">Adapter 1 · medical classification</button>
+      <button data-ad="a2">Adapter 2 · NER</button>
+      <button id="ad-reset">↺ Reset</button>
+    </div>
+    <div class="blocks" id="ad-blocks"></div>
+    <div class="keyline"><span><b class="c-neutral">gray, dashed ❄</b> = the original weights, frozen and shared</span><span><b class="c-param">orange</b> / <b style="color:var(--vec2)">teal</b> 🔥 = one trained adapter: its pieces span all blocks</span></div>
+    <p class="status muted" id="ad-status"></p>
+    <h4 style="margin:14px 0 0">Inside one adapter: a bottleneck</h4>
+    <div class="controls"><div id="ad-m"></div></div>
+    <div class="bneck" id="ad-neck"></div>
+    <p class="calc" id="ad-calc"></p>
+  </div>
+  <ul>
+    <li>Paper: Houlsby et al., <i>"Parameter-efficient transfer learning for NLP"</i> (2019). Fine-tuning <b>3.6%</b> of BERT's parameters came within <b>0.4%</b> of full fine-tuning on the GLUE benchmark.</li>
+    <li>In each block the paper puts an adapter <b>after the attention layer</b> and <b>after the feedforward network</b>. One block is not enough: every block gets them.</li>
+    <li>All adapter pieces together are <b>one adapter</b>. Adapters for different tasks can be <b>swapped</b> into the same model, if they share the same architecture and base weights.</li>
+    <li><b>AdapterHub</b> (Pfeiffer et al., 2020) is a central place to share adapters: <a href="https://adapterhub.ml/">adapterhub.ml</a>. Early adapters targeted BERT; <b>LLaMA-Adapter</b> (2023) applied the idea to text-generation models.</li>
+    <li class="muted small">Going deeper than the book: an adapter is an extra layer in the path, so every token pays a little extra compute at inference. LoRA (next) avoids that.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 4. LoRA -->
+  <h2 id="lora">4. LoRA: store the change as two thin matrices</h2>
+  <p><b>Low-rank adaptation (LoRA)</b> adds no layers. For a big weight matrix <span class="s-neutral">W</span> it learns the <b>change</b> <span class="s-param">ΔW</span>,
+    and stores that change as a product of two small matrices: <span class="s-param">B</span> (tall, thin) times <span class="s-param">A</span> (wide, flat).
+    <span class="s-neutral">W</span> stays frozen. The adapter can be kept as a separate small file.</p>
+  <p class="muted small">Paper: Hu et al., <i>"LoRA: Low-Rank Adaptation of large language models"</i> (2021, arXiv 2106.09685). The book cites it for LoRA's savings: faster training, a tiny file to store, less compute.</p>
+  <div class="card">
+    <div class="controls"><div id="lo-r"></div><div id="lo-alpha"></div></div>
+    <div class="lora-eq">
+      <div class="mx frozen" id="lo-mW"><p>W ❄<small id="lo-wsz">10 × 10 · frozen</small></p><div class="cells" style="--cols:10" id="lo-W"></div></div>
+      <span class="op">+</span>
+      <div class="mx lora" id="lo-mB"><p>B 🔥<small id="lo-bsz"></small></p><div class="cells" id="lo-B"></div></div>
+      <span class="op">·</span>
+      <div class="mx lora" id="lo-mA"><p>A 🔥<small id="lo-asz"></small></p><div class="cells" id="lo-A"></div></div>
+      <span class="op">=</span>
+      <div class="mx lora" id="lo-mD"><p>ΔW<small id="lo-dsz"></small></p><div class="cells" style="--cols:10" id="lo-D"></div></div>
+      <span class="op">≈</span>
+      <div class="mx goal"><p>goal<small>what full fine-tuning would change</small></p><div class="cells" style="--cols:10" id="lo-T"></div></div>
+    </div>
+    <div class="keyline"><span>brighter = bigger number</span><span>striped = negative</span><span><b class="c-neutral">gray, dashed</b> = frozen W</span><span><b class="c-param">orange</b> = trained</span><span><b style="color:var(--vec2)">teal</b> goal = a change of rank 3</span></div>
+    <div class="wbars" id="lo-bars" style="--name: 9.5em; --numw: 5.5em"></div>
+    <p class="calc" id="lo-calc"></p>
+    <div class="btn-row">
+      <button class="primary" id="lo-play">▶ Train</button>
+      <button id="lo-merge">⇢ Merge into W</button>
+      <button id="lo-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="lo-status"></p>
+  </div>
+  <div class="formula wrap" id="lora-formula">
+    <span class="eq"><span class="s-pred" data-sym="h">h</span> = <span data-sym="base"><span class="s-neutral">W</span>·<span class="s-data">x</span></span> + <span class="frac" data-sym="scale"><span><span class="s-neutral">α</span></span><span><span class="s-neutral">r</span></span></span> · <span data-sym="lora"><span class="s-param" data-sym="B">B</span>·<span class="s-param" data-sym="A">A</span>·<span class="s-data">x</span></span></span>
+    <span class="eq"><span class="s-param" data-sym="dw">ΔW</span> = <span class="frac"><span><span class="s-neutral">α</span></span><span><span class="s-neutral">r</span></span></span> · <span class="s-param">B</span>·<span class="s-param">A</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">x</dt><dd>the input of this layer: a vector of d numbers (one token's hidden state).</dd>
+    <dt class="s-neutral">W</dt><dd>the pretrained weight matrix, d × d here. <b>Frozen</b>: no gradient, never changes.</dd>
+    <dt class="s-param">A</dt><dd>r × d. Squeezes x from d numbers down to r. Starts as small random numbers. Trained.</dd>
+    <dt class="s-param">B</dt><dd>d × r. Blows the r numbers back up to d. Starts as <b>all zeros</b>, so at step 0 the model is unchanged. Trained.</dd>
+    <dt class="s-neutral">r</dt><dd>the <b>rank</b>: how many columns B has (and rows A has). The setting <code>r</code>.</dd>
+    <dt class="s-neutral">α</dt><dd><code>lora_alpha</code>. α / r scales how strongly the change is added to W.</dd>
+    <dt class="s-pred">h</dt><dd>the layer's output: the frozen path plus the LoRA path.</dd>
+  </dl>
+  <div class="tryit">
+    <strong>Train the patch</strong>
+    <ol>
+      <li>Press <b>Train</b> at r = 3. ΔW grows to look like the goal. Watch W: it never changes. B started at zero, so step 0 changed nothing.</li>
+      <li>Reset, set <b>r = 1</b>, train. The error gets stuck: one column × one row can't draw a rank-3 change. This is the trade-off.</li>
+      <li>Set <b>r = 8</b>. The error goes to 0 again, but you pay for 160 weights where 60 were enough.</li>
+      <li>Press <b>Merge into W</b>: ΔW is added into W once. One matrix again, same outputs, no extra work at inference.</li>
+    </ol>
+  </div>
+
+  <h3 id="lora-params">How much smaller?</h3>
+  <p>The book's picture: a 10 × 10 matrix has 100 weights. A 10 × 1 column times a 1 × 10 row also gives a 10 × 10 matrix, from only 10 + 10 = <b>20</b> weights.</p>
+  <div class="card">
+    <div class="btn-row pick" id="pc-pick">
+      <button data-pc="10">10 × 10 (book figure)</button>
+      <button data-pc="2048">2,048 × 2,048 (TinyLlama)</button>
+      <button data-pc="12288">12,288 × 12,288 (GPT-3)</button>
+      <button id="pc-reset">↺ Reset</button>
+    </div>
+    <div class="controls"><div id="pc-r"></div></div>
+    <div class="wbars" id="pc-bars" style="--name: 9em; --numw: 8.5em"></div>
+    <p class="calc" id="pc-calc"></p>
+    <p class="status muted" id="pc-status"></p>
+  </div>
+  <div class="formula wrap" id="count-formula">
+    <span class="eq">full: <span class="s-neutral" data-sym="full"><span data-sym="dout">d<sub>out</sub></span> × <span data-sym="din">d<sub>in</sub></span></span></span>
+    <span class="eq">LoRA: <span class="s-param" data-sym="lora"><span class="s-neutral" data-sym="r">r</span> × (<span data-sym="din">d<sub>in</sub></span> + <span data-sym="dout">d<sub>out</sub></span>)</span></span>
+  </div>
+  <dl class="legend">
+    <dt>d<sub>in</sub>, d<sub>out</sub></dt><dd>the layer's input and output size. For a square d × d matrix: full = d², LoRA = 2·d·r.</dd>
+    <dt class="s-neutral">r</dt><dd>the rank. B has d<sub>out</sub> × r weights, A has r × d<sub>in</sub>.</dd>
+  </dl>
+  <ul>
+    <li><b>Why does a small rank work?</b> Aghajanyan et al. (2020) showed that language models "have a very low intrinsic dimension": the change that fine-tuning needs fits in few directions.</li>
+    <li><b>The book's GPT-3 example</b>: a 12,288 × 12,288 matrix in each of its 96 blocks = <b>150 million</b> weights each. At rank 8: <b>197K</b> per matrix.
+      <span class="muted small">(The book prints "two 12,288 × 2 matrices"; the count 197K = 2 × 12,288 × 8 belongs to one 12,288 × 8 and one 8 × 12,288 matrix.)</span></li>
+    <li><b>You pick where</b>: LoRA can go on some matrices only, e.g. just the Query and Value matrices of each attention layer (<a href="../05-transformers/05-01-attention.html">05-01</a>).</li>
+    <li><b>Yes, quality can drop</b> a little compared with full fine-tuning. Bigger r = more capacity, less saving.</li>
+  </ul>
+  <div class="callout">
+    <strong>Dev analogy: a base image and a thin layer</strong>
+    The base model is a big read-only Docker image. A LoRA adapter is a thin layer on top: megabytes, not gigabytes. Ten tasks = one base + ten small layers. "Merge" = flatten the layers into one image.
+  </div>
+
+  <!-- ─────────────────────────────── 5. Quantization -->
+  <h2 id="quantization">5. Compressing the frozen model: fewer bits per weight</h2>
+  <p>LoRA shrinks what you <b>train</b>. The frozen <span class="s-neutral">W</span> still has to sit in VRAM. <b>Quantization</b> stores each weight with fewer bits.
+    <a href="../06-using-llms/06-04-advanced-text-generation.html#quantization">06-04 §1</a> used it to <b>run</b> a model. Here it makes <b>training</b> fit.</p>
+
+  <h3 id="floats">Fewer bits, fewer digits</h3>
+  <p>A weight is a float: a <b>sign</b>, an <b>exponent</b> (how big) and a <b>mantissa</b> (the digits). Halve the bits and you lose digits.</p>
+  <div class="card">
+    <div class="btn-row pick" id="fb-pick">
+      <button data-fb="pi">π</button><button data-fb="tenth">0.1</button><button data-fb="third">1/3</button><button data-fb="w">a weight: −0.0423187</button>
+      <button id="fb-reset">↺ Reset</button>
+    </div>
+    <div id="fb-rows"></div>
+    <div class="keyline bitkey"><span><i class="b-s">0</i> first bit = sign</span><span><i class="b-e">0</i> darker = exponent bits</span><span><i class="b-m">0</i> lighter = mantissa bits</span></div>
+    <p class="muted small">Book Figure 12-15 shows π in float32 and float16. A 4-bit weight is <b>not</b> a tiny float: it is an index into a table of 16 allowed values. That is the next picture.</p>
+  </div>
+
+  <h3 id="blockwise">Naive rounding, blocks, and bell-shaped levels</h3>
+  <p>With 4 bits there are only <b>16 values</b> to choose from. Where you put those 16 values decides everything.</p>
+  <div class="card">
+    <div class="btn-row pick" id="qz-levels">
+      <button data-lv="linear">evenly spaced levels</button>
+      <button data-lv="nf4">NF4: bell-shaped levels</button>
+    </div>
+    <div class="btn-row pick" id="qz-blocks">
+      <button data-bk="1">one block of 16</button>
+      <button data-bk="2">two blocks of 8</button>
+    </div>
+    <div class="controls"><div id="qz-bits"></div></div>
+    <div class="checks"><label><input type="checkbox" id="qz-out" checked> one outlier weight (1.90)</label></div>
+    <div class="stage"><svg id="qz-svg" viewBox="0 0 400 150" role="img" aria-label="Weights snapping to quantization levels, per block"></svg></div>
+    <div class="keyline"><span><b class="c-param">○</b> original weight</span><span><b class="c-param">●</b> stored weight</span><span><b class="c-loss">red</b> = rounding error</span><span><b class="c-neutral">ticks</b> = values that can be stored</span></div>
+    <p class="calc" id="qz-read"></p>
+    <div class="btn-row">
+      <button class="primary" id="qz-play">▶ Tour: the book's three figures</button>
+      <button id="qz-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="qz-status"></p>
+  </div>
+  <div class="formula wrap" id="quant-formula">
+    <span class="eq"><span class="s-neutral" data-sym="s">s</span> = <span class="frac"><span data-sym="absmax">max |<span class="s-param">w</span>|</span><span data-sym="top">2<sup><span class="s-neutral">b</span>−1</sup> − 1</span></span></span>
+    <span class="eq"><span class="s-param" data-sym="q">q</span> = round(<span class="frac"><span><span class="s-param" data-sym="w">w</span></span><span><span class="s-neutral">s</span></span></span>)</span>
+    <span class="eq"><span class="s-param" data-sym="what">ŵ</span> = <span class="s-param">q</span> · <span class="s-neutral">s</span></span>
+    <span class="eq"><span class="s-loss" data-sym="err">error</span> = <span class="s-param">w</span> − <span class="s-param">ŵ</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-param">w</dt><dd>one original weight (a float). The formulas run over one <b>block</b> of weights at a time.</dd>
+    <dt>max |w|</dt><dd>the <b>absmax</b>: the largest absolute value in the block.</dd>
+    <dt class="s-neutral">b</dt><dd>bits per weight. b = 4 → integers from −7 to +7.</dd>
+    <dt class="s-neutral">s</dt><dd>the <b>scale</b> (step size): one float kept per block.</dd>
+    <dt class="s-param">q</dt><dd>the small integer that is actually stored.</dd>
+    <dt class="s-param">ŵ</dt><dd>"w-hat": the weight you get back (dequantized). Never further than s / 2 from w.</dd>
+  </dl>
+  <p class="muted small"><b>Bridge to 06-04.</b> <a href="../06-using-llms/06-04-advanced-text-generation.html#quantization">06-04 §1</a> drew a min–max grid with 2<sup>b</sup> levels; QLoRA-style absmax is symmetric around 0: 2<sup>b−1</sup> − 1 steps per side, 0 is exact.</p>
+  <ul>
+    <li><b>Naive mapping</b> (book Fig 12-16): one scale for everything. An outlier stretches the range, the levels spread out, and close-by weights land on the <b>same</b> stored value. Their difference is gone.</li>
+    <li><b>Blockwise quantization</b> (Fig 12-17): cut the weights into blocks, each with its <b>own scale</b>. An outlier only hurts its own block. QLoRA uses blocks of 64 weights.</li>
+    <li><b>Distribution-aware levels</b> (Fig 12-18): network weights are roughly <b>normally distributed</b>, mostly small values around 0 (the book says "between −1 and 1").
+      So put more levels near 0, where the weights are, and few far out. This is <b>4-bit NormalFloat (NF4)</b>.</li>
+    <li>Blockwise + NF4 takes a model from 16-bit floats to 4 bits with only a small drop in quality.</li>
+    <li>Quantization also helps <b>inference</b>: a smaller model needs less VRAM.</li>
+  </ul>
+
+  <h3 id="qlora">QLoRA = 4-bit base + LoRA + three tricks</h3>
+  <p>Paper: Dettmers et al., <i>"QLoRA: Efficient finetuning of quantized LLMs"</i> (2023). The book names two of its extras without explaining them. Here they are.</p>
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr))">
+    <div class="card"><h4>① NF4</h4>
+      <p>Each block is divided by its absmax, so it lies in −1 … 1. Each weight then snaps to the nearest of <b>16 fixed levels</b> placed at equal-probability slices of a bell curve.</p>
+      <p class="muted small">The 16 levels: −1, −0.696, −0.525, −0.395, −0.284, −0.185, −0.091, 0, 0.080, 0.161, 0.246, 0.338, 0.441, 0.563, 0.723, 1. Dense near 0. Exact 0 is one of them.</p></div>
+    <div class="card"><h4>② Double quantization</h4>
+      <p>Every block of 64 weights keeps one 32-bit scale: 32 / 64 = <b>0.5 extra bits</b> per weight. So quantize the <b>scales</b> too: 8 bits each, in groups of 256.</p>
+      <p class="calc" style="font-size:13px">before: 4 + 32/64 = <b>4.5</b> bits/weight<br>after: 4 + 8/64 + 32/(64·256) = <b>4.127</b> bits/weight</p></div>
+    <div class="card"><h4>③ Paged optimizers</h4>
+      <p>A long training example can cause a short <b>memory spike</b> and crash the run (out of memory). A paged optimizer lets the GPU move optimizer state to normal RAM for a moment, then back.</p>
+      <p class="muted small">Dev analogy: swap space. Slower while it pages, but the job survives. In code: <code>optim="paged_adamw_32bit"</code>.</p></div>
+  </div>
+  <div class="card">
+    <p class="pane-title">One forward pass through a QLoRA layer</p>
+    <div class="flow" data-anim style="--stagger: .5s">
+      <div class="box c-neutral a"><b>W in 4 bits ❄</b><small>stored: index 0…15 + block scale</small></div><span class="arrow a">→</span>
+      <div class="box c-neutral a"><b>dequantize</b><small>to float16, just for this multiply</small></div><span class="arrow a">→</span>
+      <div class="box c-pred a"><b>W·x</b><small>frozen path</small></div><span class="plus a">+</span>
+      <div class="box c-param a"><b>(α/r)·B·A·x 🔥</b><small>LoRA path, floats, trained</small></div><span class="arrow a">→</span>
+      <div class="box c-pred a"><b>h</b></div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+    <p class="muted small">Gradients flow <b>through</b> the frozen 4-bit weights to reach B and A, but the 4-bit weights themselves are never updated. The LoRA matrices learn to work around the rounding error.</p>
+    <h4 style="margin:14px 0 0">TinyLlama's weights in memory</h4>
+    <div class="wbars" id="mem-bars" style="--name: 10.5em; --numw: 6em"></div>
+    <p class="calc" id="mem-calc"></p>
+    <p class="muted small">Book: loading in 4 bits "only uses ~1 GB VRAM compared to the ~4 GB" without quantization. Our arithmetic agrees with both totals (≈ 1 GB either way): the 4-bit load keeps the embedding table and the LM head un-quantized.
+      Training needs <b>more</b> than the load: activations, gradients and optimizer state for the LoRA weights. 1 GB = 1024³ bytes.</p>
+  </div>
+  <p class="muted small">Want more? The book points to Maarten Grootendorst's <a href="https://newsletter.maartengrootendorst.com/p/a-visual-guide-to-quantization">A Visual Guide to Quantization</a>.</p>
+
+  <!-- ─────────────────────────────── 6. The book's run -->
+  <h2 id="book-run">6. The book's run: instruction tuning TinyLlama with QLoRA</h2>
+  <p>The chapter fine-tunes <b>TinyLlama</b> (1.1 B parameters, an open, small Llama) from a <b>base</b> model into one that follows instructions. Seven moves:</p>
+  <div class="card">
+    <div class="flow dimmable" id="run-flow">
+      <div class="box c-data" data-run="0"><b>① template the data</b><small>3,000 chats</small></div><span class="arrow">→</span>
+      <div class="box c-neutral" data-run="1"><b>② load in 4-bit</b><small>bitsandbytes</small></div><span class="arrow">→</span>
+      <div class="box c-param" data-run="2"><b>③ LoRA config</b><small>peft</small></div><span class="arrow">→</span>
+      <div class="box c-neutral" data-run="3"><b>④ training args</b><small>transformers</small></div><span class="arrow">→</span>
+      <div class="box c-grad" data-run="4"><b>⑤ train</b><small>trl SFTTrainer</small></div><span class="arrow">→</span>
+      <div class="box c-param" data-run="5"><b>⑥ merge</b><small>adapter into base</small></div><span class="arrow">→</span>
+      <div class="box c-pred" data-run="6"><b>⑦ generate</b><small>pipeline</small></div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="run-play">▶ Play</button>
+      <button id="run-step">Step ▶</button>
+      <button id="run-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="run-status"></p>
+  </div>
+  <div class="callout warn">
+    <strong>Substitution: we read the code, the lab trains a toy</strong>
+    The book runs this on a free Colab T4 GPU: TinyLlama is a download of several GB and training takes up to an hour. It needs <code>peft</code>, <code>trl</code>, <code>bitsandbytes</code> and <code>datasets</code>, which are not in the lab's Python environment.
+    Here: every line of the book's code is explained below, and the lab builds LoRA and 4-bit quantization <b>from scratch</b> in PyTorch on a tiny model. Install line for the real run: <code>pip install peft trl bitsandbytes datasets accelerate</code>.
+  </div>
+
+  <h3 id="data">① Templating the instruction data</h3>
+  <p>The model must learn who is speaking. A <b>chat template</b> (<a href="../06-using-llms/06-03-prompt-engineering.html#chat-template">06-03 §1</a>) wraps each turn in special tokens. The book uses the template of TinyLlama's chat version:</p>
+  <div class="raw"><span class="sp">&lt;|user|&gt;</span>
+<span class="u">Tell me something about Large Language Models.</span><span class="sp">&lt;/s&gt;</span>
+<span class="sp">&lt;|assistant|&gt;</span>
+<span class="a">Large Language Models (LLMs) are …</span><span class="sp">&lt;/s&gt;</span></div>
+<pre class="code">from transformers import AutoTokenizer
+from datasets import load_dataset
+
+<span class="cm"># Load a tokenizer only to use its chat template</span>
+template_tokenizer = AutoTokenizer.from_pretrained(<span class="k-data">"TinyLlama/TinyLlama-1.1B-Chat-v1.0"</span>)
+
+def format_prompt(example):
+    <span class="cm">"""Format the prompt using the &lt;|user|&gt; template TinyLlama is using"""</span>
+    chat = example[<span class="k-data">"messages"</span>]
+    prompt = template_tokenizer.apply_chat_template(chat, <span class="k-set">tokenize</span>=False)
+    return {<span class="k-data">"text"</span>: prompt}
+
+dataset = (
+    load_dataset(<span class="k-data">"HuggingFaceH4/ultrachat_200k"</span>, <span class="k-set">split</span>=<span class="k-data">"test_sft"</span>)
+      .shuffle(<span class="k-set">seed</span>=42)
+      .select(range(3_000))
+)
+dataset = dataset.map(format_prompt)</pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>call</th><th>what it does</th></tr>
+    <tr><td>AutoTokenizer.from_pretrained(…Chat-v1.0)</td><td>Loads only the <b>chat</b> model's tokenizer (a few MB), because it carries the chat template. The model that gets trained is a different repo: the base model (②).</td></tr>
+    <tr><td>example["messages"]</td><td>One conversation: a list of <code>{"role": "user" | "assistant", "content": "…"}</code> dicts.</td></tr>
+    <tr><td>apply_chat_template(chat, tokenize=False)</td><td>Fills the template and returns the <b>string</b> (not token ids). No <code>add_generation_prompt</code>: for training the answer is already in the text.</td></tr>
+    <tr><td>load_dataset(…, split="test_sft")</td><td><b>UltraChat 200k</b>: a filtered version of UltraChat with almost 200k user ↔ LLM conversations. <code>test_sft</code> is one of its splits.</td></tr>
+    <tr><td>.shuffle(seed=42).select(range(3_000))</td><td>A random but repeatable subset of <b>3,000</b> conversations, to keep training short. More data = better results, longer training.</td></tr>
+    <tr><td>.map(format_prompt)</td><td>Runs the function on every row and adds the returned <code>"text"</code> column. The trainer reads that column.</td></tr>
+  </table></div>
+  <p>The book prints one formatted example, <code>print(dataset["text"][2576])</code> (book output):</p>
+  <div class="raw"><span class="sp">&lt;|user|&gt;</span>
+<span class="u">Given the text: Knock, knock. Who's there? Hike.
+Can you continue the joke based on the given text material "Knock, knock. Who's there? Hike"?</span><span class="sp">&lt;/s&gt;</span>
+<span class="sp">&lt;|assistant|&gt;</span>
+<span class="a">Sure! Knock, knock. Who's there? Hike. Hike who? Hike up your pants, it's cold outside!</span><span class="sp">&lt;/s&gt;</span>
+<span class="sp">&lt;|user|&gt;</span>
+<span class="u">Can you tell me another knock-knock joke based on the same text material "Knock, knock. Who's there? Hike"?</span><span class="sp">&lt;/s&gt;</span>
+<span class="sp">&lt;|assistant|&gt;</span>
+<span class="a">Of course! Knock, knock. Who's there? Hike. Hike who? Hike your way over here and let's go for a walk!</span><span class="sp">&lt;/s&gt;</span></div>
+
+  <h3 id="load">② Model quantization: the Q in QLoRA</h3>
+<pre class="code">import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
+model_name = <span class="k-data">"TinyLlama/TinyLlama-1.1B-intermediate-step-1431k-3T"</span>
+
+<span class="cm"># 4-bit quantization configuration - Q in QLoRA</span>
+bnb_config = BitsAndBytesConfig(
+    <span class="k-set">load_in_4bit</span>=True,                 <span class="cm"># Use 4-bit precision model loading</span>
+    <span class="k-set">bnb_4bit_quant_type</span>=<span class="k-data">"nf4"</span>,         <span class="cm"># Quantization type</span>
+    <span class="k-set">bnb_4bit_compute_dtype</span>=<span class="k-data">"float16"</span>,  <span class="cm"># Compute dtype</span>
+    <span class="k-set">bnb_4bit_use_double_quant</span>=True,    <span class="cm"># Apply nested quantization</span>
+)
+
+<span class="cm"># Load the model to train on the GPU</span>
+model = AutoModelForCausalLM.from_pretrained(
+    model_name,
+    <span class="k-set">device_map</span>=<span class="k-data">"auto"</span>,
+    <span class="k-set">quantization_config</span>=bnb_config,    <span class="cm"># Leave this out for regular SFT</span>
+)
+model.config.use_cache = False
+model.config.pretraining_tp = 1
+
+<span class="cm"># Load LLaMA tokenizer</span>
+tokenizer = AutoTokenizer.from_pretrained(model_name, <span class="k-set">trust_remote_code</span>=True)
+tokenizer.pad_token = <span class="k-data">"&lt;PAD&gt;"</span>
+tokenizer.padding_side = <span class="k-data">"left"</span></pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>argument</th><th>book value</th><th>what it does</th></tr>
+    <tr><td>model_name</td><td>…intermediate-step-1431k-3T</td><td>The <b>base</b> TinyLlama: a pretraining checkpoint (1,431k steps, 3 trillion tokens seen). It can continue text but can't follow instructions yet.</td></tr>
+    <tr><td>load_in_4bit</td><td>True</td><td>Quantize every Linear layer of the Transformer blocks to 4 bits while loading. Needs the <code>bitsandbytes</code> package and an NVIDIA GPU.</td></tr>
+    <tr><td>bnb_4bit_quant_type</td><td>"nf4"</td><td>Which 16 levels: <code>"nf4"</code> = NormalFloat (bell-shaped, above). The other choice, <code>"fp4"</code>, is a tiny 4-bit float.</td></tr>
+    <tr><td>bnb_4bit_compute_dtype</td><td>"float16"</td><td>Weights are <b>stored</b> in 4 bits but <b>computed</b> in this type: each layer is dequantized to float16 for its matrix multiply.</td></tr>
+    <tr><td>bnb_4bit_use_double_quant</td><td>True</td><td>Double (nested) quantization: also quantize the block scales. Saves about 0.37 bits per weight.</td></tr>
+    <tr><td>device_map</td><td>"auto"</td><td>Put the weights on the GPU; spill to CPU RAM only if they don't fit (<a href="../05-transformers/05-03-generating-text.html#hf-load">05-03 §6</a>).</td></tr>
+    <tr><td>quantization_config</td><td>bnb_config</td><td>Hands the recipe to the loader. Leave it out and you load a normal float model, for regular SFT.</td></tr>
+    <tr><td>config.use_cache</td><td>False</td><td>Switch off the KV cache (<a href="../05-transformers/05-03-generating-text.html#kv-cache">05-03 §5</a>). It speeds up generation; in training the whole sequence is known, so it only wastes memory.</td></tr>
+    <tr><td>config.pretraining_tp</td><td>1</td><td>A leftover field of Llama-style configs (parallelism used in pretraining). 1 = plain, exact layer math. It appears in most QLoRA recipes; it does not change your training.</td></tr>
+    <tr><td>trust_remote_code</td><td>True</td><td>Allows Python code from the repo to run (<a href="../05-transformers/05-03-generating-text.html#hf-load">05-03</a>). TinyLlama's tokenizer is built into transformers, so it is not needed today.</td></tr>
+    <tr><td>tokenizer.pad_token</td><td>"&lt;PAD&gt;"</td><td>Llama tokenizers ship <b>without</b> a padding token. Batches need one to make all rows the same length. Padded positions are masked out.</td></tr>
+    <tr><td>tokenizer.padding_side</td><td>"left"</td><td>Put the padding <b>before</b> the text, so every row ends with real tokens.</td></tr>
+  </table></div>
+  <p class="muted small">Book: this load "only uses ~1 GB VRAM compared to the ~4 GB of VRAM it would need without quantization", and fine-tuning needs more than that.</p>
+
+  <h3 id="lora-config">③ LoRA configuration</h3>
+<pre class="code">from peft import LoraConfig, prepare_model_for_kbit_training, get_peft_model
+
+<span class="cm"># Prepare LoRA Configuration</span>
+peft_config = LoraConfig(
+    <span class="k-set">lora_alpha</span>=32,        <span class="cm"># LoRA Scaling</span>
+    <span class="k-set">lora_dropout</span>=0.1,     <span class="cm"># Dropout for LoRA Layers</span>
+    <span class="k-set">r</span>=64,                 <span class="cm"># Rank</span>
+    <span class="k-set">bias</span>=<span class="k-data">"none"</span>,
+    <span class="k-set">task_type</span>=<span class="k-data">"CAUSAL_LM"</span>,
+    <span class="k-set">target_modules</span>=       <span class="cm"># Layers to target</span>
+     [<span class="k-data">"k_proj"</span>, <span class="k-data">"gate_proj"</span>, <span class="k-data">"v_proj"</span>, <span class="k-data">"up_proj"</span>, <span class="k-data">"q_proj"</span>, <span class="k-data">"o_proj"</span>, <span class="k-data">"down_proj"</span>]
+)
+
+<span class="cm"># Prepare model for training</span>
+model = prepare_model_for_kbit_training(model)
+model = get_peft_model(model, peft_config)</pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>argument</th><th>book value</th><th>what it does</th></tr>
+    <tr><td>r</td><td>64</td><td>The <b>rank</b> of B and A. Bigger = bigger matrices = less compression, more representative power. Typical values: <b>4 to 64</b>.</td></tr>
+    <tr><td>lora_alpha</td><td>32</td><td>How much of the change is added to the original weights: the scale is α / r. It balances the model's old knowledge against the new task. Book's rule of thumb: <b>α = 2 × r</b>.</td></tr>
+    <tr><td>lora_dropout</td><td>0.1</td><td>Dropout on the <b>LoRA path only</b>: during training, 10% of the inputs to A are zeroed at random. A regularizer (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html">02-05</a>). Off at inference.</td></tr>
+    <tr><td>bias</td><td>"none"</td><td>Which bias terms are trained too: <code>"none"</code>, <code>"all"</code> or <code>"lora_only"</code>. None = only B and A change.</td></tr>
+    <tr><td>task_type</td><td>"CAUSAL_LM"</td><td>Tells peft what kind of model it wraps: a next-token (causal) language model. Others: <code>"SEQ_CLS"</code>, <code>"TOKEN_CLS"</code> …</td></tr>
+    <tr><td>target_modules</td><td>all 7 names</td><td>Which layers get a LoRA pair, by layer name. Fewer targets = faster training, usually lower quality, and the other way around.</td></tr>
+    <tr><td>prepare_model_for_kbit_training(model)</td><td></td><td>Gets a quantized ("k-bit") model ready: freezes every base weight, upcasts <b>every</b> non-quantized fp16 / bf16 parameter to float32 (the embedding table, the LM head and the norms, not just the norms; from the peft source), switches on gradient checkpointing.</td></tr>
+    <tr><td>get_peft_model(model, peft_config)</td><td></td><td>Wraps each targeted Linear layer with its B and A. From here on only they have <code>requires_grad=True</code>. Check with <code>model.print_trainable_parameters()</code>.</td></tr>
+  </table></div>
+  <div class="card">
+    <p class="pane-title">What do these settings cost? TinyLlama: 22 blocks, 7 Linear layers each</p>
+    <div class="checks" id="lc-mods"></div>
+    <div class="controls"><div id="lc-r"></div><div id="lc-alpha"></div></div>
+    <div class="wbars" id="lc-bars" style="--name: 9em; --numw: 8.5em"></div>
+    <p class="calc" id="lc-calc"></p>
+    <div class="btn-row pick" id="lc-pick">
+      <button data-lc="book">book: all 7, r = 64, α = 32</button>
+      <button data-lc="qv">Q and V only, r = 8, α = 16</button>
+      <button id="lc-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="lc-status"></p>
+  </div>
+  <div class="callout">
+    <strong>Two things to notice in the book's numbers</strong>
+    <b>1.</b> The rule of thumb says α = 2 × r, but the code uses α = 32 with r = 64: a scale of <b>0.5</b>, not 2. Both work; the scale and the learning rate trade off against each other.
+    <b>2.</b> The names in <code>target_modules</code> are <b>layer names of this architecture</b> (Llama style). Another model has other names (GPT-2: <code>c_attn</code>). Print the model (<a href="../05-transformers/05-03-generating-text.html#hf-tree">05-03 §6</a>) to see them.
+    <br><span class="muted small">The book recommends experimenting with these values, and Sebastian Raschka's <i>Ahead of AI</i> newsletter for more LoRA tips.</span>
+  </div>
+
+  <h3 id="training-args">④ Training configuration</h3>
+<pre class="code">from transformers import TrainingArguments
+
+output_dir = <span class="k-data">"./results"</span>
+
+<span class="cm"># Training arguments</span>
+training_arguments = TrainingArguments(
+    <span class="k-set">output_dir</span>=output_dir,
+    <span class="k-set">per_device_train_batch_size</span>=2,
+    <span class="k-set">gradient_accumulation_steps</span>=4,
+    <span class="k-set">optim</span>=<span class="k-data">"paged_adamw_32bit"</span>,
+    <span class="k-grad">learning_rate</span>=2e-4,
+    <span class="k-set">lr_scheduler_type</span>=<span class="k-data">"cosine"</span>,
+    <span class="k-set">num_train_epochs</span>=1,
+    <span class="k-set">logging_steps</span>=10,
+    <span class="k-set">fp16</span>=True,
+    <span class="k-set">gradient_checkpointing</span>=True
+)</pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>argument</th><th>book value</th><th>what it does</th></tr>
+    <tr><td>output_dir</td><td>"./results"</td><td>Where checkpoints and logs are written.</td></tr>
+    <tr><td>per_device_train_batch_size</td><td>2</td><td>Examples per forward/backward pass, per GPU. Small, because each example is up to 512 tokens and VRAM is tight.</td></tr>
+    <tr><td>gradient_accumulation_steps</td><td>4</td><td>Add up the gradients of 4 small batches, <b>then</b> update once. Acts like batch size 2 × 4 = <b>8</b> at the memory cost of 2.</td></tr>
+    <tr><td>optim</td><td>"paged_adamw_32bit"</td><td>AdamW (Adam + weight decay, <a href="../02-classic-ml/02-03-gradient-descent-deep-dive.html">02-03</a>) with 32-bit state, in the <b>paged</b> version from the QLoRA paper: survives memory spikes.</td></tr>
+    <tr><td class="s-grad">learning_rate</td><td>2e-4</td><td><span class="s-grad">η</span>: the step size of each update. Much higher than for full fine-tuning (≈ 1e-5): B and A start near zero and are few.</td></tr>
+    <tr><td>lr_scheduler_type</td><td>"cosine"</td><td>η is not constant: it follows half a cosine wave down to 0. With a warmup, it first rises linearly from 0 to the set value.</td></tr>
+    <tr><td>num_train_epochs</td><td>1</td><td>Passes over the data. The book: higher values tend to <b>degrade</b> performance (overfitting), so keep it low.</td></tr>
+    <tr><td>logging_steps</td><td>10</td><td>Print the training loss every 10 update steps.</td></tr>
+    <tr><td>fp16</td><td>True</td><td>Mixed precision: run the forward and backward pass in 16-bit floats where safe. About half the activation memory, faster on GPUs.</td></tr>
+    <tr><td>gradient_checkpointing</td><td>True</td><td>Don't keep every layer's activations for backprop (<a href="../03-neural-networks/03-04-backpropagation.html">03-04</a>); keep a few and <b>recompute</b> the rest. Less VRAM, somewhat slower.</td></tr>
+  </table></div>
+  <div class="card">
+    <p class="pane-title">The learning-rate schedule and the step count</p>
+    <div class="btn-row pick" id="sc-pick">
+      <button data-sc="cosine">cosine</button><button data-sc="linear">linear</button><button data-sc="constant">constant</button>
+    </div>
+    <div class="controls"><div id="sc-warm"></div><div id="sc-batch"></div><div id="sc-accum"></div></div>
+    <div class="stage"><svg id="sc-svg" viewBox="0 0 400 190" role="img" aria-label="Learning rate over training steps"></svg></div>
+    <div class="accum" id="sc-acc"></div>
+    <p class="calc" id="sc-calc"></p>
+    <div class="btn-row">
+      <button class="primary" id="sc-play">▶ Play one epoch</button>
+      <button id="sc-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="sc-status"></p>
+  </div>
+  <div class="callout">
+    <strong>Notes on the book's explanations</strong>
+    <b>Warmup:</b> the book describes the cosine schedule as "linearly increase from zero, then decay". The rise only happens if you set a warmup (<code>warmup_ratio</code> or <code>warmup_steps</code>). This config sets none, so η starts at 2e-4 and only decays. The DPO config in <a href="08-04-preference-tuning-and-evaluation.html#dpo-code">08-04</a> adds <code>warmup_ratio=0.1</code>.
+    <br><b>Learning rate and model size:</b> the book says the QLoRA authors "found that higher learning rates work better for larger models (&gt;33B parameters)". The QLoRA paper's own setup reads the other way: 2e-4 for models up to 13B and a <b>lower</b> 1e-4 for 33B and 65B. Check the paper before you rely on either.
+    <br><b>No recipe:</b> there are no fixed rules for these values. It takes experiments per dataset, model size and task.
+  </div>
+
+  <h3 id="train">⑤ Training with SFTTrainer</h3>
+<pre class="code">from trl import SFTTrainer
+
+<span class="cm"># Set supervised fine-tuning parameters</span>
+trainer = SFTTrainer(
+    <span class="k-set">model</span>=model,
+    <span class="k-set">train_dataset</span>=dataset,
+    <span class="k-set">dataset_text_field</span>=<span class="k-data">"text"</span>,
+    <span class="k-set">tokenizer</span>=tokenizer,
+    <span class="k-set">args</span>=training_arguments,
+    <span class="k-set">max_seq_length</span>=512,
+    <span class="k-set">peft_config</span>=peft_config,      <span class="cm"># Leave this out for regular SFT</span>
+)
+
+<span class="cm"># Train model</span>
+trainer.train()
+
+<span class="cm"># Save QLoRA weights</span>
+trainer.model.save_pretrained(<span class="k-data">"TinyLlama-1.1B-qlora"</span>)</pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>argument</th><th>book value</th><th>what it does</th></tr>
+    <tr><td>SFTTrainer</td><td></td><td>From <b>TRL</b> (Transformer Reinforcement Learning, a Hugging Face library). A <code>Trainer</code> (08-02) specialized for supervised fine-tuning of generative models: it tokenizes the text column and uses the input ids as labels.</td></tr>
+    <tr><td>model</td><td>model</td><td>The 4-bit model, already wrapped with LoRA.</td></tr>
+    <tr><td>train_dataset</td><td>dataset</td><td>The 3,000 templated conversations.</td></tr>
+    <tr><td>dataset_text_field</td><td>"text"</td><td>The column that holds the full templated string.</td></tr>
+    <tr><td>tokenizer</td><td>tokenizer</td><td>Turns the text into token ids and pads the batches.</td></tr>
+    <tr><td>args</td><td>training_arguments</td><td>The <code>TrainingArguments</code> from ④.</td></tr>
+    <tr><td>max_seq_length</td><td>512</td><td>Longer conversations are <b>cut</b> at 512 tokens. Shorter = less VRAM, faster.</td></tr>
+    <tr><td>peft_config</td><td>peft_config</td><td>The LoRA settings. Leave it out for regular (full) SFT.</td></tr>
+    <tr><td>trainer.train()</td><td></td><td>Runs the loop of <a href="../03-neural-networks/03-05-training-loop-in-pytorch.html">03-05</a>: forward, loss, backward, update. The loss is printed every 10 steps. On a free Colab T4: up to an hour.</td></tr>
+    <tr><td>trainer.model.save_pretrained(…)</td><td>"TinyLlama-1.1B-qlora"</td><td>Saves <b>only the adapter</b> into that folder: <code>adapter_config.json</code> + <code>adapter_model.safetensors</code>. Not the base model.</td></tr>
+  </table></div>
+  <div class="card">
+    <h4 style="margin:0 0 6px">One training step of this run, and what it needs on an RTX 3080, this course's reference GPU</h4>
+    <div id="ql-scene"></div>
+    <p class="muted small"><b>VRAM floor</b> = the weights plus, for every <b>trained</b> weight, 16 bytes of float32 state (the weight, its gradient, Adam's two moments). <a href="../07-multimodal/07-02-multimodal-llms.html#stage2">07-02</a>'s "Grad + Adam" leaves the weight out: 12 bytes. Activations come on top (here 2 × up to 512 tokens), so real use is higher.
+      Weight counts: the calculators above (TinyLlama 1,100,048,384; LoRA at r = 64 on all 7 layers 50,462,720). 4-bit = 4.127 bits per weight in the blocks' Linear layers; the rest in float32 after step ③ upcasts it. The RTX 3080: 10 GB, ~9.6 GB usable. 1 GB = 1024³ bytes.
+      <b>Illustrative</b>: the 7 B model in step 9 (weights only).</p>
+  </div>
+  <div class="callout warn">
+    <strong>Library versions move</strong>
+    The book's code matches the TRL release of 2024. Newer TRL releases moved <code>dataset_text_field</code> and <code>max_seq_length</code> (now <code>max_length</code>) into an <code>SFTConfig</code> object that replaces <code>TrainingArguments</code>, and renamed <code>tokenizer=</code> to <code>processing_class=</code>.
+    If a call fails with "unexpected keyword argument", that is why: pin the versions from the book's repository, or move the argument. The ideas don't change.
+  </div>
+  <div class="callout">
+    <strong>Two notes from the book</strong>
+    <b>Full instruction tuning instead:</b> remove <code>quantization_config</code> when loading and skip <code>peft_config</code>. "Instruction tuning with QLoRA" becomes "full instruction tuning".
+    <br><b>Not only for base models:</b> you can also QLoRA-tune a model that already chats, e.g. to write a specific kind of SQL or JSON in a fixed format. You only need matching query-response data.
+  </div>
+
+  <h3 id="merge">⑥ Merge the weights, ⑦ use the model</h3>
+  <p>The saved adapter is useless alone. Combine it with the base weights: <span class="s-neutral">W</span> ← <span class="s-neutral">W</span> + (<span class="s-neutral">α</span>/<span class="s-neutral">r</span>)·<span class="s-param">B·A</span>, for every targeted layer.
+    The book reloads the base in <b>16 bits</b> (not the 4-bit version) for the merge.</p>
+  <p class="muted small"><b>Note:</b> the book's code below passes <b>no dtype</b>. So the base loads in the library's default: float32 in the book's transformers 4 (unless you pass <code>torch_dtype</code>), the checkpoint's own 16-bit dtype in transformers 5 (default <code>dtype="auto"</code>). To be sure of 16 bits, pass the dtype yourself. Either way it is not the 4-bit version, which is the point.</p>
+  <div class="card">
+    <div class="flow" data-anim style="--stagger: .5s">
+      <div class="box c-param a"><b>TinyLlama-1.1B-qlora/</b><small>adapter_config.json<br>adapter_model.safetensors</small></div><span class="plus a">+</span>
+      <div class="box c-neutral a"><b>base model ❄</b><small>named inside adapter_config.json</small></div><span class="arrow a">→</span>
+      <div class="box c-neutral a"><b>merge_and_unload()</b><small>W + (α/r)·B·A</small></div><span class="arrow a">→</span>
+      <div class="box c-param a"><b>merged model</b><small>a normal model again</small></div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+<pre class="code">from peft import AutoPeftModelForCausalLM
+
+model = AutoPeftModelForCausalLM.from_pretrained(
+    <span class="k-data">"TinyLlama-1.1B-qlora"</span>,
+    <span class="k-set">low_cpu_mem_usage</span>=True,
+    <span class="k-set">device_map</span>=<span class="k-data">"auto"</span>,
+)
+
+<span class="cm"># Merge LoRA and base model</span>
+merged_model = model.merge_and_unload()</pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>call</th><th>what it does</th></tr>
+    <tr><td>AutoPeftModelForCausalLM.from_pretrained(folder)</td><td>Reads <code>adapter_config.json</code>, finds the base model's name in it, loads the base, then puts the adapter on top.</td></tr>
+    <tr><td>low_cpu_mem_usage=True</td><td>Loads the weights straight into place, without first building a random model in RAM.</td></tr>
+    <tr><td>merge_and_unload()</td><td>Adds every (α/r)·B·A into its W and removes the LoRA wrappers. The result is a plain model: no peft needed to run it, no extra latency.</td></tr>
+  </table></div>
+  <p>The tokenizer was not changed by training. The book saves it into the same folder anyway, for easy loading. Then it prompts with the same template:</p>
+<pre class="code">from transformers import pipeline
+
+<span class="cm"># Use our predefined prompt template</span>
+prompt = <span class="k-data">"""&lt;|user|&gt;
+Tell me something about Large Language Models.&lt;/s&gt;
+&lt;|assistant|&gt;
+"""</span>
+
+<span class="cm"># Run our instruction-tuned model</span>
+pipe = pipeline(<span class="k-set">task</span>=<span class="k-data">"text-generation"</span>, <span class="k-set">model</span>=merged_model, <span class="k-set">tokenizer</span>=tokenizer)
+print(pipe(prompt)[0][<span class="k-data">"generated_text"</span>])</pre>
+  <div class="pair">
+    <div><p class="pane-title">Before: the base model <span class="muted small">(illustrative)</span></p>
+      <div class="raw">Tell me something about Large Language Models. Tell me something about neural networks. Tell me something about …</div></div>
+    <div><p class="pane-title">After: the book's instruction-tuned model <span class="muted small">(book output)</span></p>
+      <div class="raw"><span class="a">Large Language Models (LLMs) are artificial intelligence (AI) models that learn language and understand what it means to say things in a particular language. They are trained on huge amounts of text…</span></div></div>
+  </div>
+  <p>The model now follows the instruction. The base model could not. The prompt ends with <code>&lt;|assistant|&gt;</code> and a newline: the model's cue to answer (<a href="../06-using-llms/06-03-prompt-engineering.html#chat-template">06-03</a>).</p>
+
+  <div class="callout book">
+    <strong>Hands-On Large Language Models, Chapter 12 (first half)</strong>
+    Alammar &amp; Grootendorst, <i>"Fine-Tuning Generation Models"</i>: "The Three LLM Training Steps: Pretraining, Supervised Fine-Tuning, and Preference Tuning",
+    "Supervised Fine-Tuning (SFT)" (full fine-tuning; PEFT: adapters, LoRA, compressing the model for more efficient training),
+    "Instruction Tuning with QLoRA" (templating instruction data, model quantization, LoRA configuration, training configuration, training, merge weights).
+    The second half (evaluation, preference tuning) is <a href="08-04-preference-tuning-and-evaluation.html">08-04</a>.
+    <a href="https://github.com/HandsOnLLM/Hands-On-Large-Language-Models">Chapter notebooks</a>
+    <br><b>Sources the book cites:</b>
+    adapters: Houlsby et al., <i>"Parameter-efficient transfer learning for NLP"</i> (2019) · AdapterHub: Pfeiffer et al. (2020) · LLaMA-Adapter: Zhang et al. (2023) ·
+    LoRA: Hu et al., <i>"LoRA: Low-Rank Adaptation of large language models"</i> (2021) ·
+    low intrinsic dimension: Aghajanyan, Zettlemoyer &amp; Gupta, <i>"Intrinsic dimensionality explains the effectiveness of language model fine-tuning"</i> (2020) ·
+    QLoRA: Dettmers et al., <i>"QLoRA: Efficient finetuning of quantized LLMs"</i> (2023) ·
+    the UltraChat data: Ding et al., <i>"Enhancing chat language models by scaling high-quality instructional conversations"</i> (2023).
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Three steps</b>: language modeling (base model) → supervised fine-tuning (instruction model) → preference tuning (aligned model).</li>
+      <li><b>SFT</b> = next-token prediction on labeled instruction → answer text. <b>Full fine-tuning</b> updates every weight: costly, slow, a full copy per task.</li>
+      <li><b>PEFT</b>: train a small part. <b>Adapters</b> add small layers in every block (3.6% of BERT, within 0.4% on GLUE) and can be swapped per task.</li>
+      <li><b>LoRA</b>: h = W·x + (α/r)·B·A·x. W frozen, B (zeros at start) and A trained. r × (d<sub>in</sub> + d<sub>out</sub>) weights per matrix. Merge = add ΔW into W.</li>
+      <li><b>Quantization</b>: fewer bits per weight. Naive rounding merges close weights; <b>blockwise</b> scales and <b>NF4</b> bell-shaped levels fix most of it.</li>
+      <li><b>QLoRA</b> = 4-bit NF4 base + double quantization + paged optimizer + LoRA. TinyLlama loads in ~1 GB instead of ~4 GB.</li>
+      <li><b>Book settings</b>: r = 64, α = 32, dropout 0.1, all 7 projection layers · batch 2 × accumulation 4, η = 2e-4, cosine, 1 epoch, fp16, gradient checkpointing, max 512 tokens.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/08-03_lora_and_quantization.py</code></strong>
+    You write LoRA from scratch in PyTorch: wrap a Linear with A, B and α/r, freeze the base, count the trainable weights, train on a toy task, check that the base did not move, then merge and check equal outputs.
+    Then absmax 4-bit blockwise quantize / dequantize and measure the error. Optional parts put your LoRA layers into a tiny random Llama built from a config (no download). The book's real QLoRA run is printed, gated and OFF.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="08-02-fine-tuning-for-classification.html"><small>◀ Previous</small>08-02 · Fine-tune BERT</a>
+    <a class="next" href="08-04-preference-tuning-and-evaluation.html"><small>Next ▶</small>08-04 · Preference tuning</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, fmt, num, player, pressOne, slider, esc, svg, chip, rng, clamp } = AiLab;
+  const big = (n) => Math.round(n).toLocaleString("en-US");
+  const GiB = 2 ** 30;
+
+  /* ── 1. The three training steps: a stepped system scene (AiLab.scene) ── */
+  {
+    const D = (who, text) => `<span class="${who}">${text}</span>`;
+    const box = (data, out) => `${D("sp", "training data at this step")}\n${data}\n\n${D("sp", "prompt: “What is an LLM?” → the model writes")}\n${out}`;
+    const numbers = (step, data, labels, model, bad) => ({ step, data, labels, model: bad ? { value: model, tone: "loss" } : model });
+    const train = (wire) => [{ wire, packet: "txt", count: 4, period: 2 }, { wire: "upd", packet: "grad", count: 2, period: 1.6 }];
+    const ask = [{ wire: "m-o", packet: "gen", count: 3, period: 1.8 }];
+    AiLab.scene($("ts-scene"), {
+      id: "llm-steps", label: "One model, trained three times: raw text, then instruction data, then preference pairs",
+      size: { w: 620, h: 380 }, narrow: "column",
+      nodes: [
+        { id: "raw", x: 90, y: 84, kind: "data", icon: "doc", shape: "cylinder", label: "① Raw text", sub: "massive · no labels" },
+        { id: "model", x: 330, y: 190, kind: "param", icon: "model", label: "The LLM", sub: "random weights", badgeAt: [0, 76], narrow: {} },
+        { id: "out", x: 540, y: 190, kind: "pred", icon: "chat", label: "It writes", sub: "for one prompt" },
+        { id: "sft", x: 90, y: 190, kind: "data", icon: "doc", shape: "cylinder", label: "② Instructions", sub: "smaller · labeled" },
+        { id: "pref", x: 90, y: 296, kind: "data", icon: "doc", shape: "cylinder", label: "③ Preferences", sub: "✓ and ✗ answers" },
+      ],
+      wires: [
+        { id: "r-m", from: "raw", to: "model", labelOffset: [10, -16] },
+        { id: "upd", from: "model", to: "model", loop: "above", narrow: { loop: "below" } },
+        { id: "m-o", from: "model", to: "out", labelOffset: [0, -16] },
+        { id: "s-m", from: "sft", to: "model", labelOffset: [0, -16] },
+        { id: "p-m", from: "pref", to: "model", labelOffset: [10, 18] },
+      ],
+      packets: {
+        txt: { kind: "data", label: "training examples" },
+        grad: { kind: "grad", label: "update of the weights" },
+        gen: { kind: "pred", label: "generated tokens" },
+      },
+      metrics: [
+        { id: "step", label: "Training step" },
+        { id: "data", label: "Data" },
+        { id: "labels", label: "Label" },
+        { id: "model", label: "The model is", kind: "param" },
+      ],
+      detailTitle: "Data in, text out", detailClass: "raw",
+      state: { nodes: { sft: { hidden: true }, pref: { hidden: true } } },
+      steps: [
+        { name: "Random", title: "Start: an untrained architecture",
+          body: ["A Transformer with <b>random weights</b>. It has the right shape and knows nothing.", "Ask it anything: token soup."],
+          metrics: numbers("0 of 3", "–", "–", "random"),
+          detail: box("(nothing yet)", D("sp", "jq ##ern the , , Lam 17 of of …")),
+          state: { focus: ["model", "out"], flows: ask } },
+        { name: "Pretrain", tag: "technique", title: "① Language modeling (pretraining)",
+          body: ["Train on <b>massive raw text</b> to predict the next token.", "No human labels: the next token <b>is</b> the label (self-supervised)."],
+          changes: [["+", "billions of next-token examples"], ["~", "the weights: random → trained"]],
+          metrics: numbers("1 of 3", "raw text", "next token", "in training"),
+          detail: box(`${D("u", "…large language models are trained on")} ${D("a", "→ huge")}\n${D("u", "…the cat sat on the")} ${D("a", "→ mat")}\n${D("sp", "billions of these, from web pages and books")}`, D("sp", "(training …)")),
+          state: { focus: ["raw", "model"], nodes: { model: { sub: "① in training", badge: "predict the next token", badgeTone: "grad" } }, flows: train("r-m") } },
+        { name: "Base", tag: "problem", title: "A base model: it completes, it does not answer",
+          body: ["It reproduces language and meaning. But all it learned is to <b>continue</b> text.", "Asked a question, it may write more questions. Hard to use for an end user."],
+          changes: [["+", "a base (foundation) model"], ["!", "no answer to the question"]],
+          metrics: numbers("1 of 3", "raw text", "next token", "base", true),
+          detail: box(D("sp", "(no new data)"), `${D("a", "What is a transformer? What is attention? These are the questions that …")}\n${D("sp", "It continued the text. It did not answer.")}`),
+          state: { focus: ["model", "out"], nodes: { model: { sub: "base model" }, out: { tone: "loss", badge: "continues the text", badgeTone: "loss" } }, flows: ask } },
+        { name: "SFT", tag: "fix", title: "② Supervised fine-tuning (SFT)",
+          body: ["Keep training the <b>same weights</b> with the <b>same objective</b>, on a smaller <b>labeled</b> set: instructions with their answers.", "Now the next token is predicted <b>given the user's input</b>."],
+          changes: [["+", "instruction → answer data"], ["~", "the weights: base → fine-tuned"]],
+          metrics: numbers("2 of 3", "instructions", "the answer", "in training"),
+          detail: box(`${D("sp", "&lt;|user|&gt;")} ${D("u", "Translate 'cheese' to French.")}\n${D("sp", "&lt;|assistant|&gt;")} ${D("a", "Fromage.")}\n${D("sp", "&lt;|user|&gt;")} ${D("u", "Write a haiku about rain.")}\n${D("sp", "&lt;|assistant|&gt;")} ${D("a", "Soft rain on the roof …")}`, D("sp", "(training …)")),
+          state: { focus: ["sft", "model"], nodes: { sft: { hidden: false }, model: { sub: "② in training", badge: "same loss, new data", badgeTone: "grad" } }, flows: train("s-m") } },
+        { name: "Chat", title: "An instruction (chat) model",
+          body: ["An answer is now the most likely continuation of a question. It follows instructions.", "Correct, but thin: not yet the way we would <b>prefer</b> it."],
+          changes: [["+", "an instruction model"], ["~", "it answers"]],
+          metrics: numbers("2 of 3", "instructions", "the answer", "chat"),
+          detail: box(D("sp", "(no new data)"), `${D("a", "It is a large language model.")}\n${D("sp", "Correct, but thin.")}`),
+          state: { focus: ["model", "out"], nodes: { sft: { hidden: false }, model: { sub: "instruction model" }, out: { badge: "answers", badgeTone: "pred" } }, flows: ask } },
+        { name: "Prefer", tag: "technique", title: "③ Preference tuning",
+          body: ["Show the model <b>pairs</b> of answers to one prompt: one we prefer, one we reject.", "Train it toward the preferred kind: taste and safety rules go into the weights."],
+          changes: [["+", "prompt + ✓ answer + ✗ answer"], ["~", "the weights: fine-tuned → aligned"]],
+          metrics: numbers("3 of 3", "answer pairs", "the better one", "in training"),
+          detail: box(`${D("u", "prompt: What is an LLM?")}\n${D("a", "✓ preferred: An LLM is a neural network that predicts the next token. It is trained on …")}\n<span style="color:var(--loss)">✗ rejected: It is a large language model.</span>`, D("sp", "(training …)")),
+          state: { focus: ["pref", "model"], nodes: { sft: { hidden: false }, pref: { hidden: false }, model: { sub: "③ in training", badge: "prefer ✓ over ✗", badgeTone: "grad" } }, flows: train("p-m") } },
+        { name: "Aligned", title: "A preference-tuned LLM",
+          body: ["Same knowledge, better behavior: it answers the way we prefer.", "This is the model you chat with. Details in <a href=\"08-04-preference-tuning-and-evaluation.html#preference\">08-04</a>."],
+          changes: [["+", "an aligned model"], ["~", "the answer: thin → complete"]],
+          metrics: numbers("3 of 3", "answer pairs", "the better one", "aligned"),
+          detail: box(D("sp", "(no new data)"), D("a", "An LLM (large language model) is a neural network trained to predict the next token of text. Trained on huge amounts of text, it can answer questions, summarize and write code …")),
+          state: { focus: ["model", "out"], nodes: { sft: { hidden: false }, pref: { hidden: false }, model: { sub: "preference-tuned" }, out: { badge: "answers as we prefer", badgeTone: "pred" } }, flows: ask } },
+        { name: "Recap", tag: "idea", title: "One model, three rounds of training",
+          body: ["<b>The weights are the same object</b> all along: each step keeps training what the step before left.", "<b>Each step uses less data and is more specific</b>: raw text → instructions → preferences.", "This page does step ②. <a href=\"08-04-preference-tuning-and-evaluation.html#preference\">08-04</a> does step ③."],
+          metrics: numbers("3 of 3", "less each step", "more each step", "aligned"),
+          detail: box(D("sp", "① raw text → ② instruction + answer → ③ prompt + preferred + rejected"), D("a", "An LLM (large language model) is a neural network trained to predict the next token of text …")),
+          state: { nodes: { sft: { hidden: false }, pref: { hidden: false }, model: { sub: "preference-tuned" } },
+            flows: [{ wire: "r-m", packet: "txt", count: 4, period: 2.4 }, { wire: "s-m", packet: "txt", count: 2, period: 2.4 }, { wire: "p-m", packet: "txt", count: 1, period: 2.4 }, ...ask] } },
+      ],
+    });
+  }
+
+  /* ── 2. SFT: next-token prediction over one templated example ── */
+  {
+    const TOKS = ["<|user|>", "_What", "_is", "_an", "_LLM", "?", "</s>", "<|assistant|>", "_It", "_is", "_a", "_large", "_language", "_model", ".", "</s>"], ANSWER = 8;
+    let pos = 1;
+    const only = $("sm-only");
+    function draw() {
+      const skip = (i) => only.checked && i < ANSWER;
+      setHtml("sm-toks", TOKS.map((t, i) => chip(t, `${t[0] === "<" ? "special " : ""}${i < pos ? "ctx" : i === pos ? (skip(i) ? "skip" : "tgt") : ""}`)).join(""));
+      const counted = TOKS.length - (only.checked ? ANSWER : 1), word = pos < TOKS.length ? TOKS[pos].replace("_", "") : "";
+      $("sm-status").textContent = pos >= TOKS.length ? `Done. One example gave ${counted} predictions to learn from${only.checked ? " (the answer's tokens only)" : " (every token after the first)"}. The loss is their average.`
+        : skip(pos) ? `The model reads ${pos} token${pos === 1 ? "" : "s"}. The next one, "${word}", belongs to the user's part: no loss here.`
+        : `The model reads ${pos} token${pos === 1 ? "" : "s"} and must predict "${word}". Loss = −log p("${word}"). ${pos >= ANSWER ? "This is the answer, conditioned on the user's input." : "This is the user's text: learned too, by default."}`;
+    }
+    const step = () => { if (pos >= TOKS.length) return false; pos += 1; draw(); return pos < TOKS.length; };
+    const play = player($("sm-play"), "▶ Play", step, 600);
+    $("sm-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (pos >= TOKS.length) { pos = 1; draw(); } play.start(); });
+    $("sm-step").addEventListener("click", () => { play.stop(); step(); });
+    only.addEventListener("change", draw);
+    $("sm-reset").addEventListener("click", () => { play.stop(); pos = 1; only.checked = false; draw(); });
+    draw();
+  }
+
+  /* ── 3. Adapters ── */
+  {
+    const D_MODEL = 768, BLOCKS = 12, BERT = 110e6;
+    const TEXT = { none: ["none", "", "No adapter: the plain pretrained model. Every weight is shared and frozen."],
+      a1: ["", "medical cls", "Adapter 1 plugged in: the model now classifies medical text. The gray (frozen) weights did not change."],
+      a2: ["a2", "NER", "Adapter 2 plugged in: same base weights, now a named-entity recognizer. Swapping = loading a few MB."] };
+    let mode = "none";
+    function draw() {
+      const [cls, name, status] = TEXT[mode];
+      setHtml("ad-blocks", [1, 2, 3].map((k) => `<div class="tblock"><span class="fz">attention ❄<small>block ${k}</small></span><span class="ad ${cls}">adapter${name ? " 🔥" : ""}<small>${name || "empty slot"}</small></span>
+        <span class="fz">feedforward ❄<small>block ${k}</small></span><span class="ad ${cls}">adapter${name ? " 🔥" : ""}<small>${name || "empty slot"}</small></span></div>`).join(""));
+      $("ad-status").textContent = status;
+      pressOne($("ad-pick"), "data-ad", mode);
+      const m = mS.value, one = 2 * D_MODEL * m + D_MODEL + m, all = one * 2 * BLOCKS, h = (v) => Math.round(14 + 46 * Math.sqrt(v / D_MODEL));
+      setHtml("ad-neck", `<span class="s-data">x</span> → <i style="height:${h(D_MODEL)}px"></i> ${D_MODEL} → <i style="height:${h(m)}px"></i> ${m} → <i style="height:${h(D_MODEL)}px"></i> ${D_MODEL} → <span class="s-neutral">+ x (skip)</span> → <span class="s-pred">out</span>`);
+      setHtml("ad-calc", `one adapter piece: down ${D_MODEL}×${m} + up ${m}×${D_MODEL} + biases = <b>${big(one)}</b> weights<br>
+        BERT-base: 2 pieces × ${BLOCKS} blocks = <b>${big(all)}</b> trained weights = <b>${fmt(all / BERT * 100, 1)}%</b> of 110 M &nbsp;<span class="muted">(paper: 3.6% on average)</span>`);
+    }
+    const mS = slider($("ad-m"), { label: "bottleneck size m", min: 8, max: 256, step: 8, value: 64, format: (v) => String(v), onInput: draw });
+    $("ad-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-ad]"); if (button) { mode = button.dataset.ad; draw(); } });
+    $("ad-reset").addEventListener("click", () => { mode = "none"; mS.reset(); draw(); });
+    draw();
+  }
+
+  /* ── 4. LoRA: W frozen, ΔW = (α/r)·B·A trained toward a rank-3 goal ── */
+  {
+    const D = 10, MAX_STEPS = 400;
+    const zeros = (rows, cols) => Array.from({ length: rows }, () => new Array(cols).fill(0));
+    const mul = (X, Y) => X.map((row) => Y[0].map((_, j) => row.reduce((sum, v, k) => sum + v * Y[k][j], 0)));
+    const T_ = (X) => X[0].map((_, j) => X.map((row) => row[j]));
+    const norm = (X) => Math.sqrt(X.flat().reduce((sum, v) => sum + v * v, 0));
+    const seed = rng(11), W = zeros(D, D).map((row) => row.map(() => seed.normal() * 0.5));
+    const unit = () => { const v = Array.from({ length: D }, () => seed.normal()), n = Math.hypot(...v); return v.map((x) => x / n); };
+    const GOAL = zeros(D, D);
+    [2.4, 1.7, 1.1].forEach((sigma) => { const u = unit(), v = unit(); for (let i = 0; i < D; i += 1) for (let j = 0; j < D; j += 1) GOAL[i][j] += sigma * u[i] * v[j]; });
+    let B, A, steps, merged, flash = false, stalled = false, lastErr = 1;
+    const scale = () => alphaS.value / rS.value;
+    const delta = () => mul(B, A).map((row) => row.map((v) => v * scale()));
+    function init() { const r = rS.value, g = rng(5); B = zeros(D, r); A = zeros(r, D).map((row) => row.map(() => g.normal() * 0.35)); steps = 0; merged = false; stalled = false; lastErr = 1; }
+    function gdStep() {
+      const s = scale(), G = delta().map((row, i) => row.map((v, j) => s * (v - GOAL[i][j]))), dB = mul(G, T_(A)), dA = mul(T_(B), G), lr = 0.15;      /* B's step is divided by s², so the picture trains equally fast for every α */
+      B = B.map((row, i) => row.map((v, j) => v - (lr / (s * s)) * dB[i][j])); A = A.map((row, i) => row.map((v, j) => v - lr * dA[i][j])); steps += 1;
+    }
+    const cells = (id, M, top) => { const node = $(id); node.style.setProperty("--cols", M[0].length);
+      node.innerHTML = M.map((row) => row.map((v) => `<i${v < 0 ? ' class="neg"' : ""} style="--v:${clamp(Math.abs(v) / top, 0.05, 1).toFixed(3)}"></i>`).join("")).join(""); };
+    function draw() {
+      const r = rS.value, s = scale(), dW = delta(), err = norm(dW.map((row, i) => row.map((v, j) => v - GOAL[i][j]))) / norm(GOAL), lora = 2 * D * r;
+      cells("lo-W", merged ? W.map((row, i) => row.map((v, j) => v + dW[i][j])) : W, 1.2); cells("lo-B", B, 1 / s); cells("lo-A", A, 1); cells("lo-D", dW, 0.9); cells("lo-T", GOAL, 0.9);
+      setText("lo-wsz", merged ? "10 × 10 · W + ΔW" : "10 × 10 · frozen"); setText("lo-bsz", `10 × ${r}`); setText("lo-asz", `${r} × 10`); setText("lo-dsz", `10 × 10 · rank ≤ ${r}`);
+      ["lo-mB", "lo-mA", "lo-mD"].forEach((id) => $(id).classList.toggle("gone", merged)); $("lo-mW").classList.toggle("flash", flash);
+      $("lo-merge").textContent = merged ? "⇠ Unmerge" : "⇢ Merge into W";
+      const top = Math.max(100, lora);
+      setHtml("lo-bars", `<div style="--c: var(--neutral)"><span class="name">full fine-tuning<small>all of W: 10 × 10</small></span><span class="track"><i style="width:${100 / top * 100}%"></i></span><b>100</b></div>
+        <div style="--c: var(--param)"><span class="name">LoRA 🔥<small>B and A: 2 · 10 · ${r}</small></span><span class="track"><i style="width:${lora / top * 100}%"></i></span><b>${lora}</b></div>
+        <div style="--c: var(--loss)"><span class="name">error<small>ΔW vs the goal</small></span><span class="track"><i style="width:${clamp(err, 0, 1) * 100}%"></i></span><b>${fmt(err * 100, 1)}%</b></div>`);
+      setHtml("lo-calc", `scale α / r = ${alphaS.value} / ${r} = <b>${num(s, 2)}</b> &nbsp;·&nbsp; training steps: <b>${steps}</b> &nbsp;·&nbsp; cells of frozen W changed by training: <b>0</b>`);
+      const status = $("lo-status"), done = stalled || steps >= MAX_STEPS || (steps > 0 && err < 0.01);
+      status.className = `status ${merged ? "good" : steps === 0 ? "muted" : err < 0.02 ? "good" : done ? "slow" : "muted"}`;
+      status.textContent = merged ? `Merged: W now holds W + ΔW. B and A are no longer needed at inference: one matrix, ${lora} extra weights gone, same outputs.`
+        : steps === 0 ? "B is all zeros, so ΔW = 0: the model starts exactly as the pretrained one. Press Train."
+        : err < 0.02 ? `ΔW matches the goal with ${lora} trained weights${lora < 100 ? ` (full fine-tuning: 100)` : `. That is not fewer than the 100 of full fine-tuning: r is too big for this tiny matrix`}.`
+        : done && r < 3 ? `Stuck at ${fmt(err * 100, 0)}% error: the goal has rank 3, and rank ${r} can't express it. More training won't help. Raise r.`
+        : `Training B and A … error ${fmt(err * 100, 0)}%. W is untouched.`;
+    }
+    const tick = () => { if (merged) return false; for (let k = 0; k < 3; k += 1) gdStep();
+      const dW = delta(), err = norm(dW.map((row, i) => row.map((v, j) => v - GOAL[i][j]))) / norm(GOAL);
+      stalled = steps > 45 && lastErr - err < 2e-4 && err > 0.02; lastErr = err; draw(); return !stalled && steps < MAX_STEPS && err >= 0.01; };
+    const play = player($("lo-play"), "▶ Train", tick, 110);
+    const restart = () => { play.stop(); flash = false; init(); draw(); };
+    const rS = slider($("lo-r"), { label: "rank r", min: 1, max: 8, step: 1, value: 3, format: (v) => String(v), onInput: restart });
+    const alphaS = slider($("lo-alpha"), { label: "lora_alpha α", min: 1, max: 16, step: 1, value: 6, format: (v) => String(v), onInput: restart });
+    $("lo-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (merged || stalled || steps >= MAX_STEPS) { init(); } flash = false; draw(); play.start(); });
+    $("lo-merge").addEventListener("click", () => { play.stop(); merged = !merged; flash = merged; draw(); });
+    $("lo-reset").addEventListener("click", () => { rS.reset(); alphaS.reset(); restart(); });
+    restart();
+  }
+
+  /* ── 4b. Parameter count: d × d vs 2·d·r ── */
+  {
+    const RANKS = [1, 2, 4, 8, 16, 32, 64], NOTE = { 10: "the book's figure", 2048: "TinyLlama's q_proj", 12288: "one GPT-3 matrix (book)" };
+    let d = 10;
+    function draw() {
+      const r = RANKS[rS.value], full = d * d, lora = 2 * d * r, top = Math.max(full, lora);
+      setHtml("pc-bars", `<div style="--c: var(--neutral)"><span class="name">full: d × d<small>${big(d)} × ${big(d)}</small></span><span class="track"><i style="width:${full / top * 100}%"></i></span><b>${big(full)}</b></div>
+        <div style="--c: var(--param)"><span class="name">LoRA: 2·d·r<small>2 · ${big(d)} · ${r}</small></span><span class="track"><i style="width:${lora / top * 100}%"></i></span><b>${big(lora)}</b></div>`);
+      setHtml("pc-calc", `LoRA / full = ${big(lora)} / ${big(full)} = <b>${lora / full >= 0.1 ? fmt(lora / full * 100, 0) : fmt(lora / full * 100, 2)}%</b>${lora < full ? ` &nbsp;·&nbsp; <b>${num(full / lora, 1)}×</b> fewer weights to train and store` : ""}`);
+      const status = $("pc-status");
+      status.className = `status ${lora >= full ? "bad" : "good"}`;
+      status.textContent = lora >= full ? `r = ${r} on a ${d} × ${d} matrix: LoRA would need ${lora === full ? "as many" : "more"} weights ${lora === full ? "as" : "than"} the matrix itself. LoRA only pays off when r is much smaller than d.`
+        : `${NOTE[d]}: ${big(full)} weights shrink to ${big(lora)} at rank ${r}.${d === 12288 && r === 8 ? " This is the book's 150 million → 197K." : d === 10 && r === 1 ? " This is the book's 100 → 20." : ""}`;
+      pressOne($("pc-pick"), "data-pc", String(d));
+    }
+    const rS = slider($("pc-r"), { label: "rank r", min: 0, max: RANKS.length - 1, step: 1, value: 0, format: (v) => String(RANKS[v]), onInput: draw });
+    $("pc-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-pc]"); if (button) { d = Number(button.dataset.pc); draw(); } });
+    $("pc-reset").addEventListener("click", () => { d = 10; rS.reset(); draw(); });
+    draw();
+  }
+
+  /* ── 5a. Float bits ── */
+  {
+    const VALUES = { pi: [Math.PI, "π"], tenth: [0.1, "0.1"], third: [1 / 3, "1/3"], w: [-0.0423187, "−0.0423187"] };
+    let pick = "pi";
+    const bitString = (value, width) => value.toString(2).padStart(width, "0");
+    const half = (x) => { const a = Math.abs(x); let e = Math.floor(Math.log2(a)), m = Math.round((a / 2 ** e - 1) * 1024); if (m === 1024) { m = 0; e += 1; }
+      return { value: Math.sign(x) * (1 + m / 1024) * 2 ** e, bits: (x < 0 ? "1" : "0") + bitString(e + 15, 5) + bitString(m, 10) }; };
+    const single = (x) => { const view = new DataView(new ArrayBuffer(4)); view.setFloat32(0, x); return { value: view.getFloat32(0), bits: bitString(view.getUint32(0), 32) }; };
+    const bitsHtml = (bits, expBits) => `<span class="bits">${[...bits].map((b, i) => `<i class="${i === 0 ? "b-s" : i <= expBits ? "b-e" : "b-m"}">${b}</i>`).join("")}</span>`;
+    const show = (v) => String(Number(v.toPrecision(12))).replace("-", "−");
+    const sci = (v) => (v === 0 ? "0" : v.toExponential(1).replace("e-", " × 10⁻").replace(/⁻(\d+)/, (_, digits) => "⁻" + [...digits].map((c) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[c]).join("")));
+    function draw() {
+      const [x, name] = VALUES[pick], f32 = single(x), f16 = half(x);
+      setHtml("fb-rows", `<div class="frow">${name} as <b>float64</b> (Python's float): <b>${show(x)}</b> … 64 bits</div>
+        <div class="frow"><b>float32</b>: stored as <b>${show(f32.value)}</b> &nbsp;·&nbsp; off by <span class="bad">${sci(Math.abs(f32.value - x))}</span>${bitsHtml(f32.bits, 8)}1 + 8 + 23 bits ≈ 7 good digits</div>
+        <div class="frow"><b>float16</b>: stored as <b>${show(f16.value)}</b> &nbsp;·&nbsp; off by <span class="bad">${sci(Math.abs(f16.value - x))}</span>${bitsHtml(f16.bits, 5)}1 + 5 + 10 bits ≈ 3 good digits, half the memory</div>`);
+      pressOne($("fb-pick"), "data-fb", pick);
+    }
+    $("fb-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-fb]"); if (button) { pick = button.dataset.fb; draw(); } });
+    $("fb-reset").addEventListener("click", () => { pick = "pi"; draw(); });
+    draw();
+  }
+
+  /* ── 5b. Quantization: naive → blockwise → NF4 ── */
+  const NF4 = [-1, -0.6962, -0.5251, -0.3949, -0.2844, -0.1848, -0.0911, 0, 0.0796, 0.1609, 0.2461, 0.3379, 0.4407, 0.5626, 0.7230, 1];
+  const linearLevels = (bits) => { const n = 2 ** (bits - 1) - 1; return Array.from({ length: 2 * n + 1 }, (_, k) => (k - n) / n); };
+  const nearest = (levels, v) => levels.reduce((best, level) => (Math.abs(level - v) < Math.abs(best - v) ? level : best), levels[0]);
+  {
+    const BASE = [-0.42, -0.21, -0.12, -0.05, 0.03, 0.08, 0.17, 0.31, -0.36, -0.27, -0.14, -0.07, 0.02, 0.06, 0.11, 0.24], OUT = 7;
+    const root = $("qz-svg"), X0 = 14, X1 = 386;
+    let scheme = "linear", blocks = 1;
+    const TOUR = [
+      { scheme: "linear", blocks: 1, text: "Fig 12-16 · naive: one scale for all 16 weights. The outlier stretches the range, so the small weights share a few levels and collapse." },
+      { scheme: "linear", blocks: 2, text: "Fig 12-17 · blockwise: each block has its own scale. Block 2 has no outlier, so its levels sit close together and its weights stay apart." },
+      { scheme: "nf4", blocks: 2, text: "Fig 12-18 · distribution-aware: NF4 puts more levels near 0, where most weights are. Fewer weights collide." },
+    ];
+    function draw(note) {
+      const bits = scheme === "nf4" ? 4 : bitS.value, levels = scheme === "nf4" ? NF4 : linearLevels(bits);
+      const w = BASE.slice(); if ($("qz-out").checked) w[OUT] = 1.9;
+      const size = w.length / blocks, range = Math.max(...w.map(Math.abs)) * 1.06, x = (v) => X0 + ((v + range) / (2 * range)) * (X1 - X0);
+      root.innerHTML = "";
+      const stored = [];
+      for (let b = 0; b < blocks; b += 1) {
+        const part = w.slice(b * size, (b + 1) * size), absmax = Math.max(...part.map(Math.abs)), y = blocks === 1 ? 80 : 50 + b * 68;
+        svg("rect", { class: "blk", x: X0 - 8, y: y - 30, width: X1 - X0 + 16, height: 58, rx: 6 }, root);
+        svg("line", { class: "axisl", x1: X0, x2: X1, y1: y, y2: y }, root);
+        if (levels.length <= 40) levels.forEach((level) => svg("line", { class: "level", x1: x(level * absmax), x2: x(level * absmax), y1: y - 6, y2: y + 6 }, root));
+        svg("text", { x: X0 - 4, y: y - 19 }, root).textContent = `block ${b + 1}${blocks === 1 ? " (all 16)" : ""} · scale from absmax = ${fmt(absmax, 2)}`;
+        part.forEach((v) => {
+          const q = absmax * nearest(levels, v / absmax); stored.push(q);
+          svg("line", { class: "err", x1: x(v), x2: x(q), y1: y + 11, y2: y + 11 }, root);
+          svg("circle", { class: "orig", cx: x(v), cy: y - 11, r: 3.2 }, root);
+          svg("circle", { class: "quant", cx: x(q), cy: y + 11, r: 3.2 }, root);
+        });
+      }
+      const errors = w.map((v, i) => Math.abs(v - stored[i])), mean = errors.reduce((a, b) => a + b, 0) / errors.length, distinct = new Set(stored.map((v) => v.toFixed(6))).size;
+      setHtml("qz-read", `${levels.length} levels per block (${bits} bits) &nbsp;·&nbsp; mean |error| = <b>${fmt(mean, 4)}</b> &nbsp;·&nbsp; worst = ${fmt(Math.max(...errors), 3)}<br>
+        16 weights → <b>${distinct}</b> different stored values ${distinct < 16 ? `<span style="color:var(--loss)">(${16 - distinct} lost their difference)</span>` : `<span style="color:var(--pred)">(all still different)</span>`}`);
+      const status = $("qz-status");
+      status.className = `status ${distinct >= 14 ? "good" : distinct >= 10 ? "slow" : "bad"}`;
+      status.textContent = note || (scheme === "nf4" ? "NF4: 16 fixed levels, dense near 0. It is defined for 4 bits; the bits slider is not used."
+        : `Evenly spaced: 2^${bits} − 1 = ${levels.length} levels from −absmax to +absmax${bits === 4 ? " (one of the 16 codes stays unused, so 0 is exact)" : ""}.`);
+      pressOne($("qz-levels"), "data-lv", scheme); pressOne($("qz-blocks"), "data-bk", String(blocks));
+    }
+    let at = 0;
+    const play = player($("qz-play"), "▶ Tour: the book's three figures", () => {
+      if (at >= TOUR.length) return false;
+      const stop = TOUR[at]; scheme = stop.scheme; blocks = stop.blocks; bitS.set(4); $("qz-out").checked = true; draw(stop.text); at += 1; return at < TOUR.length;
+    }, 3200);
+    const bitS = slider($("qz-bits"), { label: "bits per weight b", min: 2, max: 8, step: 1, value: 4, format: (v) => `${v} bits`, onInput: () => { play.stop(); scheme = "linear"; draw(); } });
+    $("qz-levels").addEventListener("click", (event) => { const button = event.target.closest("[data-lv]"); if (button) { play.stop(); scheme = button.dataset.lv; if (scheme === "nf4") bitS.set(4); draw(); } });
+    $("qz-blocks").addEventListener("click", (event) => { const button = event.target.closest("[data-bk]"); if (button) { play.stop(); blocks = Number(button.dataset.bk); draw(); } });
+    $("qz-out").addEventListener("change", () => { play.stop(); draw(); });
+    $("qz-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } at = 0; play.start(); });
+    $("qz-reset").addEventListener("click", () => { play.stop(); scheme = "linear"; blocks = 1; bitS.reset(); $("qz-out").checked = true; draw(); });
+    draw();
+  }
+
+  /* ── 5c. TinyLlama memory ── */
+  const TINY = { all: 1100048384, linear: 968884224, blocks: 22,
+    mods: [["q_proj", 2048, 2048], ["k_proj", 2048, 256], ["v_proj", 2048, 256], ["o_proj", 2048, 2048], ["gate_proj", 2048, 5632], ["up_proj", 2048, 5632], ["down_proj", 5632, 2048]] };
+  {
+    const rest = TINY.all - TINY.linear;
+    const four = TINY.linear * 4.127 / 8;
+    const ROWS = [["float32", "no quantization", TINY.all * 4], ["float16", "half precision", TINY.all * 2],
+      ["4-bit NF4", "4.5 bits + 16-bit rest", TINY.linear * 4.5 / 8 + rest * 2], ["+ double quant", "4.127 bits + 16-bit rest", four + rest * 2]];
+    setHtml("mem-bars", ROWS.map(([name, note, bytes], i) => `<div style="--c: var(--neutral)"><span class="name">${name}<small>${note}</small></span><span class="track"><i style="width:${bytes / ROWS[0][2] * 100}%"></i></span><b>${fmt(bytes / GiB, 2)} GB</b></div>`).join(""));
+    setHtml("mem-calc", `all weights: ${big(TINY.all)} &nbsp;·&nbsp; in the blocks' Linear layers (quantized): ${big(TINY.linear)}<br>
+      4-bit part: ${big(TINY.linear)} × 4.127 / 8 bytes = ${fmt(four / GiB, 2)} GB<br>
+      rest (embedding table, LM head, norms): ${big(rest)} weights, kept unquantized (fp16 in the book's setup; the checkpoint's dtype in transformers 5, whose default is dtype='auto')<br>
+      rest in 16 bits: × 2 bytes = ${fmt(rest * 2 / GiB, 2)} GB &nbsp;→&nbsp; total ≈ <b>${fmt((four + rest * 2) / GiB, 2)} GB</b> (as loaded: the bars)<br>
+      rest in float32: × 4 bytes = ${fmt(rest * 4 / GiB, 2)} GB &nbsp;→&nbsp; total ≈ <b>${fmt((four + rest * 4) / GiB, 2)} GB</b> (after step ③ upcasts it for training)`);
+  }
+
+  /* ── 6. The seven moves ── */
+  {
+    const TEXT = ["Press Play: the seven moves of the book's run.",
+      "① Data: 3,000 UltraChat conversations, each turned into one string with the <|user|> / <|assistant|> template.",
+      "② Load the base TinyLlama in 4 bits (NF4 + double quantization): ~1 GB instead of ~4 GB.",
+      "③ Add LoRA pairs (r = 64) to 7 Linear layers in each of the 22 blocks. Everything else is frozen.",
+      "④ Pick the knobs: batch 2 × accumulation 4, η = 2e-4, cosine schedule, 1 epoch, fp16.",
+      "⑤ SFTTrainer runs next-token prediction over the templated text. Only B and A change. Save the adapter.",
+      "⑥ Reload the base in 16 bits and merge the adapter into it: one normal model.",
+      "⑦ Prompt it with the same template. It now answers instead of continuing."];
+    let at = -1;
+    function draw() {
+      $("run-flow").querySelectorAll("[data-run]").forEach((node) => node.classList.toggle("on", Number(node.dataset.run) === at));
+      const status = $("run-status"); status.className = `status ${at === 6 ? "good" : "muted"}`; status.textContent = TEXT[at + 1];
+    }
+    const step = () => { if (at >= 6) return false; at += 1; draw(); return at < 6; };
+    const play = player($("run-play"), "▶ Play", step, 1700);
+    $("run-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (at >= 6) { at = -1; draw(); } play.start(); });
+    $("run-step").addEventListener("click", () => { play.stop(); step(); });
+    $("run-reset").addEventListener("click", () => { play.stop(); at = -1; draw(); });
+    draw();
+  }
+
+  /* ── 6⑤. One QLoRA training step: a stepped system scene (AiLab.scene). All memory numbers are computed here. ── */
+  {
+    const R = 64, GPU = 9.6, N = 3000, BATCH = 2, ACC = 4, SEQ = 512;
+    const LORA = TINY.mods.reduce((sum, [, din, dout]) => sum + R * (din + dout), 0) * TINY.blocks, PAIRS = TINY.mods.length * TINY.blocks;
+    const REST = TINY.all - TINY.linear, STATE = 16;                 /* bytes per trained weight: float32 weight + gradient + Adam m + v */
+    const MEM = { full: TINY.all * STATE / GiB, lora: (TINY.all * 2 + LORA * STATE) / GiB, qlora: (TINY.linear * 4.127 / 8 + REST * 4 + LORA * STATE) / GiB };
+    const BASE = { fp32: TINY.all * 4 / GiB, fp16: TINY.all * 2 / GiB, q4: (TINY.linear * 4.127 / 8 + REST * 4) / GiB };
+    const UPDATES = Math.ceil(N / (BATCH * ACC)), FILE = LORA * 4 / 2 ** 20, SEVEN = 7e9;
+    const numbers = (mode, bad) => {
+      const trained = mode === "full" ? TINY.all : LORA, total = mode === "full" ? TINY.all : TINY.all + LORA, cell = (v) => (bad ? { value: v, tone: "loss" } : v);
+      return { vram: cell(MEM[mode]), share: cell(MEM[mode] / GPU * 100), trained: trained / 1e6, pct: trained / total * 100 };
+    };
+    const gpu = (mode) => ({ bar: Math.min(1, MEM[mode] / GPU), barText: `${fmt(MEM[mode], 1)} of ${GPU} GB` });
+    const Q = numbers("qlora");
+    const FWD = [{ wire: "d-b", packet: "tok", once: true, count: 3, period: 1.4 }, { wire: "b-l", packet: "act", once: true, delay: 1, count: 2, period: 1.2 },
+      { wire: "-b-l", packet: "act", once: true, delay: 1.6, count: 2, period: 1.2 }, { wire: "b-x", packet: "act", once: true, delay: 2.6, count: 3, period: 1.2 }];
+    const BACK = [{ path: ["-b-x", "b-l"], packet: "grad", once: true, delay: 4.2, count: 3, period: 2 }];
+    const UPD = [{ wire: "l-o", packet: "grad", once: true, delay: 6.2, count: 2, period: 1 }, { wire: "-l-o", packet: "grad", once: true, delay: 7.2, count: 2, period: 1 }];
+
+    AiLab.scene($("ql-scene"), {
+      id: "qstep", label: "One QLoRA training step: batch, frozen 4-bit base model, LoRA adapters, loss, optimizer, and the GPU's memory",
+      size: { w: 620, h: 400 }, narrow: "column",
+      nodes: [
+        { id: "data", x: 62, y: 130, kind: "data", icon: "doc", label: "Batch", sub: "2 chats · ≤ 512 tok" },
+        { id: "base", x: 230, y: 130, kind: "neutral", icon: "model", label: "Base model W", sub: "❄ 4-bit NF4", labelAt: "above", badgeAt: [0, -88], narrow: { labelAt: "right" } },
+        { id: "lora", x: 230, y: 296, kind: "param", icon: "table", shape: "flat", label: "LoRA B · A", sub: "🔥 154 pairs · r = 64", badgeAt: [-108, -8], narrow: {} },
+        { id: "loss", x: 400, y: 130, kind: "loss", icon: "target", label: "Loss", sub: "next-token CE" },
+        { id: "opt", x: 400, y: 296, kind: "grad", icon: "knobs", label: "AdamW", sub: "η = 2e-4 · cosine", badgeAt: [0, 74], narrow: {} },
+        { id: "gpu", x: 548, y: 214, kind: "neutral", icon: "gpu", label: "RTX 3080", sub: "9.6 GB usable", bar: { label: "VRAM floor", kind: "neutral", w: 104 } },
+      ],
+      wires: [
+        { id: "d-b", from: "data", to: "base", labelOffset: [0, -16] },
+        { id: "b-l", from: "base", to: "lora", both: true, labelOffset: [52, 0] },
+        { id: "b-x", from: "base", to: "loss", labelOffset: [0, -16] },
+        { id: "l-o", from: "lora", to: "opt", both: true, labelOffset: [0, -20] },
+        { id: "b-o", from: "base", to: "opt", both: true },
+      ],
+      packets: {
+        tok: { kind: "data", label: "training tokens" },
+        act: { kind: "pred", label: "activations → logits" },
+        grad: { kind: "grad", label: "gradient → update" },
+      },
+      legend: [{ kind: "param", label: "trained 🔥" }, { kind: "neutral", label: "frozen ❄ · the GPU" }],
+      metrics: [
+        { id: "vram", label: "VRAM floor", unit: "GB", digits: 1 },
+        { id: "share", label: "Of 9.6 GB", unit: "%", digits: 0 },
+        { id: "trained", label: "Trained", unit: "M", kind: "param", digits: 1 },
+        { id: "pct", label: "Of weights", unit: "%", digits: 2 },
+      ],
+      state: { nodes: { gpu: gpu("qlora") }, wires: { "b-o": { hidden: true } } },
+      steps: [
+        { name: "Batch", title: "Two templated chats",
+          body: [`<code>per_device_train_batch_size=${BATCH}</code>: two of the ${big(N)} templated strings, each cut at <code>max_seq_length=${SEQ}</code> tokens.`, "Small on purpose: every token in the batch costs activation memory."],
+          metrics: Q,
+          state: { focus: ["data", "base"], wires: { "d-b": { label: `${BATCH} × ≤ ${SEQ} ids` } }, flows: [{ wire: "d-b", packet: "tok", count: 3, period: 2 }] } },
+        { name: "Forward", title: "Forward: two paths in every targeted layer",
+          body: ["The frozen <span class=\"s-neutral\">W</span> is stored in 4 bits and dequantized to float16 just for its multiply. Next to it runs the small LoRA path:", `<span class="s-pred">h</span> = <span class="s-neutral">W</span>·x + (α/r)·<span class="s-param">B·A</span>·x, in ${TINY.blocks} blocks × ${TINY.mods.length} layers = <b>${PAIRS} LoRA pairs</b>.`],
+          changes: [["+", `base in memory: ${fmt(BASE.q4, 2)} GB`], ["+", `LoRA: ${big(LORA)} weights`]],
+          metrics: Q,
+          state: { focus: ["data", "base", "lora"], cycle: 5, nodes: { base: { badge: "dequantize → fp16", badgeTone: "neutral" } }, wires: { "b-l": { label: "x in, B·A·x back" } }, flows: FWD.slice(0, 3) } },
+        { name: "Loss", title: "Loss: predict every next token",
+          body: ["The last layer gives logits for each position. Cross-entropy against the same text shifted by one token (<a href=\"#sft\">section 2</a>).", "The book's call counts every token of the templated string."],
+          changes: [["+", "one loss value per batch"]],
+          metrics: Q,
+          state: { focus: ["base", "loss"], cycle: 5, wires: { "b-x": { label: "logits" } }, flows: FWD } },
+        { name: "Backward", title: "Backward: gradients only for B and A",
+          body: ["The gradient flows back <b>through</b> the frozen layers, but nothing is stored for <span class=\"s-neutral\">W</span>.", `Only the ${fmt(Q.trained, 1)} M LoRA weights get a gradient: ${fmt(Q.pct, 2)}% of the model.`],
+          tip: "<code>gradient_checkpointing=True</code> keeps few activations and recomputes the rest: less VRAM, somewhat slower.",
+          changes: [["+", `gradients: ${fmt(LORA * 4 / GiB, 2)} GB, not ${fmt(TINY.all * 4 / GiB, 1)} GB`]],
+          metrics: Q,
+          state: { focus: ["loss", "base", "lora"], cycle: 7, nodes: { base: { badge: "passes through, stores none", badgeTone: "neutral" }, lora: { badge: "gets gradients", badgeTone: "grad" } }, flows: [...FWD, ...BACK] } },
+        { name: "Update", title: "Update: one step per 4 batches",
+          body: [`<code>gradient_accumulation_steps=${ACC}</code>: the gradients of ${ACC} batches are added, then AdamW moves B and A once. Like a batch of ${BATCH * ACC} at the memory cost of ${BATCH}.`, `${big(N)} ÷ (${BATCH} × ${ACC}) = <b>${UPDATES} updates</b> in the epoch.`],
+          changes: [["~", "B and A change, W never does"], ["+", `Adam state: 2 × ${fmt(LORA * 4 / GiB, 2)} GB`]],
+          metrics: Q,
+          state: { focus: ["lora", "opt"], cycle: 9, nodes: { opt: { badge: `every ${ACC} batches`, badgeTone: "grad" } }, wires: { "l-o": { label: "update" } }, flows: [...FWD, ...BACK, ...UPD] } },
+        { name: "Save", title: "Save: the adapter only",
+          body: [`<code>save_pretrained</code> writes B and A: ${big(LORA)} × 4 bytes ≈ <b>${fmt(FILE, 0)} MB</b>.`, "The base model is not copied. Ten tasks = one base + ten small files."],
+          changes: [["+", `adapter_model.safetensors ≈ ${fmt(FILE, 0)} MB`]],
+          metrics: Q,
+          state: { focus: ["lora"], nodes: { lora: { badge: `saved · ${fmt(FILE, 0)} MB`, badgeTone: "param" } }, flows: [] } },
+        { name: "Full FT", tag: "problem", title: "Break it: full fine-tuning on this GPU",
+          body: ["Leave out <code>quantization_config</code> and <code>peft_config</code>: all 1.1 billion weights train.", `Each needs its float32 value, a gradient and two Adam moments: 4 × ${fmt(BASE.fp32, 1)} GB = <b>${fmt(MEM.full, 1)} GB</b>. The RTX 3080 has ${GPU}. CUDA out of memory, before one activation.`],
+          changes: [["-", "no LoRA: W itself is trained"], ["~", `Trained ${fmt(Q.trained, 1)} → ${big(TINY.all / 1e6)} M`], ["!", `VRAM floor ${fmt(MEM.qlora, 1)} → ${fmt(MEM.full, 1)} GB`]],
+          metrics: numbers("full", true),
+          state: { cycle: 6, nodes: { lora: { hidden: true }, base: { tone: "loss", sub: "🔥 float32 · all trained", badge: "1.1 B gradients", badgeTone: "loss" }, opt: { badge: "state for 1.1 B", badgeTone: "loss" }, gpu: { tone: "loss", bar: 1, barText: `${fmt(MEM.full, 1)} of ${GPU} GB`, badge: "out of memory", badgeTone: "loss" } },
+            wires: { "b-o": { hidden: false, tone: "loss" } },
+            flows: [FWD[0], { ...FWD[3], delay: 1.4 }, { wire: "-b-x", packet: "grad", once: true, delay: 3, count: 6, period: 1.6 }, { wire: "b-o", packet: "grad", once: true, delay: 4.4, count: 6, period: 1.4 }] } },
+        { name: "LoRA", tag: "fix", title: "Fix 1: freeze W, train B and A (LoRA)",
+          body: [`Frozen weights need no gradient and no Adam state, so they can sit in float16: ${fmt(BASE.fp16, 2)} GB.`, `Training state only for the ${fmt(Q.trained, 1)} M LoRA weights: ${fmt(LORA * STATE / GiB, 2)} GB. Together <b>${fmt(MEM.lora, 1)} GB</b>.`],
+          changes: [["+", "LoRA pairs"], ["~", `Trained ${big(TINY.all / 1e6)} → ${fmt(Q.trained, 1)} M`], ["~", `VRAM floor ${fmt(MEM.full, 1)} → ${fmt(MEM.lora, 1)} GB`]],
+          metrics: numbers("lora"),
+          state: { cycle: 9, nodes: { base: { sub: "❄ float16", badge: "frozen", badgeTone: "neutral" }, gpu: gpu("lora") }, flows: [...FWD, ...BACK, ...UPD] } },
+        { name: "QLoRA", tag: "fix", title: "Fix 2: also store W in 4 bits (QLoRA)",
+          body: [`The frozen base shrinks from ${fmt(BASE.fp16, 2)} to ${fmt(BASE.q4, 2)} GB. Floor: <b>${fmt(MEM.qlora, 1)} GB</b>.`, "TinyLlama fits either way. The 4 bits decide for bigger models."],
+          tip: { label: "Bigger model (illustrative)", html: `A 7 B model: ${fmt(SEVEN * 2 / GiB, 1)} GB in float16, more than your ${GPU} GB before training starts. In 4 bits: about ${fmt(SEVEN * 4.127 / 8 / GiB, 1)} GB.` },
+          changes: [["~", `base ${fmt(BASE.fp16, 2)} → ${fmt(BASE.q4, 2)} GB`], ["~", `VRAM floor ${fmt(MEM.lora, 1)} → ${fmt(MEM.qlora, 1)} GB`]],
+          metrics: Q,
+          state: { cycle: 9, nodes: { base: { badge: "frozen · 4-bit", badgeTone: "neutral" } }, flows: [...FWD, ...BACK, ...UPD] } },
+        { name: "Recap", tag: "idea", title: "Memory follows the trained weights",
+          body: ["<b>A trained weight costs 16 bytes</b> (value, gradient, two Adam moments). A frozen one costs its storage: 2 bytes, or about half a byte in 4 bits.", `<b>LoRA</b> cuts the trained weights to ${fmt(Q.pct, 2)}%. <b>The Q</b> shrinks the frozen rest.`, "The gradient still crosses the whole model. Only B and A move."],
+          metrics: Q,
+          state: { cycle: 9, flows: [...FWD, ...BACK, ...UPD] } },
+      ],
+    });
+  }
+
+  /* ── 6③. LoRA config calculator for TinyLlama ── */
+  {
+    const RANKS = [4, 8, 16, 32, 64], ALPHAS = [8, 16, 32, 64, 128], BOOK = { r: 4, alpha: 2, mods: TINY.mods.map((m) => m[0]) }, QV = { r: 1, alpha: 1, mods: ["q_proj", "v_proj"] };
+    setHtml("lc-mods", TINY.mods.map(([name, din, dout]) => `<label><input type="checkbox" data-mod="${name}" checked> ${name} <span class="muted">${big(din)}→${big(dout)}</span></label>`).join(""));
+    const boxes = [...$("lc-mods").querySelectorAll("input")];
+    function draw() {
+      const r = RANKS[rS.value], alpha = ALPHAS[aS.value], on = boxes.filter((box) => box.checked).map((box) => box.dataset.mod);
+      const perBlock = TINY.mods.filter((m) => on.includes(m[0])).reduce((sum, [, din, dout]) => sum + r * (din + dout), 0), lora = perBlock * TINY.blocks, total = TINY.all + lora;
+      setHtml("lc-bars", `<div style="--c: var(--neutral)"><span class="name">frozen ❄<small>the base model</small></span><span class="track"><i style="width:${TINY.all / total * 100}%"></i></span><b>${big(TINY.all)}</b></div>
+        <div style="--c: var(--param)"><span class="name">trained 🔥<small>all B and A</small></span><span class="track"><i style="width:${lora / total * 100}%"></i></span><b>${big(lora)}</b></div>`);
+      setHtml("lc-calc", `per block: Σ r × (d_in + d_out) = ${big(perBlock)} &nbsp;·&nbsp; × ${TINY.blocks} blocks = <b>${big(lora)}</b> = <b>${fmt(lora / total * 100, 2)}%</b> of all ${big(total)}<br>
+        adapter file ≈ ${big(lora)} × 4 bytes = <b>${fmt(lora * 4 / 2 ** 20, 0)} MB</b> &nbsp;·&nbsp; scale α / r = ${alpha} / ${r} = <b>${num(alpha / r, 3)}</b>`);
+      const isBook = r === 64 && alpha === 32 && on.length === 7, status = $("lc-status");
+      status.className = `status ${on.length ? "good" : "bad"}`;
+      status.textContent = !on.length ? "No target modules: nothing to train." : isBook ? "The book's config: 50,462,720 trainable weights, 4.39% of the model. peft's print_trainable_parameters() shows the same numbers."
+        : on.length === 2 && on.includes("q_proj") && on.includes("v_proj") ? "Query and Value only: the choice of the original LoRA paper. Tiny adapter, fastest training, usually a bit less quality."
+        : alpha === 2 * r ? "α = 2 × r: the book's rule of thumb (scale 2)." : `${on.length} of 7 layer types targeted. More targets and a bigger r = more capacity, more memory.`;
+      pressOne($("lc-pick"), "data-lc", isBook ? "book" : r === 8 && alpha === 16 && on.join() === "q_proj,v_proj" ? "qv" : "");
+    }
+    const rS = slider($("lc-r"), { label: "r (rank)", min: 0, max: 4, step: 1, value: 4, format: (v) => String(RANKS[v]), onInput: draw });
+    const aS = slider($("lc-alpha"), { label: "lora_alpha", min: 0, max: 4, step: 1, value: 2, format: (v) => String(ALPHAS[v]), onInput: draw });
+    const apply = (preset) => { rS.set(preset.r); aS.set(preset.alpha); boxes.forEach((box) => { box.checked = preset.mods.includes(box.dataset.mod); }); draw(); };
+    $("lc-mods").addEventListener("change", draw);
+    $("lc-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-lc]"); if (button) apply(button.dataset.lc === "book" ? BOOK : QV); });
+    $("lc-reset").addEventListener("click", () => apply(BOOK));
+    draw();
+  }
+
+  /* ── 6④. Learning-rate schedule + step count ── */
+  {
+    const N = 3000, ETA = 2e-4, root = $("sc-svg"), L = 46, R = 388, T = 14, Bm = 156;
+    let kind = "cosine", at = 0;
+    const steps = () => Math.ceil(N / (batchS.value * accS.value));
+    const warm = () => Math.ceil(warmS.value * steps());
+    const lr = (t) => { const w = warm(), total = steps(); if (t < w) return ETA * t / w; const p = (t - w) / Math.max(1, total - w);
+      return kind === "cosine" ? ETA * 0.5 * (1 + Math.cos(Math.PI * p)) : kind === "linear" ? ETA * (1 - p) : ETA; };
+    function draw() {
+      const total = steps(), w = warm(), x = (t) => L + (t / total) * (R - L), y = (v) => Bm - (v / (ETA * 1.1)) * (Bm - T);
+      root.innerHTML = "";
+      if (w > 0) svg("rect", { class: "warm", x: L, y: T, width: x(w) - L, height: Bm - T }, root);
+      svg("line", { class: "axis", x1: L, x2: R, y1: Bm, y2: Bm }, root); svg("line", { class: "axis", x1: L, x2: L, y1: T, y2: Bm }, root);
+      [[0, "0"], [1e-4, "1e-4"], [2e-4, "2e-4"]].forEach(([v, label]) => { svg("line", { class: "gridline", x1: L, x2: R, y1: y(v), y2: y(v) }, root); svg("text", { class: "tick", x: L - 6, y: y(v) + 4, "text-anchor": "end" }, root).textContent = label; });
+      [0, Math.round(total / 2), total].forEach((t) => { svg("text", { class: "tick", x: x(t), y: Bm + 15, "text-anchor": t === total ? "end" : t === 0 ? "start" : "middle" }, root).textContent = String(t); });
+      svg("text", { class: "axis-label", x: (L + R) / 2, y: 186, "text-anchor": "middle" }, root).textContent = "update step";
+      if (w > 0) svg("text", { class: "tick", x: L + 4, y: T + 12 }, root).textContent = "warmup";
+      const points = Array.from({ length: 121 }, (_, k) => { const t = (k / 120) * total; return `${x(t).toFixed(1)},${y(lr(t)).toFixed(1)}`; }).join(" ");
+      svg("polyline", { class: "lr", points }, root);
+      svg("circle", { class: "dot", cx: x(at), cy: y(lr(at)), r: 5.5 }, root);
+      const b = batchS.value, a = accS.value;
+      setHtml("sc-acc", `${Array.from({ length: a }, () => `<i>batch of ${b}</i>`).join(" + ")} → <u>1 update</u> <span class="muted" style="font-weight:400">= like one batch of ${b * a}</span>`);
+      setHtml("sc-calc", `${big(N)} examples ÷ (${b} × ${a}) = <b>${big(total)}</b> update steps per epoch &nbsp;·&nbsp; logged every 10 → ${Math.floor(total / 10)} loss lines${w ? ` &nbsp;·&nbsp; warmup: ${w} steps` : ""}<br>
+        step <b>${Math.round(at)}</b>: <span class="s-grad">η</span> = <b>${(lr(at) * 1e4).toFixed(2) === "0.00" ? "0" : `${(lr(at) * 1e4).toFixed(2)}e-4`}</b>`);
+      const status = $("sc-status"); status.className = "status muted";
+      status.textContent = b === 2 && a === 4 && warmS.value === 0 && kind === "cosine" ? "The book's SFT settings: 375 updates, no warmup, η falls from 2e-4 to 0 along half a cosine wave."
+        : w ? `Warmup: η climbs from 0 for the first ${w} steps, so the first updates are gentle while the fresh B and A settle. Then the ${kind} part.`
+        : kind === "constant" ? "Constant: the same step size to the end. Simple, but large steps near the end can undo fine progress."
+        : `${kind === "cosine" ? "Cosine: slow start of the decay, fast middle, slow landing at 0." : "Linear: a straight line down to 0."}`;
+      pressOne($("sc-pick"), "data-sc", kind);
+    }
+    const play = player($("sc-play"), "▶ Play one epoch", () => { at = Math.min(steps(), at + steps() / 60); draw(); return at < steps(); }, 60);
+    const moved = () => { play.stop(); at = 0; draw(); };
+    const warmS = slider($("sc-warm"), { label: "warmup_ratio", min: 0, max: 0.3, step: 0.05, value: 0, format: (v) => fmt(v, 2), onInput: moved });
+    const batchS = slider($("sc-batch"), { label: "per_device_train_batch_size", min: 1, max: 8, step: 1, value: 2, format: (v) => String(v), onInput: moved });
+    const accS = slider($("sc-accum"), { label: "gradient_accumulation_steps", min: 1, max: 8, step: 1, value: 4, format: (v) => String(v), onInput: moved });
+    $("sc-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-sc]"); if (button) { kind = button.dataset.sc; moved(); } });
+    $("sc-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (at >= steps()) at = 0; play.start(); });
+    $("sc-reset").addEventListener("click", () => { play.stop(); kind = "cosine"; warmS.reset(); batchS.reset(); accS.reset(); at = 0; draw(); });
+    draw();
+  }
+
+  /* ══ Formula explainers (spec format: assets/lab.js header). Page-local figures built with stagedFig. ══ */
+  function stagedFig(def) {
+    return (stageEl, _spec, ui) => {
+      let set = {}, stage = def.stages[0], glow = [], timer = 0, pending = null;
+      const draw = () => {
+        const at = def.stages.indexOf(stage);
+        stageEl.innerHTML = `<div class="xfig${glow.length ? " ex-dim" : ""}">${def.render({ at, stage, set })}</div>`;
+        stageEl.querySelectorAll("[data-fig]").forEach((node) => node.classList.toggle("ex-glow", node.dataset.fig.split(" ").some((name) => glow.includes(name))));
+        ui.calc.innerHTML = def.calc ? def.calc({ at, stage, set }) : "";
+      };
+      const finish = (value) => { clearTimeout(timer); if (pending) { const resolve = pending; pending = null; resolve(value); } };
+      return {
+        go(step, animate) { finish(false); stage = step.stage || def.stages[0]; draw(); return animate ? new Promise((resolve) => { pending = resolve; timer = setTimeout(() => finish(true), 900); }) : Promise.resolve(true); },
+        stop() { finish(false); }, refresh: draw,
+        highlight(layers) { glow = layers || []; draw(); },
+        apply(change) { set = change || {}; draw(); },
+        values() { return def.values(set); },
+        results() { return def.results ? def.results(set) : []; },
+      };
+    };
+  }
+  const chips = (list, kind, digits = 2, hit = -1) => `<span class="nchips c-${kind}">${list.map((v, i) => `<i${i === hit ? ' class="hit"' : ""}>${typeof v === "number" ? num(v, digits) : v}</i>`).join("")}</span>`;
+  const xrow = (label, body, fig, fresh) => `<div class="xrow${fresh ? " new" : ""}" data-fig="${fig}"><span>${label}</span>${body}</div>`;
+  const SY = { W: `<span class="s-neutral">W</span>`, x: `<span class="s-data">x</span>`, B: `<span class="s-param">B</span>`, A: `<span class="s-param">A</span>`, h: `<span class="s-pred">h</span>`,
+    r: `<span class="s-neutral">r</span>`, al: `<span class="s-neutral">α</span>`, dW: `<span class="s-param">ΔW</span>`, w: `<span class="s-param">w</span>`, q: `<span class="s-param">q</span>`, wh: `<span class="s-param">ŵ</span>`,
+    s: `<span class="s-neutral">s</span>`, b: `<span class="s-neutral">b</span>` };
+
+  /* ── Explainer 1: h = W·x + (α/r)·B·A·x ── */
+  {
+    const X = [1, 2, 0, -1], Wm = [[1, 0, 2, 0], [0, 1, 0, 1], [-1, 0, 1, 0], [0.5, 0.5, 0, 0]], A2 = [[0.5, -0.5, 1, 0], [0, 1, 0, 1]], B2 = [[1, 0.5], [0, 0.5], [-1, 0], [0.5, -1]];
+    const mv = (M, v) => M.map((row) => row.reduce((sum, m, k) => sum + m * v[k], 0));
+    const calc = (set) => {
+      const r = set.r || 1, alpha = set.alpha === undefined ? 2 : set.alpha, s = alpha / r, A = A2.slice(0, r), B = B2.map((row) => row.slice(0, r).map((v) => (set.zeroB ? 0 : v)));
+      const wx = mv(Wm, X), ax = mv(A, X), bax = mv(B, ax), d = bax.map((v) => v * s), h = wx.map((v, i) => v + d[i]);
+      const merged = Wm.map((row, i) => row.map((v, j) => v + s * B[i].reduce((sum, b, k) => sum + b * A[k][j], 0)));
+      return { r, alpha, s, wx, ax, bax, d, h, hm: mv(merged, X) };
+    };
+    const figure = stagedFig({
+      stages: ["x", "base", "down", "up", "scale", "add", "merge"],
+      render: ({ at, set }) => { const c = calc(set);
+        return xrow("x", chips(X, "data"), "x", at === 0)
+          + (at >= 1 ? xrow("W·x ❄", chips(c.wx, "neutral"), "base", at === 1) : "")
+          + (at >= 2 ? xrow(`A·x <small>(${c.r} number${c.r > 1 ? "s" : ""})</small>`, chips(c.ax, "param"), "A lora", at === 2) : "")
+          + (at >= 3 ? xrow("B·(A·x)", chips(c.bax, "param"), "B lora", at === 3) : "")
+          + (at >= 4 ? xrow(`× α/r = ${num(c.s, 2)}`, chips(c.d, "param"), "scale lora dw", at === 4) : "")
+          + (at >= 5 ? xrow("h = sum", chips(c.h, "pred"), "h", at === 5) : "")
+          + (at >= 6 ? xrow("(W+ΔW)·x", chips(c.hm, "pred"), "dw h", true) : "")
+          + `<div class="xnote">${["the layer's input: 4 numbers (a real layer: 2,048)", "the frozen path: what the pretrained layer computes", `A squeezes 4 numbers into ${c.r}`, `B expands back to 4 numbers`, "the scale decides how loud the change is", "frozen path + LoRA path, number by number", "merged: one matrix gives <b>the same</b> output"][at]}</div>`; },
+      values: (set) => { const c = calc(set), base = calc({}); return { r: c.r, alpha: c.alpha, s: num(c.s, 2), ax1: c.ax[0], wx1: c.wx[0], d1: c.d[0], h1: c.h[0], "h1.before": base.h[0], bax1: c.bax[0],
+        h: c.h.map((v) => num(v, 2)).join(", "), wx: c.wx.map((v) => num(v, 2)).join(", "), d: c.d.map((v) => num(v, 2)).join(", "), "#digits": { r: 0, alpha: 0 } }; },
+    });
+    AiLab.explain($("lora-formula"), {
+      says: `Run the input through the <b>frozen</b> matrix as always. Next to it, run it through two small <b>trained</b> matrices, scale that, and <b>add</b> the two results.`,
+      readAloud: [
+        [{ say: "h", key: "h" }, "equals", { say: "W times x", key: "base" }, "plus", { say: "alpha over r", key: "scale" }, "times", { say: "B", key: "B" }, "times", { say: "A", key: "A" }, "times x"],
+        [{ say: "delta W", key: "dw" }, "equals alpha over r times B times A"],
+      ],
+      symbols: [
+        { symbol: SY.x, name: "input vector", say: "x", means: "The layer's input: d numbers.", example: "One token's hidden state." },
+        { symbol: SY.W, name: "pretrained weights", say: "W", key: "base", means: "A d × d matrix. Frozen.", example: "<code>q_proj.weight</code>, <code>requires_grad=False</code>." },
+        { symbol: SY.A, name: "LoRA down matrix", say: "A", key: "A", means: "r × d. Trained. Random at the start.", example: "<code>lora_A</code> in peft." },
+        { symbol: SY.B, name: "LoRA up matrix", say: "B", key: "B", means: "d × r. Trained. Zeros at the start.", example: "<code>lora_B</code> in peft." },
+        { symbol: SY.r, name: "rank", say: "r", key: "scale", means: "How many numbers the middle has.", example: "<code>r=64</code> in the book." },
+        { symbol: SY.al, name: "alpha", say: "alpha", key: "scale", means: "A fixed scaling setting.", example: "<code>lora_alpha=32</code>." },
+        { symbol: SY.dW, name: "delta W", say: "delta W", key: "dw", means: "Δ (delta) = “change in”. The change to W.", example: "Like a diff or a patch." },
+        { symbol: `·`, name: "dot / times", say: "times", means: "Matrix multiplication.", example: `<a href="../01-math-toolkit/01-03-matrices.html#matrix-times-vector">01-03 §3</a>` },
+      ],
+      symbolsRule: `<b>Reading rule:</b> read B·A·x from the <b>right</b>: first A acts on x, then B acts on that result.`,
+      parts: [
+        { key: "base", fig: "base", means: "The pretrained layer's normal output.", depends: "W and x. Never changes during training." },
+        { key: "A", fig: "A", means: "Squeezes x down to r numbers: “which r features matter for the new task?”", depends: "training" },
+        { key: "B", fig: "B", means: "Turns those r numbers into a correction of size d.", depends: "training. Zero at the start" },
+        { key: "scale", fig: "scale", means: "A volume knob for the correction.", depends: "your settings α and r" },
+        { key: "h", fig: "h", means: "The output: old behavior + learned correction.", depends: "everything above" },
+        { key: "dw", fig: "dw", means: "The same correction, written as a d × d matrix.", depends: "B, A and α / r" },
+      ],
+      buildSteps: [
+        { math: `${SY.h} = ${SY.W}·${SY.x}`, caption: "A Linear layer (no bias): matrix × vector.", step: 1, key: "base" },
+        { math: `${SY.h} = (${SY.W} + ${SY.dW})·${SY.x}`, caption: "Fine-tuning changes W by some ΔW. Full fine-tuning learns all d × d numbers of it." },
+        { math: `${SY.h} = ${SY.W}·${SY.x} + ${SY.dW}·${SY.x}`, caption: "Multiply out. The old path and the change are now separate. We can freeze the first." , step: 1 },
+        { math: `${SY.dW} ≈ ${SY.B}·${SY.A}`, caption: "Bet: the change is simple (low rank). Store it as a d × r matrix times an r × d matrix.", step: 3, key: "B" },
+        { math: `${SY.h} = ${SY.W}·${SY.x} + <span class="frac"><span>${SY.al}</span><span>${SY.r}</span></span>·${SY.B}·${SY.A}·${SY.x}`, caption: "Add a scale, so that changing r does not change how loud the correction is.", step: 5, key: "scale" },
+      ],
+      figure,
+      steps: [
+        { stage: "x", title: `${SY.x}: the input`, html: `Four numbers go into the layer. Illustrative values, d = 4.` },
+        { stage: "base", title: `${SY.W}·${SY.x}: the frozen path`, html: `The pretrained matrix gives [{wx}]. This row never changes while you fine-tune.` },
+        { stage: "down", title: `${SY.A}·${SY.x}: squeeze`, html: `A has r = {r} row(s): 4 numbers become {r}. First value: {ax1}.` },
+        { stage: "up", title: `${SY.B}·(${SY.A}·${SY.x}): expand`, html: `B has {r} column(s): back to 4 numbers. A correction for each output.` },
+        { stage: "scale", title: `× ${SY.al} / ${SY.r}`, html: `{alpha} / {r} = {s}. The correction becomes [{d}].` },
+        { stage: "add", title: `${SY.h}: add both paths`, html: `[{wx}] + [{d}] = <b class="s-pred">[{h}]</b>.` },
+        { stage: "merge", title: `Merge: ${SY.W} + ${SY.dW}`, html: `Add ΔW into W once, then multiply by x: the same [{h}]. That is <code>merge_and_unload()</code>.` },
+      ],
+      whatIf: [
+        { label: "B = 0 (step 0 of training)", set: { zeroB: true }, step: 5, html: `The correction is all zeros, so h = W·x: h₁ = {h1} (with the trained B: {h1.before}). A fresh LoRA model behaves <b>exactly</b> like the base model.` },
+        { label: "Double α", set: { alpha: 4 }, step: 5, html: `Scale {s}: the correction doubles to [{d}]. h moves further from the base output. Too much α can drown the old knowledge.` },
+        { label: "r = 2", set: { r: 2, alpha: 2 }, step: 5, html: `A now keeps 2 numbers, B has 2 columns: more freedom. The scale drops to {alpha}/{r} = {s}, which keeps the size of the correction in check.` },
+        { label: "α = 0", set: { alpha: 0 }, step: 5, html: `Scale 0 switches the adapter off: h = W·x again.` },
+      ],
+      whatIfReset: "Back to r = 1, α = 2",
+      why: [
+        `<b>Why B = 0 at the start?</b> So training begins from the pretrained behavior, not from noise.`,
+        `<b>Why divide by r?</b> With more rank, B·A adds up more terms. α / r keeps the correction's size similar when you change r, so you don't have to re-tune the learning rate.`,
+        `<b>Why add, not insert a layer?</b> A sum can be merged into W afterward. Adapters can't: they stay as extra layers.`,
+      ],
+      again: [
+        { href: "#lora", label: "Section 4 · the matrix picture", note: "the same formula on a 10 × 10 matrix, trained live." },
+        { href: "../01-math-toolkit/01-03-matrices.html#matrix-times-matrix", label: "01-03 · Matrices", note: "matrix × matrix = chaining two transformations: here A then B." },
+        { href: "../03-neural-networks/03-03-layers-and-forward-pass.html", label: "03-03 · Layers", note: "a Linear layer is W·x + b; LoRA patches the W." },
+      ],
+    });
+  }
+
+  /* ── Explainer 2: parameter count ── */
+  {
+    const calc = (set) => { const dout = set.dout || 2048, din = set.din || 2048, r = set.r || 64; return { dout, din, r, full: dout * din, b: dout * r, a: r * din, lora: r * (din + dout) }; };
+    const figure = stagedFig({
+      stages: ["full", "B", "A", "sum", "ratio"],
+      render: ({ at, set }) => { const c = calc(set), unit = 120 / Math.max(c.din, c.dout), px = (v) => Math.max(3, Math.round(v * unit));
+        return `<div class="area">
+          <div data-fig="full" style="--c: var(--neutral)"><i style="width:${px(c.din)}px;height:${px(c.dout)}px"></i>W: ${big(c.dout)} × ${big(c.din)}<br><b>${big(c.full)}</b></div>
+          ${at >= 1 ? `<div data-fig="lora B" style="--c: var(--param)"><i style="width:${px(c.r)}px;height:${px(c.dout)}px"></i>B: ${big(c.dout)} × ${big(c.r)}<br><b>${big(c.b)}</b></div>` : ""}
+          ${at >= 2 ? `<div data-fig="lora A" style="--c: var(--param)"><i style="width:${px(c.din)}px;height:${px(c.r)}px"></i>A: ${big(c.r)} × ${big(c.din)}<br><b>${big(c.a)}</b></div>` : ""}</div>
+          ${at >= 4 ? `<div class="wbars" style="--name: 4em; --numw: 8em"><div style="--c: var(--neutral)" data-fig="full"><span class="name">full</span><span class="track"><i style="width:${c.full / Math.max(c.full, c.lora) * 100}%"></i></span><b>${big(c.full)}</b></div>
+            <div style="--c: var(--param)" data-fig="lora"><span class="name">LoRA</span><span class="track"><i style="width:${c.lora / Math.max(c.full, c.lora) * 100}%"></i></span><b>${big(c.lora)}</b></div></div>` : ""}
+          <div class="xnote">${at >= 3 ? `B + A = ${big(c.b)} + ${big(c.a)} = <b>${big(c.lora)}</b>${at >= 4 ? ` = <b>${fmt(c.lora / c.full * 100, 2)}%</b> of the full matrix` : ""}` : "areas drawn to scale: a weight count is rows × columns"}</div>`; },
+      values: (set) => { const c = calc(set); return { r: big(c.r), din: big(c.din), dout: big(c.dout), full: big(c.full), b: big(c.b), a: big(c.a), lora: big(c.lora), pct: fmt(c.lora / c.full * 100, 2), times: num(c.full / c.lora, 1) }; },
+    });
+    const D = { din: `d<sub>in</sub>`, dout: `d<sub>out</sub>` };
+    AiLab.explain($("count-formula"), {
+      says: `A full matrix costs <b>rows × columns</b> weights. LoRA replaces it with one tall thin matrix and one wide flat matrix: <b>r × (inputs + outputs)</b>.`,
+      readAloud: [
+        ["full:", { say: "d out", key: "dout" }, "times", { say: "d in", key: "din" }],
+        ["LoRA:", { say: "r", key: "r" }, "times, open bracket,", { say: "d in", key: "din" }, "plus", { say: "d out", key: "dout" }, "close bracket"],
+      ],
+      symbols: [
+        { symbol: D.din, name: "input size", say: "d in", key: "din", means: "How many numbers go into the layer.", example: "<code>in_features</code>: 2,048 for TinyLlama's q_proj." },
+        { symbol: D.dout, name: "output size", say: "d out", key: "dout", means: "How many numbers come out.", example: "<code>out_features</code>: 256 for k_proj, 5,632 for up_proj." },
+        { symbol: SY.r, name: "rank", say: "r", key: "r", means: "The width of the bottleneck between A and B.", example: "4 … 64 are typical." },
+        { symbol: "×", name: "times", say: "times / by", means: "A matrix with m rows and n columns holds m × n numbers.", example: `<a href="../01-math-toolkit/01-03-matrices.html#shape">01-03 §2</a>` },
+      ],
+      symbolsRule: `<b>Reading rule:</b> the shape of a matrix is its price. Count cells.`,
+      parts: [
+        { key: "full", fig: "full", means: "Every cell of W. What full fine-tuning has to train and store.", depends: "the layer's size only" },
+        { key: "lora", fig: "lora", means: "The cells of B plus the cells of A.", depends: "the layer's size and your r" },
+        { key: "r", fig: "B A", means: "Your one knob: it sets the thin side of both matrices.", depends: "you" },
+      ],
+      buildSteps: [
+        { math: `${SY.W}: ${D.dout} × ${D.din}`, caption: "W maps d_in numbers to d_out numbers: one row per output, one column per input.", step: 0, key: "full" },
+        { math: `${SY.B}: ${D.dout} × ${SY.r}`, caption: "B has one row per output and only r columns.", step: 1 },
+        { math: `${SY.A}: ${SY.r} × ${D.din}`, caption: "A has only r rows and one column per input.", step: 2 },
+        { math: `${D.dout}·${SY.r} + ${SY.r}·${D.din} = ${SY.r} × (${D.din} + ${D.dout})`, caption: "Add both and pull out the r.", step: 3, key: "lora" },
+        { math: `square: 2·d·${SY.r} &nbsp;vs&nbsp; d²`, caption: "For a square matrix the ratio is 2r / d. Small r, big d: tiny.", step: 4 },
+      ],
+      figure,
+      steps: [
+        { stage: "full", title: `The full matrix`, html: `{dout} × {din} = <b class="s-neutral">{full}</b> weights. (TinyLlama's query projection.)` },
+        { stage: "B", title: `${SY.B}: tall and thin`, html: `{dout} rows × {r} columns = {b} weights.` },
+        { stage: "A", title: `${SY.A}: wide and flat`, html: `{r} rows × {din} columns = {a} weights.` },
+        { stage: "sum", title: `Add them`, html: `{b} + {a} = <b class="s-param">{lora}</b> trained weights.` },
+        { stage: "ratio", title: `Compare`, html: `{lora} / {full} = <b>{pct}%</b>. Full fine-tuning trains {times}× more for this one matrix.` },
+      ],
+      whatIf: [
+        { label: "r = 8", set: { r: 8 }, step: 4, html: `{lora} weights: {pct}% of the matrix. Halving r halves the cost: it is linear in r.` },
+        { label: "GPT-3: d = 12,288, r = 8", set: { dout: 12288, din: 12288, r: 8 }, step: 4, html: `The book's example: {full} (150 million) becomes {lora} (197K). {times}× smaller, per matrix, in each of 96 blocks.` },
+        { label: "k_proj: 2,048 → 256", set: { dout: 256 }, step: 4, html: `Not square: W has {full} weights, LoRA {lora}. The saving shrinks to {pct}% because the matrix is already small.` },
+        { label: "r = d = 2,048", set: { r: 2048 }, step: 4, html: `{lora}: <b>twice</b> the full matrix. A rank as big as the matrix is pure waste.` },
+      ],
+      whatIfReset: "Back to 2,048 × 2,048, r = 64",
+      why: [
+        `<b>Why does it add, not multiply?</b> B and A are two separate tables. Their sizes add up; only their product has d × d cells.`,
+        `<b>Why this matters:</b> fewer trained weights = less gradient and optimizer memory, faster steps, and an adapter file of megabytes.`,
+      ],
+      again: [
+        { href: "#lora-config", label: "③ LoRA configuration", note: "the same count, summed over TinyLlama's 7 × 22 layers: 50,462,720." },
+        { href: "../05-transformers/05-02-multi-head-attention-and-transformer-block.html#params", label: "05-02 §6 · Count the parameters", note: "where the d × d matrices of a block come from." },
+      ],
+    });
+  }
+
+  /* ── Explainer 3: absmax quantization ── */
+  {
+    const WEIGHTS = [0.31, -0.42, 0.08, 0.17, -0.05, 0.12];
+    const calc = (set) => {
+      const bits = set.bits || 4, w = WEIGHTS.map((v, i) => (set.outlier && i === 1 ? -4.2 : v) * (set.scaleAll || 1));
+      const top = 2 ** (bits - 1) - 1, absmax = Math.max(...w.map(Math.abs)), s = absmax / top, ratio = w.map((v) => v / s), q = ratio.map(Math.round), back = q.map((v) => v * s), err = w.map((v, i) => v - back[i]);
+      return { bits, w, top, absmax, s, ratio, q, back, err, mae: err.reduce((sum, v) => sum + Math.abs(v), 0) / err.length, hit: w.findIndex((v) => Math.abs(v) === absmax), distinct: new Set(q).size };
+    };
+    const figure = stagedFig({
+      stages: ["weights", "absmax", "scale", "divide", "round", "back", "error"],
+      render: ({ at, set }) => { const c = calc(set);
+        return xrow("w", chips(c.w, "param", 2, at >= 1 ? c.hit : -1), "w absmax", at === 0)
+          + (at >= 2 ? xrow("s", `<span class="nchips c-neutral"><i>${num(c.absmax, 2)} / ${c.top} = ${num(c.s, 4)}</i></span>`, "s top absmax", at === 2) : "")
+          + (at >= 3 ? xrow("w / s", chips(c.ratio, "param", 2), "w s", at === 3) : "")
+          + (at >= 4 ? xrow(`q <small>(stored)</small>`, chips(c.q, "param", 0), "q", at === 4) : "")
+          + (at >= 5 ? xrow("ŵ = q·s", chips(c.back, "param", 3), "what", at === 5) : "")
+          + (at >= 6 ? xrow("error", chips(c.err, "loss", 3), "err", true) : "")
+          + `<div class="xnote">${["one block of six float weights", `the largest absolute value: <b>${num(c.absmax, 2)}</b>`, `${c.bits} bits → integers −${c.top} … +${c.top}`, "how many steps of size s is each weight?", `round to whole steps: this is all that is stored, ${c.bits} bits each`, "to use the weight, multiply back", `no error is larger than s / 2 = ${num(c.s / 2, 4)}`][at]}</div>`; },
+      values: (set) => { const c = calc(set), base = calc({}); return { b: c.bits, top: c.top, max: c.absmax, s: c.s, half: c.s / 2, mae: c.mae, "mae.before": base.mae, distinct: c.distinct, n: c.w.length,
+        w1: c.w[0], r1: c.ratio[0], q1: c.q[0], back1: c.back[0], e1: c.err[0], qs: c.q.map((v) => num(v, 0)).join(", "), "#digits": { b: 0, top: 0, s: 4, half: 4, mae: 4, "mae.before": 4, distinct: 0, n: 0, q1: 0, back1: 3, e1: 3 } }; },
+      results: (set) => { const c = calc(set), base = calc({}); return [{ label: `mean |<span class="s-loss">error</span>|`, kind: "loss", value: c.mae, before: Object.keys(set).length ? base.mae : undefined, digits: 4 }]; },
+    });
+    AiLab.explain($("quant-formula"), {
+      says: `Find the biggest weight in the block. Cut the range up to it into equal steps. Store, for each weight, only <b>how many steps</b> it is from 0.`,
+      readAloud: [
+        [{ say: "s", key: "s" }, "equals", { say: "the max of absolute w", key: "absmax" }, "over", { say: "two to the b minus one, minus one", key: "top" }],
+        [{ say: "q", key: "q" }, "equals round of", { say: "w", key: "w" }, "over s"],
+        [{ say: "w hat", key: "what" }, "equals q times s"],
+        [{ say: "error", key: "err" }, "equals w minus w hat"],
+      ],
+      symbols: [
+        { symbol: SY.w, name: "weight", say: "w", key: "w", means: "One original float weight.", example: "0.31" },
+        { symbol: `| |`, name: "absolute value", say: "absolute", key: "absmax", means: "Drop the sign.", example: "|−0.42| = 0.42. <code>abs()</code>" },
+        { symbol: `max`, name: "maximum", say: "max of", key: "absmax", means: "The largest value in the block.", example: "<code>w.abs().max()</code>" },
+        { symbol: SY.b, name: "bits", say: "b", key: "top", means: "Bits per stored weight.", example: "4 in QLoRA." },
+        { symbol: `2<sup>b−1</sup> − 1`, name: "largest integer", say: "two to the b minus one, minus one", key: "top", means: "The biggest signed integer in b bits.", example: "b = 4 → 7. Like int8's 127." },
+        { symbol: SY.s, name: "scale", say: "s", key: "s", means: "The step size. One float per block.", example: "0.06" },
+        { symbol: SY.q, name: "quantized value", say: "q", key: "q", means: "The stored small integer.", example: "5" },
+        { symbol: SY.wh, name: "w-hat", say: "w hat", key: "what", means: "A hat means “estimate of”. The weight you get back.", example: "0.30" },
+      ],
+      symbolsRule: `<b>Reading rule:</b> divide by the step, round, multiply back. Rounding is the only place where information is lost.`,
+      parts: [
+        { key: "absmax", fig: "absmax", means: "Sets the range that must be covered.", depends: "the one biggest weight of the block" },
+        { key: "top", fig: "top", means: "How many steps fit on each side of 0.", depends: "the bits you chose" },
+        { key: "s", fig: "s", means: "Step size: range ÷ number of steps.", depends: "both of the above" },
+        { key: "q", fig: "q", means: "The weight, measured in whole steps.", depends: "the weight and s" },
+        { key: "what", fig: "what", means: "The weight the model actually computes with.", depends: "q and s" },
+        { key: "err", fig: "err", means: "What rounding threw away. At most half a step.", depends: "where w fell between two levels" },
+      ],
+      buildSteps: [
+        { math: `−max|${SY.w}| … +max|${SY.w}|`, caption: "The range to cover: from minus the biggest weight to plus the biggest.", step: 1, key: "absmax" },
+        { math: `−(2<sup>${SY.b}−1</sup> − 1) … +(2<sup>${SY.b}−1</sup> − 1)`, caption: "The integers we may store. Symmetric, so 0 stays exactly 0.", step: 2, key: "top" },
+        { math: `${SY.s} = max|${SY.w}| / (2<sup>${SY.b}−1</sup> − 1)`, caption: "Line the two ranges up: one integer step = s in weight units.", step: 2, key: "s" },
+        { math: `${SY.q} = round(${SY.w} / ${SY.s})`, caption: "Express the weight in steps and keep the nearest whole number.", step: 4, key: "q" },
+        { math: `${SY.wh} = ${SY.q}·${SY.s}`, caption: "Dequantize: steps back to weight units.", step: 5, key: "what" },
+        { math: `|${SY.w} − ${SY.wh}| ≤ ${SY.s} / 2`, caption: "Rounding moves a value by at most half a step.", step: 6, key: "err" },
+      ],
+      figure,
+      steps: [
+        { stage: "weights", title: `A block of weights`, html: `{n} floats. Real blocks: 64 weights.` },
+        { stage: "absmax", title: `max |${SY.w}|`, html: `The largest absolute value is {max} (ringed).` },
+        { stage: "scale", title: `${SY.s}: the step size`, html: `{b} bits give integers up to {top}. s = {max} / {top} = <b>{s}</b>.` },
+        { stage: "divide", title: `${SY.w} / ${SY.s}`, html: `First weight: {w1} / {s} = {r1} steps.` },
+        { stage: "round", title: `${SY.q}: round`, html: `{r1} → <b>{q1}</b>. Stored integers: [{qs}]. {distinct} different values.` },
+        { stage: "back", title: `${SY.wh}: back to floats`, html: `{q1} × {s} = {back1}. Close to {w1}, not equal.` },
+        { stage: "error", title: `The error`, html: `{w1} − {back1} = {e1}. Mean absolute error of the block: <b class="s-loss">{mae}</b>. Bound: s / 2 = {half}.` },
+      ],
+      whatIf: [
+        { label: "8 bits", set: { bits: 8 }, step: 6, html: `Integers up to {top}: the step shrinks to {s}. Mean error {mae.before} → <b>{mae}</b>. Each extra bit halves the step.` },
+        { label: "2 bits", set: { bits: 2 }, step: 6, html: `Only −1, 0, +1. Step {s}. Stored: [{qs}], just {distinct} different values. Error {mae}.` },
+        { label: "One outlier (−4.2)", set: { outlier: true }, step: 6, html: `The range grows 10×, so does the step: {s}. Stored: [{qs}]. The five normal weights are now just 1, 0, 0, 0, 0: <b>four of them became the same</b>. This is the book's Fig 12-16, and why blocks are kept small.` },
+        { label: "All weights × 2", set: { scaleAll: 2 }, step: 4, html: `The step doubles too ({s}), so the stored integers are <b>the same</b>: [{qs}]. Absmax makes q independent of the block's overall size.` },
+      ],
+      whatIfReset: "Back to 4 bits, no outlier",
+      why: [
+        `<b>Why absmax?</b> It is the simplest scale that guarantees no weight is clipped.`,
+        `<b>Why per block?</b> One scale per 64 weights limits the damage of an outlier to its own block.`,
+        `<b>What NF4 changes:</b> the same divide-by-absmax, but then “nearest of 16 bell-shaped levels” instead of “round to an even grid”.`,
+      ],
+      again: [
+        { href: "#blockwise", label: "The number-line picture", note: "the same steps as ticks on a line, with blocks and NF4." },
+        { href: "../06-using-llms/06-04-advanced-text-generation.html#quantization", label: "06-04 §1 · Quantization for inference", note: "bytes = parameters × bits / 8, and GGUF files." },
+      ],
+    });
+  }
+
+  AiLab.wireAnimations();
+</script>
+</body>
+</html>

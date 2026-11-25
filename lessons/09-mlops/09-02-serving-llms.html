@@ -1,0 +1,1222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>09-02 · Serving LLMs</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page colors: requests and prompt tokens = blue (data). Weights = orange. Generated tokens, throughput = green (outputs).
+       Latency, waste, cost = red. Settings you pick (rates, prices, batch cap) = gray. Page-only: the KV cache is teal (--vec2), as in 09-01. */
+    .s-neutral { color: var(--neutral); font-weight: 700; }
+    .s-kv { color: var(--vec2); font-weight: 700; } .c-kv { --c: var(--vec2); }
+    .calc { font: 14.5px/1.9 var(--mono); color: var(--text-dim); margin: 8px 0; overflow-wrap: anywhere; }
+    .calc b { font-size: 1.05rem; color: var(--text); }
+    /* code blocks keep their lines and indentation (YAML, Dockerfile); long lines scroll sideways inside the block */
+    pre.code { white-space: pre; overflow-x: auto; max-width: 100%; line-height: 1.55; margin: 10px 0; font-size: 13px; }
+    .cm { color: var(--text-dim); } .k-set { color: var(--neutral); font-weight: 700; } .k-out { color: var(--pred); } .k-par { color: var(--param); } .k-in { color: var(--data); } .k-bad { color: var(--loss); }
+    .pick-label { font: 12.5px var(--mono); color: var(--text-dim); margin: 8px 0 2px; }
+    .pane-title { font: 700 14px var(--sans); margin: 0 0 4px; }
+
+    .wbars { display: grid; gap: 7px; margin: 10px 0; }
+    .wbars > div { display: grid; grid-template-columns: var(--name, 9em) minmax(0, 1fr) var(--numw, 7em); gap: 8px; align-items: center; font: 13.5px var(--mono); }
+    .wbars .track { position: relative; height: 16px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .wbars .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 8px; background: var(--c, var(--pred)); transition: width .3s; min-width: 2px; }
+    .wbars b { text-align: right; color: var(--text); }
+    .wbars .name { color: var(--text); font-weight: 700; overflow-wrap: anywhere; } .wbars .name small { display: block; font-weight: 400; color: var(--text-dim); font-size: 11.5px; }
+
+    /* 1. options */
+    .opt { border-left: 4px solid var(--data); background: color-mix(in srgb, var(--data) 7%, var(--bg-sunken)); border-radius: 0 8px 8px 0; padding: 10px 14px; min-height: 150px; }
+    .opt h4 { margin: 0 0 4px; } .opt p { margin: 4px 0; font-size: 14.5px; }
+
+    /* 2. lifecycle */
+    .flow .box { min-width: 0; padding: 6px 9px; } .flow .box b { font-size: 13px; }
+    .wire { margin: 8px 0; min-height: 150px; }   /* the scenes' detail boxes: the rest (font, box, span colors) is shared (style.css, SCENE) */
+
+    /* 3. batching grid */
+    .bgrid { display: grid; grid-template-columns: repeat(36, 1fr); grid-auto-rows: 16px; gap: 2px; margin: 6px 0; }
+    .bgrid i { border-radius: 3px; background: var(--bg-sunken); border: 1px solid var(--line); }
+    .bgrid i.run { background: var(--c); border-color: var(--c); }
+    .bgrid i.pad { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--loss) 45%, transparent) 0 3px, transparent 3px 6px); border-color: color-mix(in srgb, var(--loss) 50%, var(--line)); }
+    .queue { display: flex; gap: 3px; flex-wrap: wrap; min-height: 24px; align-items: center; font: 12px var(--mono); color: var(--text-dim); }
+    .queue i { width: 16px; height: 16px; border-radius: 4px; background: var(--c); display: inline-block; }
+
+    /* 3b. paged */
+    .blocks { display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; margin: 8px 0; }
+    .blocks i { aspect-ratio: 1.4; border-radius: 4px; background: var(--bg-sunken); border: 1px solid var(--line); font: 700 10.5px var(--mono); font-style: normal; display: grid; place-items: center; color: var(--bg); }
+    .blocks i.used { background: var(--c); border-color: var(--c); }
+    .blocks i.held { border: 1.5px dashed var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); }
+    .btable { font: 12.5px/1.7 var(--mono); color: var(--text-dim); min-height: 92px; } .btable b { color: var(--c); }
+
+    /* 5. cold start */
+    .stack { display: flex; height: 28px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; margin: 10px 0 6px; }
+    .stack i { display: block; height: 100%; transition: width .3s; background: var(--c); }
+    .keyline { display: flex; gap: 4px 14px; flex-wrap: wrap; font: 12.5px var(--mono); color: var(--text-dim); margin: 6px 0; }
+    .keyline b { color: var(--c); }
+
+    @media (max-width: 640px) {
+      .wbars > div { --name: 6.4em; --numw: 5.8em; gap: 5px; font-size: 12px; }
+      .bgrid { grid-auto-rows: 12px; gap: 1px; } .blocks i { font-size: 9px; }
+    }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="09-01-gpus-memory-and-throughput.html">09-01 GPUs &amp; memory</a>
+  <a href="09-02-serving-llms.html">09-02 Serving LLMs</a>
+  <a href="09-03-evaluation-monitoring-and-safety.html">09-03 Eval, monitoring, safety</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 09 · Lesson 02 · ~60 min</span>
+  <h1>Serving LLMs</h1>
+  <p class="lede">A model in a notebook serves one person. A <b>server</b> puts an HTTP API in front of it, keeps the GPU's batch full, streams tokens, and scales.
+    It is a stateful, slow-starting, GPU-pinned backend service. You know how to run those.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: requests, prompt tokens</span>
+    <span class="chip c-param">parameters: the model's weights</span>
+    <span class="chip c-kv">KV cache (page-only color)</span>
+    <span class="chip c-pred">outputs: generated tokens, throughput</span>
+    <span class="chip c-loss">latency · waste · cost</span>
+    <span class="chip c-neutral">settings you pick: rates, caps, prices</span>
+  </div>
+  <p class="muted small">Not from the book. The book loads models in-process (<a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#choose">04-04 §11</a>, <a href="../06-using-llms/06-04-advanced-text-generation.html#quantization">06-04 §1</a>); this lesson is what comes after.
+    Prices, timings and tool versions here are <b>illustrative</b>: check the current ones.</p>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="options">1. The options map</h2>
+  <p>Five ways to run a model for others (<a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#interfaces">04-04 §10</a> had the short map). Click one. The table adds a sixth, SGLang.</p>
+  <div class="card">
+    <div class="btn-row pick" id="op-pick">
+      <button data-o="hf">HF pipeline</button><button data-o="tgi">TGI</button><button data-o="vllm">vLLM</button><button data-o="llama">llama.cpp · Ollama</button><button data-o="api">hosted API</button>
+    </div>
+    <div class="opt" id="op-info"></div>
+    <pre class="code" id="op-code"></pre>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>format</th><th>batching</th><th>best for</th><th>like</th></tr>
+    <tr><td><b>HF pipeline</b></td><td>safetensors</td><td>static, manual</td><td>notebooks, batch jobs, tests</td><td>running the app with <code>python app.py</code></td></tr>
+    <tr><td><b>TGI</b></td><td>safetensors</td><td>continuous</td><td>only stacks already on it: archived in March 2026</td><td>an app server past end-of-life</td></tr>
+    <tr><td><b>vLLM</b></td><td>safetensors, AWQ, GPTQ</td><td>continuous + PagedAttention</td><td>many users on a GPU</td><td>nginx for tokens: built for concurrency</td></tr>
+    <tr><td><b>SGLang</b></td><td>safetensors, AWQ, GPTQ</td><td>continuous + a radix-tree prefix cache</td><td>many users; shared prefixes, structured (JSON) output (<a href="../06-using-llms/06-03-prompt-engineering.html#verify-loop">06-03 §7</a>)</td><td>vLLM's closest rival: same job, same API</td></tr>
+    <tr><td><b>llama.cpp / Ollama</b></td><td>GGUF</td><td>a few parallel slots</td><td>one user, laptops, CPU, edge</td><td>SQLite: one file, runs anywhere</td></tr>
+    <tr><td><b>hosted API</b></td><td>(theirs)</td><td>(theirs)</td><td>the best models, zero ops</td><td>a managed database</td></tr>
+  </table></div>
+  <div class="callout">
+    <strong>The contract: the OpenAI-compatible API</strong>
+    The self-hosted servers (vLLM, SGLang, llama.cpp's <code>llama-server</code>, Ollama; also the archived TGI) and the hosted APIs speak the same HTTP shape: <code>POST /v1/chat/completions</code> with a <code>messages</code> list (<a href="../06-using-llms/06-03-prompt-engineering.html#chat-template">06-03 §1</a>).
+    The server applies the chat template. So client code does not care what is behind the URL: swap <code>base_url</code>, keep the code.
+    The HF pipeline is the exception: it is a Python call inside your process, no HTTP.
+    Dev analogy: the S3 API. One vendor's API became the interface everyone implements.
+  </div>
+  <pre class="code"><span class="cm"># the same client for vLLM, SGLang, llama-server, Ollama (port 11434) and hosted APIs</span>
+from openai import OpenAI
+client = OpenAI(<span class="k-set">base_url</span>="http://localhost:8000/v1", api_key="not-needed-locally")
+stream = client.chat.completions.create(
+    <span class="k-par">model</span>="Qwen/Qwen2.5-0.5B-Instruct",                 <span class="cm"># the name the server loaded</span>
+    <span class="k-in">messages</span>=[{"role": "user", "content": "Explain a KV cache in one line."}],
+    <span class="k-set">max_tokens</span>=64, <span class="k-set">temperature</span>=0.2,                   <span class="cm"># τ and the output cap (05-03 §2)</span>
+    <span class="k-set">stream</span>=True,                                      <span class="cm"># tokens arrive as they are made</span>
+    <span class="k-set">stream_options</span>={"include_usage": True},           <span class="cm"># without it a stream carries NO token counts</span>
+)
+for chunk in stream:
+    if chunk.choices:                                 <span class="cm"># a text chunk</span>
+        print(chunk.choices[0].delta.content or "", end="", flush=True)
+    if chunk.usage:                                   <span class="cm"># the extra last chunk: choices == [], usage filled</span>
+        print(f"\n{chunk.usage.prompt_tokens} tokens in, {chunk.usage.completion_tokens} out")</pre>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="lifecycle">2. The life of one request</h2>
+  <p>Seven steps from HTTP in to the last token out. Then two ways to break it, and the fix for each. Step through them.</p>
+  <div class="card">
+    <div id="lc-scene"></div>
+    <p class="muted small">Timings: <a href="09-01-gpus-memory-and-throughput.html#batching">09-01 §5</a>'s step-time model for Qwen2.5-0.5B (16-bit) on an RTX 3080 (10 GB, ~9.6 GB usable), this course's reference GPU, with 32 sequences in the batch. Real servers are slower; the shape holds.
+      <b>Illustrative</b>: the 1 ms of CPU work, the burst in step 8 (60 requests/s for 5 s, 256-token answers) and the 100-token answer in step 10. KV-cache bar: full = 32 tokens (two 16-token blocks, <a href="#paged">section 3</a>).</p>
+  </div>
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr))">
+    <div class="card"><h4>Prefill</h4><p>All prompt tokens in <b>one parallel pass</b> (<a href="../05-transformers/05-03-generating-text.html#parallel">05-03 §4</a>). Compute-bound. Fills the KV cache. Its end = the first token = TTFT.</p></div>
+    <div class="card"><h4>Decode</h4><p>One token per step, reusing the cache (<a href="../05-transformers/05-03-generating-text.html#kv-cache">05-03 §5</a>). Memory-bound (<a href="09-01-gpus-memory-and-throughput.html#bound">09-01 §3</a>). Each step = TPOT. Both phases as one <code>generate</code> call, with no server around it: <a href="../05-transformers/05-03-generating-text.html#one-call">05-03's scene</a>.</p></div>
+    <div class="card"><h4>SSE</h4><p><b>Server-Sent Events</b>: one long HTTP response, <code>Content-Type: text/event-stream</code>, one <code>data: {…}</code> line per chunk. Plain HTTP/1.1: works through any proxy that does not buffer.</p></div>
+  </div>
+  <div class="callout warn">
+    <strong>Ops traps with streaming</strong>
+    <b>Proxy buffering</b> turns a stream into one late blob: nginx needs <code>proxy_buffering off</code>, and idle timeouts above your longest answer.
+    <b>The status code is sent first.</b> An error after token 1 arrives inside a 200 response: count errors from the stream's last event, not from HTTP codes.
+    <b>Client disconnects</b> must cancel the generation, or the GPU keeps writing to nobody.
+  </div>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="batching">3. Continuous batching</h2>
+  <p>One pass over the weights can carry many sequences nearly for free (<a href="09-01-gpus-memory-and-throughput.html#batching">09-01 §5</a>). The server's job: keep the batch full. Two policies, the same 12 requests, 4 slots.</p>
+  <div class="card">
+    <div class="pair">
+      <div><p class="pane-title">Static batching</p><p class="muted small" style="margin:0">Collect a batch. Run it until the <b>longest</b> answer ends.</p>
+        <div class="bgrid" id="cb-static"></div><div class="queue" id="cb-static-q"></div><p class="calc" id="cb-static-n"></p></div>
+      <div><p class="pane-title">Continuous batching</p><p class="muted small" style="margin:0">After <b>every</b> step: finished ones leave, waiting ones join.</p>
+        <div class="bgrid" id="cb-cont"></div><div class="queue" id="cb-cont-q"></div><p class="calc" id="cb-cont-n"></p></div>
+    </div>
+    <p class="muted small">Rows = the 4 batch slots. Columns = decode steps (time →). One color = one request. <span class="s-loss">Red hatching</span> = a slot that sits empty while requests wait.</p>
+    <div class="btn-row"><button class="primary" id="cb-play">▶ Play</button><button id="cb-step">Step ▶</button><button id="cb-reset">↺ Reset</button></div>
+    <p class="status muted" id="cb-status"></p>
+  </div>
+  <div class="callout why">
+    <strong>Why static batching fails for LLMs</strong>
+    Classic model servers batch requests that all take one forward pass. LLM answers differ 100× in length. A static batch is as slow as its longest member, and newcomers wait for the whole batch.
+    Continuous batching (also "dynamic" or "in-flight" batching) works because every decode step is a fresh pass: the batch can change between steps.
+    A joining request first needs its prefill; servers interleave prefill and decode steps.
+  </div>
+
+  <h3 id="paged">PagedAttention: virtual memory for the KV cache</h3>
+  <p>Continuous batching needs KV-cache space that grows and frees per sequence, all the time. vLLM's answer is the one your OS uses for RAM: <b>pages</b>.</p>
+  <div class="card">
+    <div class="btn-row pick" id="pg-mode"><button data-g="slab">one contiguous slab per sequence</button><button data-g="paged">paged (vLLM)</button></div>
+    <div class="blocks" id="pg-blocks"></div>
+    <div class="btable" id="pg-table"></div>
+    <div class="btn-row"><button class="primary" id="pg-play">▶ Play</button><button id="pg-reset">↺ Reset</button></div>
+    <p class="status muted" id="pg-status"></p>
+    <p class="muted small">32 blocks of KV-cache memory. A block holds the K and V of 16 tokens (vLLM's default block size). Dashed = reserved but empty.</p>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>OS virtual memory</th><th>PagedAttention</th></tr>
+    <tr><td>page (4 KB)</td><td>block: K and V of 16 tokens, all layers</td></tr>
+    <tr><td>page table: virtual → physical</td><td>block table: a sequence's token positions → physical blocks</td></tr>
+    <tr><td>allocate on first touch</td><td>a new block only when the sequence grows into it. Waste: at most one partly filled block per sequence</td></tr>
+    <tr><td>copy-on-write after <code>fork()</code></td><td>sequences with the same prefix share its blocks (system prompt, beam search)</td></tr>
+    <tr><td>out of memory → swap or kill</td><td>out of blocks → preempt a sequence and requeue it</td></tr>
+  </table></div>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="littles-law">4. How many at once? Little's law</h2>
+  <p>You know requests per second. The GPU cares about <b>sequences in flight</b>: each holds a batch slot and a KV cache. One multiplication converts them.</p>
+  <div class="formula wrap" id="ll-formula">
+    <span class="eq"><span class="s-kv" data-sym="L">L</span> = <span class="s-data" data-sym="lam">λ</span> × <span class="s-loss" data-sym="W">W</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-kv">L</dt><dd>the average number of requests <b>in the system</b> at once (concurrency).</dd>
+    <dt class="s-data">λ</dt><dd>lambda: the arrival rate, requests per second.</dd>
+    <dt class="s-loss">W</dt><dd>the average time one request spends in the system, in seconds: TTFT + (n − 1) × TPOT (<a href="09-01-gpus-memory-and-throughput.html#batching">09-01 §5</a>).</dd>
+  </dl>
+  <div class="card">
+    <div class="controls"><div id="ll-lam"></div><div id="ll-n"></div><div id="ll-tpot"></div><div id="ll-cap"></div></div>
+    <div class="wbars" id="ll-bars" style="--name: 11em; --numw: 6.5em"></div>
+    <p class="calc" id="ll-calc"></p>
+    <div class="btn-row"><button id="ll-reset">↺ Reset</button></div>
+    <p class="status" id="ll-status"></p>
+    <p class="muted small">TTFT is fixed at 300 ms here. KV cache per sequence: Llama-3 8B, 2,048 tokens held = 0.25 GB (<a href="09-01-gpus-memory-and-throughput.html#vram">09-01 §4</a>).</p>
+  </div>
+  <div class="callout">
+    <strong>Why LLM services run at high concurrency with low request rates</strong>
+    A web API at 100 req/s × 20 ms holds 2 requests in flight. An LLM at 5 req/s × 8 s holds 40. Long-lived requests are the normal case:
+    size connection pools, proxy timeouts and load-balancer algorithms (least-connections, not round-robin) for it.
+  </div>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="containers">5. Containers and Kubernetes</h2>
+  <h3 id="docker">A Dockerfile and the NVIDIA container toolkit</h3>
+  <p>The container brings CUDA <b>libraries</b>. The host brings the <b>driver</b> (kernel module). The toolkit mounts the driver's files and the <code>/dev/nvidia*</code> devices into the container at start.</p>
+  <div class="card">
+    <div class="flow" data-anim style="--stagger: .4s">
+      <div class="box c-neutral a"><b>host kernel</b><small>nvidia driver 580</small></div><span class="arrow a">→</span>
+      <div class="box c-neutral a"><b>nvidia-container-toolkit</b><small>runtime hook / CDI</small></div><span class="arrow a">→</span>
+      <div class="box c-data a"><b>container</b><small>CUDA libs + PyTorch + server</small></div><span class="arrow a">→</span>
+      <div class="box machine c-param a"><b>GPU</b><small>/dev/nvidia0</small></div>
+    </div>
+    <div class="btn-row"><button data-replay>↺ Replay</button></div>
+  </div>
+  <pre class="code" id="dockerfile"><span class="cm"># Dockerfile: an OpenAI-compatible server for one model.
+# A comment must be on its own line: after an instruction, a "#" becomes part of that instruction.</span>
+
+<span class="cm"># Pin a real tag, never :latest. This tag is an example: look up the current one. ~8 GB: CUDA libs + torch + vLLM.</span>
+FROM docker.io/vllm/vllm-openai:v0.11.0
+
+<span class="cm"># HF_HOME: where the weights are cached. Mount a volume here.
+# HF_HUB_OFFLINE=1: production pods never download at start.
+# HOME: a non-root user needs a writable home for small caches and config files.</span>
+ENV HF_HOME=/models \
+    HF_HUB_OFFLINE=1 \
+    HOME=/tmp
+
+<span class="cm"># Not root. If the server then stops with PermissionError, a library still writes to a read-only path:
+# point HF_HOME at a writable volume, or drop this line. Test it with your image tag.</span>
+USER 1000
+EXPOSE 8000
+
+<span class="cm"># --max-model-len            T: caps the KV cache per sequence
+# --gpu-memory-utilization   share of VRAM to take at start (weights + cache pool)
+# --max-num-seqs             B: the batch cap</span>
+ENTRYPOINT ["vllm", "serve", "Qwen/Qwen2.5-0.5B-Instruct", \
+  "<span class="k-set">--max-model-len</span>", "4096", \
+  "<span class="k-set">--gpu-memory-utilization</span>", "0.85", \
+  "<span class="k-set">--max-num-seqs</span>", "32"]</pre>
+  <pre class="code" id="podman"><span class="cm"># Fedora host, once. podman is Fedora's default. It finds the GPU through CDI (Container Device Interface): a YAML list of what to mount.</span>
+
+<span class="cm"># 1) the toolkit. First check if Fedora (or your driver repo) packages it by now:  dnf info nvidia-container-toolkit
+#    "No matching packages" → add NVIDIA's repo, then install:</span>
+curl -s -L https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo \
+  | sudo tee /etc/yum.repos.d/nvidia-container-toolkit.repo
+sudo dnf install -y nvidia-container-toolkit
+
+<span class="cm"># 2) write the CDI spec: the device nodes and driver files of THIS driver version</span>
+sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+nvidia-ctk cdi list                              <span class="cm"># → nvidia.com/gpu=0   nvidia.com/gpu=all</span>
+<span class="cm">#    After every driver update: run the generate line again (the spec names files of the old version).
+#    Newer toolkits (1.18+) ship nvidia-cdi-refresh.service, which regenerates it for you:  systemctl status nvidia-cdi-refresh</span>
+
+<span class="cm"># 3) the smoke test: prints your GPU. SELinux blocks GPU devices in containers by default, so switch its labels off for this container:</span>
+podman run --rm <span class="k-set">--security-opt=label=disable --device nvidia.com/gpu=all</span> \
+  docker.io/nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi
+<span class="cm">#    or allow device access for all containers, once, and leave the flag out:  sudo setsebool -P container_use_devices on</span>
+
+<span class="cm"># 4) build and run the server. Weights come from the host's cache, read-only.</span>
+podman build -t my-llm:1.0 .
+podman run --rm --security-opt=label=disable --device nvidia.com/gpu=all \
+  -p 8000:8000 --ipc=host -v ~/.cache/huggingface:/models:ro my-llm:1.0
+<span class="cm">#    Rootless podman: uid 1000 inside is not your host user. If it can't read the mount, add  --userns=keep-id</span>
+
+<span class="cm"># Docker instead (second choice on Fedora): a runtime hook, no CDI file</span>
+sudo nvidia-ctk runtime configure --runtime=docker &amp;&amp; sudo systemctl restart docker
+docker run --rm <span class="k-set">--gpus all</span> nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi
+docker run --gpus all -p 8000:8000 --ipc=host -v ~/.cache/huggingface:/models:ro my-llm:1.0</pre>
+  <div class="callout">
+    <strong>Bake the weights into the image, or mount them?</strong>
+    <b>Bake</b>: one immutable artifact, but a 10 to 50 GB image that every node must pull. <b>Mount</b> (volume, or an init container that syncs from object storage to a node-local disk): small image, weights cached per node.
+    Most teams mount. Either way: the weights are versioned artifacts with a hash (<a href="09-03-evaluation-monitoring-and-safety.html#versioning">09-03</a>).
+  </div>
+
+  <h3 id="k8s">Kubernetes: GPUs as a resource</h3>
+  <p>NVIDIA's <b>device plugin</b> advertises each node's GPUs as the extended resource <code>nvidia.com/gpu</code>. Pods ask for it under <code>limits</code>.</p>
+  <ul>
+    <li><b>Install</b>: the plugin alone (a DaemonSet; driver and toolkit are then your job on each node), or the <b>GPU Operator</b>, which installs driver, toolkit, plugin and DCGM exporter for you.</li>
+    <li><b>GPU Feature Discovery</b> labels the nodes: <code>nvidia.com/gpu.product</code>, <code>nvidia.com/gpu.memory</code>, <code>nvidia.com/gpu.count</code>. Use them in <code>nodeSelector</code>.</li>
+    <li><b>DRA</b> (Dynamic Resource Allocation, stable since Kubernetes 1.34) is the newer way: a pod <b>claims</b> a device by its attributes, like a PVC for storage. The counted resource below still works and is what most clusters run.</li>
+  </ul>
+  <pre class="code">apiVersion: apps/v1
+kind: Deployment
+metadata: { name: llm }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: llm } }
+  strategy: { type: RollingUpdate, rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } }   <span class="cm"># needs a spare GPU during a rollout</span>
+  template:
+    metadata: { labels: { app: llm } }
+    spec:
+      tolerations: [{ key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }]       <span class="cm"># GPU nodes are usually tainted</span>
+      containers:
+      - name: server
+        image: registry.example/my-llm:1.0
+        resources:
+          limits:
+            <span class="k-par">nvidia.com/gpu: 1</span>          <span class="cm"># whole GPUs only. No fractions, no overcommit. requests = limits.</span>
+            memory: 16Gi               <span class="cm"># host RAM: the weights pass through it while loading</span>
+        ports: [{ containerPort: 8000 }]
+        <span class="k-set">startupProbe</span>:   { httpGet: { path: /health, port: 8000 }, periodSeconds: 5, failureThreshold: 120 }   <span class="cm"># up to 10 min to load</span>
+        <span class="k-set">readinessProbe</span>: { httpGet: { path: /health, port: 8000 }, periodSeconds: 5 }
+        volumeMounts:
+        - { name: models, mountPath: /models, readOnly: true }
+        - { name: shm, mountPath: /dev/shm }
+        lifecycle: { preStop: { exec: { command: ["sleep", "10"] } } }                    <span class="cm"># first leave the load balancer, then get SIGTERM</span>
+      terminationGracePeriodSeconds: 120                                                  <span class="cm"># the time streams get to finish, at most</span>
+      volumes:
+      - { name: models, persistentVolumeClaim: { claimName: model-cache } }
+      - { name: shm, emptyDir: { medium: Memory, sizeLimit: 2Gi } }                       <span class="cm"># PyTorch wants a big /dev/shm</span></pre>
+  <p class="muted small"><b>Graceful drain is not automatic.</b> The grace period only delays the SIGKILL. Streams finish only if the server, on SIGTERM, stops taking new requests and completes the running ones.
+    Not every server version does: test it (start a long stream, delete the pod, watch the stream). The <code>preStop</code> sleep gives the endpoint removal time to reach every proxy first. It needs a <code>sleep</code> binary in the image.</p>
+  <div class="table-scroll"><table>
+    <tr><th>differs from CPU pods</th><th>what it means</th></tr>
+    <tr><td><b>integer, exclusive</b></td><td>A pod gets whole GPUs. <code>nvidia.com/gpu: 0.5</code> is invalid. Two pods never share one GPU by default.</td></tr>
+    <tr><td><b>sharing is opt-in</b></td><td>Time-slicing (no memory isolation), MPS, or MIG (hard partitions; data-center cards only). Decide per node pool.</td></tr>
+    <tr><td><b>no VRAM accounting</b></td><td>The scheduler counts GPUs, not GB. "Does it fit" is your job (<a href="09-01-gpus-memory-and-throughput.html#vram">09-01 §4</a>): pick nodes by GPU model with <code>nodeSelector</code> on the <code>nvidia.com/gpu.product</code> label.</td></tr>
+    <tr><td><b>slow start</b></td><td>Minutes, not seconds: use a <code>startupProbe</code>, never a long <code>initialDelaySeconds</code> on liveness.</td></tr>
+    <tr><td><b>expensive idle</b></td><td>A GPU node costs the same at 0 requests. Scale-to-zero vs cold start is the main trade-off.</td></tr>
+  </table></div>
+
+  <h3 id="cold-start">Cold starts: where the minutes go</h3>
+  <div class="card">
+    <p class="pick-label">node</p>
+    <div class="btn-row pick" id="cs-node" style="--pick: var(--neutral)"><button data-v="0">a GPU node is ready</button><button data-v="150">new node from the cluster autoscaler (~150 s)</button></div>
+    <p class="pick-label">container image (8 GB)</p>
+    <div class="btn-row pick" id="cs-img" style="--pick: var(--neutral)"><button data-v="0">cached on the node</button><button data-v="80">pull at 100 MB/s</button></div>
+    <p class="pick-label">weights come from</p>
+    <div class="btn-row pick" id="cs-src" style="--pick: var(--neutral)"><button data-v="3">node-local NVMe (3 GB/s)</button><button data-v="0.25">network volume (0.25 GB/s)</button><button data-v="0.08">download from the hub (0.08 GB/s)</button></div>
+    <div class="controls"><div id="cs-size"></div></div>
+    <div class="stack" id="cs-stack"></div>
+    <div class="keyline" id="cs-key"></div>
+    <p class="calc" id="cs-calc"></p>
+    <div class="btn-row"><button id="cs-reset">↺ Reset</button></div>
+    <p class="status" id="cs-status"></p>
+  </div>
+  <p class="muted small">Load time = size ÷ slowest hop (<a href="09-01-gpus-memory-and-throughput.html#hierarchy">09-01 §2</a>). Fixes: pre-pulled images, node-local weight caches, a warm spare replica (<code>minReplicas: 1</code>), faster formats (safetensors is memory-mapped), smaller models.
+    <b>Init</b>: after the weights are in VRAM, vLLM still needs about 20 to 60 s (it reserves the cache pool, compiles and captures CUDA graphs, warms up). The bar uses 30 s. llama.cpp starts faster.</p>
+
+  <h3 id="autoscaling">Autoscaling on queue depth</h3>
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr))">
+    <div class="card"><h4>✗ CPU utilization</h4><p>The server's CPU does tokenizing only. It says nothing about the GPU.</p></div>
+    <div class="card"><h4>✗ GPU utilization</h4><p>~100% with one request (<a href="09-01-gpus-memory-and-throughput.html#smi">09-01 §6</a>). A busy flag, not a load signal.</p></div>
+    <div class="card"><h4>✓ Queue depth, in-flight requests</h4><p>Requests <b>waiting</b> for a batch slot = demand the replica can't serve. Scale so that in-flight per replica stays under the batch cap (Little's law gives the number).</p></div>
+  </div>
+  <p class="calc">replicas = ceil( ( running + waiting ) ÷ target in-flight per replica )</p>
+  <pre class="code"><span class="cm"># KEDA: scale the Deployment on a Prometheus query over vLLM's own metrics</span>
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: { name: llm }
+spec:
+  scaleTargetRef: { name: llm }
+  minReplicaCount: 1                    <span class="cm"># 0 = scale to zero = every first request pays the cold start</span>
+  maxReplicaCount: 4                    <span class="cm"># = the GPUs you are willing to pay for</span>
+  cooldownPeriod: 600                   <span class="cm"># ONLY for the step 1 → 0: wait 10 min after the last activity. No effect while minReplicaCount ≥ 1</span>
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 600   <span class="cm"># the slow scale-down (4 → … → 1): follow the highest need of the last 10 min</span>
+  triggers:
+  - type: prometheus
+    metadata:
+      serverAddress: http://prometheus.monitoring:9090
+      query: sum(<span class="k-out">vllm:num_requests_running</span> + <span class="k-bad">vllm:num_requests_waiting</span>)
+      threshold: "24"                   <span class="cm"># target in-flight per replica (below --max-num-seqs 32)</span></pre>
+  <p class="muted small">KEDA does the step 0 ↔ 1 itself (<code>cooldownPeriod</code>). From 1 up it creates a normal HPA; <code>behavior</code> is that HPA's own setting. Scale down slowly: starting again costs minutes.</p>
+  <p class="muted small">Because a new replica takes minutes, autoscaling handles the daily curve, not spikes. For spikes: a queue with a bounded wait, rate limits (<a href="09-03-evaluation-monitoring-and-safety.html#rate-limiting">09-03</a>), and <code>429</code> + <code>Retry-After</code> when full.</p>
+
+  <h3 id="scale-story">Watch it scale: one busy afternoon</h3>
+  <p>The Deployment, the probes, the cold start and the KEDA object above, as one system. Traffic grows, a second pod joins, and two things go wrong on the way. Step through them.</p>
+  <div class="card">
+    <div id="as-scene"></div>
+    <p class="muted small">The pod: section 2's server (Qwen2.5-0.5B, 32 batch slots, 256-token answers), so one request stays 0.88 s and a full pod finishes 36 requests/s. Start times: the cold-start bar above, with this model's 0.92 GB of weights.
+      <b>Illustrative</b>: the traffic curve (20 → 30 → 45 requests/s) and the 6-minute dip. The queue numbers in steps 4, 5 and 7 are worst cases: they assume the full 45 requests/s for the whole start.</p>
+  </div>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="caching">6. Caching</h2>
+  <div class="table-scroll"><table>
+    <tr><th>cache</th><th>key</th><th>saves</th><th>risk</th></tr>
+    <tr><td><b>KV cache</b> (always on)</td><td>the tokens so far, inside one request</td><td>n² → n work (<a href="../05-transformers/05-03-generating-text.html#kv-cache">05-03 §5</a>)</td><td>VRAM</td></tr>
+    <tr><td><b>prefix / prompt cache</b></td><td>an identical token <b>prefix</b> across requests</td><td>the prefill of that prefix: TTFT and input cost</td><td>one changed token early in the prompt = a miss</td></tr>
+    <tr><td><b>response cache</b></td><td>hash(model, full prompt, sampling settings)</td><td>the whole call</td><td>only valid for deterministic settings (τ = 0); stale answers</td></tr>
+    <tr><td><b>semantic cache</b></td><td>embedding of the question, nearest neighbor (<a href="../06-using-llms/06-05-semantic-search-and-rag.html#dense">06-05 §1</a>)</td><td>the whole call for "similar" questions</td><td>"similar" ≠ "same": wrong answers, cross-user leaks</td></tr>
+  </table></div>
+  <p>Where each cache sits on a request's path, what a hit and a miss look like, and how two of them break. Step through it.</p>
+  <div class="card">
+    <div id="ch-scene"></div>
+    <p class="muted small">Same numbers as the sliders below: a 3,000-token shared prefix, a 150-token question, prefill at 8,000 tokens/s (illustrative). KV-cache size: Llama-3 8B, 128 KB per token (<a href="09-01-gpus-memory-and-throughput.html#vram">09-01 §4</a>).
+      <b>Illustrative</b>: the 100-token answer, the 10 tokens of the timestamp, the lookup times.</p>
+  </div>
+  <p>Prefix caching is the one specific to LLMs. A causal model's K and V for a token depend only on the tokens <b>before</b> it. Same prefix → same K and V → reuse the blocks.</p>
+  <div class="card">
+    <div class="controls"><div id="pc-sys"></div><div id="pc-user"></div><div id="pc-hit"></div></div>
+    <div class="wbars" id="pc-bars" style="--name: 10em; --numw: 8.5em"></div>
+    <p class="calc" id="pc-calc"></p>
+    <div class="btn-row"><button id="pc-reset">↺ Reset</button></div>
+    <p class="status muted" id="pc-status"></p>
+    <p class="muted small">Prefill speed taken as 8,000 tokens/s (illustrative).</p>
+  </div>
+  <div class="callout">
+    <strong>Design prompts for the cache</strong>
+    Put what <b>never changes first</b> (system prompt, tool definitions, few-shot examples, long documents), what changes last (the user's message). A timestamp at the top of the system prompt kills every hit.
+    vLLM: automatic prefix caching. llama.cpp: <code>cache_prompt</code>. Hosted APIs: cached input tokens are billed at a discount.
+    Dev analogy: Docker layer caching. Order the Dockerfile from stable to volatile.
+  </div>
+
+  <!-- ─────────────────────────────── 7 -->
+  <h2 id="cost">7. Cost math</h2>
+  <p>Two price models. APIs bill <b>per token</b>. Your own GPU bills <b>per hour</b>, used or not.</p>
+  <p class="calc">API cost of a request = input tokens × price<sub>in</sub> + output tokens × price<sub>out</sub> &nbsp;(prices are per 1M tokens; output usually costs several × input)</p>
+  <div class="formula wrap" id="cost-formula">
+    <span class="eq"><span class="s-loss" data-sym="cost">$ per 1M tokens</span> = <span class="frac"><span><span class="s-neutral" data-sym="gpu">GPU $ per hour</span></span><span><span class="s-pred" data-sym="tps">tokens/s</span> × <span data-sym="hour">3,600</span> × <span class="s-neutral" data-sym="u">utilization</span></span></span> × <span data-sym="m">10<sup>6</sup></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">GPU $ per hour</dt><dd>the rental price, or your power + hardware write-off per hour.</dd>
+    <dt class="s-pred">tokens/s</dt><dd>the replica's throughput when its batch is full (<a href="09-01-gpus-memory-and-throughput.html#batching">09-01 §5</a>). Measure it with a load test.</dd>
+    <dt class="s-neutral">utilization</dt><dd>the share of that throughput you really use, averaged over the day. 0 to 1.</dd>
+    <dt>3,600 · 10<sup>6</sup></dt><dd>seconds per hour · tokens per million.</dd>
+  </dl>
+  <div class="card">
+    <div class="btn-row pick" id="co-preset">
+      <button data-c="0">owned RTX 3080, power only</button><button data-c="1">rented 24 GB GPU</button><button data-c="2">rented 80 GB GPU</button>
+    </div>
+    <div class="controls"><div id="co-gpu"></div><div id="co-tps"></div><div id="co-util"></div><div id="co-api"></div></div>
+    <div class="wbars" id="co-bars" style="--name: 9em; --numw: 8em"></div>
+    <p class="calc" id="co-calc"></p>
+    <div class="btn-row"><button id="co-reset">↺ Reset</button></div>
+    <p class="status" id="co-status"></p>
+    <p class="muted small">Illustrative numbers. "Power only": 300 W × $0.30 per kWh = $0.09 per hour. Not counted: your time, the idle replica for failover, egress.</p>
+  </div>
+  <div class="callout why">
+    <strong>The decision in one line</strong>
+    Self-hosting wins when <b>utilization is high</b> and a small model is good enough. APIs win for spiky or low traffic and for the strongest models.
+    Other reasons to self-host are not about price: data must not leave, a fine-tuned adapter (<a href="../08-training-and-finetuning/08-03-fine-tuning-generation-models.html#lora">08-03 §4</a>), latency control, no vendor rate limits (<a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#open">04-04 §9</a>).
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Options</b>: HF pipeline (in-process: a Python call, no HTTP) · vLLM and SGLang (many users) · llama.cpp / Ollama (GGUF, one user) · hosted APIs · TGI (archived March 2026: only where it already runs). The <b>servers</b> speak the <b>OpenAI-compatible</b> HTTP API; the pipeline does not.</li>
+      <li><b>Lifecycle</b>: HTTP → template + tokenize → queue → prefill (TTFT) → decode loop (TPOT) → SSE chunks → done. Token counts in a stream: only with <code>stream_options: {"include_usage": true}</code>, in a last chunk with <code>choices: []</code>.</li>
+      <li><b>Continuous batching</b>: the batch changes after every decode step. <b>PagedAttention</b>: KV cache in blocks with a block table, like virtual memory.</li>
+      <li><b>Little's law</b>: L = λ × W. Low request rates × long requests = high concurrency.</li>
+      <li><b>Containers</b>: driver on the host, CUDA libs in the image, the NVIDIA container toolkit joins them (podman: a CDI spec, regenerate it after driver updates; SELinux: <code>--security-opt=label=disable</code>). k8s: <code>limits: nvidia.com/gpu: 1</code>, whole GPUs, startupProbe.</li>
+      <li><b>Cold start</b> = node + image pull + weights ÷ slowest hop + warm-up. <b>Autoscale</b> on running + waiting requests, never on GPU-Util. KEDA: <code>cooldownPeriod</code> = only → 0; slow scale-down = the HPA's <code>stabilizationWindowSeconds</code>.</li>
+      <li><b>Caching</b>: prefix caching reuses KV blocks of an identical prompt start. Stable content first.</li>
+      <li><b>Cost</b>: $ per 1M tokens = GPU $/h ÷ (tokens/s × 3,600 × utilization) × 10⁶. Utilization decides.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/09-02_serving_llms.py</code></strong>
+    You write the two admission policies (static, continuous) of a tiny asyncio "LLM server" with a simulated clock, then measure throughput and latency of both on the same workload.
+    You check Little's law on your own simulation, size replicas from it, and code the cost calculators. No model, no GPU, no download.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="09-01-gpus-memory-and-throughput.html"><small>◀ Previous</small>09-01 · GPUs, memory and throughput</a>
+    <a class="next" href="09-03-evaluation-monitoring-and-safety.html"><small>Next ▶</small>09-03 · Evaluation, monitoring and safety</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, fmt, num, player, pressOne, slider, clamp, esc } = AiLab;
+  const big = (n) => Math.round(n).toLocaleString("en-US");
+  const money = (v) => (v >= 100 ? `$${big(v)}` : v >= 1 ? `$${fmt(v, 2)}` : `$${fmt(v, 3)}`);
+  const onPick = (id, attr, fn) => $(id).addEventListener("click", (event) => { const b = event.target.closest(`[data-${attr}]`); if (b) fn(b.dataset[attr]); });
+  const HUES = ["var(--data)", "var(--param)", "var(--pred)", "var(--grad)", "var(--train)", "var(--val)", "var(--test)", "var(--vec2)"];
+  const LIVE = {};
+
+  /* ── 1. options ── */
+  {
+    const O = {
+      hf: ["Hugging Face <code>pipeline</code> / <code>generate()</code>", "The book's way: the model lives <b>inside your Python process</b> (<a href=\"../05-transformers/05-03-generating-text.html#hf-code\">05-03 §6</a>). No server, no queue. One call at a time unless you batch by hand.",
+        "<b>Use for</b> notebooks, offline batch jobs, evaluation runs, tests. <b>Not for</b> concurrent users.",
+        `from transformers import pipeline
+generator = pipeline("text-generation", model="Qwen/Qwen2.5-0.5B-Instruct", device_map="cuda", dtype="auto")   # dtype= replaces torch_dtype= (transformers 5)
+generator(messages, max_new_tokens=64, return_full_text=False)`],
+      tgi: ["TGI: Text Generation Inference", "Hugging Face's server (Rust router + Python model workers). Continuous batching, streaming, Prometheus metrics, an OpenAI-compatible route.",
+        "<b>Use only for</b> stacks already built on it. After a time in maintenance mode, the GitHub repo was <b>archived (read-only) in March 2026</b>: no fixes, no new models. Its README recommends the successors: vLLM, SGLang, and llama.cpp or MLX for local use. Do not start new work on it.",
+        `docker run --gpus all --shm-size 1g -p 8080:80 -v $PWD/data:/data \\
+  ghcr.io/huggingface/text-generation-inference:3.X --model-id Qwen/Qwen2.5-0.5B-Instruct`],
+      vllm: ["vLLM", "A throughput-first server: <b>continuous batching</b> + <b>PagedAttention</b> (section 3) + prefix caching (section 6). Loads Hub models as they are; also AWQ / GPTQ quantized ones. Exports <code>/metrics</code>.",
+        "<b>Use for</b> many concurrent users on one or more GPUs. The default choice for self-hosted production. Takes most of the VRAM at start, on purpose.",
+        `pip install vllm
+vllm serve Qwen/Qwen2.5-0.5B-Instruct --max-model-len 4096 --gpu-memory-utilization 0.85
+curl localhost:8000/v1/models`],
+      llama: ["llama.cpp and Ollama", "<b>llama.cpp</b>: a C++ runtime for <b>GGUF</b> files: quantized weights + tokenizer + chat template in one file (<a href=\"../06-using-llms/06-04-advanced-text-generation.html#quantization\">06-04 §1</a>). Runs on CPU, GPU, or split (<code>-ngl</code> = layers on the GPU). <b>Ollama</b> wraps it: a daemon, a model registry (<code>ollama pull</code>), an API on port 11434.",
+        "<b>Use for</b> one user or a small team, laptops, edge boxes, a 10 GB card with a 4-bit 8B model. A few parallel slots, not built for heavy concurrency.",
+        `ollama run qwen2.5:0.5b                               # pull + chat
+llama-server -m model-Q4_K_M.gguf -ngl 99 -c 4096 --port 8080 --parallel 4
+#   -ngl 99: all layers on the GPU   -c: context   --parallel: slots sharing that context`],
+      api: ["Hosted APIs", "Someone else runs the GPUs. You send HTTPS requests and pay per token. The strongest proprietary models exist only here (<a href=\"../04-tokens-and-embeddings/04-04-the-llm-landscape.html#open\">04-04 §9</a>).",
+        "<b>Use for</b> the best quality, spiky or low traffic, getting started. <b>Mind</b>: rate limits, data leaving your network, model versions that change under you (pin them).",
+        `client = OpenAI(base_url="https://api.provider.example/v1", api_key=os.environ["API_KEY"])
+# same code as below; only base_url, api_key and the model name change`],
+    };
+    let on = "vllm";
+    const draw = () => { const [title, what, when, code] = O[on]; setHtml("op-info", `<h4>${title}</h4><p>${what}</p><p>${when}</p>`); $("op-code").textContent = code; pressOne($("op-pick"), "data-o", on); };
+    onPick("op-pick", "o", (v) => { on = v; draw(); });
+    draw();
+  }
+
+  /* ── 2. lifecycle: a stepped system scene (AiLab.scene). All timings are computed here from 09-01's numbers. ── */
+  {
+    /* Qwen2.5-0.5B in 16-bit on the RTX 3080, with 09-01 §5's step-time model: max(weights ÷ bandwidth, 2 × params × tokens ÷ peak FLOP/s) + 2 ms */
+    const GIB = 1024 ** 3, PARAMS = 0.494e9, BW = 650, PEAK = 63, FIXED = 2, CAP = 32;
+    const stepMs = (tokens) => Math.max((PARAMS * 2) / GIB / BW, (2 * PARAMS * tokens) / (PEAK * 1e12)) * 1000 + FIXED;
+    const PROMPT = 14, OUT = 8, CPU = 1;                               /* CPU = HTTP + template + tokenize: illustrative */
+    const TPOT = stepMs(CAP), QUEUE = TPOT, PREFILL = stepMs(CAP - 1 + PROMPT), TTFT = CPU + QUEUE + PREFILL;
+    const after = (tokens, ttft = TTFT) => ttft + (tokens - 1) * TPOT; /* ms until output token number `tokens` */
+    const KV_TOKEN = 2 * 24 * 2 * 64 * 2;                              /* bytes per token: 2 × layers × n_kv × d_head × 2 bytes (09-01 §4) */
+    const kv = (tokens) => ({ bar: tokens / 32, barText: tokens ? `${tokens} tokens · ${big(tokens * KV_TOKEN / 1024)} KB` : "freed" });
+    /* overload (illustrative burst): 60 req/s for 5 s, answers of 256 tokens */
+    const LAM = 60, BURST = 5, AVG = 256, W = after(AVG) / 1000, RATE = CAP / W, BACKLOG = (LAM - RATE) * BURST, WAIT = BACKLOG / RATE * 1000;
+    const LIMIT = 40, SHED_WAIT = (LIMIT - CAP) / RATE * 1000, REJECTED = (1 - RATE / LAM) * 100;
+    const LONG = 100, BLOB = after(LONG);                              /* the buffering example: a 100-token answer */
+    const ms = (v) => big(v), m1 = (v) => fmt(v, 1);
+    const numbers = (queue, ttft, tpot, out, total, bad = []) => {
+      const cell = (id, value) => (bad.includes(id) ? { value, tone: "loss" } : value);
+      return { queue: cell("queue", queue), ttft: cell("ttft", ttft), tpot: cell("tpot", tpot), out: cell("out", out), total: cell("total", total) };
+    };
+    const back = ["gpu-api", "-p-api", "-c-p"], forth = ["c-p", "p-api"];
+
+    const WIRE = [
+      `<span class="in">POST /v1/chat/completions HTTP/1.1\nContent-Type: application/json\n\n{"model": "qwen", "stream": true, "max_tokens": 64,\n "stream_options": {"include_usage": true},\n "messages": [{"role": "user", "content": "Capital of France?"}]}</span>`,
+      `<span class="srv">server: apply the chat template, then tokenize</span>\n<span class="in">&lt;|im_start|&gt;user\nCapital of France?&lt;|im_end|&gt;\n&lt;|im_start|&gt;assistant\n</span><span class="srv">→ ≈ 12–14 token ids (depends on the template). Here: 14. Checked: 14 + 64 ≤ max_model_len\nQwen's own template also puts a default system prompt in front when you send none: about 20 ids more.</span>`,
+      `<span class="srv">scheduler: 31 sequences running, cap 32 → admitted at the next step\n(cap reached → the request waits here; this wait is part of TTFT)</span>`,
+      `<span class="srv">GPU: prefill. 14 prompt tokens in one pass → K and V of 14 tokens stored\nthe last position's logits → sample → first token</span>\n<span class="out">HTTP/1.1 200 OK\nContent-Type: text/event-stream\n\ndata: {"choices":[{"delta":{"role":"assistant","content":"The"}}]}</span>`,
+      `<span class="srv">GPU: decode loop. One token per step, batched with the other 31 sequences</span>\n<span class="out">data: {"choices":[{"delta":{"content":" capital"}}]}\n\ndata: {"choices":[{"delta":{"content":" of"}}]}\n\ndata: {"choices":[{"delta":{"content":" France"}}]}</span>`,
+      `<span class="srv">each new id → text piece (a piece may wait until a multi-byte character is complete) → one SSE event</span>\n<span class="out">data: {"choices":[{"delta":{"content":" is"}}]}\n\ndata: {"choices":[{"delta":{"content":" Paris"}}]}\n\ndata: {"choices":[{"delta":{"content":"."}}]}</span>`,
+      `<span class="srv">the model emitted its end token → finish_reason "stop" (or "length" when max_tokens hit)\nKV blocks freed, batch slot handed to the next waiting request</span>\n<span class="out">data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n</span><span class="srv">one extra chunk, only because of include_usage: no choices, only the counts</span>\n<span class="out">data: {"choices":[],\n       "usage":{"prompt_tokens":14,"completion_tokens":8,"total_tokens":22}}\n\ndata: [DONE]</span>`,
+      `<span class="srv">scheduler: 32 sequences running, cap 32 → nobody is admitted until one finishes\nwaiting: about ${big(BACKLOG)} requests. One slot frees every ${big(1000 / RATE)} ms.</span>\n<span class="in">POST /v1/chat/completions …   (waiting)\nPOST /v1/chat/completions …   (waiting)\nPOST /v1/chat/completions …   (waiting)</span>\n<span class="srv">the client sees nothing for ${m1(WAIT / 1000)} s: no headers, no first token</span>`,
+      `<span class="srv"># nginx: at most ${LIMIT} requests in flight = ${CAP} running + ${LIMIT - CAP} waiting\nlimit_conn_zone $server_name zone=llm:1m;\nlimit_conn llm ${LIMIT};\nlimit_conn_status 429;</span>\n<span class="out">HTTP/1.1 429 Too Many Requests</span>\n<span class="srv">the answer to request ${LIMIT + 1}: fast, cheap, and the client can back off and retry</span>`,
+      `<span class="srv">nginx default: proxy_buffering on. Small chunks are collected, not passed on.\nclient, 0 … ${ms(BLOB)} ms: nothing</span>\n<span class="out">client, at ${ms(BLOB)} ms: all ${LONG} events at once\ndata: {"choices":[{"delta":{"content":"The"}}]}\ndata: {"choices":[{"delta":{"content":" capital"}}]}\n… ${LONG - 3} more …\ndata: [DONE]</span>`,
+      `<span class="srv">location /v1/ {\n    proxy_pass http://vllm:8000;\n    proxy_http_version 1.1;\n    proxy_buffering off;         # pass every chunk on at once\n    proxy_read_timeout 300s;     # above your longest answer\n}</span>\n<span class="out">data: {"choices":[{"delta":{"content":"The"}}]}      ← at ${ms(TTFT)} ms\n\ndata: {"choices":[{"delta":{"content":" capital"}}]} ← ${m1(TPOT)} ms later</span>`,
+      `<span class="srv">latency = TTFT + (n − 1) × TPOT\n        = (CPU + queue + prefill) + (n − 1) × TPOT\n        = (${CPU} + ${m1(QUEUE)} + ${m1(PREFILL)}) + (${OUT} − 1) × ${m1(TPOT)} ms</span>\n<span class="out">        = ${ms(after(OUT))} ms for this request</span>`,
+    ];
+
+    AiLab.scene($("lc-scene"), {
+      id: "lifecycle", label: "One chat request: client, nginx proxy, API server, scheduler queue, GPU, and the stream back",
+      size: { w: 620, h: 412 }, narrow: "column",
+      nodes: [
+        { id: "client", x: 64, y: 318, kind: "data", icon: "chat", label: "Client", sub: "chat app", badgeAt: [18, 78] },
+        { id: "proxy", x: 182, y: 250, kind: "neutral", icon: "proxy", label: "Proxy", sub: "nginx", queue: { kind: "pred", cols: 8, rows: 2 }, badgeAt: [-56, -46], narrow: { queueAt: [150, -26] } },
+        { id: "api", x: 300, y: 182, kind: "neutral", icon: "server", label: "API server", sub: "CPU" },
+        { id: "queue", x: 420, y: 74, kind: "neutral", icon: "queue", shape: "flat", label: "Queue", sub: "scheduler", labelAt: "above", queue: { kind: "data", cols: 8, rows: 2 }, queueAt: [-132, -18], badgeAt: [104, -4],
+          narrow: { queueAt: [150, -26] } },
+        { id: "gpu", x: 528, y: 196, kind: "param", icon: "gpu", label: "GPU · vLLM", sub: "the weights", bar: { label: "KV cache: empty", kind: "vec2", w: 104 }, badgeAt: [42, -52] },
+      ],
+      wires: [
+        { id: "c-p", from: "client", to: "proxy", both: true, labelOffset: [-34, -26] },
+        { id: "p-api", from: "proxy", to: "api", both: true, labelOffset: [-34, -26] },
+        { id: "api-q", from: "api", to: "queue", labelOffset: [-46, -8] },
+        { id: "q-gpu", from: "queue", to: "gpu", labelOffset: [48, -10] },
+        { id: "loop", from: "gpu", to: "gpu", loop: "right" },
+        { id: "gpu-api", from: "gpu", to: "api", labelOffset: [0, 17] },
+      ],
+      packets: {
+        req: { kind: "data", label: "request · prompt tokens" },
+        tok: { kind: "pred", label: "generated tokens (SSE chunks)" },
+        err: { kind: "loss", label: "rejected (429)" },
+      },
+      legend: [{ kind: "data", label: "waiting request" }, { kind: "pred", label: "held chunk" }, { kind: "vec2", label: "KV cache", shape: "bar" }],
+      metrics: [
+        { id: "queue", label: "Queue", unit: "ms" },
+        { id: "ttft", label: "TTFT", unit: "ms" },
+        { id: "tpot", label: "TPOT", unit: "ms", digits: 1 },
+        { id: "out", label: "Tokens out", kind: "pred" },
+        { id: "total", label: "Elapsed", unit: "ms" },
+      ],
+      detailTitle: "On the wire", detailClass: "wire",
+      steps: [
+        { name: "Send", title: "The request arrives",
+          body: ["Plain JSON over HTTP, through the proxy to the API server.", "<code>stream: true</code> asks for tokens as they are made. <code>stream_options.include_usage</code> asks for the token counts at the end (step 7)."],
+          metrics: numbers("–", "–", "–", 0, 0), detail: WIRE[0],
+          state: { focus: ["client", "proxy", "api"], wires: { "c-p": { label: "POST · JSON" } }, flows: [{ path: forth, packet: "req", count: 2 }] } },
+        { name: "Tokenize", title: "Template and tokenize",
+          body: ["On the CPU. The messages become one flat string (<a href=\"../06-using-llms/06-03-prompt-engineering.html#chat-template\">06-03 §1</a>), then token ids (<a href=\"../04-tokens-and-embeddings/04-01-tokenization.html\">04-01</a>).", "The server checks that prompt + <code>max_tokens</code> fit in <code>--max-model-len</code>. Too long = a 400 error, before any GPU work."],
+          changes: [["+", `${PROMPT} prompt token ids`], ["~", `Elapsed 0 → ${ms(CPU)} ms (illustrative)`]],
+          metrics: numbers("–", "–", "–", 0, CPU), detail: WIRE[1],
+          state: { focus: ["api"], nodes: { api: { sub: "template + tokenize", badge: `${PROMPT} token ids`, badgeTone: "data" } }, flows: [{ path: forth, packet: "req", count: 1, period: 3.2 }] } },
+        { name: "Queue", title: "Wait for a batch slot",
+          body: ["The scheduler admits the request when a batch slot and KV-cache blocks are free.", `31 of ${CAP} slots are busy, so it joins at the next decode step: at most one step, ${m1(QUEUE)} ms.`],
+          tip: "This wait is part of TTFT. On a busy server it is the biggest part (step 8).",
+          changes: [["+", "1 request in the queue"], ["~", `Queue – → ${ms(QUEUE)} ms`]],
+          metrics: numbers(QUEUE, "–", "–", 0, CPU + QUEUE), detail: WIRE[2],
+          state: { focus: ["api", "queue", "gpu"], nodes: { queue: { queue: 1, badge: `31 of ${CAP} running` }, gpu: { sub: "31 sequences" } }, wires: { "api-q": { label: `${PROMPT} ids` } },
+            flows: [{ wire: "api-q", packet: "req", count: 1, period: 1.8 }, { wire: "loop", packet: "tok", count: 3, period: 1.4 }] } },
+        { name: "Prefill", title: "Prefill → the first token",
+          body: [`All ${PROMPT} prompt tokens in <b>one parallel pass</b>. Their K and V fill the <span class="s-kv">KV cache</span>.`, "The last position's logits give token 1. The response headers and the first event go out."],
+          tip: { label: "Key number", html: `<b>TTFT ends here</b>: ${CPU} + ${m1(QUEUE)} + ${m1(PREFILL)} ≈ ${ms(TTFT)} ms.` },
+          changes: [["+", `KV cache: ${PROMPT} tokens = ${big(PROMPT * KV_TOKEN / 1024)} KB`], ["+", "token 1: “The”"], ["~", `TTFT – → ${ms(TTFT)} ms`]],
+          metrics: numbers(QUEUE, TTFT, "–", 1, TTFT), detail: WIRE[3],
+          state: { focus: ["queue", "gpu", "api"], nodes: { gpu: { badge: "prefill · 1 pass", sub: "32 sequences", ...kv(PROMPT) } }, wires: { "q-gpu": { label: `${PROMPT} tokens at once` }, "gpu-api": { label: "token 1" } },
+            flows: [{ wire: "q-gpu", packet: "req", count: 5, spread: 0.3, period: 2 }, { path: back, packet: "tok", count: 1, period: 3 }] } },
+        { name: "Decode", title: "The decode loop",
+          body: ["One step = one new token for every sequence in the batch. Each step feeds the last token in and reuses the cache.", "Time per step = <b>TPOT</b>."],
+          tip: `1 ÷ ${m1(TPOT)} ms ≈ ${big(1000 / TPOT)} tokens/s for this user, while 31 others get the same.`,
+          changes: [["~", `KV cache ${PROMPT} → ${PROMPT + 3} tokens (one more per step)`], ["~", "Tokens out 1 → 4"], ["+", `TPOT ${m1(TPOT)} ms`]],
+          metrics: numbers(QUEUE, TTFT, TPOT, 4, after(4)), detail: WIRE[4],
+          state: { focus: ["gpu", "api"], nodes: { gpu: { badge: "decode · step 4", sub: "32 sequences", ...kv(PROMPT + 3) } }, wires: { "gpu-api": { label: "1 token per step" } },
+            flows: [{ wire: "loop", packet: "tok", count: 3, period: 1.2 }, { wire: "gpu-api", packet: "tok", count: 2, period: 2 }] } },
+        { name: "Stream", title: "Detokenize and stream",
+          body: ["Each new id becomes a text piece on the CPU, then one SSE event: a <code>data:</code> line and a blank line.", "The client prints each piece as it lands."],
+          changes: [["~", "Tokens out 4 → 7"], ["~", `Elapsed ${ms(after(4))} → ${ms(after(7))} ms`]],
+          metrics: numbers(QUEUE, TTFT, TPOT, 7, after(7)), detail: WIRE[5],
+          state: { focus: ["gpu", "api", "proxy", "client"], nodes: { api: { sub: "detokenize → SSE" }, gpu: { badge: "decode · step 7", sub: "32 sequences", ...kv(PROMPT + 6) } }, wires: { "c-p": { label: "data: {…}" } },
+            flows: [{ wire: "loop", packet: "tok", count: 3, period: 1.2 }, { path: back, packet: "tok", count: 5, period: 3 }] } },
+        { name: "Done", title: "Done: usage, then free",
+          body: ["The last text chunk carries the finish reason. The token counts (your billing and metrics data) come in <b>one more chunk</b> with <code>\"choices\": []</code>, and only because the request set <code>include_usage</code>.", "Client code must not read <code>choices[0]</code> on that chunk. Then <code>[DONE]</code>."],
+          changes: [["~", `Tokens out 7 → ${OUT} (the last one is the end token)`], ["-", "KV blocks freed, slot handed on"], ["~", `Elapsed → ${ms(after(OUT))} ms`]],
+          metrics: numbers(QUEUE, TTFT, TPOT, OUT, after(OUT)), detail: WIRE[6],
+          state: { focus: ["gpu", "api", "proxy", "client"], nodes: { gpu: { badge: "slot free", badgeTone: "neutral", sub: "31 sequences", ...kv(0) }, client: { badge: `${OUT} tokens · ${ms(after(OUT))} ms`, badgeTone: "pred" } },
+            wires: { "c-p": { label: "usage · [DONE]" } }, flows: [{ path: back, packet: "tok", count: 1, period: 3 }] } },
+        { name: "Overload", tag: "problem", title: "Break it: a burst fills the batch",
+          body: [`${LAM} requests/s arrive for ${BURST} s. With 256-token answers one request holds a slot for ${fmt(W, 2)} s, so ${CAP} slots finish only ${big(RATE)} per second.`, `The other ${big(LAM - RATE)} per second pile up: about ${big(BACKLOG)} waiting. Ours waits ${m1(WAIT / 1000)} s for a slot.`],
+          tip: { label: "Key idea", html: "Decode speed did not change. Only the queue grew. That is <span class=\"s-kv\">L</span> = λ × W at work (<a href=\"#littles-law\">section 4</a>)." },
+          changes: [["!", `${CAP} of ${CAP} slots busy, ≈ ${big(BACKLOG)} waiting`], ["~", `Queue ${ms(QUEUE)} → ${ms(WAIT)} ms`], ["~", `TTFT ${ms(TTFT)} → ${ms(CPU + WAIT + PREFILL)} ms`]],
+          metrics: numbers(WAIT, CPU + WAIT + PREFILL, TPOT, OUT, after(OUT, CPU + WAIT + PREFILL), ["queue", "ttft", "total"]), detail: WIRE[7],
+          state: { nodes: { queue: { tone: "loss", badge: `${CAP} of ${CAP} running`, queue: Math.round(BACKLOG), queueText: "waiting", queueKind: "loss" }, gpu: { badge: "batch full", sub: "32 sequences", bar: 0, barText: "ours: not admitted yet" },
+              client: { badge: `first token: ${m1(WAIT / 1000)} s`, badgeTone: "loss" } },
+            flows: [{ path: ["c-p", "p-api", "api-q"], packet: "req", count: 9, period: 2.2 }, { wire: "loop", packet: "tok", count: 3, period: 1.2 }, { path: back, packet: "tok", count: 2, period: 3 }] } },
+        { name: "Shed load", tag: "fix", title: "Fix: cap the queue, answer 429",
+          body: [`One GPU cannot serve ${LAM} req/s. So let the proxy admit ${LIMIT} at most (${CAP} running + ${LIMIT - CAP} waiting) and reject the rest at once.`, `Admitted requests wait ${LIMIT - CAP} slots ≈ ${ms(SHED_WAIT)} ms. About ${big(REJECTED)}% get a 429 during the burst and retry later.`],
+          tip: `The other fix is more replicas: autoscale on queue depth (<a href="#autoscaling">section 5</a>). Two GPUs serve ${big(2 * RATE)} req/s.`,
+          changes: [["+", `proxy limit: ${LIMIT} in flight`], ["+", "429 for the overflow"], ["~", `Queue ${ms(WAIT)} → ${ms(SHED_WAIT)} ms`], ["~", `TTFT ${ms(CPU + WAIT + PREFILL)} → ${ms(CPU + SHED_WAIT + PREFILL)} ms`]],
+          metrics: numbers(SHED_WAIT, CPU + SHED_WAIT + PREFILL, TPOT, OUT, after(OUT, CPU + SHED_WAIT + PREFILL)), detail: WIRE[8],
+          state: { nodes: { proxy: { badge: `limit ${LIMIT} → 429`, sub: "nginx · limit_conn" }, queue: { badge: `${CAP} of ${CAP} running`, queue: LIMIT - CAP, queueText: "waiting" }, gpu: { badge: "batch full", sub: "32 sequences", bar: 0, barText: "ours: next in line" } },
+            flows: [{ wire: "c-p", packet: "req", count: 5, period: 1.6 }, { wire: "-c-p", packet: "err", count: 2, period: 1.6, phase: 0.3 }, { path: ["p-api", "api-q"], packet: "req", count: 3, period: 2.4 },
+              { wire: "loop", packet: "tok", count: 3, period: 1.2 }, { path: ["gpu-api", "-p-api"], packet: "tok", count: 2, period: 2.4 }] } },
+        { name: "Buffering", tag: "problem", title: "Break it: the proxy buffers",
+          body: [`Normal load again, and a ${LONG}-token answer. The GPU streams as before, but nginx <b>collects</b> the small chunks (its default).`, `The client gets everything in one late blob at ${ms(BLOB)} ms. The typing effect is gone.`],
+          tip: "Server metrics still look fine: vLLM sent token 1 on time. Measure TTFT <b>at the client</b>.",
+          changes: [["!", "chunks held in the proxy"], ["~", `Tokens out ${OUT} → ${LONG}`], ["~", `TTFT at the client ${ms(TTFT)} → ${ms(BLOB)} ms`]],
+          metrics: numbers(QUEUE, BLOB, TPOT, LONG, BLOB, ["ttft"]), detail: WIRE[9],
+          state: { focus: ["gpu", "api", "proxy", "client"], nodes: { proxy: { tone: "loss", badge: "proxy_buffering on", queue: LONG, queueText: "chunks held" }, client: { badge: "nothing yet…", badgeTone: "loss" }, gpu: { badge: "decode", sub: "32 sequences", bar: 1, barText: `${PROMPT + LONG - 1} tokens · ${big((PROMPT + LONG - 1) * KV_TOKEN / 1024)} KB` } },
+            wires: { "c-p": { label: "one late blob", tone: "loss" } },
+            flows: [{ wire: "loop", packet: "tok", count: 3, period: 1.2 }, { path: ["gpu-api", "-p-api"], packet: "tok", count: 4, period: 2.2 }, { wire: "-c-p", packet: "tok", count: 7, spread: 0.22, period: 3.6 }] } },
+        { name: "Unbuffer", tag: "fix", title: "Fix: proxy_buffering off",
+          body: ["Tell nginx to pass every chunk on at once, and set the read timeout above your longest answer.", `Same total time. The first token is back at ${ms(TTFT)} ms.`],
+          tip: "No access to the proxy config? The server can send the header <code>X-Accel-Buffering: no</code> with the response.",
+          changes: [["+", "<code>proxy_buffering off</code>"], ["~", `TTFT at the client ${ms(BLOB)} → ${ms(TTFT)} ms`], ["~", `Elapsed stays ${ms(BLOB)} ms`]],
+          metrics: numbers(QUEUE, TTFT, TPOT, LONG, BLOB), detail: WIRE[10],
+          state: { focus: ["gpu", "api", "proxy", "client"], nodes: { proxy: { badge: "buffering off", badgeTone: "pred" }, gpu: { badge: "decode", sub: "32 sequences", bar: 1, barText: `${PROMPT + LONG - 1} tokens · ${big((PROMPT + LONG - 1) * KV_TOKEN / 1024)} KB` } },
+            wires: { "c-p": { label: "data: {…}" } },
+            flows: [{ wire: "loop", packet: "tok", count: 3, period: 1.2 }, { path: back, packet: "tok", count: 6, period: 3 }] } },
+        { name: "Recap", tag: "idea", title: "One request, two clocks",
+          body: ["<b>TTFT</b> = CPU + queue + prefill: what the user feels as “it started”.", "<b>TPOT</b> = one decode step: how fast the text then grows.", "Both can be fine on the GPU and still be ruined before it (the queue) or after it (the proxy)."],
+          tip: { label: "Key idea", html: `latency = TTFT + (n − 1) × TPOT = ${ms(TTFT)} + ${OUT - 1} × ${m1(TPOT)} ≈ ${ms(after(OUT))} ms (<a href="09-01-gpus-memory-and-throughput.html#batching">09-01 §5</a>).` },
+          metrics: numbers(QUEUE, TTFT, TPOT, OUT, after(OUT)), detail: WIRE[11],
+          state: { flows: [{ path: ["c-p", "p-api", "api-q", "q-gpu"], packet: "req", count: 3, period: 4 }, { wire: "loop", packet: "tok", count: 3, period: 1.2 }, { path: back, packet: "tok", count: 3, period: 3 }] } },
+      ],
+    });
+  }
+
+  /* ── 3a. static vs continuous batching ── */
+  {
+    const LEN = [9, 3, 5, 2, 6, 3, 4, 8, 2, 5, 3, 4], ARRIVE = [0, 0, 0, 1, 2, 3, 4, 6, 7, 9, 10, 12], SLOTS = 4, COLS = 36;
+    function simulate(mode) {
+      const slots = new Array(SLOTS).fill(-1), left = LEN.slice(), queue = [], grid = [], finish = [], queues = [];
+      let next = 0, done = 0, t = 0;
+      while (done < LEN.length && t < COLS) {
+        while (next < LEN.length && ARRIVE[next] <= t) { queue.push(next); next += 1; }
+        const idle = slots.every((s) => s < 0);
+        if (mode === "cont" || idle) slots.forEach((s, i) => { if (s < 0 && queue.length) slots[i] = queue.shift(); });
+        const busy = slots.some((s) => s >= 0);
+        grid.push(slots.map((s) => (s >= 0 ? s : busy && queue.length ? "pad" : "idle"))); queues.push(queue.slice());
+        slots.forEach((s, i) => { if (s >= 0) { left[s] -= 1; if (left[s] === 0) { finish[s] = t + 1; slots[i] = -1; done += 1; } } });
+        t += 1;
+      }
+      return { grid, finish, queues, steps: t };
+    }
+    const SIM = { static: simulate("static"), cont: simulate("cont") };
+    const END = Math.max(SIM.static.steps, SIM.cont.steps);
+    let t = 0;
+    function pane(key, gridId) {
+      const sim = SIM[key], shown = Math.min(t, sim.steps);
+      let html = "";
+      for (let row = 0; row < SLOTS; row += 1) for (let col = 0; col < COLS; col += 1) {
+        const cell = col < shown ? sim.grid[col][row] : "idle";
+        html += typeof cell === "number" ? `<i class="run" style="--c:${HUES[cell % HUES.length]}"></i>` : `<i class="${cell === "pad" ? "pad" : ""}"></i>`;
+      }
+      setHtml(gridId, html);
+      const queue = shown < sim.steps ? sim.queues[shown] || [] : [];
+      setHtml(`${gridId}-q`, `waiting: ${queue.length ? queue.map((id) => `<i style="--c:${HUES[id % HUES.length]}"></i>`).join("") : "–"}`);
+      const finished = sim.finish.map((f, id) => (f !== undefined && f <= shown ? f - ARRIVE[id] : -1)).filter((v) => v >= 0);
+      const tokens = sim.grid.slice(0, shown).reduce((sum, col) => sum + col.filter((c) => typeof c === "number").length, 0);
+      const mean = finished.length ? finished.reduce((a, b) => a + b, 0) / finished.length : 0;
+      setHtml(`${gridId}-n`, `step ${shown}${shown >= sim.steps ? " ✓ all done" : ""} · ${finished.length}/12 finished<br>tokens ${tokens} · <b>${shown ? fmt(tokens / shown, 2) : "0.00"}</b> per step · mean latency <b>${finished.length ? fmt(mean, 1) : "–"}</b> steps`);
+    }
+    function draw() {
+      pane("static", "cb-static"); pane("cont", "cb-cont");
+      const status = $("cb-status"); status.className = `status ${t >= END ? "good" : "muted"}`;
+      status.textContent = t === 0 ? "12 requests with 2 to 9 output tokens arrive over 12 steps. Press Play."
+        : t >= END ? `Same work, same GPU. Static: ${SIM.static.steps} steps. Continuous: ${SIM.cont.steps} steps, and no slot waits while a request is queued.`
+        : "Watch the long blue request in the static pane: its three slot-mates finish early, and their slots stay empty.";
+    }
+    const play = player($("cb-play"), "▶ Play", () => { if (t >= END) return false; t += 1; draw(); return t < END; }, 320);
+    $("cb-step").addEventListener("click", () => { play.stop(); if (t < END) t += 1; draw(); });
+    $("cb-reset").addEventListener("click", () => { play.stop(); t = 0; draw(); });
+    draw();
+  }
+
+  /* ── 3b. PagedAttention ── */
+  {
+    const NEED = [5, 9, 3, 6], NAMES = ["A", "B", "C", "D"], TOTAL = 32, RESERVE = 12, END = 9;
+    let mode = "slab", t = 0;
+    function layout() {
+      const cells = new Array(TOTAL).fill(""), tables = [[], [], [], []], waiting = [];
+      if (mode === "slab") {
+        NEED.forEach((need, s) => {
+          const start = s * RESERVE;
+          if (start + RESERVE > TOTAL) { waiting.push(s); return; }
+          for (let k = 0; k < RESERVE; k += 1) { const used = k < Math.min(need, t); cells[start + k] = { s, used }; if (used) tables[s].push(start + k); }
+        });
+      } else {
+        let free = 0;
+        for (let step = 1; step <= t; step += 1) NEED.forEach((need, s) => { if (step <= need && free < TOTAL) { cells[free] = { s, used: true }; tables[s].push(free); free += 1; } });
+      }
+      return { cells, tables, waiting };
+    }
+    function draw() {
+      const { cells, tables, waiting } = layout();
+      setHtml("pg-blocks", cells.map((cell) => (cell ? `<i class="${cell.used ? "used" : "held"}" style="--c:${HUES[cell.s]}">${cell.used ? NAMES[cell.s] : ""}</i>` : "<i></i>")).join(""));
+      setHtml("pg-table", NEED.map((need, s) => `<span style="--c:${HUES[s]}"><b>seq ${NAMES[s]}</b></span> (${need * 16} tokens when done) → ${waiting.includes(s) ? `<span class="s-loss">waiting: no ${RESERVE}-block slab free</span>` : `blocks [${tables[s].join(", ")}]`}`).join("<br>"));
+      const used = cells.filter((c) => c && c.used).length, held = cells.filter((c) => c && !c.used).length, status = $("pg-status");
+      status.className = `status ${t >= END ? (mode === "slab" ? "bad" : "good") : "muted"}`;
+      status.textContent = t === 0 ? (mode === "slab" ? "Each sequence reserves room for the longest allowed answer (12 blocks) before it starts. Press Play." : "No reservation. A block is taken only when a sequence grows into it. Press Play.")
+        : mode === "slab" ? `${used} blocks used, ${held} reserved but empty, ${waiting.length} sequences can't start. The memory is there; the layout wastes it.`
+        : `${used} of 32 blocks used, nothing reserved ahead, all 4 sequences run. Waste: at most one partly filled block per sequence. Blocks of one sequence are scattered; the block table finds them.`;
+      pressOne($("pg-mode"), "data-g", mode);
+    }
+    const play = player($("pg-play"), "▶ Play", () => { if (t >= END) return false; t += 1; draw(); return t < END; }, 420);
+    onPick("pg-mode", "g", (v) => { play.stop(); mode = v; t = 0; draw(); });
+    $("pg-reset").addEventListener("click", () => { play.stop(); t = 0; draw(); });
+    draw();
+  }
+
+  /* ── 4. Little's law ── */
+  {
+    const TTFT = 300, KV = 0.25;
+    const S = { lam: 5, n: 400, tpot: 20, cap: 32 }, sliders = {};
+    const make = (id, key, opts) => { sliders[key] = slider($(id), { ...opts, value: S[key], onInput: (v) => { S[key] = v; draw(); } }); };
+    make("ll-lam", "lam", { label: "arrival rate (requests/s)", symbol: "λ", kind: "data", min: 0.5, max: 30, step: 0.5, format: (v) => num(v, 1) });
+    make("ll-n", "n", { label: "output tokens per request", symbol: "n", kind: "neutral", min: 20, max: 1500, step: 20, format: (v) => big(v) });
+    make("ll-tpot", "tpot", { label: "TPOT (ms)", kind: "pred", min: 5, max: 60, step: 1, format: (v) => `${v} ms` });
+    make("ll-cap", "cap", { label: "batch cap per replica (max-num-seqs)", kind: "neutral", min: 4, max: 128, step: 4, format: (v) => String(v) });
+    function draw() {
+      const W = (TTFT + (S.n - 1) * S.tpot) / 1000, L = S.lam * W, replicas = Math.max(1, Math.ceil(L / S.cap)), kv = L * KV, scale = Math.max(64, L, S.cap);
+      const row = (name, note, v, text, kind) => `<div style="--c: var(--${kind})"><span class="name">${name}<small>${note}</small></span><span class="track"><i style="width:${clamp(v * 100, 0, 100)}%"></i></span><b>${text}</b></div>`;
+      setHtml("ll-bars", row("W", "time in system", W / 40, `${fmt(W, 1)} s`, "loss") + row("L = λ × W", "in flight at once", L / scale, fmt(L, 1), "vec2") + row("one replica's cap", "batch slots", S.cap / scale, String(S.cap), "neutral"));
+      setHtml("ll-calc", `W = 0.3 s + ${big(S.n - 1)} × ${S.tpot} ms = <b>${fmt(W, 1)} s</b> &nbsp;·&nbsp; L = ${num(S.lam, 1)} × ${fmt(W, 1)} = <b class="s-kv">${fmt(L, 1)} sequences</b><br>replicas = ceil(${fmt(L, 1)} ÷ ${S.cap}) = <b>${replicas}</b> &nbsp;·&nbsp; KV cache in use ≈ ${fmt(L, 1)} × 0.25 GB = <b>${fmt(kv, 1)} GB</b>`);
+      const status = $("ll-status"); status.className = `status ${replicas === 1 ? "good" : "slow"}`;
+      status.textContent = replicas === 1 ? `One replica carries it, with ${big(S.cap - L)} slots of headroom on average. Bursts go above the average: plan for p95, not the mean.`
+        : `${fmt(L, 1)} in flight is more than one replica's ${S.cap} slots: ${replicas} GPUs, or requests queue and TTFT grows.`;
+      if (LIVE.llEx) LIVE.llEx.refresh();
+    }
+    $("ll-reset").addEventListener("click", () => { Object.assign(S, { lam: 5, n: 400, tpot: 20, cap: 32 }); Object.values(sliders).forEach((s) => s.reset()); draw(); });
+    LIVE.llData = () => ({ lam: S.lam, ttft: TTFT, n: S.n, tpot: S.tpot, cap: S.cap });
+    draw();
+  }
+
+  /* ── 5. cold start ── */
+  {
+    const S = { node: "0", img: "0", src: "3", size: 5 };
+    const sSize = slider($("cs-size"), { label: "model size on disk (GB)", kind: "param", min: 1, max: 40, step: 1, value: 5, format: (v) => `${v} GB`, onInput: (v) => { S.size = v; draw(); } });
+    function draw() {
+      const parts = [["node", Number(S.node), "var(--neutral)"], ["image pull", Number(S.img), "var(--data)"], ["read weights", S.size / Number(S.src), "var(--param)"], ["to VRAM + init", S.size / 2 + 30, "var(--grad)"], ["warm-up request", 3, "var(--pred)"]];
+      const total = parts.reduce((sum, p) => sum + p[1], 0);
+      setHtml("cs-stack", parts.map(([, v, c]) => `<i style="--c:${c}; width:${v / total * 100}%"></i>`).join(""));
+      setHtml("cs-key", parts.map(([name, v, c]) => `<span style="--c:${c}"><b>■</b> ${name} ${big(v)} s</span>`).join(""));
+      setHtml("cs-calc", `read weights: ${S.size} GB ÷ ${S.src} GB/s = ${big(S.size / Number(S.src))} s &nbsp;·&nbsp; total <b>${big(total)} s</b> = ${fmt(total / 60, 1)} min before the first token`);
+      const status = $("cs-status"); status.className = `status ${total < 45 ? "good" : total < 180 ? "slow" : "bad"}`;
+      status.textContent = total < 45 ? "Warm node, cached image, local weights: a restart takes well under a minute, and most of it is the server's own init. This is what the node-local cache buys."
+        : total < 180 ? "Minutes. Fine for a rollout with maxUnavailable: 0. Too slow to absorb a traffic spike." : "Many minutes. Scale-to-zero with this path means the first user after a quiet night times out.";
+      pressOne($("cs-node"), "data-v", S.node); pressOne($("cs-img"), "data-v", S.img); pressOne($("cs-src"), "data-v", S.src);
+    }
+    onPick("cs-node", "v", (v) => { S.node = v; draw(); }); onPick("cs-img", "v", (v) => { S.img = v; draw(); }); onPick("cs-src", "v", (v) => { S.src = v; draw(); });
+    $("cs-reset").addEventListener("click", () => { Object.assign(S, { node: "0", img: "0", src: "3", size: 5 }); sSize.reset(); draw(); });
+    draw();
+  }
+
+  /* ── 5b. autoscaling: a stepped system scene (AiLab.scene). The pod is section 2's server; the start times are the cold-start bar's; the traffic curve is illustrative ── */
+  {
+    const GIB = 1024 ** 3, PARAMS = 0.494e9, BW = 650, PEAK = 63, FIXED = 2, CAP = 32, TARGET = 24, PROMPT = 14, AVG = 256, CPU = 1;
+    const stepMs = (tokens) => Math.max((PARAMS * 2) / GIB / BW, (2 * PARAMS * tokens) / (PEAK * 1e12)) * 1000 + FIXED;      /* as in section 2 */
+    const TPOT = stepMs(CAP), TTFT = CPU + TPOT + stepMs(CAP - 1 + PROMPT), W = (TTFT + (AVG - 1) * TPOT) / 1000, RATE = CAP / W;   /* s in the system · requests/s of a full pod */
+    const LOW = 20, MID = 30, HIGH = 45, DIP = 6, HPA_WINDOW = 300, SLOW_WINDOW = 600;                                       /* requests/s (illustrative) · minutes · the HPA's default scale-down window · the YAML's */
+    const SIZE = (PARAMS * 2) / GIB, NODE = 150, PULL = 80, NET = 0.25, NVME = 3, INIT = 30, WARMUP = 3;                     /* the cold-start bar's parts */
+    const tail = SIZE / 2 + INIT + WARMUP, COLD = NODE + PULL + SIZE / NET + tail, WARM = SIZE / NVME + tail;
+    const flying = (lam) => lam * W, wanted = (lam) => Math.ceil(flying(lam) / TARGET);
+    const EXCESS = HIGH - RATE, pile = (seconds) => EXCESS * seconds, slotWait = (seconds) => pile(seconds) / RATE, DRAIN = pile(WARM) / (2 * RATE - HIGH);
+    const m1 = (v) => fmt(v, 1), s2 = (v) => fmt(v, 2);
+    const numbers = (lam, fly, waiting, pods, wait, bad = []) => {
+      const cell = (id, value) => (bad.includes(id) ? { value, tone: "loss" } : value);
+      return { lam: cell("lam", lam), fly: cell("fly", fly), waiting: cell("waiting", waiting), pods: cell("pods", pods), wait: cell("wait", wait) };
+    };
+    const slots = (n) => ({ bar: Math.min(1, n / CAP), barText: `${Math.min(CAP, Math.round(n))} of ${CAP} slots` });
+    const serve = (wire, count, phase = 0) => [{ wire, packet: "req", count, period: 2.2, phase }, { wire: `-${wire}`, packet: "tok", count, period: 2.2, phase: phase + 0.4 }];
+    const scrape = [{ wire: "p1-m", packet: "m", count: 2, period: 2.6 }, { wire: "m-k", packet: "m", count: 1, period: 2.6, phase: 0.5 }];
+    const POD1 = "llm-6c9f-x2kqp", POD2 = "llm-6c9f-9hw4t";
+    const CLUSTER = [
+      `<span class="srv">$ kubectl get pods -l app=llm</span>\n${POD1}   <span class="out">1/1   Running</span>   3d\n<span class="srv">$ kubectl get scaledobject llm      # MIN 1 · MAX 4</span>\n<span class="srv">Little's law:</span> ${LOW} req/s × ${s2(W)} s = <span class="kv">${m1(flying(LOW))} in flight</span> <span class="srv">of ${CAP} slots</span>`,
+      `<span class="srv"># GET ${POD1}:8000/metrics</span>\n<span class="out">vllm:num_requests_running ${Math.round(flying(LOW))}</span>\n<span class="in">vllm:num_requests_waiting 0</span>\n<span class="srv"># the ScaledObject's query, then the HPA's rule</span>\nsum(running + waiting) = ${Math.round(flying(LOW))}\nceil(${Math.round(flying(LOW))} ÷ ${TARGET}) = <b>${wanted(LOW)} replica</b>`,
+      `<span class="srv">$ kubectl get hpa keda-hpa-llm</span>\nTARGETS        MIN   MAX   REPLICAS\n${Math.round(flying(MID))}/${TARGET} (avg)    1     4     <b>2</b>\n<span class="srv">ceil(${m1(flying(MID))} ÷ ${TARGET}) = ${wanted(MID)}</span>\n${POD1}   <span class="out">1/1   Running</span>\n${POD2}   0/1   Pending`,
+      `${POD2}  0/1  Pending            <span class="srv">no free GPU: a new node, ${NODE} s</span>\n${POD2}  0/1  ContainerCreating  <span class="srv">pulling 8 GB, ${PULL} s</span>\n${POD2}  0/1  Running            <span class="srv">weights + init + warm-up, ${big(COLD - NODE - PULL)} s</span>\n<span class="srv">total ${big(COLD)} s. Meanwhile, on pod 1:</span>\n<span class="bad">vllm:num_requests_waiting ${big(pile(COLD))}</span>   <span class="srv">(${m1(EXCESS)}/s × ${big(COLD)} s)</span>`,
+      `node      <span class="srv">a spare GPU node is ready</span>               0 s\nimage     <span class="srv">pre-pulled on every GPU node</span>            0 s\nweights   <span class="srv">node-local NVMe: ${s2(SIZE)} GB ÷ ${NVME} GB/s</span>   ${m1(SIZE / NVME)} s\ninit      <span class="srv">to VRAM, CUDA graphs, warm-up</span>           ${m1(tail)} s\n<span class="out">total ${big(WARM)} s</span> <span class="srv">instead of ${big(COLD)}</span> → waiting ≤ ${big(pile(WARM))}`,
+      `<span class="srv">$ kubectl get pods -l app=llm</span>\n${POD1}   <span class="out">1/1   Running</span>\n${POD2}   <span class="out">1/1   Running</span>   <span class="srv">startupProbe, then readinessProbe: passed</span>\n<span class="srv">$ kubectl get endpoints llm</span>\n10.0.1.7:8000,10.0.2.9:8000\n${HIGH} req/s ÷ 2 × ${s2(W)} s = <span class="kv">${m1(flying(HIGH) / 2)} in flight per pod</span>`,
+      `14:00  traffic ${HIGH} → ${LOW} req/s: replicas wanted 2 → 1\n14:05  <span class="bad">HPA: scaled down to 1</span>   <span class="srv">default scale-down window: ${HPA_WINDOW} s</span>\n       ${POD2}   Terminating\n14:06  traffic back at ${HIGH} req/s: replicas wanted 1 → 2\n       <span class="bad">vllm:num_requests_waiting ${big(pile(WARM))}</span>   <span class="srv">a ${big(WARM)} s start, again</span>`,
+      `<span class="srv">advanced:\n  horizontalPodAutoscalerConfig:\n    behavior:\n      scaleDown:</span>\n        stabilizationWindowSeconds: ${SLOW_WINDOW}\n14:05  wanted now: 1 · highest wanted in the last ${SLOW_WINDOW} s: 2 → <span class="out">stay at 2</span>\n14:06  traffic back at ${HIGH} req/s: <span class="out">2 pods Ready, 0 waiting</span>`,
+      `<span class="srv">signal    </span>running + waiting requests   <span class="srv">(never GPU-Util)</span>\n<span class="srv">rule      </span>replicas = ceil( (running + waiting) ÷ ${TARGET} )\n<span class="srv">scale up  </span>from ${big(TARGET / W)} req/s on; the queue would start at ${big(RATE)}\n<span class="srv">start     </span>${big(WARM)} s warm · ${big(COLD)} s cold\n<span class="srv">scale down</span> after ${SLOW_WINDOW} s of lower need`,
+    ];
+
+    AiLab.scene($("as-scene"), {
+      id: "scaleout", label: "Autoscaling: users, the Service, vLLM pods on GPU nodes, Prometheus and KEDA",
+      size: { w: 620, h: 420 }, narrow: "column",
+      nodes: [
+        { id: "users", x: 58, y: 334, kind: "data", icon: "user", label: "Users", sub: `${LOW} req/s` },
+        { id: "svc", x: 172, y: 264, kind: "neutral", icon: "proxy", label: "Service", sub: "behind the Ingress" },
+        { id: "pod1", x: 300, y: 192, kind: "param", icon: "gpu", label: "Pod 1 · vLLM", sub: "GPU node A", bar: { label: "batch slots", kind: "vec2", w: 96 }, barAt: [56, -10],
+          queue: { kind: "data", cols: 8, rows: 2 }, queueAt: [56, 24], badgeAt: [-70, -44], narrow: { queueAt: [150, -26] } },
+        { id: "prom", x: 432, y: 100, kind: "neutral", icon: "db", shape: "cylinder", label: "Prometheus", sub: "scrapes /metrics", labelAt: "above" },
+        { id: "keda", x: 540, y: 204, kind: "neutral", icon: "knobs", label: "KEDA", sub: "→ HPA", labelAt: "above", badgeAt: [30, 54] },
+        { id: "pod2", x: 436, y: 326, kind: "param", icon: "gpu", label: "Pod 2 · vLLM", sub: "GPU node B", bar: { label: "batch slots", kind: "vec2", w: 96 }, barAt: [52, -4], badgeAt: [-72, -42] },
+      ],
+      wires: [
+        { id: "u-s", from: "users", to: "svc", both: true, labelOffset: [-36, -24] },
+        { id: "s-p1", from: "svc", to: "pod1", both: true, labelOffset: [-40, -24] },
+        { id: "p1-m", from: "pod1", to: "prom", labelOffset: [-58, -14] },
+        { id: "m-k", from: "prom", to: "keda", labelOffset: [50, -16] },
+        { id: "k-p2", from: "keda", to: "pod2", dashed: true, labelOffset: [46, 30] },
+        { id: "s-p2", from: "svc", to: "pod2", both: true, labelOffset: [-10, 20] },
+      ],
+      packets: {
+        req: { kind: "data", label: "request" },
+        tok: { kind: "pred", label: "streamed tokens" },
+        m: { kind: "neutral", label: "metrics · scale command" },
+      },
+      legend: [{ kind: "data", label: "waiting request" }, { kind: "vec2", label: "batch slots in use", shape: "bar" }],
+      metrics: [
+        { id: "lam", label: "Traffic", unit: "req/s", kind: "data" },
+        { id: "fly", label: "In flight", digits: 1 },
+        { id: "waiting", label: "Waiting" },
+        { id: "pods", label: "Ready pods" },
+        { id: "wait", label: "Slot wait", unit: "s", digits: 1 },
+      ],
+      detailTitle: "In the cluster", detailClass: "wire",
+      state: { nodes: { pod2: { hidden: true } } },
+      steps: [
+        { name: "Steady", title: "A quiet hour: one pod is enough",
+          body: [`${LOW} requests/s reach pod 1 through the Service. Each stays ${s2(W)} s, so <span class="s-kv">${m1(flying(LOW))}</span> are in flight (<a href="#littles-law">Little's law</a>).`, `The pod has ${CAP} batch slots. Nobody waits.`],
+          tip: "Long streams: let the Service balance on least connections, not round-robin.",
+          metrics: numbers(LOW, flying(LOW), 0, 1, 0), detail: CLUSTER[0],
+          state: { focus: ["users", "svc", "pod1"], nodes: { pod1: slots(flying(LOW)) }, flows: [...serve("u-s", 2), ...serve("s-p1", 2, 0.2)] } },
+        { name: "Scrape", title: "Prometheus scrapes, KEDA asks",
+          body: ["vLLM counts its running and waiting requests on <code>/metrics</code>. Prometheus scrapes them.", `KEDA runs the ScaledObject's query and divides by the target: ${Math.round(flying(LOW))} ÷ ${TARGET} → ${wanted(LOW)} replica wanted. Nothing to do.`],
+          tip: "GPU-Util would already say ~100% here. That is why it is not the signal.",
+          changes: [["+", `running ${Math.round(flying(LOW))} + waiting 0`], ["+", `wanted: ${wanted(LOW)} replica`]],
+          metrics: numbers(LOW, flying(LOW), 0, 1, 0), detail: CLUSTER[1],
+          state: { focus: ["pod1", "prom", "keda"], nodes: { pod1: slots(flying(LOW)), keda: { badge: `wanted: ${wanted(LOW)}` } }, wires: { "p1-m": { label: `${Math.round(flying(LOW))} + 0` }, "m-k": { label: "PromQL" } },
+            flows: [...serve("s-p1", 2), ...scrape] } },
+        { name: "Scale up", title: "Traffic grows: KEDA wants a second pod",
+          body: [`${MID} requests/s → <span class="s-kv">${m1(flying(MID))}</span> in flight. Above the target of ${TARGET}: replicas = ceil(${m1(flying(MID))} ÷ ${TARGET}) = ${wanted(MID)}.`, "The HPA that KEDA created sets the Deployment to 2. Pod 2 exists now, but it is not Ready."],
+          tip: `The target sits below the ${CAP} slots on purpose: scaling starts at ${big(TARGET / W)} requests/s, the queue only at ${big(RATE)}.`,
+          changes: [["~", `Traffic ${LOW} → ${MID} req/s`], ["~", `In flight ${m1(flying(LOW))} → ${m1(flying(MID))}`], ["+", "Pod 2: Pending"]],
+          metrics: numbers(MID, flying(MID), 0, 1, 0), detail: CLUSTER[2],
+          state: { focus: ["pod1", "prom", "keda", "pod2"], nodes: { users: { sub: `${MID} req/s` }, pod1: slots(flying(MID)), keda: { badge: "replicas: 2" }, pod2: { hidden: false, badge: "Pending", badgeTone: "neutral", bar: 0, barText: "not Ready" } },
+            wires: { "p1-m": { label: `${Math.round(flying(MID))} + 0` }, "k-p2": { label: "create" }, "s-p2": { hidden: true } },
+            flows: [...serve("s-p1", 3), ...scrape, { wire: "k-p2", packet: "m", count: 1, period: 2.6 }] } },
+        { name: "Cold start", tag: "problem", title: `Break it: the new pod takes ${m1(COLD / 60)} minutes`,
+          body: [`Pod 2 needs a new node (${NODE} s), an image pull (${PULL} s), then weights, init and warm-up: ${big(COLD)} s (the <a href="#cold-start">cold-start bar</a>).`, `Meanwhile traffic reaches ${HIGH}/s. Pod 1 finishes ${big(RATE)}/s; the other ${m1(EXCESS)}/s wait. Up to ${big(pile(COLD))} in the queue: a ${big(slotWait(COLD))} s wait for a slot.`],
+          tip: { label: "Key idea", html: "The queue grows for as long as the new pod is not Ready. Start time is the number to shrink." },
+          changes: [["!", `Pod 2 not Ready for ${big(COLD)} s`], ["~", `Waiting 0 → ${big(pile(COLD))}`], ["~", `Slot wait 0 → ${big(slotWait(COLD))} s`]],
+          metrics: numbers(HIGH, CAP, pile(COLD), 1, slotWait(COLD), ["waiting", "wait"]), detail: CLUSTER[3],
+          state: { nodes: { users: { sub: `${HIGH} req/s` }, pod1: { ...slots(CAP), tone: "loss", badge: `${CAP} of ${CAP} running`, queue: Math.round(pile(COLD)), queueText: "waiting", queueKind: "loss" },
+              pod2: { hidden: false, badge: `starting: ${big(COLD)} s`, badgeTone: "loss", sub: "new node · image pull", bar: 0, barText: "not Ready" } },
+            wires: { "s-p2": { hidden: true } },
+            flows: [{ path: ["u-s", "s-p1"], packet: "req", count: 9, period: 2.2 }, { path: ["-s-p1", "-u-s"], packet: "tok", count: 3, period: 3 }, ...scrape] } },
+        { name: "Warm path", tag: "fix", title: "Fix: a short start, and a bounded queue",
+          body: [`A spare GPU node, a pre-pulled image, weights on node-local NVMe: the start drops to ${big(WARM)} s. Nearly all of it is vLLM's own init.`, `The queue now peaks near ${big(pile(WARM))}: a ${big(slotWait(WARM))} s wait. Still long for a chat, so cap the queue and answer 429 (<a href="#lifecycle">section 2</a>, step 9).`],
+          tip: "Autoscaling follows the daily curve. Spikes need the queue cap and rate limits.",
+          changes: [["~", `Start ${big(COLD)} → ${big(WARM)} s`], ["~", `Waiting ${big(pile(COLD))} → ${big(pile(WARM))}`], ["~", `Slot wait ${big(slotWait(COLD))} → ${big(slotWait(WARM))} s`]],
+          metrics: numbers(HIGH, CAP, pile(WARM), 1, slotWait(WARM)), detail: CLUSTER[4],
+          state: { nodes: { users: { sub: `${HIGH} req/s` }, pod1: { ...slots(CAP), badge: `${CAP} of ${CAP} running`, queue: Math.round(pile(WARM)), queueText: "waiting" },
+              pod2: { hidden: false, badge: `starting: ${big(WARM)} s`, badgeTone: "neutral", sub: "node ready · image cached", bar: 0, barText: "not Ready" } },
+            wires: { "s-p2": { hidden: true } },
+            flows: [{ path: ["u-s", "s-p1"], packet: "req", count: 7, period: 2.2 }, { path: ["-s-p1", "-u-s"], packet: "tok", count: 3, period: 3 }, ...scrape] } },
+        { name: "Ready", title: "Ready: the Service adds pod 2",
+          body: ["The <code>startupProbe</code> passes, then the <code>readinessProbe</code>. Only now does the Service send pod 2 any traffic.", `${HIGH}/s over two pods = <span class="s-kv">${m1(flying(HIGH) / 2)}</span> in flight each, under the target. The backlog drains in about ${big(DRAIN)} s.`],
+          tip: "No readiness probe = requests sent to a pod that is still loading weights = errors.",
+          changes: [["+", "Pod 2 is an endpoint of the Service"], ["~", "Ready pods 1 → 2"], ["~", `Waiting ${big(pile(WARM))} → 0`]],
+          metrics: numbers(HIGH, flying(HIGH), 0, 2, 0), detail: CLUSTER[5],
+          state: { nodes: { users: { sub: `${HIGH} req/s` }, pod1: slots(flying(HIGH) / 2), pod2: { hidden: false, badge: "Ready", badgeTone: "pred", ...slots(flying(HIGH) / 2) }, keda: { badge: "replicas: 2" } },
+            flows: [...serve("u-s", 4), ...serve("s-p1", 2), ...serve("s-p2", 2, 0.5), ...scrape] } },
+        { name: "Dip", tag: "problem", title: "Break it: a short dip removes the pod",
+          body: [`Traffic falls to ${LOW}/s for ${DIP} minutes. One replica is enough, so after the HPA's default ${HPA_WINDOW / 60}-minute window pod 2 is deleted.`, `Then traffic returns. Pod 1 is alone, the queue is back (${big(pile(WARM))} waiting), and pod 2 pays its start again.`],
+          tip: "<code>cooldownPeriod: 600</code> does not help: it only covers the step 1 → 0.",
+          changes: [["!", `Pod 2 deleted after ${HPA_WINDOW} s of lower need`], ["~", "Ready pods 2 → 1"], ["~", `Waiting 0 → ${big(pile(WARM))}`]],
+          metrics: numbers(HIGH, CAP, pile(WARM), 1, slotWait(WARM), ["pods", "waiting", "wait"]), detail: CLUSTER[6],
+          state: { nodes: { users: { sub: `${LOW} → ${HIGH} req/s` }, pod1: { ...slots(CAP), tone: "loss", badge: `${CAP} of ${CAP} running`, queue: Math.round(pile(WARM)), queueText: "waiting", queueKind: "loss" },
+              pod2: { hidden: false, tone: "loss", badge: "Terminating", bar: 0, barText: "streams cut" }, keda: { badge: "replicas: 1 → 2" } },
+            wires: { "s-p2": { cut: true, tone: "loss" }, "k-p2": { label: "delete", tone: "loss" } },
+            flows: [{ path: ["u-s", "s-p1"], packet: "req", count: 7, period: 2.2 }, { path: ["-s-p1", "-u-s"], packet: "tok", count: 3, period: 3 }, ...scrape, { wire: "k-p2", packet: "m", count: 1, period: 2.6 }] } },
+        { name: "Stabilize", tag: "fix", title: "Fix: scale down slowly",
+          body: [`<code>stabilizationWindowSeconds: ${SLOW_WINDOW}</code>: the HPA keeps the <b>highest</b> replica count it wanted in the last ${SLOW_WINDOW / 60} minutes.`, `A ${DIP}-minute dip changes nothing. Pod 2 idles through it. That costs a few GPU-minutes; a new start costs a queue.`],
+          tip: "When a pod does go: <code>preStop</code> and the grace period let its streams finish (the Deployment above).",
+          changes: [["+", `scale-down window ${HPA_WINDOW} → ${SLOW_WINDOW} s`], ["~", "Ready pods stay 2"], ["~", `Waiting ${big(pile(WARM))} → 0`]],
+          metrics: numbers(LOW, flying(LOW), 0, 2, 0), detail: CLUSTER[7],
+          state: { nodes: { users: { sub: `${LOW} req/s (the dip)` }, pod1: slots(flying(LOW) / 2), pod2: { hidden: false, badge: "kept through the dip", badgeTone: "pred", ...slots(flying(LOW) / 2) }, keda: { badge: "wanted 1 · keeps 2" } },
+            flows: [...serve("u-s", 2), ...serve("s-p1", 1), ...serve("s-p2", 1, 0.5), ...scrape] } },
+        { name: "Recap", tag: "idea", title: "Scale on demand you can count",
+          body: ["<b>Signal</b>: running + waiting requests. Never GPU-Util.", "<b>Up</b>: early (a target below the batch cap), through a short start path.", "<b>Down</b>: slowly. A GPU pod is slow to get back."],
+          tip: { label: "Key idea", html: `replicas = ceil( (running + waiting) ÷ target ). Here: ceil(${m1(flying(HIGH))} ÷ ${TARGET}) = ${wanted(HIGH)}.` },
+          metrics: numbers(HIGH, flying(HIGH), 0, 2, 0), detail: CLUSTER[8],
+          state: { nodes: { users: { sub: `${HIGH} req/s` }, pod1: slots(flying(HIGH) / 2), pod2: { hidden: false, ...slots(flying(HIGH) / 2) } },
+            flows: [...serve("u-s", 4), ...serve("s-p1", 2), ...serve("s-p2", 2, 0.5), ...scrape] } },
+      ],
+    });
+  }
+
+  /* ── 6. prefix caching ── */
+  {
+    const SPEED = 8000, S = { sys: 3000, user: 150, hit: 80 }, sliders = {};
+    const make = (id, key, opts) => { sliders[key] = slider($(id), { ...opts, value: S[key], onInput: (v) => { S[key] = v; draw(); } }); };
+    make("pc-sys", "sys", { label: "shared prefix: system prompt + tools + examples (tokens)", kind: "data", min: 0, max: 8000, step: 100, format: (v) => big(v) });
+    make("pc-user", "user", { label: "the part that differs: user message (tokens)", kind: "data", min: 10, max: 2000, step: 10, format: (v) => big(v) });
+    make("pc-hit", "hit", { label: "cache hit rate", kind: "neutral", min: 0, max: 100, step: 5, format: (v) => `${v}%` });
+    function draw() {
+      const cold = S.sys + S.user, warm = S.user, avg = cold - (S.hit / 100) * S.sys, top = Math.max(cold, 1);
+      const row = (name, note, v, kind) => `<div style="--c: var(--${kind})"><span class="name">${name}<small>${note}</small></span><span class="track"><i style="width:${v / top * 100}%"></i></span><b>${big(v)} tok · ${big(v / SPEED * 1000)} ms</b></div>`;
+      setHtml("pc-bars", row("miss", "prefill everything", cold, "loss") + row("hit", "prefill the new part", warm, "pred") + row("average", `at ${S.hit}% hits`, avg, "data"));
+      setHtml("pc-calc", `prefill work per request: ${big(cold)} → <b>${big(avg)}</b> tokens (−${big((1 - avg / top) * 100)}%) &nbsp;·&nbsp; TTFT part: ${big(cold / SPEED * 1000)} → <b>${big(avg / SPEED * 1000)} ms</b>`);
+      setText("pc-status", S.sys === 0 ? "No shared prefix, nothing to reuse." : S.hit === 0 ? "A 0% hit rate usually means something volatile sits at the top of the prompt: a timestamp, a request id, a shuffled tool list."
+        : "Output tokens are not cached: decode cost stays. Prefix caching buys TTFT and input-token cost.");
+    }
+    $("pc-reset").addEventListener("click", () => { Object.assign(S, { sys: 3000, user: 150, hit: 80 }); Object.values(sliders).forEach((s) => s.reset()); draw(); });
+    draw();
+  }
+
+  /* ── 6b. the caches on a request's path: a stepped system scene (AiLab.scene). Same numbers as the sliders of block 6 ── */
+  {
+    const GIB = 1024 ** 3, SYS = 3000, USER = 150, SPEED = 8000, OUT = 100, STAMP = 10, BLOCK = 16;      /* OUT, STAMP: illustrative */
+    const KV_TOKEN = 2 * 32 * 8 * 128 * 2, BLOCKS = Math.floor(SYS / BLOCK), PREFIX_GB = (SYS * KV_TOKEN) / GIB;   /* Llama-3 8B: bytes per token (09-01 §4) */
+    const ms = (tokens) => tokens / SPEED * 1000, COLD = SYS + USER, SIM = 0.97, LIMIT = 0.9;            /* SIM, LIMIT: illustrative cosine similarities */
+    const numbers = (reused, fill, out, by, bad = []) => {
+      const cell = (id, value) => (bad.includes(id) ? { value, tone: "loss" } : value);
+      return { reused: cell("reused", reused), fill: cell("fill", fill), ms: cell("ms", ms(fill)), out: cell("out", out), by: cell("by", by) };
+    };
+    const kept = (tokens, text) => ({ bar: tokens / COLD, barText: text });
+    const ask = (count) => [{ path: ["c-a", "a-g"], packet: "req", count, period: 2.6, spread: count > 3 ? 0.5 : 1 }, { path: ["-a-g", "-c-a"], packet: "tok", count: 2, period: 2.6, phase: 0.5 }];
+    const s2 = (v) => fmt(v, 2);
+    const SEE = [
+      `<span class="srv">prompt =</span> <span class="in">[ system prompt + tools + examples: ${big(SYS)} tokens ][ question: ${USER} ]</span>\n<span class="srv">prefix cache: block 0 → hash 9c1e… →</span> not found <span class="srv">(nothing is stored yet)</span>\nprefill ${big(COLD)} tokens ÷ ${big(SPEED)} tokens/s = <b>${big(ms(COLD))} ms</b>`,
+      `<span class="kv">block 0</span>     tokens 0–15      hash(block 0)            = 9c1e…\n<span class="kv">block 1</span>     tokens 16–31     hash(9c1e… + block 1)    = 41ab…\n<span class="srv">…</span>\n<span class="kv">block ${BLOCKS - 1}</span>   tokens ${big((BLOCKS - 1) * BLOCK)}–${big(BLOCKS * BLOCK - 1)}                          = e07d…\n<span class="srv">kept:</span> ${BLOCKS} full blocks of the prefix · ${big(SYS)} tokens × ${big(KV_TOKEN / 1024)} KB = <span class="kv">${s2(PREFIX_GB)} GB</span>`,
+      `<span class="srv">prompt =</span> <span class="in">[ the same ${big(SYS)} tokens ][ a new question: ${USER} ]</span>\n<span class="kv">block 0 → 9c1e… found · block 1 → 41ab… found · … · block ${BLOCKS - 1} → e07d… found</span>\nreuse ${big(SYS)} tokens · prefill ${USER} ÷ ${big(SPEED)} = <span class="out">${big(ms(USER))} ms</span> <span class="srv">(was ${big(ms(COLD))})</span>`,
+      `<span class="srv">prompt =</span> <span class="bad">[ Current time: 12:03:07 ]</span><span class="in">[ the same ${big(SYS)} tokens ][ question ]</span>\n<span class="bad">block 0 → 77f2… not found</span> <span class="srv">(new tokens in it)</span>\n<span class="bad">block 1 → hash(77f2… + block 1) → not found</span> <span class="srv">… and so on, every block</span>\nprefill ${big(COLD + STAMP)} tokens = <span class="bad">${big(ms(COLD + STAMP))} ms, on every request</span>`,
+      `<span class="srv">prompt =</span> <span class="in">[ the same ${big(SYS)} tokens ][ question ][ Current time: 12:03:07 ]</span>\n<span class="kv">blocks 0 … ${BLOCKS - 1} → found</span>\nreuse ${big(SYS)} tokens · prefill ${USER + STAMP} ÷ ${big(SPEED)} = <span class="out">${big(ms(USER + STAMP))} ms</span>`,
+      `<span class="srv">key =</span> sha256( model + full prompt + temperature 0 + max_tokens )\n<span class="srv">GET llm:resp:5b3f… →</span> <span class="out">HIT</span> <span class="srv">(stored 12 min ago, TTL 1 h)</span>\n<span class="srv">GPU: not asked. Prefill 0 tokens, decode 0 tokens.</span>\n<span class="srv">one character different in the prompt → another key → MISS</span>`,
+      `<span class="srv">user A, 09:14</span>  <span class="in">“Where is my order?”</span>  →  <span class="out">“Order A-1042 arrives Friday at 12 Elm St.”</span>  <span class="srv">stored</span>\n<span class="srv">user B, 09:20</span>  <span class="in">“Where's my order?”</span>\n<span class="srv">nearest stored question: A's · cosine similarity ${s2(SIM)} ≥ ${s2(LIMIT)} →</span> <span class="bad">HIT</span>\n<span class="bad">B receives: “Order A-1042 arrives Friday at 12 Elm St.”</span>`,
+      `<span class="srv">lookup =</span> nearest question <b>among this user's own entries</b>\n<span class="srv">user B, 09:20</span>  <span class="in">“Where's my order?”</span>  →  B has no entry → <span class="out">MISS → the GPU answers</span>\n<span class="srv">stored for everyone only: answers without user data (docs, FAQ)</span>\n<span class="srv">every hit is logged with both questions, so you can audit it</span>`,
+      `<span class="kv">KV cache</span>         <span class="srv">key:</span> the tokens so far, one request      <span class="srv">always on</span>\n<span class="kv">prefix cache</span>     <span class="srv">key:</span> an identical token prefix          <span class="srv">saves prefill: ${big(ms(COLD))} → ${big(ms(USER))} ms</span>\nresponse cache   <span class="srv">key:</span> hash(model, prompt, settings)       <span class="srv">saves the call; τ = 0 only</span>\nsemantic cache   <span class="srv">key:</span> the nearest question, per user      <span class="srv">saves the call; can be wrong</span>`,
+    ];
+
+    AiLab.scene($("ch-scene"), {
+      id: "cachepath", label: "A chat request and the caches on its path: client, API server, GPU with its prefix cache, a response cache and a semantic cache",
+      size: { w: 620, h: 412 }, narrow: "column",
+      nodes: [
+        { id: "client", x: 60, y: 322, kind: "data", icon: "chat", label: "Client", sub: "chat app", badgeAt: [30, 78] },
+        { id: "api", x: 196, y: 252, kind: "neutral", icon: "server", label: "API server", sub: "tokenize" },
+        { id: "gpu", x: 476, y: 276, kind: "param", icon: "gpu", label: "GPU · vLLM", sub: "prefix caching on", bar: { label: "prefix cache: empty", kind: "vec2", w: 110 }, badgeAt: [0, -48] },
+        { id: "rcache", x: 292, y: 104, kind: "neutral", icon: "db", shape: "cylinder", label: "Response cache", sub: "exact key", labelAt: "above" },
+        { id: "scache", x: 458, y: 116, kind: "neutral", icon: "search", shape: "cylinder", label: "Semantic cache", sub: "nearest question", labelAt: "above" },
+      ],
+      wires: [
+        { id: "c-a", from: "client", to: "api", both: true, labelOffset: [-40, -24] },
+        { id: "a-g", from: "api", to: "gpu", both: true, labelOffset: [0, 22] },
+        { id: "a-r", from: "api", to: "rcache", both: true, labelOffset: [-54, -8] },
+        { id: "a-s", from: "api", to: "scache", both: true, labelOffset: [40, 22] },
+      ],
+      packets: {
+        req: { kind: "data", label: "request · prompt tokens" },
+        tok: { kind: "pred", label: "answer tokens" },
+        bad: { kind: "loss", label: "another user's answer" },
+      },
+      legend: [{ kind: "vec2", label: "KV blocks kept for reuse", shape: "bar" }],
+      metrics: [
+        { id: "reused", label: "Reused", unit: "tok", kind: "vec2" },
+        { id: "fill", label: "Prefilled", unit: "tok", kind: "data" },
+        { id: "ms", label: "Prefill", unit: "ms" },
+        { id: "out", label: "Decoded", unit: "tok", kind: "pred" },
+        { id: "by", label: "Served by" },
+      ],
+      detailTitle: "What the server compares", detailClass: "wire",
+      state: { nodes: { rcache: { hidden: true }, scache: { hidden: true } } },
+      steps: [
+        { name: "Miss", title: "First request: nothing to reuse",
+          body: [`A ${big(SYS)}-token system prompt (rules, tools, examples) and a ${USER}-token question. The server has seen neither.`, `Prefill runs over all ${big(COLD)} tokens: ${big(ms(COLD))} ms before the first token.`],
+          tip: `Inside this one request the KV cache already works: each of the ${OUT} decode steps reuses it (<a href="../05-transformers/05-03-generating-text.html#kv-cache">05-03 §5</a>).`,
+          metrics: numbers(0, COLD, OUT, "GPU"), detail: SEE[0],
+          state: { nodes: { gpu: { badge: `prefill ${big(COLD)} tokens`, ...kept(COLD, `this request: ${big(COLD)} tokens`) } }, wires: { "a-g": { label: `${big(COLD)} tokens` } }, flows: ask(7) } },
+        { name: "Keep", title: "The request ends; its blocks stay",
+          body: [`K and V sit in ${BLOCK}-token blocks (<a href="#paged">section 3</a>). Each full block gets a hash of <b>all tokens up to its end</b>.`, `After the request the blocks are not wiped. They stay findable by hash until the memory is needed: ${BLOCKS} blocks, ${s2(PREFIX_GB)} GB for Llama-3 8B.`],
+          tip: "Section 2's last step said “freed”. With prefix caching, freed means: reusable, and evicted least-recently-used first when space runs out.",
+          changes: [["+", `${BLOCKS} hashed blocks kept`], ["~", `KV memory held: ${s2(PREFIX_GB)} GB`]],
+          metrics: numbers(0, COLD, OUT, "GPU"), detail: SEE[1],
+          state: { focus: ["gpu"], nodes: { gpu: { badge: `${BLOCKS} blocks kept`, badgeTone: "vec2", ...kept(SYS, `prefix: ${big(SYS)} tokens · ${s2(PREFIX_GB)} GB`) } }, flows: [{ path: ["-a-g", "-c-a"], packet: "tok", count: 1, period: 3 }] } },
+        { name: "Hit", title: "Next request: same start, new question",
+          body: ["Another user, the same system prompt. The block hashes match from token 0 on, so their K and V are reused.", `Prefill covers only the ${USER} new tokens: ${big(ms(USER))} ms instead of ${big(ms(COLD))}.`],
+          tip: `Sharing is per full block: up to ${BLOCK - 1} tokens at the seam are computed again. Decode is not cached at all.`,
+          changes: [["~", `Reused 0 → ${big(SYS)} tokens`], ["~", `Prefilled ${big(COLD)} → ${USER} tokens`], ["~", `Prefill ${big(ms(COLD))} → ${big(ms(USER))} ms`]],
+          metrics: numbers(SYS, USER, OUT, "GPU"), detail: SEE[2],
+          state: { nodes: { gpu: { badge: `hit: prefill ${USER} tokens`, badgeTone: "pred", ...kept(SYS, `reused: ${big(SYS)} tokens`) } }, wires: { "a-g": { label: `${USER} new tokens` } }, flows: ask(2) } },
+        { name: "Timestamp", tag: "problem", title: "Break it: a timestamp on line 1",
+          body: ["Someone puts <code>Current time: 12:03:07</code> at the top of the system prompt.", "Block 0 now holds new tokens, so it gets a new hash. Every later hash includes block 0: they all change. Nothing is reused, on any request."],
+          tip: "The same happens with a request id, a user name, or tools listed in a random order.",
+          changes: [["!", "hit rate 0%: the prefix changes every second"], ["~", `Reused ${big(SYS)} → 0 tokens`], ["~", `Prefill ${big(ms(USER))} → ${big(ms(COLD + STAMP))} ms`]],
+          metrics: numbers(0, COLD + STAMP, OUT, "GPU", ["reused", "ms"]), detail: SEE[3],
+          state: { nodes: { api: { badge: "time first", badgeTone: "loss" }, gpu: { tone: "loss", badge: "0 blocks found", ...kept(SYS, "kept, but never matched") } }, wires: { "a-g": { label: `${big(COLD + STAMP)} tokens`, tone: "loss" } }, flows: ask(7) } },
+        { name: "Reorder", tag: "fix", title: "Fix: stable first, volatile last",
+          body: [`Move the time to the end, into the user's turn. The first ${big(SYS)} tokens are the same again for everyone.`, "The rule of Docker layer caching: order from stable to volatile."],
+          tip: "Check it: vLLM exports prefix-cache hit counters on <code>/metrics</code>. A rate near 0 means something volatile is on top.",
+          changes: [["~", `Reused 0 → ${big(SYS)} tokens`], ["~", `Prefilled ${big(COLD + STAMP)} → ${USER + STAMP} tokens`], ["~", `Prefill ${big(ms(COLD + STAMP))} → ${big(ms(USER + STAMP))} ms`]],
+          metrics: numbers(SYS, USER + STAMP, OUT, "GPU"), detail: SEE[4],
+          state: { nodes: { api: { badge: "time last", badgeTone: "pred" }, gpu: { badge: `hit: prefill ${USER + STAMP} tokens`, badgeTone: "pred", ...kept(SYS, `reused: ${big(SYS)} tokens`) } }, wires: { "a-g": { label: `${USER + STAMP} new tokens` } }, flows: ask(2) } },
+        { name: "Exact hit", tag: "technique", title: "A response cache: the very same call",
+          body: ["Put a key-value store in front. Key = hash(model, full prompt, sampling settings). A question asked twice finds its stored answer.", "No prefill, no decode: the GPU is not asked at all."],
+          tip: "Only valid for deterministic settings (τ = 0). Answers go stale: give every entry a TTL.",
+          changes: [["+", "Response cache"], ["~", `Prefilled ${USER + STAMP} → 0 tokens`], ["~", `Decoded ${OUT} → 0 tokens`]],
+          metrics: numbers(0, 0, 0, "exact"), detail: SEE[5],
+          state: { focus: ["client", "api", "rcache"], nodes: { rcache: { hidden: false, badge: "HIT", badgeTone: "pred" }, gpu: kept(SYS, "not asked") }, wires: { "a-r": { label: "GET key" } },
+            flows: [{ path: ["c-a", "a-r"], packet: "req", count: 2, period: 2.4 }, { path: ["-a-r", "-c-a"], packet: "tok", count: 2, period: 2.4, phase: 0.5 }] } },
+        { name: "Leak", tag: "problem", title: "Break it: a semantic cache, the wrong user",
+          body: ["A semantic cache matches by <b>meaning</b>: embed the question, take the nearest stored one (<a href=\"../06-using-llms/06-05-semantic-search-and-rag.html#dense\">06-05 §1</a>).", "User B asks “Where's my order?”. The nearest entry is user A's question. B gets A's answer: A's order, A's address."],
+          tip: "“Similar” is not “same”: “cancel my order” and “can I cancel my order?” are close neighbors too.",
+          changes: [["+", "Semantic cache"], ["!", "user B receives user A's answer"]],
+          metrics: numbers(0, 0, 0, "semantic", ["by"]), detail: SEE[6],
+          state: { focus: ["client", "api", "scache"], nodes: { rcache: { hidden: false }, scache: { hidden: false, tone: "loss", badge: `similarity ${s2(SIM)}: HIT` }, client: { sub: "user B", badge: "A's order and address", badgeTone: "loss" }, gpu: kept(SYS, "not asked") },
+            wires: { "a-s": { label: "nearest: A's", tone: "loss" } },
+            flows: [{ path: ["c-a", "a-s"], packet: "req", count: 2, period: 2.4 }, { path: ["-a-s", "-c-a"], packet: "bad", count: 2, period: 2.4, phase: 0.5 }] } },
+        { name: "Scope it", tag: "fix", title: "Fix: scope the key, cache only shared answers",
+          body: ["Look up only among the <b>same user's</b> (or tenant's) entries. A lookup can then never cross users.", "Share across users only what is the same for all: docs and FAQ answers. Keep the threshold high, and log every hit."],
+          tip: "B's question now misses and goes to the GPU. A correct answer a moment later beats a wrong one at once.",
+          changes: [["+", "user id in the lookup"], ["~", "Served by: semantic cache → GPU"], ["~", `Reused 0 → ${big(SYS)} tokens (prefix cache)`]],
+          metrics: numbers(SYS, USER, OUT, "GPU"), detail: SEE[7],
+          state: { nodes: { rcache: { hidden: false }, scache: { hidden: false, badge: "B: no entry", badgeTone: "neutral" }, client: { sub: "user B" }, gpu: { badge: `hit: prefill ${USER} tokens`, badgeTone: "pred", ...kept(SYS, `reused: ${big(SYS)} tokens`) } },
+            wires: { "a-s": { label: "miss" }, "a-g": { label: `${USER} new tokens` } },
+            flows: [{ wire: "a-s", packet: "req", count: 1, period: 2.6 }, ...ask(2)] } },
+        { name: "Recap", tag: "idea", title: "Each cache has its own key",
+          body: ["<b>Prefix cache</b>: an identical token prefix. Saves prefill; safe; keep the stable part first.", "<b>Response cache</b>: the identical call. Saves the GPU; τ = 0 only; needs a TTL.", "<b>Semantic cache</b>: a similar question. Saves the most, and is the one that can answer wrongly."],
+          tip: { label: "Key idea", html: "The looser the key, the more it saves and the more it can get wrong. Start with the prefix cache: it is exact." },
+          metrics: numbers(SYS, USER, OUT, "GPU"), detail: SEE[8],
+          state: { nodes: { rcache: { hidden: false }, scache: { hidden: false }, gpu: kept(SYS, `reused: ${big(SYS)} tokens`) },
+            flows: [...ask(2), { wire: "a-r", packet: "req", count: 1, period: 3 }, { wire: "a-s", packet: "req", count: 1, period: 3, phase: 0.5 }] } },
+      ],
+    });
+  }
+
+  /* ── 7. cost ── */
+  {
+    const PRESETS = [[0.09, 1500, 10], [0.6, 2500, 40], [2.5, 6000, 60]];
+    const S = { gpu: 0.6, tps: 2500, util: 40, api: 0.6, preset: 1 }, sliders = {};
+    const make = (id, key, opts) => { sliders[key] = slider($(id), { ...opts, value: S[key], onInput: (v) => { S[key] = v; S.preset = key === "api" ? S.preset : -1; draw(); } }); };
+    make("co-gpu", "gpu", { label: "GPU cost ($ per hour)", kind: "neutral", min: 0.05, max: 6, step: 0.05, format: (v) => `$${fmt(v, 2)}` });
+    make("co-tps", "tps", { label: "throughput at a full batch (tokens/s)", kind: "pred", min: 100, max: 8000, step: 100, format: (v) => big(v) });
+    make("co-util", "util", { label: "utilization (share of the day the batch is full)", kind: "neutral", min: 1, max: 100, step: 1, format: (v) => `${v}%` });
+    make("co-api", "api", { label: "API price to compare ($ per 1M tokens, blended)", kind: "neutral", min: 0.05, max: 15, step: 0.05, format: (v) => `$${fmt(v, 2)}` });
+    function draw() {
+      const perHour = S.tps * 3600 * (S.util / 100), cost = S.gpu / perHour * 1e6, even = S.gpu / (S.tps * 3600) * 1e6 / S.api * 100, top = Math.max(cost, S.api);
+      const row = (name, note, v, kind) => `<div style="--c: var(--${kind})"><span class="name">${name}<small>${note}</small></span><span class="track"><i style="width:${clamp(v / top * 100, 0, 100)}%"></i></span><b>${money(v)} / 1M</b></div>`;
+      setHtml("co-bars", row("self-hosted", `at ${S.util}% utilization`, cost, cost <= S.api ? "pred" : "loss") + row("API", "pay per token", S.api, "neutral"));
+      setHtml("co-calc", `tokens per GPU-hour: ${big(S.tps)} × 3,600 × ${fmt(S.util / 100, 2)} = <b>${fmt(perHour / 1e6, 2)} M</b><br>$${fmt(S.gpu, 2)} ÷ ${fmt(perHour / 1e6, 2)} M = <b class="s-loss">${money(cost)} per 1M tokens</b> &nbsp;·&nbsp; break-even utilization: <b>${even > 100 ? "never (above 100%)" : `${fmt(even, 1)}%`}</b>`);
+      const status = $("co-status"); status.className = `status ${cost <= S.api ? "good" : "slow"}`;
+      status.textContent = cost <= S.api ? `Self-hosting is cheaper per token here (${fmt(S.api / cost, 1)}×), if the smaller model is good enough for the task.`
+        : `The API is cheaper here (${fmt(cost / S.api, 1)}×). The GPU bills for idle hours; raise utilization (batch jobs at night) or scale to zero.`;
+      pressOne($("co-preset"), "data-c", String(S.preset));
+      if (LIVE.coEx) LIVE.coEx.refresh();
+    }
+    const load = (i) => { const [gpu, tps, util] = PRESETS[i]; Object.assign(S, { gpu, tps, util, preset: i }); sliders.gpu.set(gpu); sliders.tps.set(tps); sliders.util.set(util); draw(); };
+    onPick("co-preset", "c", (v) => load(Number(v)));
+    $("co-reset").addEventListener("click", () => { S.api = 0.6; sliders.api.reset(); load(1); });
+    LIVE.coData = () => ({ gpu: S.gpu, tps: S.tps, util: S.util / 100 });
+    draw();
+  }
+
+  /* ── Formula explainers ── */
+  {
+    const P = (cls, text) => `<span class="s-${cls}">${text}</span>`;
+    LIVE.llEx = AiLab.explain($("ll-formula"), {
+      says: `The number of requests inside a system, on average, = how fast they arrive × how long each one stays. True for any stable system: a shop, a queue, a GPU.`,
+      readAloud: [{ say: "L, the number in the system", key: "L" }, "equals", { say: "lambda, the arrival rate", key: "lam" }, "times", { say: "W, the time in the system", key: "W" }],
+      symbols: [
+        { symbol: P("data", "λ"), name: "lambda", say: "lambda", key: "lam", means: "Arrivals per second. In a stable system also the completions per second.", example: "5 requests/s" },
+        { symbol: P("loss", "W"), name: "time in system", say: "W", key: "W", means: "Average seconds from arrival to the last token: waiting + service.", example: "8.3 s" },
+        { symbol: P("kv", "L"), name: "number in system", say: "L", key: "L", means: "Average requests inside at one moment: running + waiting.", example: "41" },
+      ],
+      symbolsRule: `<b>Reading rule:</b> (requests / second) × seconds = requests. The units check themselves.`,
+      parts: [
+        { key: "lam", fig: "lam", means: "Your traffic.", depends: "users; you only shape it with rate limits" },
+        { key: "W", fig: "gen W", means: "How long one request takes.", depends: "output length × TPOT, plus TTFT" },
+        { key: "L", fig: "L rep", means: "Batch slots and KV caches in use.", depends: "both: halve either one and L halves" },
+      ],
+      buildSteps: [
+        { math: `${P("loss", "W")} = TTFT + ( n − 1 ) × TPOT`, caption: "How long one request stays (09-01 §5).", step: 1, key: "W" },
+        { math: `${P("kv", "L")} = ${P("data", "λ")} × ${P("loss", "W")}`, caption: "Each second λ requests enter, and each stays W seconds. So λ × W are inside.", step: 3, key: "L" },
+        { math: `replicas = ceil( L ÷ batch cap )`, caption: "Each replica holds at most its batch cap in flight.", step: 4 },
+      ],
+      figure: { kind: "ladder", label: "From arrival rate and request duration to concurrency and replicas", digits: 1, data: () => LIVE.llData(),
+        rows: [
+          { key: "lam", label: "λ (req/s)", kind: "data", calc: (d) => d.lam },
+          { key: "gen", label: "decode (s)", kind: "pred", unit: "s", calc: (d) => (d.n - 1) * d.tpot / 1000, how: (d, v, t) => `(${t(d.n, 0)} − 1) × ${t(d.tpot, 0)} ms` },
+          { key: "W", label: "W (s)", kind: "loss", unit: "s", calc: (d, v) => d.ttft / 1000 + v.gen, how: (d, v, t) => `${t(d.ttft / 1000)} + ${t(v.gen)}` },
+          { key: "L", label: "L (in flight)", kind: "vec2", total: true, calc: (d, v) => d.lam * v.W, how: (d, v, t) => `${t(d.lam)} × ${t(v.W)}` },
+          { key: "rep", label: "replicas", kind: "neutral", digits: 0, calc: (d, v) => Math.max(1, Math.ceil(v.L / d.cap)), how: (d, v, t) => `ceil(${t(v.L)} ÷ ${t(d.cap, 0)})` },
+        ], results: [{ token: "L", label: "L", kind: "vec2" }, { token: "rep", label: "replicas", kind: "neutral", digits: 0 }] },
+      steps: [
+        { stage: "lam", title: "Arrivals", html: `<b>{lam}</b> requests arrive every second.` },
+        { stage: "gen", title: "Decode time", html: `{n|0} output tokens at {tpot|0} ms each: <b>{gen} s</b>.` },
+        { stage: "W", title: "Time in system", html: `Plus 0.3 s TTFT: each request stays <b>{W} s</b>.` },
+        { stage: "L", title: "In flight", html: `{lam} × {W} = <b class="s-kv">{L}</b> requests inside at once, on average.` },
+        { stage: "rep", title: "Replicas", html: `With {cap|0} slots per replica: <b>{rep}</b>.` },
+      ],
+      whatIf: [
+        { label: "Traffic doubles", set: { scale: { lam: 2 } }, step: 4, html: `L doubles: {L.before} → <b>{L}</b>. Replicas: {rep}.` },
+        { label: "Cap answers at 100 tokens", set: { n: 100 }, step: 4, html: `W drops to {W} s, so only <b>{L}</b> in flight. <code>max_tokens</code> is a capacity knob.` },
+        { label: "TPOT twice as slow (over-batched)", set: { scale: { tpot: 2 } }, step: 4, html: `Requests stay {W} s. L = <b>{L}</b>: slower service means <b>more</b> concurrency for the same traffic, which slows it more. That feedback loop is how overload spirals.` },
+        { label: "A web API instead: 100 req/s × 20 ms", set: { fn: () => ({ lam: 100, n: 2, tpot: 10, ttft: 10 }) }, step: 4, html: `W = {W|2} s → L = <b>{L}</b>. High rate, tiny concurrency: the opposite profile.` },
+      ],
+      whatIfReset: "Back to the widget's numbers",
+      why: [
+        `<b>Why does it need no assumptions?</b> It is bookkeeping: total request-seconds counted two ways. It holds for any arrival pattern, as long as the system is stable (the queue does not grow forever).`,
+        `<b>Averages only.</b> It says nothing about bursts or tails. For those: load-test, and look at percentiles (09-03).`,
+      ],
+      again: [
+        { href: "09-01-gpus-memory-and-throughput.html#vram", label: "09-01 §4 · VRAM budget", note: "L is the B in the KV-cache formula." },
+        { href: "09-03-evaluation-monitoring-and-safety.html#online", label: "09-03 · Online metrics", note: "measuring λ, W and their percentiles." },
+      ],
+    });
+
+    LIVE.coEx = AiLab.explain($("cost-formula"), {
+      says: `A GPU costs a fixed amount per hour. Count the tokens it really produces in that hour, and divide.`,
+      readAloud: [{ say: "dollars per million tokens", key: "cost" }, "equals", { say: "the GPU's dollars per hour", key: "gpu" }, "divided by", { say: "tokens per second", key: "tps" }, "times", { say: "3,600 seconds", key: "hour" }, "times", { say: "utilization", key: "u" }, ", all times", { say: "one million", key: "m" }],
+      symbols: [
+        { symbol: P("neutral", "GPU $/h"), name: "hourly cost", say: "GPU dollars per hour", key: "gpu", means: "What one replica costs per hour, busy or idle.", example: "$0.60" },
+        { symbol: P("pred", "tokens/s"), name: "peak throughput", say: "tokens per second", key: "tps", means: "All users together, batch full.", example: "2,500" },
+        { symbol: "3,600", name: "seconds per hour", say: "thirty-six hundred", key: "hour", means: "Converts per-second to per-hour.", example: "" },
+        { symbol: P("neutral", "utilization"), name: "utilization", say: "utilization", key: "u", means: "Used share of the peak, 0 to 1.", example: "0.4" },
+        { symbol: "10<sup>6</sup>", name: "one million", say: "a million", key: "m", means: "Prices are quoted per 1M tokens.", example: "" },
+      ],
+      symbolsRule: `<b>Reading rule:</b> ($ / hour) ÷ (tokens / hour) = $ per token. Then × 1,000,000.`,
+      parts: [
+        { key: "gpu", means: "The fixed cost.", depends: "the card and the provider" },
+        { key: "tps", fig: "peak", means: "What the hardware could do.", depends: "model size, quantization, batch cap (09-01)" },
+        { key: "u", fig: "real", means: "What your traffic lets it do.", depends: "your load curve and autoscaling" },
+        { key: "cost", fig: "cost", means: "The number to compare with an API price list.", depends: "all three" },
+      ],
+      buildSteps: [
+        { math: `tokens/s × 3,600`, caption: "Tokens in one hour at full load.", step: 0, key: "tps" },
+        { math: `× utilization`, caption: "Tokens you really serve in an average hour.", step: 1, key: "u" },
+        { math: `GPU $/h ÷ that`, caption: "Dollars per token.", step: 2, key: "gpu" },
+        { math: `× 10<sup>6</sup>`, caption: "Per million, like every price list.", step: 2, key: "m" },
+      ],
+      figure: { kind: "ladder", label: "From GPU-hour price to dollars per million tokens", digits: 2, data: () => LIVE.coData(),
+        rows: [
+          { key: "peak", label: "M tok/h (peak)", kind: "pred", unit: "m", calc: (d) => d.tps * 3600 / 1e6, how: (d, v, t) => `${big(d.tps)} × 3,600 ÷ 10⁶` },
+          { key: "real", label: "M tok/h (real)", kind: "pred", unit: "m", calc: (d, v) => v.peak * d.util, how: (d, v, t) => `${t(v.peak)} × ${t(d.util)}` },
+          { key: "cost", label: "$ per 1M", kind: "loss", digits: 3, total: true, calc: (d, v) => d.gpu / v.real, how: (d, v, t) => `$${t(d.gpu, 2)} ÷ ${t(v.real, 2)} M` },
+        ] },
+      steps: [
+        { stage: "peak", title: "A full hour", html: `{tps|0} tokens/s × 3,600 = <b>{peak} million</b> tokens per hour at a full batch.` },
+        { stage: "real", title: "A real hour", html: `At utilization {util}: <b>{real} million</b> tokens.` },
+        { stage: "cost", title: "Divide", html: `\${gpu} ÷ {real} M = <b class="s-loss">\${cost}</b> per 1M tokens.` },
+      ],
+      whatIf: [
+        { label: "Utilization 5% (a quiet internal tool)", set: { util: 0.05 }, step: 2, html: `Only {real} M tokens per hour → <b>\${cost}</b> per 1M (was \${cost.before}). Idle GPUs are the real cost.` },
+        { label: "Utilization 90%", set: { util: 0.9 }, step: 2, html: `<b>\${cost}</b> per 1M. Batch jobs that fill the quiet hours cut the price of everything else.` },
+        { label: "No batching (one chat: 100 tok/s)", set: { tps: 100 }, step: 2, html: `Peak is only {peak} M per hour → <b>\${cost}</b> per 1M. Continuous batching is what makes self-hosting affordable.` },
+        { label: "Half-price GPU", set: { scale: { gpu: 0.5 } }, step: 2, html: `The cost halves too: <b>\${cost}</b>. Spot instances, if you can live with being evicted.` },
+      ],
+      whatIfReset: "Back to the calculator's numbers",
+      why: [
+        `<b>Why is utilization in the denominator?</b> The GPU bills for wall-clock time. A token-priced API bills only for work. That is the whole difference between the two models.`,
+        `<b>What it leaves out:</b> engineering time, a second replica for failover, storage, egress, and quality: a cheaper token from a weaker model may need more tokens or more retries.`,
+      ],
+      again: [
+        { href: "09-01-gpus-memory-and-throughput.html#batching", label: "09-01 §5 · Batching", note: "where the tokens/s number comes from." },
+        { href: "../04-tokens-and-embeddings/04-04-the-llm-landscape.html#open", label: "04-04 §9 · Open vs proprietary", note: "the non-price reasons." },
+      ],
+    });
+  }
+
+  AiLab.wireAnimations();
+</script>
+</body>
+</html>

@@ -1,0 +1,1865 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>02-03 · Gradient descent, deep dive</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page-local colors: 2nd and 3rd path when several optimizers race. Listed in the colorkey. */
+    :root { --run2: #e3b341; --run3: #39c5cf; }
+    .c-run2 { --c: var(--run2); } .c-run3 { --c: var(--run3); }
+    .s-run2 { color: var(--run2); font-weight: 700; } .s-run3 { color: var(--run3); font-weight: 700; }
+    /* Train / validation curves use the shared --train / --val (teal / amber) from style.css. */
+
+    /* Contour maps (AiLab.contourMap). Here the ★ is white, not the shared green. */
+    .map-svg { cursor: crosshair; user-select: none; touch-action: manipulation; }
+    .best-mark { fill: var(--text); }
+    .path { fill: none; stroke: var(--c, var(--param)); stroke-width: 2; stroke-linejoin: round; opacity: .9; }
+    .path.ghost { stroke-dasharray: 5 4; opacity: .9; }
+    .path.ghost.c-neutral { --c: #c2cad3; }
+    .loss-line.rest { opacity: .28; }
+    .runner { fill: var(--c, var(--param)); stroke: #0d1117; stroke-width: 2; }
+    .vote { stroke: var(--grad); stroke-width: 1.5; opacity: .3; fill: none; }
+    .vote.on { opacity: 1; stroke-width: 2; }
+    .vote-batch { stroke: var(--grad); stroke-width: 3.5; stroke-dasharray: 7 5; fill: none; }
+    .vote-full { stroke: var(--grad); stroke-width: 4; fill: none; stroke-linecap: round; }
+    .vel-arrow { stroke: var(--grad); stroke-width: 3.5; fill: none; stroke-linecap: round; }
+    .grad-thin { stroke: var(--grad); stroke-width: 2; fill: none; stroke-dasharray: 5 4; }
+    .loss-line { fill: none; stroke: var(--c, var(--loss)); stroke-width: 2; stroke-linejoin: round; }
+    .loss-train { stroke: var(--train); }
+    .loss-val { stroke: var(--val); stroke-dasharray: 6 4; }
+    .dash-ref { stroke: var(--text-dim); stroke-width: 1; stroke-dasharray: 3 4; }
+
+    /* Queue picture */
+    .queue { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; min-height: 48px; }
+    .q-batch { display: flex; gap: 3px; padding: 4px; border: 2px dashed var(--line); border-radius: 9px; transition: all .25s; }
+    .q-tile { width: 30px; height: 30px; border-radius: 6px; display: grid; place-items: center; font: 700 12.5px var(--mono);
+      color: var(--data); border: 1.5px solid var(--data); background: color-mix(in srgb, var(--data) 14%, transparent); transition: all .25s; }
+    .q-batch.on { border-color: var(--grad); border-style: solid; box-shadow: 0 0 0 4px color-mix(in srgb, var(--grad) 25%, transparent); }
+    .q-batch.done { opacity: .35; }
+    .counters { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
+    .counters > div { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; text-align: center; }
+    .counters b { display: block; font: 700 22px var(--mono); }
+    .counters small { color: var(--text-dim); font-size: 12px; }
+
+    .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--c); margin-right: 6px; vertical-align: -1px; }
+
+    /* Schedule picker */
+    .sched-grid { display: grid; gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 12px 0; }
+    .sched { all: unset; box-sizing: border-box; cursor: pointer; display: block; background: var(--bg-sunken); border: 2px solid var(--line);
+      border-radius: var(--radius); padding: 8px; text-align: center; }
+    .sched:hover { border-color: var(--accent); }
+    .sched[aria-pressed="true"] { border-color: var(--grad); background: color-mix(in srgb, var(--grad) 9%, var(--bg-sunken)); }
+    .sched:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .sched svg { display: block; width: 100%; height: auto; }
+    .sched b { display: block; font: 700 13.5px var(--sans); margin-top: 4px; }
+    .sched small { display: block; color: var(--text-dim); font-size: 12px; line-height: 1.3; }
+    .sched-line { fill: none; stroke: var(--grad); stroke-width: 2.5; }
+    .sched-dot { fill: var(--grad); stroke: #0d1117; stroke-width: 1.5; }
+    @media (max-width: 640px) { .sched-grid { grid-template-columns: minmax(0, 1fr); } .sched svg { max-width: 260px; margin: 0 auto; } }
+
+    .pick { --pick: var(--grad); }   /* choice buttons are purple here: they pick the update rule */
+    .land-curve { fill: none; stroke: var(--loss); stroke-width: 2.5; }
+    .land-fill { fill: color-mix(in srgb, var(--loss) 10%, transparent); stroke: none; }
+    .land-tag { font: 600 12.5px var(--sans); fill: var(--text-dim); }
+    .stop-line { stroke: var(--text); stroke-width: 2; }
+    .best-ring { fill: none; stroke: var(--text); stroke-width: 2.5; }
+    .saved-zone { fill: var(--neutral); opacity: .13; }
+    @media (max-width: 640px) { .land-tag { font-size: 15px; } }
+
+    /* Formula explainer "batch gradient": the page-local votes figure */
+    .ex-svg .vt-line { stroke: var(--grad); stroke-width: 3.5; stroke-linecap: round; }
+    .ex-svg .vt-line.dashed { stroke-width: 3; stroke-dasharray: 8 6; stroke-linecap: butt; }
+    .ex-svg .vt-tag { fill: var(--grad); font-weight: 700; }
+    .ex-svg .vt-up { fill: var(--param); font-weight: 700; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="02-01-linear-regression.html">02-01 Linear regression</a>
+  <a href="02-02-loss-functions.html">02-02 Loss functions</a>
+  <a href="02-03-gradient-descent-deep-dive.html">02-03 Gradient descent</a>
+  <a href="02-04-logistic-regression.html">02-04 Logistic regression</a>
+  <a href="02-05-overfitting-and-regularization.html">02-05 Overfitting</a>
+  <a href="02-06-train-val-test-and-metrics.html">02-06 Train/val/test</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 02 · Lesson 03 · ~50 min</span>
+  <h1>Gradient descent, deep dive</h1>
+  <p class="lede">You know the basic rule: step against the gradient. Real training adds four upgrades:
+    <b>batches</b>, a <b>learning-rate schedule</b>, <b>momentum</b> and <b>Adam</b>. Each one fixes a concrete problem you can see.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data / true label y</span>
+    <span class="chip c-param">parameters (knobs) + their path</span>
+    <span class="chip c-pred">prediction ŷ</span>
+    <span class="chip c-loss">error / loss</span>
+    <span class="chip c-grad">gradient / update (η, v, m, s)</span>
+    <span class="chip c-neutral">neutral / settings you pick (B, β) / plain GD</span>
+    <span class="chip c-run2">this page: 2nd path in a race</span>
+    <span class="chip c-run3">this page: 3rd path in a race</span>
+    <span class="chip c-train">section 8: training loss</span>
+    <span class="chip c-val">section 8: validation loss</span>
+  </div>
+
+  <div class="callout">
+    <strong>Where we left off (01-05)</strong>
+    <div class="formula sm">
+      [ <span class="s-param">w</span>, <span class="s-param">b</span> ] ← [ <span class="s-param">w</span>, <span class="s-param">b</span> ] − <span class="s-grad">η</span> · <span class="s-grad">∇</span><span class="s-loss">L</span>
+    </div>
+    Two open problems. (1) <span class="s-grad">∇</span><span class="s-loss">L</span> used <b>all</b> the data for every step. Fine for 12 houses, impossible for a billion rows.
+    (2) In the long narrow valley the path either crawled or zig-zagged.
+  </div>
+
+  <!-- ─────────────────────────────── 1. Vocabulary -->
+  <h2>1. Batch, step, epoch: reading the data like a queue</h2>
+  <p>Do not use all the data for one step. Read a small <b>batch</b>, compute the gradient on it, update, read the next batch.</p>
+
+  <div class="card">
+    <div class="queue" id="q-row" aria-label="The 12 houses grouped into batches"></div>
+    <div class="counters">
+      <div><b class="s-grad" id="q-step">0</b><small>steps (updates)</small></div>
+      <div><b class="s-data" id="q-seen">0</b><small>houses read</small></div>
+      <div><b id="q-epoch">0</b><small>epochs finished</small></div>
+    </div>
+    <div class="formula sm" id="epoch-formula">
+      <span class="eq"><span data-sym="steps">steps per epoch</span> = <span data-sym="ceil">⌈</span> <span class="s-data" data-sym="n">n</span> <span data-sym="div">/</span> <span class="s-neutral" data-sym="B">B</span> <span data-sym="ceil">⌉</span></span>
+      <span class="live">=&nbsp; ⌈ <span class="s-data" data-sym="n">12</span> / <span class="s-neutral" id="q-b" data-sym="B"></span> ⌉ = <b id="q-per" data-sym="steps"></b></span>
+    </div>
+    <div class="controls"><div id="q-size"></div></div>
+    <div class="btn-row">
+      <button class="primary" id="q-run">▶ Play</button>
+      <button id="q-one">Step ×1</button>
+      <button id="q-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="q-status"></p>
+  </div>
+
+  <div class="table-scroll"><table>
+    <tr><th>Word</th><th>Meaning</th><th>Queue twin</th></tr>
+    <tr><td><b class="s-data">sample</b></td><td>one row of data (one house)</td><td>one message</td></tr>
+    <tr><td><b class="s-grad">batch</b></td><td><span class="s-neutral">B</span> samples used for one gradient</td><td>one poll: <code>max.poll.records = B</code></td></tr>
+    <tr><td><b class="s-grad">step</b> (iteration)</td><td>one update of the knobs</td><td>process the poll, commit</td></tr>
+    <tr><td><b>epoch</b></td><td>every sample seen <b>once</b></td><td>the whole queue drained once</td></tr>
+    <tr><td><b>shuffle</b></td><td>new random order each epoch</td><td>replay the queue in a new order</td></tr>
+  </table></div>
+  <dl class="legend">
+    <dt class="s-data">n</dt><dd>number of samples (12 houses)</dd>
+    <dt class="s-neutral">B</dt><dd><b>batch size</b>. A setting you choose (gray), like <span class="s-grad">η</span>. Typical: 32 to 512.</dd>
+    <dt>⌈ ⌉</dt><dd>round <b>up</b>. The last batch may be smaller (try B = 5: batches of 5, 5, 2).</dd>
+  </dl>
+  <div class="callout why">
+    <strong>Why shuffle?</strong>
+    If the data is sorted (all cheap houses first), every batch pulls the knobs the same wrong way. A random order makes each batch a fair mini-sample.
+  </div>
+
+  <h3>Three names for three batch sizes</h3>
+  <div class="grid">
+    <div class="card"><span class="chip c-param">batch GD</span> <span class="mexpr">B = n</span>
+      <p>All data per step. Exact gradient. One step per epoch. Slow and memory-hungry.</p></div>
+    <div class="card"><span class="chip c-run2">stochastic GD (SGD)</span> <span class="mexpr">B = 1</span>
+      <p>One sample per step. Very cheap, very noisy. "Stochastic" = random.</p></div>
+    <div class="card"><span class="chip c-run3">mini-batch GD</span> <span class="mexpr">1 &lt; B &lt; n</span>
+      <p>The middle. What everybody uses. People still call it "SGD".</p></div>
+  </div>
+
+  <!-- ─────────────────────────────── 2. Noisy gradient -->
+  <h2>2. A batch gives a noisy vote</h2>
+  <p>The full gradient is an <b>average</b> over all houses (01-05). Each house has its own opinion on which way is downhill.
+    A batch averages only a few opinions.</p>
+  <div class="formula" id="batch-formula">
+    <span data-sym="gb"><span class="s-grad">∇</span><span class="s-loss">L</span><sub class="s-grad">batch</sub></span> =
+    <span class="frac s-neutral" data-sym="avg"><span>1</span><span class="s-neutral">B</span></span>
+    <span data-sym="sum"><span class="big s-neutral">Σ</span><sub class="s-neutral"><i>i</i> in batch</sub></span>
+    <span data-sym="gi"><span class="s-grad">∇</span><span class="s-loss">L</span><sub class="s-data"><i>i</i></sub></span>
+  </div>
+  <dl class="legend">
+    <dt><span class="s-grad">∇</span><span class="s-loss">L</span><sub class="s-data"><i>i</i></sub></dt><dd>the gradient from house <i>i</i> alone: <span class="mexpr">2 ( <span class="s-pred">ŷ<sub>i</sub></span> − <span class="s-data">y<sub>i</sub></span> ) · [ <span class="s-data">x<sub>i</sub></span>, 1 ]</span></dd>
+    <dt><span class="s-grad">∇</span><span class="s-loss">L</span><sub class="s-grad">batch</sub></dt><dd>the average over the <span class="s-neutral">B</span> houses in the batch. An <b>estimate</b> of the real gradient.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg class="map-svg" id="vote-map" viewBox="0 0 560 506" role="img" aria-label="Per-house downhill arrows on the loss map"></svg>
+        <p class="stage-caption">Click or drag on the map to move the <span class="s-param">●</span> model.</p></div>
+      <div>
+        <p class="small"><span class="s-grad">thin</span> = downhill vote of one house (12 of them)<br>
+          <span class="s-grad">┅ dashed</span> = average of the batch<br>
+          <span class="s-grad">▬ thick</span> = average of all 12 (the true downhill)</p>
+        <div id="vote-size"></div>
+        <div class="readout"><span>batch arrow is off by <b class="s-grad" id="vote-angle"></b></span></div>
+        <div class="btn-row">
+          <button class="primary" id="vote-draw">🎲 Draw another batch</button>
+          <button id="vote-reset">↺ Reset</button>
+        </div>
+        <div class="btn-row"><span class="muted small">Move to:</span>
+          <button id="vote-far">far from ★</button>
+          <button id="vote-near">close to ★</button>
+        </div>
+        <p class="status muted" id="vote-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>See when noise matters</strong>
+    <ol>
+      <li><b>Far from ★</b>, B = 1, draw a few batches. Every house points roughly the same way. One house is enough.</li>
+      <li><b>Close to ★</b>, B = 1. Votes point in opposite directions. One house can send you the wrong way.</li>
+      <li>Raise <span class="s-neutral">B</span>. The dashed arrow settles onto the thick one. At B = 12 they are identical.</li>
+    </ol>
+  </div>
+
+  <!-- ─────────────────────────────── 3. Race -->
+  <h2>3. The race: batch vs SGD vs mini-batch</h2>
+  <p>Same start, same <span class="s-grad">η</span> = 0.05, same shuffled order. All three read <b>one house per tick</b>.
+    They differ only in <b>when they update</b>.</p>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg class="map-svg" id="race-map" viewBox="0 0 560 506" role="img" aria-label="Three gradient descent paths on the loss map"></svg></div>
+      <div>
+        <div class="stage"><svg id="race-loss" viewBox="0 0 360 230" role="img" aria-label="Loss per epoch for the three runners"></svg>
+          <p class="stage-caption">Loss on all 12 houses (log scale). <span class="muted">┄ best possible</span></p></div>
+        <div class="table-scroll"><table class="nums">
+          <tr><th>runner</th><th class="r">B</th><th class="r">updates</th><th class="r">loss</th></tr>
+          <tr><td><i class="swatch c-param"></i>batch</td><td class="r">12</td><td class="r" id="race-u0"></td><td class="r s-loss" id="race-l0"></td></tr>
+          <tr><td><i class="swatch c-run2"></i>SGD</td><td class="r">1</td><td class="r" id="race-u1"></td><td class="r s-loss" id="race-l1"></td></tr>
+          <tr><td><i class="swatch c-run3"></i>mini-batch</td><td class="r" id="race-bm"></td><td class="r" id="race-u2"></td><td class="r s-loss" id="race-l2"></td></tr>
+        </table></div>
+        <div class="readout small"><span>houses read <b class="s-data" id="race-seen">0</b></span><span>epoch <b id="race-epoch">0</b> / 20</span></div>
+        <div id="race-size"></div>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="race-run">▶ Race</button>
+      <button id="race-one">Tick ×1</button>
+      <button id="race-reset">↺ Reset</button>
+      <button id="race-seed">🎲 New shuffle</button>
+    </div>
+    <p class="status muted" id="race-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>Watch the first epoch, then the end</strong>
+    <ol>
+      <li>Press <b>Tick ×1</b> twelve times. <span class="s-run2">SGD</span> moves on every tick. <span class="s-param">Batch</span> waits for all 12, then moves once.</li>
+      <li>Press <b>Race</b>. After 1 epoch <span class="s-run2">SGD</span> is already in the valley. <span class="s-param">Batch</span> needs all 20 epochs to get that low.</li>
+      <li>Look at the end. <span class="s-param">Batch</span> glides smoothly. <span class="s-run2">SGD</span> never sits still: it jitters around ★.</li>
+      <li>Set the <span class="s-run3">mini-batch</span> size to 2, then 6. More houses per vote: fewer updates, less jitter.</li>
+    </ol>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>cost of one update</th><th>updates per epoch</th><th>path</th><th>hardware</th></tr>
+    <tr><td><b class="s-param">batch</b></td><td>n samples</td><td>1</td><td>smooth</td><td>all data must fit in memory</td></tr>
+    <tr><td><b class="s-run2">SGD</b></td><td>1 sample</td><td>n</td><td>noisy</td><td>wastes the GPU (no parallel work)</td></tr>
+    <tr><td><b class="s-run3">mini-batch</b></td><td>B samples</td><td>n / B</td><td>a little noisy</td><td>B samples run in parallel on the GPU ✓</td></tr>
+  </table></div>
+  <div class="callout why">
+    <strong>DevOps twin: batch size is a throughput knob</strong>
+    One message per commit = most commits, most overhead. The whole queue in one transaction = one slow giant commit.
+    You pick a batch that fills your hardware. In training the "hardware" is GPU memory: the usual rule is the biggest B that fits.
+  </div>
+  <p class="muted small">Bonus of noise: it can shake the model out of bad spots (Section 7). Cost of noise: it never settles. The next section fixes that.</p>
+
+  <!-- ─────────────────────────────── 4. Schedules -->
+  <h2>4. Learning-rate schedules: change η while training</h2>
+  <p>Early on you are far away: big steps are good. Near the bottom, big steps just bounce on the noise.
+    So make <span class="s-grad">η</span> a function of the step number <i>t</i>.</p>
+
+  <div class="card">
+    <div class="sched-grid" id="sched-grid">
+      <button class="sched" data-sched="const" aria-pressed="false"><svg viewBox="0 0 200 100"></svg><b>constant</b>
+        <small><span class="s-grad">η<sub>t</sub></span> = <span class="s-grad">η₀</span></small></button>
+      <button class="sched" data-sched="step" aria-pressed="false"><svg viewBox="0 0 200 100"></svg><b>step decay</b>
+        <small><span class="s-grad">η<sub>t</sub></span> = <span class="s-grad">η₀</span> · ½<sup>⌊ epoch / 5 ⌋</sup></small></button>
+      <button class="sched" data-sched="cos" aria-pressed="false"><svg viewBox="0 0 200 100"></svg><b>warmup + cosine</b>
+        <small>ramp up 2 epochs, then <span class="s-grad">η₀</span> · ½ ( 1 + cos π<i>p</i> )</small></button>
+    </div>
+    <div class="two-col">
+      <div class="stage"><svg class="map-svg" id="sched-map" viewBox="0 0 560 506" role="img" aria-label="SGD path with the chosen learning-rate schedule"></svg>
+        <p class="stage-caption">SGD (B = 1), 20 epochs = 240 steps. The same shuffle for all three schedules.</p></div>
+      <div>
+        <div id="sched-eta"></div>
+        <div class="readout"><span>step <b id="sched-step">0</b> / 240</span><span><span class="s-grad">η<sub>t</sub></span> = <b class="s-grad" id="sched-now"></b></span></div>
+        <div class="readout"><span>loss <b class="s-loss" id="sched-loss"></b></span></div>
+        <p class="small muted" style="margin-bottom:2px">Average loss over the last 2 epochs (best possible <span id="sched-best"></span>):</p>
+        <table class="nums">
+          <tr><td>constant</td><td class="r s-loss" id="sched-r-const"></td></tr>
+          <tr><td>step decay</td><td class="r s-loss" id="sched-r-step"></td></tr>
+          <tr><td>warmup + cosine</td><td class="r s-loss" id="sched-r-cos"></td></tr>
+        </table>
+        <div class="btn-row">
+          <button class="primary" id="sched-run">▶ Run</button>
+          <button id="sched-reset">↺ Reset</button>
+        </div>
+      </div>
+    </div>
+    <p class="status muted" id="sched-status"></p>
+  </div>
+  <p>The two decaying schedules as formulas. Step decay first, then the cosine part that follows the warmup.</p>
+  <div class="formula sm" id="sched-formula">
+    <span class="eq"><span class="s-grad" data-sym="now">η<sub>t</sub></span> = <span class="s-grad" data-sym="base">η₀</span> · <span data-sym="half">½<sup data-sym="floor">⌊ epoch / 5 ⌋</sup></span></span>
+    <span class="eq"><span class="s-grad" data-sym="now">η<sub>t</sub></span> = <span class="s-grad" data-sym="base">η₀</span> · <span data-sym="cos">½ ( 1 + cos π<i data-sym="p">p</i> )</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-grad">η₀</dt><dd>the <b>base</b> (peak) learning rate. Still the number you tune.</dd>
+    <dt class="s-grad">η<sub>t</sub></dt><dd>the learning rate actually used at step <i>t</i></dd>
+    <dt>step decay</dt><dd>cut <span class="s-grad">η</span> in half every 5 epochs. A staircase.</dd>
+    <dt>warmup</dt><dd>start near 0 and ramp up linearly. The first gradients come from random knobs and are wild; small steps keep them from wrecking the run.</dd>
+    <dt>cosine</dt><dd>after warmup, glide down to 0 along half a cosine wave. <i>p</i> = progress from 0 to 1 after the warmup.</dd>
+  </dl>
+  <div class="tryit">
+    <strong>Same noise, three endings</strong>
+    <ol>
+      <li><b>constant</b>, Run. The path reaches ★ fast, then rattles around it forever.</li>
+      <li><b>step decay</b>, Run. Each halving shrinks the rattle. It settles on ★.</li>
+      <li><b>warmup + cosine</b>, Run. Gentle first steps, then it also settles. This is the default for transformers and LLMs.</li>
+      <li>Raise <span class="s-grad">η₀</span> to 0.20. Constant gets much worse. The schedules hardly care.</li>
+    </ol>
+  </div>
+  <div class="callout why">
+    <strong>DevOps twin: a rollout</strong>
+    Warmup is a canary: start with 1% of the traffic, ramp up when nothing breaks. Decay is the opposite end: big changes first, then only fine tuning.
+  </div>
+
+  <!-- ─────────────────────────────── 5. Momentum -->
+  <h2>5. Momentum: a heavy ball</h2>
+  <p>Problem 2 from 01-05: the narrow valley. Plain GD has no memory. Every step looks only at the slope under its feet.
+    <b>Momentum</b> gives the ball weight: it keeps part of its old velocity.</p>
+  <div class="formula" id="mom-formula">
+    <span class="eq"><span class="s-grad" data-sym="v">v</span> <span data-sym="assign">←</span> <span data-sym="keep"><span class="s-neutral" data-sym="beta">β</span> <span class="s-grad" data-sym="vOld">v</span></span> + <span data-sym="g"><span class="s-grad">∇</span><span class="s-loss">L</span></span></span>
+    <span class="eq"><span class="s-param" data-sym="wNew">w</span> <span data-sym="assign">←</span> <span class="s-param" data-sym="w">w</span> − <span data-sym="step"><span class="s-grad" data-sym="eta">η</span> <span class="s-grad" data-sym="v">v</span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-grad">v</dt><dd><b>velocity</b>. A running total of past gradients. One number per knob. Starts at 0.</dd>
+    <dt class="s-neutral">β</dt><dd>"beta", the <b>momentum</b>: how much old velocity survives each step. 0 = no memory (plain GD). Typical: 0.9.</dd>
+    <dt><span class="s-grad">∇</span><span class="s-loss">L</span></dt><dd>the fresh gradient, added on top</dd>
+    <dt class="s-grad">η</dt><dd>learning rate, as before. The step now follows <span class="s-grad">v</span>, not the raw gradient.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg class="map-svg" id="mom-map" viewBox="0 0 560 506" role="img" aria-label="Momentum path against plain gradient descent on the loss map"></svg>
+        <p class="stage-caption"><span class="s-neutral">┅</span> plain GD, same η · <span class="s-param">━</span> momentum ·
+          <span class="s-grad">→</span> velocity <span class="s-grad">v</span> · <span class="s-grad">⇢</span> fresh gradient (downhill)</p></div>
+      <div>
+        <div id="mom-beta"></div>
+        <div id="mom-eta" style="margin-top:10px"></div>
+        <div class="btn-row pick">
+          <button data-mom="0,0.1">β 0 (plain)</button>
+          <button data-mom="0.7,0.1">β 0.7</button>
+          <button data-mom="0.95,0.1">β 0.95 too heavy</button>
+          <button data-mom="0.5,0.36">zig-zag η 0.36 + β 0.5</button>
+        </div>
+        <table class="nums">
+          <tr><th></th><th class="r">steps to the bottom</th></tr>
+          <tr><td><i class="swatch c-neutral"></i>plain GD</td><td class="r" id="mom-n-gd"></td></tr>
+          <tr><td><i class="swatch c-param"></i>momentum</td><td class="r" id="mom-n-mom"></td></tr>
+        </table>
+        <div class="readout small"><span>step <b id="mom-step">0</b></span><span>loss <b class="s-loss" id="mom-loss"></b></span></div>
+      </div>
+    </div>
+    <div class="formula sm">
+      <span class="live"><span class="eq"><span class="s-grad">v</span> ← <span class="s-neutral" id="mom-b"></span> · [ <span class="s-grad" id="mom-v0"></span> ]</span>
+        <span class="eq cont">+ [ <span class="s-grad" id="mom-g"></span> ]</span>
+        <span class="eq cont">= [ <span class="s-grad" id="mom-v1"></span> ]</span></span>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="mom-run">▶ Roll</button>
+      <button id="mom-one">Step ×1</button>
+      <button id="mom-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="mom-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>Feel the weight</strong>
+    <ol>
+      <li><b>β 0.7</b>, Roll. Compare with the gray plain path: same η, about a third of the steps.</li>
+      <li>Use <b>Step ×1</b> on the valley floor. The fresh gradient (dashed) is tiny, yet <span class="s-grad">v</span> stays long. The ball coasts.</li>
+      <li><b>zig-zag η 0.36 + β 0.5</b>. Plain GD bounces wall to wall. With momentum the bounces cancel inside <span class="s-grad">v</span>.</li>
+      <li><b>β 0.95</b>. Too heavy: it overshoots ★ and swings back and forth. More momentum is not always better.</li>
+    </ol>
+  </div>
+  <div class="callout math">
+    <strong>Why it works: cancel across, add up along</strong>
+    <p><b>Across</b> the valley the gradient flips sign every step: +, −, +, −. Summed into <span class="s-grad">v</span> they cancel. The zig-zag dies.</p>
+    <p><b>Along</b> the valley the gradient is small but always points the same way. Summed, it builds up to</p>
+    <div class="formula sm" id="boost-formula">
+      <span class="eq"><span class="s-grad" data-sym="v">v</span> <span data-sym="to">→</span> <span data-sym="g"><span class="s-grad">∇</span><span class="s-loss">L</span></span> · <span data-sym="series">( 1 + <span class="s-neutral" data-sym="beta">β</span> + <span class="s-neutral" data-sym="beta">β</span>² + … )</span></span>
+      <span class="eq cont">= <span class="frac" data-sym="limit"><span><span class="s-grad">∇</span><span class="s-loss">L</span></span><span>1 − <span class="s-neutral" data-sym="beta">β</span></span></span></span>
+      <span class="live">=&nbsp; <b class="s-grad" id="mom-boost"></b>× the gradient at β = <span class="s-neutral" id="mom-boost-b"></span></span>
+    </div>
+    <p class="muted small">So β = 0.9 means up to 10× bigger steps in every direction that stays consistent. That is the crawl from 01-05, fixed.</p>
+  </div>
+  <div class="callout why">
+    <strong>DevOps twin: a moving average on a noisy metric</strong>
+    You never alert on one raw CPU sample. You smooth it first (load average, EWMA). Momentum does that to the gradient:
+    spikes cancel, the trend stays. It smooths SGD noise too.
+  </div>
+
+  <!-- ─────────────────────────────── 6. Adam -->
+  <h2>6. Adam: every knob gets its own step size</h2>
+  <p>One <span class="s-grad">η</span> for all knobs is a compromise. Some knobs see huge gradients, some tiny ones.
+    <b>Adam</b> keeps two running averages per knob and divides one by the other.</p>
+  <div class="formula sm" id="adam-formula">
+    <span class="eq"><span class="s-grad" data-sym="m">m</span> ← <span class="s-neutral" data-sym="b1">β₁</span> <span class="s-grad" data-sym="m">m</span> + ( 1 − <span class="s-neutral" data-sym="b1">β₁</span> ) <span class="s-grad" data-sym="g">g</span></span>
+    <span class="eq"><span class="s-grad" data-sym="s">s</span> ← <span class="s-neutral" data-sym="b2">β₂</span> <span class="s-grad" data-sym="s">s</span> + ( 1 − <span class="s-neutral" data-sym="b2">β₂</span> ) <span data-sym="g2"><span class="s-grad">g</span>²</span></span><br>
+    <span class="eq"><span class="s-grad" data-sym="mHat">m̂</span> = <span class="frac"><span class="s-grad" data-sym="m">m</span><span data-sym="fix">1 − <span class="s-neutral">β₁</span><sup><i>t</i></sup></span></span></span>
+    <span class="eq"><span class="s-grad" data-sym="sHat">ŝ</span> = <span class="frac"><span class="s-grad" data-sym="s">s</span><span data-sym="fix">1 − <span class="s-neutral">β₂</span><sup><i>t</i></sup></span></span></span>
+    <span class="eq"><span class="s-param" data-sym="wNew">w</span> ← <span class="s-param" data-sym="w">w</span> − <span data-sym="move"><span class="s-grad" data-sym="eta">η</span> · <span class="frac"><span class="s-grad" data-sym="mHat">m̂</span><span data-sym="root">√<span class="s-grad" data-sym="sHat">ŝ</span> + <span class="s-neutral" data-sym="eps">ε</span></span></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-grad">g</dt><dd>this step's gradient for <b>one knob</b>. Everything here happens per knob.</dd>
+    <dt class="s-grad">m</dt><dd>running average of <span class="s-grad">g</span>: <b>which way</b>, smoothed. Same idea as momentum, but averaged (× ( 1 − <span class="s-neutral">β₁</span> )), so no 1 / ( 1 − β ) boost. <span class="s-neutral">β₁</span> = 0.9.</dd>
+    <dt class="s-grad">s</dt><dd>running average of <span class="s-grad">g</span>²: <b>how big</b> this knob's gradients usually are. <span class="s-neutral">β₂</span> = 0.999. (Papers call it <i>v</i>.)</dd>
+    <dt><span class="s-grad">m̂</span>, <span class="s-grad">ŝ</span></dt><dd><b>warm-up fix.</b> Both averages start at 0, so early values are too small. Dividing by <span class="mexpr">1 − β<sup>t</sup></span> corrects that. After many steps it is ÷ 1.</dd>
+    <dt><span class="s-grad">m̂</span> / √<span class="s-grad">ŝ</span></dt><dd>direction ÷ typical size. Roughly between −1 and +1 for <b>every</b> knob, however big its raw gradient.</dd>
+    <dt class="s-neutral">ε</dt><dd>a tiny number (10⁻⁸). Only prevents ÷ 0.</dd>
+    <dt class="s-grad">η</dt><dd>now simply "about how far one knob moves per step"</dd>
+  </dl>
+
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg class="map-svg" id="adam-map" viewBox="0 0 560 506" role="img" aria-label="Adam path against plain gradient descent and momentum"></svg>
+        <p class="stage-caption"><span class="s-neutral">┅</span> plain GD η 0.10 · <span class="s-run2">┅</span> momentum β 0.7 · <span class="s-param">━</span> Adam</p></div>
+      <div>
+        <div id="adam-eta"></div>
+        <div class="table-scroll"><table class="nums">
+          <tr><th>per knob</th><th class="r s-param">w</th><th class="r s-param">b</th></tr>
+          <tr><td>gradient <span class="s-grad">g</span></td><td class="r s-grad" id="ad-g0"></td><td class="r s-grad" id="ad-g1"></td></tr>
+          <tr><td>direction <span class="s-grad">m̂</span></td><td class="r s-grad" id="ad-m0"></td><td class="r s-grad" id="ad-m1"></td></tr>
+          <tr><td>typical size √<span class="s-grad">ŝ</span></td><td class="r s-grad" id="ad-s0"></td><td class="r s-grad" id="ad-s1"></td></tr>
+          <tr><td><b>Adam step</b> η·m̂/√ŝ</td><td class="r s-grad" id="ad-d0"></td><td class="r s-grad" id="ad-d1"></td></tr>
+          <tr><td class="muted">plain GD step η·g</td><td class="r muted" id="ad-p0"></td><td class="r muted" id="ad-p1"></td></tr>
+        </table></div>
+        <p class="muted small">The table shows the step just taken (step <b id="adam-step">0</b>). Loss <b class="s-loss" id="adam-loss"></b></p>
+        <table class="nums">
+          <tr><th></th><th class="r">steps to the bottom</th></tr>
+          <tr><td><i class="swatch c-neutral"></i>plain GD</td><td class="r" id="adam-n-gd"></td></tr>
+          <tr><td><i class="swatch c-run2"></i>momentum</td><td class="r" id="adam-n-mom"></td></tr>
+          <tr><td><i class="swatch c-param"></i>Adam</td><td class="r" id="adam-n-adam"></td></tr>
+        </table>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="adam-run">▶ Run Adam</button>
+      <button id="adam-one">Step ×1</button>
+      <button id="adam-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="adam-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>Read the table</strong>
+    <ol>
+      <li>Reset, then <b>Step ×1</b>. The raw gradients differ (w ≈ −7.6, b ≈ −5.7). Plain GD would move w a third further than b.
+        Adam moves <b>both by exactly η</b>. Size is divided away, only the direction is left.</li>
+      <li>Keep stepping. The path starts as a straight diagonal: equal steps on both knobs.</li>
+      <li>Run to the end. Adam is <b>not</b> the fastest here. Read on.</li>
+    </ol>
+  </div>
+  <div class="callout warn">
+    <strong>Honest result: on this small bowl, momentum wins</strong>
+    Two knobs with similar gradient sizes do not need per-knob steps. Adam earns its place in <b>deep networks</b>:
+    millions of knobs, layers whose gradients differ by factors of 1000, flat plateaus. There one η can never fit all,
+    and Adam "just works" with η ≈ 0.001. It is the default optimizer for LLMs (as <b>AdamW</b>, Adam plus weight decay; see 02-05).
+    You will see Adam win on a plateau in the next section.
+  </div>
+  <div class="callout why">
+    <strong>DevOps twin: per-service autoscaling</strong>
+    Plain GD is one global scaling factor for every service. Adam watches each service's own traffic history and scales each one by its own normal.
+  </div>
+
+  <!-- ─────────────────────────────── 7. Landscapes -->
+  <h2>7. Bumpy landscapes: local minima, plateaus, saddle points</h2>
+  <p>The house bowl has one bottom. Neural-network losses do not. Gradient descent only feels the local slope, so it can stop in the wrong place.</p>
+  <div class="grid">
+    <div class="card"><h4>Local minimum</h4><p>A dip that is not the deepest one. Slope = 0, so plain GD stays.</p></div>
+    <div class="card"><h4>Plateau</h4><p>Almost flat. Slope ≈ 0, so steps are tiny. Training looks frozen.</p></div>
+    <div class="card"><h4>Saddle point</h4><p>A mountain pass: a minimum in one direction, a maximum in another. Slope = 0 exactly on the pass.</p></div>
+  </div>
+
+  <h3>One knob: hill, dip, plateau, valley</h3>
+  <div class="card">
+    <div class="stage"><svg class="map-svg" id="land-svg" viewBox="0 0 640 300" role="img" aria-label="A bumpy one-dimensional loss curve with a ball"></svg>
+      <p class="stage-caption">Click the curve to place the <span class="s-param">●</span> ball. η = 0.1 for every optimizer.</p></div>
+    <div class="btn-row pick" id="land-opt">
+      <span class="muted small">Optimizer:</span>
+      <button data-opt="gd">plain GD</button>
+      <button data-opt="momentum">momentum β 0.9</button>
+      <button data-opt="adam">Adam</button>
+      <button data-opt="noise">GD + noise (like SGD)</button>
+    </div>
+    <div class="btn-row">
+      <span class="muted small">Start:</span>
+      <button id="land-hill">on the hill (w = 0.3)</button>
+      <button id="land-plat">on the plateau (w = 4.4)</button>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="land-run">▶ Roll</button>
+      <button id="land-reset">↺ Reset</button>
+      <span class="muted small">step <b id="land-step">0</b> · loss <b class="s-loss" id="land-loss"></b> · slope <b class="s-grad" id="land-slope"></b></span>
+    </div>
+    <p class="status muted" id="land-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>Four optimizers, two starts</strong>
+    <ol>
+      <li><b>Hill + plain GD</b>: rolls into the first dip and stops. Stuck in a local minimum.</li>
+      <li><b>Hill + momentum</b>: the heavy ball has enough speed to roll over the bump, across the plateau and into the deep valley.</li>
+      <li><b>Hill + GD + noise</b>: press Roll several times. Some runs get kicked out of the dip onto the plateau, some stay. Pure luck, and it never sits still.</li>
+      <li><b>Plateau + plain GD</b>: slope ≈ 0.05, so it crawls. <b>Plateau + Adam</b>: steady steps of about η, twice as fast.
+        A tiny gradient divided by its own tiny size is still about 1.</li>
+    </ol>
+  </div>
+
+  <h3>Two knobs: the saddle point</h3>
+  <p>Loss <span class="mexpr"><span class="s-loss">L</span> = <span class="s-param">w₁</span>² + ½ ( <span class="s-param">w₂</span>² − 1 )²</span>.
+    Two valleys (★) with a pass (✕) between them. On the pass the gradient is exactly [0, 0].</p>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg class="map-svg" id="sad-map" viewBox="0 0 560 456" role="img" aria-label="Loss map with a saddle point between two minima"></svg>
+        <p class="stage-caption">Click the map to choose a start. Dark = low loss.</p></div>
+      <div>
+        <div class="stage"><svg id="sad-loss" viewBox="0 0 360 210" role="img" aria-label="Loss per step near the saddle point"></svg></div>
+        <div class="btn-row pick" id="sad-opt">
+          <button data-opt="gd">plain GD</button>
+          <button data-opt="noise">GD + noise</button>
+          <button data-opt="adam">Adam</button>
+        </div>
+        <div class="btn-row">
+          <span class="muted small">Start:</span>
+          <button id="sad-ridge">exactly on the ridge</button>
+          <button id="sad-nudge">a hair off (0.001)</button>
+        </div>
+        <div class="readout small"><span>step <b id="sad-step">0</b></span><span>loss <b class="s-loss" id="sad-l"></b></span><span>|gradient| <b class="s-grad" id="sad-g"></b></span></div>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="sad-run">▶ Run</button>
+      <button id="sad-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="sad-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>The fake finish</strong>
+    <ol>
+      <li><b>Exactly on the ridge + plain GD</b>: it slides to ✕ and stops. Gradient 0, loss flat. It looks trained. It is not.</li>
+      <li><b>A hair off + plain GD</b>: the loss curve drops, sits flat for about 20 steps, then drops <b>again</b>. That flat part is the saddle.</li>
+      <li><b>Exactly on the ridge + GD + noise</b>: the noise pushes it off the pass. This is the free bonus of mini-batches.</li>
+      <li><b>A hair off + Adam</b>: no flat part at all. The tiny sideways gradient is scaled up to a full step.</li>
+    </ol>
+  </div>
+  <div class="callout">
+    <strong>What this means for big models</strong>
+    With millions of knobs, true local minima are rare: <b>every</b> direction would have to curve up at once. Saddles and plateaus are the common trap.
+    Noise (mini-batches), momentum and Adam get through them. And a flat loss curve does not prove you are done.
+  </div>
+
+  <!-- ─────────────────────────────── 8. When to stop -->
+  <h2>8. When to stop</h2>
+  <p>Gradient descent never says "finished". You decide. Two signals:</p>
+  <div class="grid">
+    <div class="card"><h4>1 · The training loss flattens</h4><p>More steps buy almost nothing. Cheap check, but remember the saddle: flat is not always done.</p></div>
+    <div class="card"><h4>2 · The validation loss turns up</h4><p>Loss on data the model <b>never trained on</b>. When it rises while training loss still falls, the model has started to memorize. Stop here. This is <b>early stopping</b>.</p></div>
+  </div>
+  <div class="card">
+    <div class="stage"><svg id="stop-svg" viewBox="0 0 640 320" role="img" aria-label="Training and validation loss curves with the early stopping point"></svg>
+      <p class="stage-caption"><span class="s-train">━</span> training loss · <span class="s-val">┅</span> validation loss ·
+        ○ best checkpoint · │ stop · gray = epochs you did not pay for (faint = what would have happened). <span class="muted">(Illustration; real curves in 02-05.)</span></p></div>
+    <div class="controls"><div id="stop-pat"></div></div>
+    <div class="readout">
+      <span>best epoch <b id="stop-best"></b></span>
+      <span>stopped at <b id="stop-at"></b></span>
+      <span>epochs saved <b class="s-pred" id="stop-saved"></b></span>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="stop-run">↻ Replay</button>
+      <button id="stop-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="stop-status"></p>
+  </div>
+  <pre><code>best, waited = inf, 0
+for epoch in range(max_epochs):
+    train_one_epoch()
+    val = validation_loss()
+    if val &lt; best:
+        best, waited = val, 0
+        save_checkpoint()          # keep the best model so far
+    else:
+        waited += 1
+        if waited &gt;= patience:     # no new best for `patience` epochs
+            break
+load_checkpoint()                  # roll back to the best one</code></pre>
+  <dl class="legend">
+    <dt>patience</dt><dd>how many epochs without a new best you tolerate before stopping</dd>
+    <dt>checkpoint</dt><dd>the knobs saved to disk at the best epoch. You ship that one, not the last one.</dd>
+  </dl>
+  <div class="tryit">
+    <strong>Tune the patience</strong>
+    <ol>
+      <li>Patience 1. The validation curve is a bit noisy, so one unlucky epoch stops the run at epoch 10, far too early.</li>
+      <li>Patience 10. It rides out the noise, finds the true best epoch, and still saves about half of the run.</li>
+      <li>Patience 40. Correct answer, but you paid for 40 useless epochs.</li>
+    </ol>
+  </div>
+  <div class="callout why">
+    <strong>DevOps twin: last known good</strong>
+    Early stopping is a rollback policy. Keep an artifact of the best build, watch a health metric the build did not optimize for,
+    and when it degrades for N checks in a row, stop the rollout and ship the last known good. Why validation loss rises at all is lesson 02-05.
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Batch</b> = B samples for one gradient. <b>Step</b> = one update. <b>Epoch</b> = every sample seen once = ⌈n / B⌉ steps.</li>
+      <li>Batch GD: exact but one step per epoch. <b>SGD</b> (B = 1): cheap, noisy. <b>Mini-batch</b>: the practical middle.</li>
+      <li>A batch gradient is a noisy estimate of the true one. Far away the noise is harmless. Near the bottom it causes jitter.</li>
+      <li>A <b>schedule</b> changes <span class="s-grad">η</span> over time: big steps first, small steps last. Warmup + cosine is the LLM default.</li>
+      <li><b>Momentum</b>: <span class="mexpr"><span class="s-grad">v</span> ← <span class="s-neutral">β</span><span class="s-grad">v</span> + <span class="s-grad">∇</span><span class="s-loss">L</span></span>, <span class="mexpr"><span class="s-param">w</span> ← <span class="s-param">w</span> − <span class="s-grad">η</span><span class="s-grad">v</span></span>. Zig-zags cancel, consistent directions add up to 1/(1 − β).</li>
+      <li><b>Adam</b>: momentum ÷ typical gradient size, per knob. Every knob moves about <span class="s-grad">η</span> per step. The default for deep nets.</li>
+      <li>Local minima, plateaus and <b>saddle points</b> all have slope ≈ 0. Noise, momentum and Adam help to get past them.</li>
+      <li>Stop when the <b>validation</b> loss stops improving (early stopping), and keep the best checkpoint.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/02-03_gradient_descent_deep_dive.py</code></strong><br>
+    You code mini-batches, the epoch loop, step decay, momentum and Adam, then race them on the same 12 houses.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="02-02-loss-functions.html"><small>◀ Previous</small>02-02 · Loss functions</a>
+    <a class="next" href="02-04-logistic-regression.html"><small>Next ▶</small>02-04 · Logistic regression</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, clamp, math, fmt, svg, el, rng, shuffled, heatUrl, pointerToData, player, pressOne } = AiLab;
+  AiLab.arrowhead();
+  const pair = (v, d = 2) => `${fmt(v[0], d)}, ${fmt(v[1], d)}`;
+  /* Live numbers of the widgets, for the formula explainers at the end of this script. */
+  const LIVE = {}, EX = {};
+  const follow = (name, numbers, also) => { LIVE[name] = numbers; for (const key of [name, also]) if (EX[key]) EX[key].refresh(); };
+
+  /* Same 12 houses as lessons 00-02 and 01-05. x = size in 100 m², y = price in $100k. */
+  const SIZES_M2 = [45, 60, 70, 85, 95, 110, 120, 135, 150, 165, 180, 195];
+  const PRICES_K = [155, 150, 200, 245, 225, 265, 320, 295, 355, 400, 380, 450];
+  const HOUSES = SIZES_M2.map((size, i) => ({ x: size / 100, y: PRICES_K[i] / 100 }));
+  const N = HOUSES.length;
+  const BEST = math.bestFit(HOUSES);
+  const BEST_LOSS = math.mse(HOUSES, BEST.w, BEST.b);
+  const loss = (w, b) => math.mse(HOUSES, w, b);
+  const gradVec = (theta, rows = HOUSES) => { const g = math.gradient(rows, theta[0], theta[1]); return [g.dw, g.db]; };
+
+  /* Random numbers are seeded (AiLab.rng), so every run can be replayed exactly. */
+  const bellNoise = (random) => (random() + random() + random() - 1.5) * 2;   // roughly normal, std ≈ 1
+
+  /* ── Optimizers. theta and g are arrays (one entry per knob). step() returns the new theta. ── */
+  const ADAM = { b1: 0.9, b2: 0.999, eps: 1e-8 };
+  function optimizer(kind, options = {}) {
+    const state = { t: 0, v: null, m: null, s: null, delta: null };
+    return {
+      state,
+      step(theta, g, lr) {
+        state.t += 1;
+        if (kind === "momentum") {
+          state.v = g.map((gi, i) => options.beta * (state.v ? state.v[i] : 0) + gi);      // v ← βv + ∇L
+          state.delta = state.v.map((vi) => lr * vi);                                        // w ← w − ηv
+        } else if (kind === "adam") {
+          state.m = g.map((gi, i) => ADAM.b1 * (state.m ? state.m[i] : 0) + (1 - ADAM.b1) * gi);
+          state.s = g.map((gi, i) => ADAM.b2 * (state.s ? state.s[i] : 0) + (1 - ADAM.b2) * gi * gi);
+          state.mHat = state.m.map((mi) => mi / (1 - ADAM.b1 ** state.t));
+          state.sHat = state.s.map((si) => si / (1 - ADAM.b2 ** state.t));
+          state.delta = state.mHat.map((mi, i) => lr * mi / (Math.sqrt(state.sHat[i]) + ADAM.eps));
+        } else {
+          state.delta = g.map((gi) => lr * gi);                                              // plain GD
+        }
+        return theta.map((value, i) => value - state.delta[i]);
+      },
+    };
+  }
+  /* Full-batch descent on the house bowl. Returns every point of the path and how it ended. */
+  function descend(kind, options, lr, start = [0, 0], maxSteps = 300) {
+    const opt = optimizer(kind, options);
+    let theta = [...start], end = "slow";
+    const points = [{ theta, g: gradVec(theta), state: null }];
+    for (let k = 0; k < maxSteps; k += 1) {
+      const g = gradVec(theta), next = opt.step(theta, g, lr);
+      const moved = Math.hypot(next[0] - theta[0], next[1] - theta[1]);
+      theta = next;
+      points.push({ theta, g: gradVec(theta), used: g, state: JSON.parse(JSON.stringify(opt.state)) });
+      if (!Number.isFinite(theta[0]) || Math.abs(theta[0] - BEST.w) > 8 || Math.abs(theta[1] - BEST.b) > 8) { end = "diverged"; break; }
+      if (Math.hypot(...gradVec(theta)) < 0.02 && moved < 0.01) { end = "bottom"; break; }
+    }
+    return { points, end, steps: points.length - 1 };
+  }
+  const stepsLabel = (run) => ({ bottom: `${run.steps}`, slow: `${run.steps}+ (not there yet)`, diverged: "diverged" }[run.end]);
+
+  /* ── Contour map of the house loss (same construction as 01-05: the contours are exact ellipses) ── */
+  const R = { wMin: -0.5, wMax: 4.5, bMin: -1.75, bMax: 2.75 };
+  const MAP_PAD = { left: 46, right: 14, top: 16, bottom: 40 };
+  const LEVELS = [0.2, 1, 3, 6, 10, 15, 21];
+  const HOUSE_WIN = { xMin: R.wMin, xMax: R.wMax, yMin: R.bMin, yMax: R.bMax };
+  const HOUSE_BOWL = AiLab.bowl(HOUSES.map((h) => [h.x, 1]), [BEST.w, BEST.b], BEST_LOSS);   // rows [x, 1]: w is multiplied by x, b by 1
+  const HOUSE_HEAT = heatUrl(100, 90, HOUSE_WIN, loss, (value) => Math.sqrt(value / 30));
+  /* The map gives toData(event) → [w, b] and pt([w, b]) → "x,y". */
+  const createMap = (svgNode) => AiLab.contourMap(svgNode, HOUSE_BOWL, { ...HOUSE_WIN, xTicks: [0, 1, 2, 3, 4], yTicks: [-1, 0, 1, 2],
+    xLabel: "w (slope knob)", yLabel: "b (intercept knob)", pad: MAP_PAD, levels: LEVELS, heat: HOUSE_HEAT });
+  function setArrow(node, map, from, to, minLength = 5) {
+    const tooShort = Math.hypot(map.x(to[0]) - map.x(from[0]), map.y(to[1]) - map.y(from[1])) < minLength;
+    node.setAttribute("d", tooShort ? "" : `M${map.pt(from)} L${map.pt(to)}`);
+  }
+  /* Loss plot with a log-scaled y axis. p.ly(value) gives the pixel y.
+     Kept here (not AiLab.plot's yLog) because this one draws its gridlines on top of the curves. */
+  function logPlot(svgNode, { xMax, xTicks, xLabel, levels }) {
+    const lo = Math.log10(levels[0]), hi = Math.log10(levels.at(-1));
+    const p = AiLab.plot(svgNode, { xMin: 0, xMax, yMin: lo, yMax: hi, xTicks, yTicks: [], xLabel, yLabel: "loss",
+      pad: { left: 52, right: 22, top: 12, bottom: 40 } });
+    for (const level of levels) {
+      const y = p.y(Math.log10(level));
+      svg("line", { class: "gridline", x1: p.x(0), x2: p.x(xMax), y1: y, y2: y }, svgNode);
+      svg("text", { class: "tick", x: p.x(0) - 7, y: y + 4, "text-anchor": "end" }, svgNode).textContent = level;
+    }
+    p.ly = (value) => p.y(Math.log10(clamp(value, levels[0], levels.at(-1))));
+    return p;
+  }
+  /* ── 1. The queue: batch, step, epoch ── */
+  {
+    const SIZES = [1, 2, 3, 4, 5, 6, 12], MAX_EPOCHS = 3;
+    const row = $("q-row"), status = $("q-status");
+    let random, order, done, step, epoch, seen, needShuffle;
+    const batchSize = () => SIZES[sizeSlider.value];
+    const batchCount = () => Math.ceil(N / batchSize());
+    function build() {
+      row.innerHTML = "";
+      for (let s = 0; s < N; s += batchSize()) {
+        const group = el("div", "q-batch");
+        order.slice(s, s + batchSize()).forEach((house) => group.append(el("span", "q-tile", String(house + 1))));
+        row.append(group);
+      }
+    }
+    function render() {
+      [...row.children].forEach((group, k) => { group.classList.toggle("on", k === done - 1); group.classList.toggle("done", k < done - 1); });
+      setText("q-step", step); setText("q-seen", seen); setText("q-epoch", epoch);
+      setText("q-b", batchSize()); setText("q-per", batchCount());
+      follow("epoch", { B: batchSize() });
+    }
+    function stepOnce() {
+      if (needShuffle) {
+        order = shuffled(N, random); done = 0; needShuffle = false; build(); render();
+        status.textContent = `Epoch ${epoch + 1} starts: the queue is replayed in a new random order.`;
+        return true;
+      }
+      const size = Math.min(batchSize(), N - done * batchSize());
+      done += 1; step += 1; seen += size;
+      status.textContent = `Step ${step}: read ${size} house${size > 1 ? "s" : ""} → 1 gradient → 1 update of the knobs.`;
+      if (done === batchCount()) {
+        epoch += 1; needShuffle = true;
+        status.textContent += ` Every house seen once: epoch ${epoch} is finished.`;
+      }
+      render();
+      return epoch < MAX_EPOCHS;
+    }
+    const play = player($("q-run"), "▶ Play", stepOnce, () => 520);
+    function reset() {
+      play.stop();
+      random = rng(11); order = [...Array(N).keys()];
+      done = 0; step = 0; epoch = 0; seen = 0; needShuffle = false;
+      build(); render();
+      status.textContent = "12 houses wait in the queue. Dashed boxes = the batches.";
+    }
+    const sizeSlider = AiLab.slider($("q-size"), { symbol: "B", label: "batch size", kind: "neutral", min: 0, max: SIZES.length - 1, step: 1, value: 3,
+      format: (index) => String(SIZES[index]), onInput: reset });
+    $("q-run").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (epoch >= MAX_EPOCHS) reset(); play.start(); });
+    $("q-one").addEventListener("click", () => { play.stop(); if (epoch >= MAX_EPOCHS) reset(); stepOnce(); });
+    $("q-reset").addEventListener("click", () => { sizeSlider.reset(); reset(); });
+    reset();
+  }
+
+  /* ── 2. Per-house votes ── */
+  {
+    const START = [3.4, 1.9], SCALE = 0.06;
+    const map = createMap($("vote-map"));
+    const votes = HOUSES.map(() => svg("path", { class: "vote" }, map.layer));
+    const batchArrow = svg("path", { class: "vote-batch", "marker-end": "url(#arrowhead)" }, map.layer);
+    const fullArrow = svg("path", { class: "vote-full", "marker-end": "url(#arrowhead)" }, map.layer);
+    const ball = svg("circle", { class: "ball", r: 9 }, map.layer);
+    let theta, picked, random = rng(5);
+    const tip = (g) => [theta[0] - g[0] * SCALE, theta[1] - g[1] * SCALE];
+    function render() {
+      const size = sizeSlider.value;
+      const single = HOUSES.map((house) => gradVec(theta, [house]));
+      const full = gradVec(theta), batch = gradVec(theta, picked.map((i) => HOUSES[i]));
+      votes.forEach((node, i) => { setArrow(node, map, theta, tip(single[i]), 2); node.classList.toggle("on", picked.includes(i)); });
+      setArrow(fullArrow, map, theta, tip(full));
+      setArrow(batchArrow, map, theta, tip(batch));
+      ball.setAttribute("cx", map.x(theta[0])); ball.setAttribute("cy", map.y(theta[1]));
+      const cos = (full[0] * batch[0] + full[1] * batch[1]) / (Math.hypot(...full) * Math.hypot(...batch) || 1);
+      const angle = Math.acos(clamp(cos, -1, 1)) * 180 / Math.PI;
+      setText("vote-angle", `${fmt(angle, 0)}°`);
+      follow("batch", { theta: [...theta], picked: [...picked] });
+      const status = $("vote-status");
+      status.className = "status " + (angle < 15 ? "good" : angle > 60 ? "bad" : "muted");
+      status.textContent = size === N ? "B = 12: the batch is all the data. The two arrows are the same."
+        : angle < 15 ? `${size === 1 ? "This 1 house points" : `These ${size} houses point`} almost exactly downhill. Good enough to step on.`
+        : angle > 90 ? "This batch points more than 90° away: the step would go uphill on the full loss."
+        : angle > 60 ? "Far off. A step on this batch barely helps the full loss."
+        : "Roughly the right way, but not exact. That is the SGD noise.";
+    }
+    function draw() { picked = shuffled(N, random).slice(0, sizeSlider.value); render(); }
+    const sizeSlider = AiLab.slider($("vote-size"), { symbol: "B", label: "houses in the batch", kind: "neutral", min: 1, max: 12, step: 1, value: 1,
+      format: (v) => String(v), onInput: draw });
+    let dragging = false;
+    const node = $("vote-map");
+    const move = (event) => { theta = map.toData(event); render(); };
+    node.addEventListener("pointerdown", (event) => { dragging = true; move(event); });
+    node.addEventListener("pointermove", (event) => { if (dragging) move(event); });
+    ["pointerup", "pointercancel", "pointerleave"].forEach((name) => node.addEventListener(name, () => { dragging = false; }));
+    $("vote-draw").addEventListener("click", draw);
+    $("vote-far").addEventListener("click", () => { theta = [0.3, -0.6]; draw(); });
+    $("vote-near").addEventListener("click", () => { theta = [BEST.w + 0.25, BEST.b - 0.1]; draw(); });
+    $("vote-reset").addEventListener("click", () => { theta = [...START]; random = rng(5); sizeSlider.reset(); draw(); });
+    theta = [...START]; draw();
+  }
+
+  /* ── 3. The race ── */
+  {
+    const RATE = 0.05, EPOCHS = 20, TICKS = EPOCHS * N, MINI = [2, 3, 4, 6];
+    const map = createMap($("race-map"));
+    const plot = logPlot($("race-loss"), { xMax: EPOCHS, xTicks: [0, 5, 10, 15, 20], xLabel: "epochs (passes over the data)", levels: [0.03, 0.1, 0.3, 1, 3, 10] });
+    svg("line", { class: "dash-ref", x1: plot.x(0), x2: plot.x(EPOCHS), y1: plot.ly(BEST_LOSS), y2: plot.ly(BEST_LOSS) }, plot.layer);
+    const KINDS = [{ name: "batch", cls: "c-param", size: () => N }, { name: "SGD", cls: "c-run2", size: () => 1 },
+      { name: "mini-batch", cls: "c-run3", size: () => MINI[sizeSlider.value] }];
+    const draw = KINDS.map((kind) => ({
+      path: svg("polyline", { class: `path ${kind.cls}` }, map.layer),
+      curve: svg("polyline", { class: `loss-line ${kind.cls}` }, plot.layer),
+    }));
+    const balls = KINDS.map((kind) => svg("circle", { class: `runner ${kind.cls}`, r: 8 }, map.layer));
+    const status = $("race-status");
+    let seed = 7, random, order, tick, runners;
+    function render() {
+      runners.forEach((runner, i) => {
+        draw[i].path.setAttribute("points", runner.trail.map(map.pt).join(" "));
+        draw[i].curve.setAttribute("points", runner.history.map((h) => `${plot.x(h.epoch)},${plot.ly(h.loss)}`).join(" "));
+        balls[i].setAttribute("cx", map.x(runner.theta[0])); balls[i].setAttribute("cy", map.y(runner.theta[1]));
+        setText(`race-u${i}`, runner.updates); setText(`race-l${i}`, fmt(loss(...runner.theta), 3));
+      });
+      setText("race-bm", KINDS[2].size()); setText("race-seen", tick); setText("race-epoch", Math.floor(tick / N));
+    }
+    function tickOnce() {
+      if (tick >= TICKS) return false;
+      const slot = tick % N;
+      if (slot === 0) order = shuffled(N, random);
+      const house = HOUSES[order[slot]];
+      tick += 1;
+      const moved = [];
+      runners.forEach((runner, i) => {
+        runner.buffer.push(house);
+        if (runner.buffer.length < KINDS[i].size() && slot !== N - 1) return;
+        const g = gradVec(runner.theta, runner.buffer);                // gradient on this batch only
+        runner.theta = [runner.theta[0] - RATE * g[0], runner.theta[1] - RATE * g[1]];
+        runner.buffer = []; runner.updates += 1; runner.trail.push(runner.theta);
+        runner.history.push({ epoch: tick / N, loss: loss(...runner.theta) });
+        moved.push(KINDS[i].name);
+      });
+      render();
+      status.className = "status muted";
+      status.textContent = tick >= TICKS
+        ? `20 epochs. Same data read by all. Updates: batch ${runners[0].updates}, SGD ${runners[1].updates}, mini-batch ${runners[2].updates}. Best possible loss: ${fmt(BEST_LOSS, 3)}.`
+        : `House ${order[slot] + 1} read (${slot + 1} of 12 in this epoch). ${moved.length ? `Updated: ${moved.join(", ")}.` : "Nobody has a full batch yet."}`;
+      return tick < TICKS;
+    }
+    const play = player($("race-run"), "▶ Race", tickOnce, () => (tick <= 24 ? 170 : 28));
+    function reset() {
+      play.stop();
+      random = rng(seed); tick = 0;
+      runners = KINDS.map(() => ({ theta: [0, 0], buffer: [], updates: 0, trail: [[0, 0]], history: [{ epoch: 0, loss: loss(0, 0) }] }));
+      render();
+      status.className = "status muted";
+      status.textContent = "All three start at w = 0, b = 0.";
+    }
+    const sizeSlider = AiLab.slider($("race-size"), { symbol: "B", label: "mini-batch size", kind: "neutral", min: 0, max: MINI.length - 1, step: 1, value: 2,
+      format: (index) => String(MINI[index]), onInput: reset });
+    $("race-run").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (tick >= TICKS) reset(); play.start(); });
+    $("race-one").addEventListener("click", () => { play.stop(); if (tick >= TICKS) reset(); tickOnce(); });
+    $("race-reset").addEventListener("click", () => { seed = 7; sizeSlider.reset(); reset(); });
+    $("race-seed").addEventListener("click", () => { seed += 1; reset(); play.start(); });
+    reset();
+  }
+
+  /* ── 4. Learning-rate schedules ── */
+  {
+    const EPOCHS = 20, TOTAL = EPOCHS * N, WARMUP = 2 * N, SEED = 7;
+    const SCHEDULES = {
+      const: (t, base) => base,
+      step: (t, base) => base * 0.5 ** Math.floor(t / (5 * N)),
+      cos: (t, base) => (t < WARMUP ? base * (t + 1) / WARMUP : base * 0.5 * (1 + Math.cos(Math.PI * (t - WARMUP) / (TOTAL - WARMUP)))),
+    };
+    const NAMES = { const: "constant", step: "step decay", cos: "warmup + cosine" };
+    const grid = $("sched-grid"), status = $("sched-status");
+    const mini = {};
+    grid.querySelectorAll(".sched").forEach((button) => {
+      const node = button.querySelector("svg"), key = button.dataset.sched;
+      const x = (t) => 14 + t / TOTAL * 176, y = (f) => 88 - f * 74;
+      svg("path", { class: "axis", d: `M14,8 V88 H192` }, node);
+      const points = [];
+      for (let t = 0; t < TOTAL; t += 1) points.push(`${x(t)},${y(SCHEDULES[key](t, 1))}`);
+      svg("polyline", { class: "sched-line", points: points.join(" ") }, node);
+      svg("text", { x: 190, y: 99, "text-anchor": "end", style: "font-size:10px" }, node).textContent = "step →";
+      svg("text", { x: 2, y: 16, style: "font-size:11px" }, node).textContent = "η";
+      mini[key] = { x, y, dot: svg("circle", { class: "sched-dot", r: 5, cx: x(0), cy: y(SCHEDULES[key](0, 1)) }, node) };
+      button.addEventListener("click", () => { selected = key; reset(); play.start(); });
+    });
+    const map = createMap($("sched-map"));
+    const path = svg("polyline", { class: "path c-param" }, map.layer);
+    const ball = svg("circle", { class: "ball", r: 9 }, map.layer);
+    let selected = "const", run, k;
+
+    /* SGD with B = 1 and the same shuffle for every schedule → only η(t) differs. */
+    function simulate(key, base) {
+      const random = rng(SEED), schedule = SCHEDULES[key];
+      let theta = [0, 0], order = [];
+      const points = [{ theta, lr: schedule(0, base) }];
+      for (let t = 0; t < TOTAL; t += 1) {
+        if (t % N === 0) order = shuffled(N, random);
+        const g = gradVec(theta, [HOUSES[order[t % N]]]), lr = schedule(t, base);
+        theta = [theta[0] - lr * g[0], theta[1] - lr * g[1]];
+        points.push({ theta, lr });
+      }
+      const tail = points.slice(-2 * N).reduce((sum, point) => sum + loss(...point.theta), 0) / (2 * N);
+      return { points, tail };
+    }
+    function render() {
+      const point = run.points[k];
+      path.setAttribute("points", run.points.slice(0, k + 1).map((q) => map.pt(q.theta)).join(" "));
+      ball.setAttribute("cx", map.x(point.theta[0])); ball.setAttribute("cy", map.y(point.theta[1]));
+      const t = Math.min(k, TOTAL - 1), now = SCHEDULES[selected](t, etaSlider.value);
+      for (const key of Object.keys(mini)) {
+        const tt = key === selected ? t : 0;
+        mini[key].dot.setAttribute("cx", mini[key].x(tt)); mini[key].dot.setAttribute("cy", mini[key].y(SCHEDULES[key](tt, 1)));
+        mini[key].dot.style.display = key === selected ? "" : "none";
+      }
+      setText("sched-step", k); setText("sched-now", fmt(now, 3)); setText("sched-loss", fmt(loss(...point.theta), 3));
+      follow("sched", { t, base: etaSlider.value, key: selected, at: SCHEDULES });
+    }
+    function compare() {
+      for (const key of Object.keys(SCHEDULES)) setText(`sched-r-${key}`, fmt(simulate(key, etaSlider.value).tail, 3));
+    }
+    const play = player($("sched-run"), "▶ Run", () => {
+      if (k >= TOTAL) return false;
+      k += 1; render();
+      if (k >= TOTAL) {
+        const extra = run.tail - BEST_LOSS;
+        status.className = "status " + (extra < 0.005 ? "good" : "slow");
+        status.textContent = extra < 0.005
+          ? `${NAMES[selected]}: settled. Average loss at the end ${fmt(run.tail, 3)}, best possible ${fmt(BEST_LOSS, 3)}. Small last steps cannot bounce.`
+          : `${NAMES[selected]}: still rattling. Average loss at the end ${fmt(run.tail, 3)}, best possible ${fmt(BEST_LOSS, 3)}. The steps never got smaller.`;
+      }
+      return k < TOTAL;
+    }, () => (k < 24 ? 90 : 22));
+    function reset() {
+      play.stop();
+      pressOne(grid, "data-sched", selected);
+      run = simulate(selected, etaSlider.value); k = 0;
+      compare(); render();
+      status.className = "status muted";
+      status.textContent = `${NAMES[selected]} selected. Press Run.`;
+    }
+    const etaSlider = AiLab.slider($("sched-eta"), { symbol: "η₀", label: "base learning rate", kind: "grad", min: 0.05, max: 0.2, step: 0.01, value: 0.15, onInput: reset });
+    setText("sched-best", fmt(BEST_LOSS, 3));
+    $("sched-run").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (k >= TOTAL) reset(); play.start(); });
+    $("sched-reset").addEventListener("click", () => { selected = "const"; etaSlider.reset(); reset(); });
+    reset();
+  }
+
+  /* ── 5. Momentum ── */
+  {
+    const SCALE = 0.12;
+    const map = createMap($("mom-map"));
+    const ghost = svg("polyline", { class: "path ghost c-neutral" }, map.layer);
+    const path = svg("polyline", { class: "path c-param" }, map.layer);
+    const gradArrow = svg("path", { class: "grad-thin", "marker-end": "url(#arrowhead)" }, map.layer);
+    const velArrow = svg("path", { class: "vel-arrow", "marker-end": "url(#arrowhead)" }, map.layer);
+    const ball = svg("circle", { class: "ball", r: 11 }, map.layer);
+    const status = $("mom-status"), presets = $("mom-map").closest(".card");
+    let plain, run, k;
+    function render() {
+      const point = run.points[k], beta = betaSlider.value;
+      const v = point.state ? point.state.v : [0, 0], vNext = [beta * v[0] + point.g[0], beta * v[1] + point.g[1]];
+      path.setAttribute("points", run.points.slice(0, k + 1).map((q) => map.pt(q.theta)).join(" "));
+      ball.setAttribute("cx", map.x(point.theta[0])); ball.setAttribute("cy", map.y(point.theta[1]));
+      setArrow(gradArrow, map, point.theta, [point.theta[0] - point.g[0] * SCALE, point.theta[1] - point.g[1] * SCALE]);
+      setArrow(velArrow, map, point.theta, [point.theta[0] - vNext[0] * SCALE, point.theta[1] - vNext[1] * SCALE]);
+      setText("mom-b", fmt(beta)); setText("mom-v0", pair(v)); setText("mom-g", pair(point.g)); setText("mom-v1", pair(vNext));
+      setText("mom-step", k); setText("mom-loss", fmt(loss(...point.theta), 3));
+      follow("mom", { beta, eta: etaSlider.value, v, g: point.g, theta: point.theta, k, points: run.points }, "boost");
+    }
+    function showEnd() {
+      status.className = "status " + ({ bottom: "good", diverged: "bad", slow: "slow" }[run.end]);
+      const ratio = plain.end === "bottom" && run.end === "bottom" ? plain.steps / run.steps : 0;
+      status.textContent = {
+        diverged: `Diverged after ${run.steps} steps. Lower η or β.`,
+        slow: `${run.steps} steps and still moving. ${betaSlider.value > 0.85 ? "The ball is so heavy it keeps swinging past ★." : "Raise η or β."}`,
+        bottom: betaSlider.value === 0 ? `β = 0 is plain GD: ${run.steps} steps, exactly the gray path.`
+          : ratio >= 1.15 ? `Bottom in ${run.steps} steps. Plain GD with the same η: ${stepsLabel(plain)}. ${fmt(ratio, 1)}× faster.`
+          : ratio > 0 && ratio < 0.87 ? `Bottom in ${run.steps} steps, slower than plain GD (${plain.steps}). Too heavy: it swings around ★.`
+          : `Bottom in ${run.steps} steps. Plain GD with the same η: ${stepsLabel(plain)}.`,
+      }[run.end];
+    }
+    const play = player($("mom-run"), "▶ Roll", () => {
+      if (k >= run.steps) return false;
+      k += 1; render();
+      if (k >= run.steps) showEnd();
+      return k < run.steps;
+    }, () => (k < 12 ? 300 : 55));
+    function reset() {
+      play.stop();
+      const beta = betaSlider.value, eta = etaSlider.value;
+      plain = descend("gd", {}, eta); run = descend("momentum", { beta }, eta); k = 0;
+      ghost.setAttribute("points", plain.points.map((q) => map.pt(q.theta)).join(" "));
+      setText("mom-n-gd", stepsLabel(plain)); setText("mom-n-mom", stepsLabel(run));
+      setText("mom-boost", fmt(1 / (1 - Math.min(beta, 0.99)), 1)); setText("mom-boost-b", fmt(beta));
+      presets.querySelectorAll("[data-mom]").forEach((button) => {
+        const [b, e] = button.dataset.mom.split(",").map(Number);
+        button.setAttribute("aria-pressed", Math.abs(b - beta) < 1e-9 && Math.abs(e - eta) < 1e-9);
+      });
+      render();
+      status.className = "status muted";
+      status.textContent = "Velocity starts at 0, so the first step equals a plain GD step.";
+    }
+    const betaSlider = AiLab.slider($("mom-beta"), { symbol: "β", label: "momentum (memory)", kind: "neutral", min: 0, max: 0.98, step: 0.01, value: 0.7, onInput: reset });
+    const etaSlider = AiLab.slider($("mom-eta"), { symbol: "η", label: "learning rate", kind: "grad", min: 0.01, max: 0.4, step: 0.01, value: 0.1, onInput: reset });
+    presets.querySelectorAll("[data-mom]").forEach((button) => button.addEventListener("click", () => {
+      const [beta, eta] = button.dataset.mom.split(",").map(Number);
+      betaSlider.set(beta); etaSlider.set(eta); reset(); play.start();
+    }));
+    $("mom-run").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (k >= run.steps) reset(); play.start(); });
+    $("mom-one").addEventListener("click", () => { play.stop(); if (k < run.steps) { k += 1; render(); if (k >= run.steps) showEnd(); } });
+    $("mom-reset").addEventListener("click", () => { betaSlider.reset(); etaSlider.reset(); reset(); });
+    reset();
+  }
+
+  /* ── 6. Adam ── */
+  {
+    const GD_RATE = 0.1, MOM_BETA = 0.7;
+    const map = createMap($("adam-map"));
+    const plain = descend("gd", {}, GD_RATE), heavy = descend("momentum", { beta: MOM_BETA }, GD_RATE);
+    svg("polyline", { class: "path ghost c-neutral", points: plain.points.map((q) => map.pt(q.theta)).join(" ") }, map.layer);
+    svg("polyline", { class: "path ghost c-run2", points: heavy.points.map((q) => map.pt(q.theta)).join(" ") }, map.layer);
+    const path = svg("polyline", { class: "path c-param" }, map.layer);
+    const ball = svg("circle", { class: "ball", r: 10 }, map.layer);
+    const status = $("adam-status");
+    let run, k;
+    function render() {
+      const point = run.points[k], state = point.state, eta = etaSlider.value;
+      path.setAttribute("points", run.points.slice(0, k + 1).map((q) => map.pt(q.theta)).join(" "));
+      ball.setAttribute("cx", map.x(point.theta[0])); ball.setAttribute("cy", map.y(point.theta[1]));
+      for (const i of [0, 1]) {
+        setText(`ad-g${i}`, state ? fmt(point.used[i]) : "–");
+        setText(`ad-m${i}`, state ? fmt(state.mHat[i]) : "–");
+        setText(`ad-s${i}`, state ? fmt(Math.sqrt(state.sHat[i])) : "–");
+        setText(`ad-d${i}`, state ? fmt(-state.delta[i], 3) : "–");
+        setText(`ad-p${i}`, state ? fmt(-eta * point.used[i], 3) : "–");
+      }
+      setText("adam-step", k); setText("adam-loss", fmt(loss(...point.theta), 3));
+      follow("adam", { run, k, eta });
+    }
+    function showEnd() {
+      status.className = "status " + ({ bottom: "good", diverged: "bad", slow: "slow" }[run.end]);
+      status.textContent = {
+        bottom: `Adam: bottom in ${run.steps} steps. Plain GD ${stepsLabel(plain)}, momentum ${stepsLabel(heavy)}. Steady, not fastest, on this easy bowl.`,
+        slow: `${run.steps} steps and not at the bottom yet. Each knob moves about η per step, so a small η is slow. Raise it.`,
+        diverged: "Diverged.",
+      }[run.end];
+    }
+    const play = player($("adam-run"), "▶ Run Adam", () => {
+      if (k >= run.steps) return false;
+      k += 1; render();
+      if (k >= run.steps) showEnd();
+      return k < run.steps;
+    }, () => (k < 10 ? 300 : 35));
+    function reset() {
+      play.stop();
+      run = descend("adam", {}, etaSlider.value); k = 0;
+      setText("adam-n-gd", stepsLabel(plain)); setText("adam-n-mom", stepsLabel(heavy)); setText("adam-n-adam", stepsLabel(run));
+      render();
+      status.className = "status muted";
+      status.textContent = "Press Step ×1 and compare the two bottom rows of the table.";
+    }
+    const etaSlider = AiLab.slider($("adam-eta"), { symbol: "η", label: "Adam learning rate", kind: "grad", min: 0.02, max: 0.5, step: 0.01, value: 0.2, onInput: reset });
+    $("adam-run").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (k >= run.steps) reset(); play.start(); });
+    $("adam-one").addEventListener("click", () => {
+      play.stop();
+      if (k >= run.steps) return;
+      k += 1; render();
+      if (k >= run.steps) { showEnd(); return; }
+      const state = run.points[k].state;
+      status.className = "status muted";
+      status.textContent = k === 1
+        ? `Step 1: m̂ / √ŝ is exactly ±1 for both knobs, so both move by η = ${fmt(etaSlider.value)}.`
+        : `Step ${k}: Adam moved w by ${fmt(-state.delta[0], 3)} and b by ${fmt(-state.delta[1], 3)}.`;
+    });
+    $("adam-reset").addEventListener("click", () => { etaSlider.reset(); reset(); });
+    reset();
+  }
+
+  /* ── 7a. Bumpy 1-D landscape ── */
+  {
+    const bump = (w, mid, width) => Math.exp(-((w - mid) ** 2) / (2 * width * width));
+    const L = { bowl: 0.05, mid: 5.2, dip: 0.5, dipAt: 2.0, dipWidth: 0.55, deep: 2.6, deepAt: 7.8, deepWidth: 0.8 };
+    const f = (w) => L.bowl * (w - L.mid) ** 2 + 3 - L.dip * bump(w, L.dipAt, L.dipWidth) - L.deep * bump(w, L.deepAt, L.deepWidth);
+    const slope = (w) => 2 * L.bowl * (w - L.mid) + L.dip * bump(w, L.dipAt, L.dipWidth) * (w - L.dipAt) / L.dipWidth ** 2
+      + L.deep * bump(w, L.deepAt, L.deepWidth) * (w - L.deepAt) / L.deepWidth ** 2;
+    /* Top of the bump between the dip and the plateau: starts left of it roll into the dip. */
+    let HUMP = 2.3; while (HUMP < 4.4 && slope(HUMP) > 0) HUMP += 0.01;
+    const RATE = 0.1, MAX = 300, NOISE = 1.5, WIN = { xMin: 0, xMax: 10, yMin: 0, yMax: 4.6 };
+    const node = $("land-svg");
+    const p = AiLab.plot(node, { ...WIN, xTicks: [0, 2, 4, 6, 8, 10], yTicks: [0, 1, 2, 3, 4], xLabel: "w (one knob)", yLabel: "loss" });
+    {
+      const points = [];
+      for (let w = 0; w <= 10.001; w += 0.05) points.push(`${p.x(w)},${p.y(f(w))}`);
+      svg("polygon", { class: "land-fill", points: `${p.x(0)},${p.y(0)} ${points.join(" ")} ${p.x(10)},${p.y(0)}` }, p.layer);
+      svg("polyline", { class: "land-curve", points: points.join(" ") }, p.layer);
+      [[2.15, "local minimum"], [4.5, "plateau"], [7.75, "global minimum"]].forEach(([w, text]) =>
+        svg("text", { class: "land-tag", x: p.x(w), y: p.y(f(w)) + 24, "text-anchor": "middle" }, p.layer).textContent = text);
+    }
+    const trail = svg("g", {}, p.layer);
+    const ball = svg("circle", { class: "ball", r: 10 }, p.layer);
+    const status = $("land-status"), optRow = $("land-opt");
+    let kind = "gd", start = 0.3, w, steps, opt, random, seed = 1, lastMove;
+    function render() {
+      ball.setAttribute("cx", p.x(w)); ball.setAttribute("cy", p.y(f(w)) - 10);
+      setText("land-step", steps); setText("land-loss", fmt(f(w))); setText("land-slope", fmt(slope(w)));
+    }
+    function where() { return Math.abs(w - 7.75) < 0.5 ? "deep" : Math.abs(w - 2.2) < 0.5 ? "dip" : "other"; }
+    function finish() {
+      const place = where();
+      status.className = "status " + (place === "deep" ? "good" : place === "dip" ? "bad" : "slow");
+      status.textContent = place === "deep" ? `Global minimum after ${steps} steps. Loss ${fmt(f(w))}.`
+        : place === "dip" ? `Stopped in the local minimum after ${steps} steps. Loss ${fmt(f(w))}, but ${fmt(f(7.75))} was possible.${kind === "noise" ? " Roll again: the noise is different every time." : ""}`
+        : kind === "noise" ? `${steps} steps. ${start < HUMP ? "The noise kicked it out of the dip." : "It did not start in the dip. The noise keeps pushing it around."} It is wandering at w = ${fmt(w)}. Roll again for a different run.`
+        : `${steps} steps, still on the way (w = ${fmt(w)}).`;
+    }
+    function stepOnce() {
+      if (steps >= MAX) { finish(); return false; }
+      let g = slope(w);
+      if (kind === "noise") g += bellNoise(random) * NOISE;
+      const next = clamp(opt.step([w], [g], RATE)[0], 0, 10);
+      lastMove = Math.abs(next - w); w = next; steps += 1;
+      if (steps % 2 === 0 || steps < 30) svg("circle", { class: "trail", r: 3.5, cx: p.x(w), cy: p.y(f(w)) - 10 }, trail);
+      render();
+      const still = kind !== "noise" && Math.abs(slope(w)) < 0.005 && lastMove < 0.003;
+      if (still || steps >= MAX) { finish(); return false; }
+      return true;
+    }
+    const play = player($("land-run"), "▶ Roll", stepOnce, () => 28);
+    function reset() {
+      play.stop();
+      w = start; steps = 0; lastMove = 1; trail.innerHTML = "";
+      opt = optimizer(kind === "noise" ? "gd" : kind, { beta: 0.9 });
+      random = rng(seed);
+      pressOne(optRow, "data-opt", kind);
+      render();
+      status.className = "status muted";
+      status.textContent = "Press Roll.";
+    }
+    optRow.querySelectorAll("[data-opt]").forEach((button) => button.addEventListener("click", () => { kind = button.dataset.opt; reset(); }));
+    node.addEventListener("click", (event) => { start = pointerToData(node, p, event)[0]; reset(); });
+    $("land-hill").addEventListener("click", () => { start = 0.3; reset(); });
+    $("land-plat").addEventListener("click", () => { start = 4.4; reset(); });
+    $("land-run").addEventListener("click", () => { if (play.running) { play.stop(); return; } seed += 1; reset(); play.start(); });
+    $("land-reset").addEventListener("click", () => { kind = "gd"; start = 0.3; reset(); });
+    reset();
+  }
+
+  /* ── 7b. Saddle point ── */
+  {
+    const f = (a, b) => a * a + 0.5 * (b * b - 1) ** 2;
+    const grad = (a, b) => [2 * a, 2 * b * (b * b - 1)];
+    const WIN = { xMin: -2, xMax: 2, yMin: -1.6, yMax: 1.6 }, MAX = 120, NOISE = 0.25;
+    const RATES = { gd: 0.1, noise: 0.1, adam: 0.05 };
+    const node = $("sad-map");
+    const map = AiLab.plot(node, { ...WIN, xTicks: [-2, -1, 0, 1, 2], yTicks: [-1, 0, 1], xLabel: "w₁", yLabel: "w₂", pad: MAP_PAD });
+    map.pt = (theta) => `${map.x(theta[0])},${map.y(theta[1])}`;
+    /* banded shading = contour lines for free */
+    svg("image", { href: heatUrl(125, 100, WIN, f, (value) => Math.floor(Math.sqrt(value / 5) * 14) / 14), x: map.x(WIN.xMin), y: map.y(WIN.yMax),
+      width: map.x(WIN.xMax) - map.x(WIN.xMin), height: map.y(WIN.yMin) - map.y(WIN.yMax), preserveAspectRatio: "none" }, map.layer);
+    svg("line", { class: "dash-ref", x1: map.x(-2), x2: map.x(2), y1: map.y(0), y2: map.y(0) }, map.layer);
+    svg("text", { class: "land-tag", x: map.x(-1.95), y: map.y(0) - 6 }, map.layer).textContent = "ridge";
+    [[0, 1], [0, -1]].forEach((q) => svg("text", { class: "best-mark", x: map.x(q[0]), y: map.y(q[1]) + 6, "text-anchor": "middle" }, map.layer).textContent = "★");
+    svg("text", { class: "best-mark", x: map.x(0), y: map.y(0) + 6, "text-anchor": "middle" }, map.layer).textContent = "✕";
+    const path = svg("polyline", { class: "path c-param" }, map.layer);
+    const ball = svg("circle", { class: "ball", r: 9 }, map.layer);
+    const plot = AiLab.plot($("sad-loss"), { xMin: 0, xMax: MAX, yMin: 0, yMax: 3.2, xTicks: [0, 40, 80, 120], yTicks: [0, 1, 2, 3],
+      xLabel: "step", yLabel: "loss", pad: { left: 40, right: 24, top: 10, bottom: 38 } });
+    svg("line", { class: "dash-ref", x1: plot.x(0), x2: plot.x(MAX), y1: plot.y(0.5), y2: plot.y(0.5) }, plot.layer);
+    svg("text", { class: "land-tag", x: plot.x(MAX) - 4, y: plot.y(0.5) - 5, "text-anchor": "end" }, plot.layer).textContent = "loss at the saddle ✕";
+    const curve = svg("polyline", { class: "loss-line" }, plot.layer);
+    const status = $("sad-status"), optRow = $("sad-opt");
+    let kind = "gd", start = [-1.5, 0], theta, trail, history, opt, random, seed = 1;
+    function render() {
+      path.setAttribute("points", trail.map(map.pt).join(" "));
+      ball.setAttribute("cx", map.x(theta[0])); ball.setAttribute("cy", map.y(theta[1]));
+      curve.setAttribute("points", history.map((value, i) => `${plot.x(i)},${plot.y(Math.min(value, 3.2))}`).join(" "));
+      setText("sad-step", history.length - 1); setText("sad-l", fmt(f(...theta), 3)); setText("sad-g", fmt(Math.hypot(...grad(...theta)), 3));
+    }
+    function finish() {
+      const atSaddle = Math.hypot(theta[0], theta[1]) < 0.15, atMin = Math.abs(theta[0]) < 0.25 && Math.abs(Math.abs(theta[1]) - 1) < 0.25;
+      status.className = "status " + (atMin ? "good" : atSaddle ? "bad" : "slow");
+      status.textContent = atMin ? `In a valley after ${history.length - 1} steps. Loss ${fmt(f(...theta), 3)}.`
+        : atSaddle ? `Parked on the saddle ✕. Gradient ${fmt(Math.hypot(...grad(...theta)), 3)}, loss ${fmt(f(...theta), 2)}. Looks finished, but both valleys are lower.`
+        : `${history.length - 1} steps, not settled yet.`;
+    }
+    function stepOnce() {
+      if (history.length > MAX) { finish(); return false; }
+      let g = grad(...theta);
+      if (kind === "noise") g = g.map((value) => value + bellNoise(random) * NOISE);
+      theta = opt.step(theta, g, RATES[kind]).map((value, i) => clamp(value, i ? WIN.yMin : WIN.xMin, i ? WIN.yMax : WIN.xMax));
+      trail.push(theta); history.push(f(...theta));
+      render();
+      if (history.length > MAX) { finish(); return false; }
+      return true;
+    }
+    const play = player($("sad-run"), "▶ Run", stepOnce, () => 45);
+    function reset() {
+      play.stop();
+      theta = [...start]; trail = [theta]; history = [f(...theta)];
+      opt = optimizer(kind === "noise" ? "gd" : kind);
+      random = rng(seed);
+      pressOne(optRow, "data-opt", kind);
+      render();
+      status.className = "status muted";
+      status.textContent = start[1] === 0 ? "Start exactly on the ridge: the sideways gradient is exactly 0." : `Start at w₁ = ${fmt(start[0])}, w₂ = ${fmt(start[1], 3)}.`;
+    }
+    optRow.querySelectorAll("[data-opt]").forEach((button) => button.addEventListener("click", () => { kind = button.dataset.opt; reset(); }));
+    node.addEventListener("click", (event) => { start = pointerToData(node, map, event); reset(); });
+    $("sad-ridge").addEventListener("click", () => { start = [-1.5, 0]; reset(); });
+    $("sad-nudge").addEventListener("click", () => { start = [-1.5, 0.001]; reset(); });
+    $("sad-run").addEventListener("click", () => { if (play.running) { play.stop(); return; } seed += 1; reset(); play.start(); });
+    $("sad-reset").addEventListener("click", () => { kind = "gd"; start = [-1.5, 0]; reset(); });
+    reset();
+  }
+
+  /* ── 8. Early stopping (illustrative curves) ── */
+  {
+    const EPOCHS = 100, random = rng(21);
+    const train = [], val = [];
+    for (let t = 0; t <= EPOCHS; t += 1) {
+      const base = 2.3 * Math.exp(-t / 11);
+      train.push(0.12 + base + bellNoise(random) * 0.004);
+      val.push(0.3 + base + 0.00016 * Math.max(0, t - 28) ** 2 + bellNoise(random) * 0.03);
+    }
+    const plot = AiLab.plot($("stop-svg"), { xMin: 0, xMax: EPOCHS, yMin: 0, yMax: 2.6, xTicks: [0, 20, 40, 60, 80, 100], yTicks: [0, 1, 2],
+      xLabel: "epoch", yLabel: "loss" });
+    const saved = svg("rect", { class: "saved-zone", y: plot.y(2.6), height: plot.y(0) - plot.y(2.6) }, plot.layer);
+    const whole = (series) => series.map((value, t) => `${plot.x(t)},${plot.y(value)}`).join(" ");
+    const trainRest = svg("polyline", { class: "loss-line loss-train rest", points: whole(train) }, plot.layer);
+    const valRest = svg("polyline", { class: "loss-line loss-val rest", points: whole(val) }, plot.layer);
+    const trainLine = svg("polyline", { class: "loss-line loss-train" }, plot.layer);
+    const valLine = svg("polyline", { class: "loss-line loss-val" }, plot.layer);
+    const stopLine = svg("line", { class: "stop-line", y1: plot.y(0), y2: plot.y(2.6) }, plot.layer);
+    const bestRing = svg("circle", { class: "best-ring", r: 8 }, plot.layer);
+    const status = $("stop-status");
+    let shown = EPOCHS, result;
+    /* The same loop as the code block under the picture. */
+    function earlyStop(patience) {
+      let best = Infinity, bestEpoch = 0, waited = 0;
+      for (let t = 0; t <= EPOCHS; t += 1) {
+        if (val[t] < best) { best = val[t]; bestEpoch = t; waited = 0; }
+        else { waited += 1; if (waited >= patience) return { stop: t, bestEpoch, best }; }
+      }
+      return { stop: EPOCHS, bestEpoch, best };
+    }
+    const TRUE_BEST = val.indexOf(Math.min(...val));
+    function render() {
+      const upTo = Math.min(shown, result.stop);
+      const line = (series) => series.slice(0, upTo + 1).map((value, t) => `${plot.x(t)},${plot.y(value)}`).join(" ");
+      trainLine.setAttribute("points", line(train)); valLine.setAttribute("points", line(val));
+      const finished = shown >= result.stop;
+      stopLine.style.display = bestRing.style.display = saved.style.display = trainRest.style.display = valRest.style.display = finished ? "" : "none";
+      stopLine.setAttribute("x1", plot.x(result.stop)); stopLine.setAttribute("x2", plot.x(result.stop));
+      bestRing.setAttribute("cx", plot.x(result.bestEpoch)); bestRing.setAttribute("cy", plot.y(result.best));
+      saved.setAttribute("x", plot.x(result.stop)); saved.setAttribute("width", plot.x(EPOCHS) - plot.x(result.stop));
+      setText("stop-best", finished ? result.bestEpoch : "…"); setText("stop-at", finished ? result.stop : "…");
+      setText("stop-saved", finished ? EPOCHS - result.stop : "…");
+      if (!finished) { status.className = "status muted"; status.textContent = `Epoch ${upTo}: training…`; return; }
+      const early = result.bestEpoch < TRUE_BEST - 5;
+      status.className = "status " + (early ? "bad" : result.stop > TRUE_BEST + 25 ? "slow" : "good");
+      status.textContent = early
+        ? `Stopped at epoch ${result.stop}: one noisy epoch looked like "no improvement". The real best was epoch ${TRUE_BEST}. Patience too small.`
+        : result.stop >= EPOCHS ? `Never triggered: the full ${EPOCHS} epochs ran. Roll back to the checkpoint of epoch ${result.bestEpoch}.`
+        : `Best validation loss at epoch ${result.bestEpoch}. Waited ${result.stop - result.bestEpoch} more epochs, then stopped and rolled back. Saved ${EPOCHS - result.stop} epochs.`;
+    }
+    const play = player($("stop-run"), "↻ Replay", () => { shown += 1; render(); return shown < result.stop; }, () => 40);
+    function update() { play.stop(); result = earlyStop(patience.value); shown = EPOCHS; render(); }
+    const patience = AiLab.slider($("stop-pat"), { symbol: "", label: "patience (epochs without a new best)", kind: "neutral", min: 1, max: 40, step: 1, value: 10,
+      format: (v) => String(v), onInput: update });
+    $("stop-run").addEventListener("click", () => { if (play.running) { play.stop(); shown = EPOCHS; render(); return; } shown = 0; render(); play.start(); });
+    $("stop-reset").addEventListener("click", () => { patience.reset(); update(); });
+    update();
+  }
+
+  /* ── Formula explainers ("👁 See it" under a formula). Data only: the spec format is in the assets/lab.js header.
+   *    They read the widgets' live numbers from LIVE (filled by follow() in each render function above). ── */
+  {
+    const frac = (a, b, cls = "") => `<span class="frac ${cls}"><span>${a}</span><span>${b}</span></span>`;
+    const SYM = {
+      L: `<span class="s-loss">L</span>`, w: `<span class="s-param">w</span>`, eta: `<span class="s-grad">η</span>`, eta0: `<span class="s-grad">η₀</span>`,
+      etaT: `<span class="s-grad">η<sub>t</sub></span>`, n: `<span class="s-data">n</span>`, B: `<span class="s-neutral">B</span>`, beta: `<span class="s-neutral">β</span>`,
+      b1: `<span class="s-neutral">β₁</span>`, b2: `<span class="s-neutral">β₂</span>`, eps: `<span class="s-neutral">ε</span>`, v: `<span class="s-grad">v</span>`,
+      g: `<span class="s-grad">g</span>`, m: `<span class="s-grad">m</span>`, s: `<span class="s-grad">s</span>`, mHat: `<span class="s-grad">m̂</span>`, sHat: `<span class="s-grad">ŝ</span>`,
+    };
+    SYM.grad = `<span class="s-grad">∇</span>${SYM.L}`;
+    SYM.gradI = `${SYM.grad}<sub class="s-data"><i>i</i></sub>`;
+    SYM.gradB = `${SYM.grad}<sub class="s-grad">batch</sub>`;
+    const DICT = {   // symbol dictionary entries shared by several explainers
+      assign: { symbol: "←", name: "assignment arrow", say: "becomes", key: "assign", means: "Compute the right side with the old values. Then overwrite the left side.",
+        example: "<code>v = beta * v + grad</code>. An instruction, not an equation." },
+      grad: { symbol: SYM.grad, name: "the gradient", say: "grad L", key: "g", means: "The list of slopes of the loss, one per knob. Points uphill.",
+        example: `From <a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">01-05</a>. In code: <code>w.grad</code>.` },
+      eta: { symbol: SYM.eta, name: "eta: the learning rate", say: "eta", key: "eta", means: "How big a step to take. A small number you choose.", example: "<code>lr</code> in code." },
+      w: { symbol: SYM.w, name: "a knob (weight)", say: "w", key: "w", means: "One number the model learns. The same rule runs for every knob.", example: "One value in a config file that training tunes." },
+    };
+    const LAB = "../03-neural-networks/03-05-training-loop-in-pytorch.html";
+
+    /* 1. Steps per epoch. The B slider of the queue. */
+    EX.epoch = AiLab.explain($("epoch-formula"), {
+      says: `Cut the data into batches of ${SYM.B}. <b>One batch = one step.</b> A leftover still needs a step of its own, so round up.`,
+      readAloud: [{ say: "steps per epoch", key: "steps" }, "equals", { say: "the ceiling of", key: "ceil" }, { say: "n", key: "n" }, { say: "divided by", key: "div" }, { say: "B", key: "B" }],
+      symbols: [
+        { symbol: SYM.n, name: "number of samples", say: "n", key: "n", means: "How many rows of data you have. Here 12 houses.", example: "The length of the queue. <code>SELECT COUNT(*)</code>." },
+        { symbol: SYM.B, name: "batch size", say: "B", key: "B", means: "How many samples one step reads. You choose it.", example: "<code>max.poll.records</code>, or the page size of a paginated API." },
+        { symbol: "⌈ ⌉", name: "ceiling", say: "ceiling of", key: "ceil", means: "Round up to the next whole number.", example: "<code>math.ceil(x)</code>. Number of pages = ⌈ rows / page size ⌉." },
+        { symbol: "/", name: "divided by", say: "over", key: "div", means: "Plain division.", example: "12 / 4 = 3." },
+      ],
+      symbolsRule: `<b>The rule:</b> brackets with only a top hook, ⌈ ⌉, round <b>up</b>. Only a bottom hook, ⌊ ⌋, round <b>down</b>.`,
+      parts: [
+        { key: "steps", fig: "steps", means: "How many updates the knobs get per pass over the data.", depends: "n and B" },
+        { key: "n", fig: "n", means: "Everything that must be read once.", depends: "your dataset" },
+        { key: "B", fig: "B", means: "How much one step reads.", depends: "your choice (and the GPU memory)" },
+        { key: "ceil", symbol: "⌈ ⌉", fig: "steps last", means: "The leftover samples form one last, smaller batch.", depends: "whether B divides n evenly" },
+      ],
+      buildSteps: [
+        { math: `1 step = all ${SYM.n} samples`, caption: `<a href="../00-big-picture/00-02-how-a-machine-learns.html">00-02</a> and <a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">01-05</a>: every update read all 12 houses.`, step: 0 },
+        { math: `1 step = 1 batch = ${SYM.B} samples`, caption: "New: one update reads only B of them.", step: 1, key: "B" },
+        { math: `1 epoch = every sample once`, caption: "Keep reading batches until the queue is drained. That is one epoch." },
+        { math: `steps = ${SYM.n} / ${SYM.B}`, caption: "If B divides n evenly, that takes n / B batches.", step: 2 },
+        { math: `steps = ⌈ ${SYM.n} / ${SYM.B} ⌉`, caption: "If not, the leftover is one more (smaller) batch. So round up.", step: 3, key: "ceil" },
+      ],
+      figure: { kind: "ladder", label: "From n and B to the number of steps per epoch", data: () => ({ n: N, B: LIVE.epoch.B }),
+        rows: [
+          { key: "n", label: "n houses", kind: "data", unit: "houses", digits: 0, calc: (d) => d.n },
+          { key: "B", label: "B per batch", kind: "neutral", unit: "houses", digits: 0, calc: (d) => Math.max(1, d.B) },
+          { key: "ratio", label: "n ÷ B", kind: "neutral", unit: "steps", calc: (d, v) => d.n / v.B, how: (d, v, t) => `${t(d.n, 0)} ÷ ${t(v.B, 0)}` },
+          { key: "steps", label: "round up", kind: "grad", unit: "steps", digits: 0, total: true, calc: (d, v) => Math.ceil(v.ratio - 1e-9), how: (d, v, t) => `⌈ ${t(v.ratio)} ⌉` },
+          { key: "last", label: "last batch", kind: "data", unit: "houses", digits: 0, calc: (d, v) => d.n - (v.steps - 1) * v.B,
+            how: (d, v, t) => `${t(d.n, 0)} − ${t(v.steps - 1, 0)} × ${t(v.B, 0)}` },
+        ],
+        results: [{ token: "steps", label: "steps per epoch", kind: "grad", digits: 0 }] },
+      steps: [
+        { stage: "n", title: "The queue: {n} houses", html: `One epoch = read every one of the {n} houses once.` },
+        { stage: "B", title: `One poll reads ${SYM.B} = {B}`, html: `The slider above says {B} houses per batch. Each batch gives one gradient and one update.` },
+        { stage: "ratio", title: "Divide", html: `{n} ÷ {B} = <b>{ratio}</b> batches.` },
+        { stage: "steps", title: "Round up: {steps} steps", html: `⌈ {ratio} ⌉ = <b class="s-grad">{steps}</b>. The same number as in the formula line above. A leftover still needs its own step.` },
+        { stage: "last", title: "The last batch", html: `After {steps} steps the queue is empty. The last batch holds <b class="s-data">{last}</b> houses. Smaller than {B} means: a leftover.` },
+      ],
+      whatIf: [
+        { label: "B = 1 (SGD)", set: { B: 1 }, step: 3, html: `One house per step: <b class="s-grad">{steps}</b> updates per epoch (before: {steps.before}). The most updates, and the noisiest ones.` },
+        { label: "B = 5", set: { B: 5 }, step: 4, html: `{n} ÷ {B} = {ratio}. Not a whole number, so round up: <b class="s-grad">{steps}</b> steps. The last batch has only {last} houses.` },
+        { label: "B = 12 (batch GD)", set: { B: 12 }, step: 3, html: `Everything in one batch: <b class="s-grad">{steps}</b> step per epoch (before: {steps.before}). Exact, but the knobs move only once per pass.` },
+        { label: "10× more data", set: { scale: { n: 10 } }, step: 3, html: `{n} houses, the same B = {B}: <b class="s-grad">{steps}</b> steps per epoch (before: {steps.before}). The cost of one step did not change.` },
+      ],
+      whatIfReset: "Back to the slider's B",
+      why: [
+        `<b>Why count steps, not epochs?</b> The knobs only move at a step. More steps per epoch = more learning from the same data.`,
+        `<b>Why round up?</b> Dropping the leftover would mean some samples are never read in that epoch.`,
+        `<b>Why does it matter?</b> Schedules and logs count in steps. Total steps = epochs × steps per epoch.`,
+      ],
+      again: [
+        { href: LAB, label: "03-05 · Training loop in PyTorch", note: "<code>DataLoader(batch_size=B)</code>: <code>len(loader)</code> is exactly this number." },
+        { href: "../06-using-llms/06-01-text-classification.html", label: "06-01 · Text classification", note: "batch size and epochs as real training settings." },
+      ],
+    });
+
+    /* 2. The batch gradient, and the update that uses it. The point and the drawn batch of the "votes" map; η = 0.05 as in the race. */
+    const RACE_RATE = 0.05;
+    /* Page-local figure (dotSum cannot show 12 pairs readably, fitSum needs a fixed set of points): one bar per house = its own gradient (w part),
+     * the batch lights up, a dashed line = the batch average, a solid line = the average of all 12, then the update. Built on stagedFigure.
+     * stages: votes → pick → avg → full → update.   what-if set: { all } { one } { near } { noDivide }.   layers: votes · batch · full · update */
+    function votesFigure(stageEl, figureSpec, ui) {
+      const W = 560, H = 286, xL = 46, xR = 548, top = 58, bottom = 236, gap = (xR - xL) / N, barW = gap * 0.56, everyone = HOUSES.map((_, i) => i);
+      const root = svg("svg", { class: "ex-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "One bar per house: its own gradient. The batch average and the average of all 12 as lines." }, stageEl);
+      function scenario(set) {
+        let theta = LIVE.batch.theta, picked = LIVE.batch.picked, divide = true;
+        if (set && set.all) picked = everyone;
+        if (set && set.one) picked = picked.slice(0, 1);
+        if (set && set.near) theta = [BEST.w + 0.25, BEST.b - 0.1];
+        if (set && set.noDivide) { divide = false; picked = [...picked, ...everyone.filter((i) => !picked.includes(i))].slice(0, Math.max(4, picked.length)); }   // at least 4 houses
+        const size = Math.max(1, picked.length);
+        return { w: theta[0], b: theta[1], g: HOUSES.map((house) => gradVec(theta, [house])[0]), on: everyone.map((i) => (picked.includes(i) ? 1 : 0)), weight: divide ? 1 / size : 1, size };
+      }
+      function measure(S) {
+        const pieces = S.g.map((g, i) => g * S.on[i] * S.weight), batch = pieces.reduce((sum, v) => sum + v, 0), full = S.g.reduce((sum, v) => sum + v, 0) / N;
+        let big = 0;
+        pieces.forEach((v, i) => { if (Math.abs(v) > Math.abs(pieces[big])) big = i; });
+        const mean = S.g.reduce((sum, g, i) => sum + g * S.on[i], 0) / S.size;
+        return { batch, full, big, mean, newW: S.w - RACE_RATE * batch, newMean: S.w - RACE_RATE * mean, pos: pieces.reduce((sum, v) => sum + Math.max(v, 0), 0), neg: pieces.reduce((sum, v) => sum + Math.min(v, 0), 0) };
+      }
+      const colX = (i) => xL + (i + 0.5) * gap;
+      const zero = svg("line", { class: "axis", x1: xL, x2: xR }, root);
+      const bars = everyone.map(() => svg("rect", { class: "ex-pbar", "data-fig": "votes", style: "--c:var(--grad)", width: barW, rx: 2 }, root));
+      everyone.forEach((i) => { svg("text", { class: "ex-cap", x: colX(i), y: H - 28, "text-anchor": "middle" }, root).textContent = i + 1; });
+      svg("text", { class: "ex-cap", x: (xL + xR) / 2, y: H - 6, "text-anchor": "middle" }, root).textContent = "house (bar = its own gradient)";
+      const zeroText = svg("text", { class: "ex-num", x: xL - 6, "text-anchor": "end" }, root);
+      zeroText.textContent = "0";
+      const fullGroup = svg("g", { "data-fig": "full" }, root), batchGroup = svg("g", { "data-fig": "batch" }, root);
+      const fullLine = svg("line", { class: "vt-line", x1: xL, x2: xR }, fullGroup), fullText = svg("text", { class: "ex-cap vt-tag", x: xR, y: 16, "text-anchor": "end" }, fullGroup);
+      const batchLine = svg("line", { class: "vt-line dashed", x1: xL, x2: xR }, batchGroup), batchText = svg("text", { class: "ex-cap vt-tag", x: 6, y: 16 }, batchGroup);
+      const updateText = svg("text", { class: "ex-num vt-up", "data-fig": "update", x: 6, y: 40 }, root);
+      let selected = -1;
+      everyone.forEach((i) => {
+        const column = svg("rect", { class: "ex-col", x: colX(i) - gap / 2, y: 0, width: gap, height: H }, root);
+        column.addEventListener("click", () => { selected = selected === i ? -1 : i; engine.paint(); });
+      });
+      const shown = {}, say = (node, text) => { if (node && shown[node.className] !== text) { shown[node.className] = text; node.innerHTML = text; } };
+      function draw(S, V) {
+        const M = measure(S), low = Math.min(0, ...S.g, M.batch * V.a, M.full * V.t), high = Math.max(0, ...S.g, M.batch * V.a, M.full * V.t);
+        const span = high - low > 1e-9 ? high - low : 1, Y = (v) => top + (high - v) / span * (bottom - top);
+        zero.setAttribute("y1", Y(0)); zero.setAttribute("y2", Y(0)); zeroText.setAttribute("y", Y(0) + 4);
+        S.g.forEach((g, i) => {
+          const bar = bars[i];
+          bar.setAttribute("x", colX(i) - barW / 2); bar.setAttribute("y", Math.min(Y(g), Y(0))); bar.setAttribute("height", Math.abs(Y(g) - Y(0)));
+          bar.style.opacity = 1 - 0.75 * V.p * (1 - clamp(S.on[i], 0, 1));
+          bar.classList.toggle("ex-sel", i === selected);
+        });
+        const place = (line, text, value, amount, label) => {
+          const y = Y(value * amount);
+          line.setAttribute("y1", y); line.setAttribute("y2", y);
+          line.parentNode.style.display = amount > 0 ? "" : "none"; line.parentNode.style.opacity = amount;
+          text.textContent = `${label} ${fmt(value)}`;
+        };
+        const size = Math.round(S.size), name = S.weight < 1 || size === 1 ? "┅ batch average" : "┅ batch sum";
+        place(batchLine, batchText, M.batch, V.a, name);
+        place(fullLine, fullText, M.full, V.t, "━ all 12:");
+        updateText.style.display = V.u > 0 ? "" : "none"; updateText.style.opacity = V.u;
+        updateText.textContent = `new w = ${fmt(S.w)} − ${fmt(RACE_RATE)} × ${AiLab.fillTokens("{v|s}", { v: M.batch })} = ${fmt(M.newW)}`;
+        const inBatch = everyone.filter((i) => S.on[i] > 0.5);
+        let calc = "12 bars = 12 houses. Each bar: that house's own gradient (the w part).";
+        if (V.u > 0) calc = `<span class="s-param">w</span> ← ${fmt(S.w)} − ${fmt(RACE_RATE)} × ${AiLab.fillTokens("{v|s}", { v: M.batch })} = <b class="s-param">${fmt(M.newW)}</b>`;
+        else if (V.t > 0) calc = `batch: <b class="s-grad">${fmt(M.batch)}</b> &nbsp;·&nbsp; all 12 houses: <b class="s-grad">${fmt(M.full)}</b> &nbsp;·&nbsp; off by ${fmt(M.batch - M.full)}`;
+        else if (V.a > 0) calc = `${size <= 4 ? `( ${inBatch.map((i) => fmt(S.g[i])).join(" + ")} )` : `the sum of the ${size} bright bars`}${S.weight < 1 || size === 1 ? ` ÷ ${size}` : ""} = <b class="s-grad">${fmt(M.batch)}</b>`;
+        else if (V.p > 0) calc = `in the batch (B = ${size}): house ${inBatch.map((i) => i + 1).join(", ")}`;
+        say(ui.calc, calc);
+        say(ui.item, selected >= 0 ? `house ${selected + 1}: ∇L = <b class="s-grad">${fmt(S.g[selected])}</b>, ${S.on[selected] > 0.5 ? `in the batch (weight ${fmt(S.weight)})` : "not in the batch (weight 0)"}`
+          : "Tap a bar to read its number.");
+      }
+      const engine = AiLab.explain.stagedFigure({ root, order: ["p", "a", "t", "u"], time: { p: 700, a: 800, t: 800, u: 600 }, scenario, draw,
+        stages: { votes: {}, pick: { p: 1 }, avg: { p: 1, a: 1 }, full: { p: 1, a: 1, t: 1 }, update: { p: 1, a: 1, t: 1, u: 1 } } });
+      function values() {
+        const S = scenario(engine.active), M = measure(S), before = measure(scenario(null));
+        return { w: S.w, b: S.b, B: S.size, weight: S.weight, eta: RACE_RATE, batch: M.batch, full: M.full, gap: M.batch - M.full, mean: M.mean, newW: M.newW, "newW.mean": M.newMean, pos: M.pos, neg: M.neg,
+          big: String(M.big + 1), "big.g": S.g[M.big], "batch.before": before.batch, "full.before": before.full, "newW.before": before.newW, "#digits": { B: 0 } };
+      }
+      function results() {
+        const M = measure(scenario(engine.active)), before = engine.active ? measure(scenario(null)) : null;
+        return [{ label: "∇L batch (w part)", kind: "grad", digits: 2, value: M.batch, before: before ? before.batch : undefined },
+          { label: "new w", kind: "param", digits: 2, value: M.newW, before: before ? before.newW : undefined }];
+      }
+      engine.paint();
+      return { go: engine.go, stop: engine.stop, highlight: engine.highlight, apply: engine.apply, refresh: engine.refresh, values, results, svg: root };
+    }
+    EX.batch = AiLab.explain($("batch-formula"), {
+      says: `Ask only the ${SYM.B} houses in the batch which way is downhill. <b>Average their answers.</b> That is a cheap estimate of the true gradient.`,
+      readAloud: [{ say: "grad L of the batch", key: "gb" }, "equals", { say: "one over B", key: "avg" }, "times", { say: "the sum, over every i in the batch, of", key: "sum" },
+        { say: "grad L i", key: "gi" }],
+      symbols: [
+        { symbol: SYM.gradI, name: "gradient of sample i", say: "grad L i", key: "gi", means: "The gradient you would get from house <i>i</i> alone. Its downhill vote is minus this.",
+          example: "One log line. One user's rating." },
+        { symbol: `<span class="s-neutral">Σ</span>`, name: "sigma", say: "sum of", key: "sum", means: "Add them all up. The small text below says over which <i>i</i>.", example: "<code>SUM(grad) … WHERE id IN (batch)</code>." },
+        { symbol: frac("1", SYM.B, "s-neutral"), name: "one over B", say: "one over B", key: "avg", means: "Divide the sum by the count: sum → average.", example: "<code>AVG()</code> = <code>SUM() / COUNT()</code>." },
+        { symbol: SYM.gradB, name: "batch gradient", say: "grad L of the batch", key: "gb", means: "The average gradient of the batch. An estimate of the true gradient.", example: "A metric computed from a 1% sample of the traffic." },
+      ],
+      symbolsRule: `<b>The rule:</b> “<span class="s-neutral"><i>i</i> in batch</span>” under the Σ is the <code>WHERE</code> clause of the sum. A small index on a symbol (<sub>i</sub>, <sub>batch</sub>) says whose value it is.`,
+      parts: [
+        { key: "gb", fig: "batch", means: "The direction this step will use. Close to the truth when the batch is big or the houses agree.", depends: "where the model stands, and which houses were drawn" },
+        { key: "avg", fig: "batch", means: "Divide by the count: the sum becomes an average. Every house in the batch weighs the same.", depends: "only the batch size" },
+        { key: "sum", fig: "votes", means: "Add the gradients of the houses in the batch. The others are not read.", depends: "which houses are in the batch" },
+        { key: "gi", fig: "votes", means: "One house's own gradient at the current knobs.", depends: "the knobs, and that one house" },
+      ],
+      buildSteps: [
+        { math: `${frac(`∂${SYM.L}`, `∂${SYM.w}`, "s-grad")} = ${frac("2", SYM.n)} Σ ( <span class="s-pred">ŷ<sub>i</sub></span> − <span class="s-data">y<sub>i</sub></span> ) · <span class="s-data">x<sub>i</sub></span>`,
+          caption: `<a href="../00-big-picture/00-02-how-a-machine-learns.html">00-02</a>: the slope for w is an average over all n houses.` },
+        { math: `${SYM.gradI} = 2 ( <span class="s-pred">ŷ<sub>i</sub></span> − <span class="s-data">y<sub>i</sub></span> ) · [ <span class="s-data">x<sub>i</sub></span>, 1 ]`,
+          caption: `Give one house's piece a name. Both knobs at once: a small gradient vector (<a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">01-05</a>).`, step: 0, key: "gi" },
+        { math: `${SYM.grad} = ${frac("1", SYM.n)} Σ<sub>all <i>i</i></sub> ${SYM.gradI}`, caption: "So the full gradient is the average of all n pieces. Exact, but it reads all the data." },
+        { math: `${SYM.gradB} = ${frac("1", SYM.B, "s-neutral")} Σ<sub class="s-neutral"><i>i</i> in batch</sub> ${SYM.gradI}`,
+          caption: "Average only B of them. Much cheaper than all n, and a bit off.", step: 2, key: "gb" },
+        { math: `${SYM.w} ← ${SYM.w} − ${SYM.eta} · ${SYM.gradB}`, caption: `The update from <a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">01-05</a>, now fed with the cheap gradient. This is mini-batch SGD.`, step: 4 },
+      ],
+      figure: votesFigure,
+      steps: [
+        { stage: "votes", title: "12 houses, 12 opinions",
+          html: `The model stands at ${SYM.w} = {w}, b = {b}: the point on the map above. One bar per house: its own gradient there (the w part; b works the same). A bar above 0 says “lower w”.` },
+        { stage: "pick", title: `The batch: ${SYM.B} = {B}`, html: `Only the bright bars are read: the batch drawn on the map above. The other houses are skipped for this step.` },
+        { stage: "avg", title: `${SYM.gradB} = {batch}`,
+          html: `Add the bright bars and divide by ${SYM.B} = {B}: <b class="s-grad">{batch}</b>. That is the dashed line. On the map it is the dashed arrow (drawn downhill: minus the gradient).` },
+        { stage: "full", title: "How good is the estimate?",
+          html: `Solid line: the average of all 12 houses, <b class="s-grad">{full}</b>. That is the true gradient. This batch is off by {gap|+}. Draw another batch above: the dashed line jumps, the solid one stays.` },
+        { stage: "update", title: `Then the update: ${SYM.w} ← ${SYM.w} − ${SYM.eta} · ${SYM.gradB}`,
+          html: `With ${SYM.eta} = {eta} (as in the race in section 3): {w} − {eta} × {batch|s} = <b class="s-param">{newW}</b>. One step of mini-batch SGD.` },
+      ],
+      whatIf: [
+        { label: "All 12 houses (B = 12)", set: { all: true }, step: 3,
+          html: `Every house is read. The dashed line lands on the solid one: <b class="s-grad">{batch}</b>. Your batch said {batch.before}. Exact, but 12 houses to read for one step.` },
+        { label: "One house only (B = 1)", set: { one: true }, step: 3,
+          html: `House {big} decides alone: <b class="s-grad">{batch}</b>. The true gradient is {full}: off by {gap|+}. The cheapest estimate, and the most random.` },
+        { label: "Stand close to ★", set: { near: true }, step: 3,
+          html: `At ${SYM.w} = {w}, b = {b} the bars point both ways. The true average is small: {full}. This batch says <b class="s-grad">{batch}</b>. Swap one house and the sign can flip. That is the jitter around ★.` },
+        { label: "Sum, no ÷ B", set: { noDivide: true }, step: 4,
+          html: `Read {B} houses and skip the ÷ ${SYM.B}. The bright bars add up to <b class="s-grad">{batch}</b>. Their average is only {mean}. New w: {newW}, not {newW.mean}. The step would grow with the batch size. ÷ B keeps η meaning the same for every B.` },
+      ],
+      whatIfReset: "Back to the widget's batch",
+      why: [
+        `<b>Why average, not sum?</b> Then the size of the gradient does not depend on B. You can change the batch size without retuning ${SYM.eta} from scratch.`,
+        `<b>Why is a sample good enough?</b> Far from ★ most houses agree, so a few votes give the right direction. Many cheap, slightly wrong steps beat one exact, expensive step.`,
+        `<b>Why not B = 1 always?</b> One vote is too random near the bottom. And a GPU computes B pieces in parallel almost for free.`,
+      ],
+      again: [
+        { href: "../03-neural-networks/03-04-backpropagation.html", label: "03-04 · Backpropagation", note: "how one batch's gradient is computed for every weight of a network." },
+        { href: LAB, label: "03-05 · Training loop in PyTorch", note: "<code>for xb, yb in loader:</code> one pass of that loop = this formula + the update." },
+        { href: "02-05-overfitting-and-regularization.html", label: "02-05 · Overfitting", note: "what else is added to this gradient: weight decay." },
+      ],
+    });
+
+    /* 3. Learning-rate schedules. The current step and η₀ of the schedule runner. */
+    const SCHED_TOTAL = 20 * N, SCHED_WARM = 2 * N;
+    const schedData = (t, base) => {
+      const epoch = Math.floor(t / N);
+      return { x: t, h: clamp(SCHED_TOTAL - t, 1, N), base, epoch, drops: Math.floor(epoch / 5), p: clamp((t - SCHED_WARM) / (SCHED_TOTAL - SCHED_WARM), 0, 1) };
+    };
+    const schedAt = (key) => (x, d) => LIVE.sched.at[key](clamp(Math.floor(x + 1e-9), 0, SCHED_TOTAL - 1), d.base);
+    const jump = (t) => ({ fn: (d) => schedData(t, d.base) });
+    EX.sched = AiLab.explain($("sched-formula"), {
+      says: `The learning rate is no longer one fixed number. <b>It is looked up from the step number:</b> big early, small late.`,
+      readAloud: [
+        [{ say: "eta t", key: "now" }, "equals", { say: "eta zero", key: "base" }, "times", { say: "one half to the power of", key: "half" }, { say: "the floor of epoch over five", key: "floor" }],
+        [{ say: "eta t", key: "now" }, "equals", { say: "eta zero", key: "base" }, "times", { say: "one half of, one plus the cosine of pi", key: "cos" }, { say: "p", key: "p" }],
+      ],
+      symbols: [
+        { symbol: SYM.eta0, name: "base learning rate", say: "eta zero", key: "base", means: "The peak learning rate. The one number you still tune.", example: "The <code>lr</code> you pass to the optimizer." },
+        { symbol: SYM.etaT, name: "learning rate at step t", say: "eta t", key: "now", means: "The learning rate the update really uses at step t.", example: "A rate limit that changes during a rollout." },
+        { symbol: "<i>t</i>", name: "step number", say: "t", means: "Counts the updates: 0, 1, 2 … Here 240 in total (20 epochs × 12).", example: "A loop counter." },
+        { symbol: "⌊ ⌋", name: "floor", say: "floor of", key: "floor", means: "Round down to a whole number.", example: "Integer division: <code>epoch // 5</code>." },
+        { symbol: "½<sup>k</sup>", name: "a half to the power k", say: "one half to the k", key: "half", means: "Halve k times: 1, ½, ¼, ⅛ …", example: "Exponential backoff, the other way round." },
+        { symbol: "cos", name: "cosine", say: "cos", key: "cos", means: "A smooth wave. cos 0 = 1, cos π = −1.", example: "<code>math.cos(x)</code>. Here only half a wave is used: one smooth slide." },
+        { symbol: "π", name: "pi", say: "pi", key: "cos", means: "≈ 3.14. Half a turn of the wave: from its top to its bottom.", example: "<code>math.pi</code>." },
+        { symbol: "<i>p</i>", name: "progress", say: "p", key: "p", means: "How much of the run after the warmup is done: 0 at the start, 1 at the end.", example: "A progress bar: 0% … 100%." },
+      ],
+      symbolsRule: `<b>The rule:</b> a small <sub>t</sub> on a symbol means “the value at step t”. ${SYM.etaT} is a lookup, like <code>eta[t]</code>.`,
+      parts: [
+        { key: "now", fig: "point y", means: "The step size used right now.", depends: "the step number t, and η₀" },
+        { key: "base", fig: "curve", means: "The height of the whole curve. Both schedules only scale it down.", depends: "your choice" },
+        { key: "half", fig: "step", means: "The staircase: full, half, a quarter, an eighth.", depends: "how many 5-epoch blocks are finished" },
+        { key: "floor", fig: "step", means: "Counts finished blocks of 5 epochs. Epoch 0 to 4 → 0, epoch 5 to 9 → 1.", depends: "the epoch" },
+        { key: "cos", fig: "cos", means: "A factor that glides from 1 down to 0.", depends: "the progress p" },
+        { key: "p", fig: "x", means: "Where you are in the run, after the warmup.", depends: "the step number t" },
+      ],
+      buildSteps: [
+        { math: `${SYM.w} ← ${SYM.w} − ${SYM.eta} · ${SYM.grad}`, caption: `<a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">01-05</a>: one fixed η for the whole run.` },
+        { math: `${SYM.eta} &nbsp;→&nbsp; ${SYM.etaT}`, caption: "New: let the step size depend on the step number t.", step: 0, key: "now" },
+        { math: `${SYM.etaT} = ${SYM.eta0} · ½<sup>number of drops</sup>`, caption: "Simplest plan: every so often, cut it in half.", step: 1, key: "half" },
+        { math: `number of drops = ⌊ epoch / 5 ⌋`, caption: "“Every 5 epochs”: divide the epoch by 5 and round down.", step: 2, key: "floor" },
+        { math: `½ ( 1 + cos π<i>p</i> ) : &nbsp; 1 → 0`, caption: "Smoother plan: cos πp runs from 1 to −1 while p runs from 0 to 1. Add 1 and halve: from 1 down to 0, with no jumps.", step: 3, key: "cos" },
+        { math: `first 24 steps: &nbsp; ${SYM.etaT} = ${SYM.eta0} · ${frac("<i>t</i> + 1", "24")}`, caption: "The warmup in front of the cosine: a straight ramp over 2 epochs = 24 steps." },
+      ],
+      figure: { kind: "curve", label: "The learning rate over 240 steps, for step decay and for warmup plus cosine",
+        fns: [{ key: "step", f: schedAt("step"), df: () => 0, label: "step decay", kind: "grad" }, { key: "cos", f: schedAt("cos"), df: () => 0, label: "warmup + cosine", kind: "grad" }],
+        data: () => schedData(LIVE.sched.t, LIVE.sched.base), xName: "t", hName: "Δt", digits: 3,
+        plot: { xMin: 0, xMax: 240, yMin: 0, yMax: 0.22, xTicks: [0, 60, 120, 180, 240], yTicks: [0, 0.05, 0.1, 0.15, 0.2], xLabel: "step t", yLabel: "η", pad: { left: 62 } },
+        results: [{ token: "step.y", label: "step decay ηₜ", kind: "grad" }, { token: "cos.y", label: "warmup + cosine ηₜ", kind: "grad" }] },
+      steps: [
+        { stage: "curve", fn: "step", title: "Two plans for 240 steps", html: `${SYM.eta0} = {base}, from the slider above. Bright: step decay. Dim: warmup + cosine. Both end far below ${SYM.eta0}.` },
+        { stage: "point", fn: "step", title: "Step decay at step {x|0}",
+          html: `The run above is at step {x|0}. That is epoch {epoch|0}, and ⌊ {epoch|0} / 5 ⌋ = {drops|0}. So ${SYM.etaT} = {base} × ½<sup>{drops|0}</sup> = <b class="s-grad">{step.y}</b>.` },
+        { stage: "second", fn: "step", title: "A staircase", html: `{h|0} steps later, at step {x2|0}: {step.y2}. Inside a block of 5 epochs nothing changes. At the edge of a block it halves at once.` },
+        { stage: "point", fn: "cos", title: "Warmup + cosine at step {x|0}",
+          html: `The first 24 steps ramp up to ${SYM.eta0}. After that <i>p</i> counts the progress. Here <i>p</i> = {p}, and ${SYM.etaT} = <b class="s-grad">{cos.y}</b>.` },
+        { stage: "second", fn: "cos", title: "A smooth slide", html: `{h|0} steps later, at step {x2|0}: {cos.y2}. A change of {cos.rise|+}. No sudden jumps anywhere.` },
+      ],
+      whatIf: [
+        { label: "Step 12: mid-warmup", set: jump(12), step: 3,
+          html: `Step {x|0} of 24 warmup steps. Warmup + cosine uses only <b class="s-grad">{cos.y}</b>. Step decay starts at the full {step.y}, while the first gradients are still wild.` },
+        { label: "Step 60: first drop", set: jump(60), step: 1, html: `Epoch {epoch|0}: ⌊ {epoch|0} / 5 ⌋ = {drops|0}. Step decay halves: {base} → <b class="s-grad">{step.y}</b>. The cosine plan is at {cos.y}.` },
+        { label: "Step 132: halfway", set: jump(132), step: 3,
+          html: `<i>p</i> = {p}. cos( π × 0.5 ) = 0, so the factor is ½: ${SYM.etaT} = <b class="s-grad">{cos.y}</b>, exactly half of {base}. Step decay is already at {step.y}.` },
+        { label: "The last step", set: jump(239), step: 3, html: `<i>p</i> = {p}: the cosine plan is down to <b class="s-grad">{cos.y}</b>. Step decay ends at {base} × ½<sup>{drops|0}</sup> = {step.y}. Tiny steps cannot bounce on the noise.` },
+        { label: "η₀ = 0.20", set: { base: 0.2 }, step: 1, html: `Both curves stretch upward, same shape. Step decay here: {step.y.before} → <b class="s-grad">{step.y}</b>. Warmup + cosine: {cos.y.before} → {cos.y}.` },
+      ],
+      whatIfReset: "Back to the run's step",
+      why: [
+        `<b>Why shrink η?</b> Near ★ the batch noise decides the step. A smaller η makes every noisy step smaller, so the path settles.`,
+        `<b>Why warm up?</b> The first gradients come from random knobs. Small steps keep them from wrecking the run.`,
+        `<b>Why a formula of t?</b> No feedback, no state: the whole plan is known before training starts. Easy to log, easy to reproduce.`,
+      ],
+      again: [
+        { href: LAB, label: "03-05 · Training loop in PyTorch", note: "the real loop where the optimizer and its learning rate live." },
+        { href: "../06-using-llms/06-01-text-classification.html", label: "06-01 · Text classification", note: "fine-tuning a transformer: warmup is a standard setting there." },
+        { href: "../05-transformers/05-02-multi-head-attention-and-transformer-block.html", label: "05-02 · The transformer block", note: "the kind of deep model that needs warmup to train at all." },
+      ],
+    });
+
+    /* 4. Momentum. The current step of the heavy-ball demo, knob w.
+     *    At step 0 the velocity is still 0, so β would change nothing. Then the panel shows step 2 of the same run (v ≠ 0) and says so. */
+    const momData = () => {
+      const m = LIVE.mom, at = m.k === 0 ? Math.min(2, m.points.length - 1) : m.k, point = m.points[at], seeded = at !== m.k;
+      return { beta: m.beta, eta: m.eta, v0: point.state ? point.state.v[0] : 0, g: point.g[0], w: point.theta[0], k: at,
+        where: seeded ? `The demo above is at step 0. There the velocity is still 0, so β has nothing to keep. This panel shows <b>step ${at}</b> of the same run instead`
+          : `Step ${at} of the demo above`,
+        live: seeded ? `Press <b>Step ×1</b> above ${at === 1 ? "once" : at === 2 ? "twice" : `${at} times`}: the live line shows these numbers.` : "The first numbers of the three brackets in the live line above.",
+        press: seeded ? `In the demo, this is the ball's step number ${at + 1}.` : "Press <b>Step ×1</b> above: the ball does exactly this." };
+    };
+    /* two what-ifs are about the kept velocity: with the slider at β = 0 nothing is kept, so they borrow β = 0.7 and say so */
+    const withMemory = (d) => (d.beta > 0 ? { note: "" } : { beta: 0.7, note: "Your β is 0 (no memory), so this one uses β = 0.7. " });
+    EX.mom = AiLab.explain($("mom-formula"), {
+      says: `Keep a running total of past gradients, the <b>velocity</b>. <b>Step along the velocity</b>, not along the newest gradient alone.`,
+      readAloud: [
+        [{ say: "v", key: "v" }, { say: "becomes", key: "assign" }, { say: "beta times v", key: "keep" }, "plus", { say: "grad L", key: "g" }],
+        [{ say: "w", key: "wNew" }, { say: "becomes", key: "assign" }, { say: "w", key: "w" }, "minus", { say: "eta times v", key: "step" }],
+      ],
+      symbols: [
+        { symbol: SYM.v, name: "velocity", say: "v", key: "v", means: "A running total of past gradients, old ones faded. One number per knob. Starts at 0.",
+          example: "A load average: mostly history, plus the newest sample." },
+        { symbol: SYM.beta, name: "beta: the momentum", say: "beta", key: "beta", means: "The share of the old velocity that survives a step. 0 = no memory.", example: "The decay factor of a moving average. Typical: 0.9." },
+        DICT.grad, DICT.assign, DICT.eta, DICT.w,
+      ],
+      symbolsRule: `<b>The rule:</b> two lines, run top to bottom at every step. The ${SYM.v} on the right of the first line is the old one. The ${SYM.v} in the second line is the new one.`,
+      parts: [
+        { key: "v", fig: "v", means: "The new velocity: what the step follows.", depends: "all past gradients, and β" },
+        { key: "keep", fig: "vOld keep", means: "What is left of the old velocity.", depends: "β and the previous steps" },
+        { key: "g", fig: "g", means: "The fresh gradient: the slope under the ball right now.", depends: "where the ball is, and the data" },
+        { key: "step", fig: "step", means: "The move of the knob: velocity scaled by η.", depends: "η and the new v" },
+        { key: "wNew", fig: "wNew", means: "The knob after the step.", depends: "everything above" },
+      ],
+      buildSteps: [
+        { math: `${SYM.w} ← ${SYM.w} − ${SYM.eta} · ${SYM.grad}`, caption: `Plain gradient descent (<a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">01-05</a>). It forgets every gradient right after using it.` },
+        { math: `${SYM.v} ← ${SYM.grad} &nbsp;,&nbsp; ${SYM.w} ← ${SYM.w} − ${SYM.eta} ${SYM.v}`, caption: "The same thing in two lines: first say what to step along, then step.", step: 2 },
+        { math: `${SYM.v} ← ${SYM.beta} ${SYM.v} + ${SYM.grad}`, caption: "New: do not throw the old v away. Keep a share β of it and add the fresh gradient.", step: 3, key: "keep" },
+        { math: `${SYM.v} = ${SYM.grad}<sub>now</sub> + ${SYM.beta} ${SYM.grad}<sub>1 ago</sub> + ${SYM.beta}² ${SYM.grad}<sub>2 ago</sub> + …`,
+          caption: "Unrolled: every past gradient still counts. Each step back, it fades by another factor β." },
+        { math: `${SYM.w} ← ${SYM.w} − ${SYM.eta} ${SYM.v}`, caption: `Step along v. Adding vectors entry by entry is <a href="../01-math-toolkit/01-01-vectors.html">01-01</a>: each knob has its own v.`, step: 5, key: "step" },
+      ],
+      figure: { kind: "ladder", label: "One momentum step for the knob w: old velocity, kept share, gradient, new velocity, step, new w",
+        data: momData,
+        rows: [
+          { key: "vOld", label: "old v", kind: "grad", unit: "v", calc: (d) => d.v0 },
+          { key: "keep", label: "β × old v", kind: "grad", unit: "v", calc: (d, v) => d.beta * v.vOld, how: (d, v, t) => `${t(d.beta)} × ${t(v.vOld)}` },
+          { key: "g", label: "gradient", kind: "grad", unit: "v", calc: (d) => d.g },
+          { key: "v", label: "new v", kind: "grad", unit: "v", total: true, calc: (d, v) => v.keep + v.g, how: (d, v, t) => `${t(v.keep)} + ${t(v.g)}` },
+          { key: "step", label: "η × new v", kind: "grad", digits: 3, calc: (d, v) => d.eta * v.v, how: (d, v, t) => `${t(d.eta, 2)} × ${t(v.v, 2)}` },
+          { key: "wNew", label: "new w", kind: "param", digits: 3, calc: (d, v) => d.w - v.step, how: (d, v, t) => `${t(d.w)} − ${t(v.step)}` },
+        ],
+        results: [{ token: "v", label: "new v (w part)", kind: "grad" }, { token: "wNew", label: "new w", kind: "param", digits: 3 }] },
+      steps: [
+        { stage: "vOld", title: "The velocity so far", html: `{where}, knob ${SYM.w} (b works the same). The velocity that brought the ball here: <b class="s-grad">{vOld}</b>. Before the first step it is 0.` },
+        { stage: "keep", title: `Keep ${SYM.beta} of it`, html: `${SYM.beta} = {beta}: {beta} × {vOld|s} = <b class="s-grad">{keep}</b> survives. The rest is lost, like friction.` },
+        { stage: "g", title: "The fresh gradient", html: `The slope under the ball right now: {g}. Plain GD would use only this number.` },
+        { stage: "v", title: `New ${SYM.v} = {v}`, html: `{keep} + {g|s} = <b class="s-grad">{v}</b>. {live}` },
+        { stage: "step", title: `Scale by ${SYM.eta}`, html: `${SYM.eta} = {eta}: {eta} × {v|s} = {step}. Plain GD would step {eta} × {g|s}.` },
+        { stage: "wNew", title: `Move ${SYM.w}`, html: `${SYM.w} ← {w|3} − {step|s} = <b class="s-param">{wNew}</b>. {press}` },
+      ],
+      whatIf: [
+        { label: "β = 0 (no memory)", set: { beta: 0 }, step: 3, html: `Nothing survives: {keep}. So ${SYM.v} = the gradient = <b class="s-grad">{v}</b> (with your β: {v.before}). This is plain gradient descent.` },
+        { label: "β = 0.9", set: { beta: 0.9 }, step: 3, html: `0.9 × {vOld|s} = {keep} of the old velocity survives (with your β: {keep.before}). New ${SYM.v}: {v.before} → <b class="s-grad">{v}</b>. The past weighs more than the present.` },
+        { label: "The gradient turns against v", set: { fn: (d) => ({ g: -d.v0, ...withMemory(d) }) }, step: 3,
+          html: `{note}The ball crossed the valley: the gradient now pushes back as hard as the old velocity, {g}. Kept velocity {keep} plus {g|s} = <b class="s-grad">{v}</b> (before: {v.before}). Opposite signs cancel. That is how the zig-zag dies.` },
+        { label: "Flat ground (gradient 0)", set: { fn: (d) => ({ g: 0, ...withMemory(d) }) }, step: 5,
+          html: `{note}No slope at all. Plain GD would stop. Here ${SYM.v} = {keep} + 0 = <b class="s-grad">{v}</b>, so ${SYM.w} still moves by {step|s} to {wNew}. The ball coasts on what it kept.` },
+      ],
+      whatIfReset: "Back to the demo's step",
+      why: [
+        `<b>Why add up gradients?</b> Directions that keep flipping cancel in the sum. Directions that stay add up. The sum finds the valley's long axis by itself.`,
+        `<b>Why fade the old ones (β &lt; 1)?</b> Old gradients were measured somewhere else. They are less and less true. And without fading, the ball would never stop.`,
+        `<b>Why not just raise η?</b> A bigger η also makes the zig-zag bigger. Momentum speeds up only the consistent direction.`,
+      ],
+      again: [
+        { href: LAB, label: "03-05 · Training loop in PyTorch", note: "<code>torch.optim.SGD(params, lr, momentum=0.9)</code> runs these two lines for every weight." },
+        { href: "../03-neural-networks/03-04-backpropagation.html", label: "03-04 · Backpropagation", note: "where the fresh gradient of a whole network comes from." },
+      ],
+    });
+
+    /* 5. How far momentum builds up under a steady gradient. The β slider of the heavy-ball demo. */
+    const builtUp = (beta, steps) => { let v = 0; for (let i = 0; i < steps; i += 1) v = beta * v + 1; return v; };
+    EX.boost = AiLab.explain($("boost-formula"), {
+      says: `Feed momentum the <b>same</b> gradient again and again. The velocity climbs, then levels off at <b>1 / ( 1 − ${SYM.beta} ) times the gradient</b>.`,
+      readAloud: [{ say: "v", key: "v" }, { say: "goes to", key: "to" }, { say: "grad L", key: "g" }, "times", { say: "one plus beta plus beta squared, and so on", key: "series" }, "which equals",
+        { say: "grad L over one minus beta", key: "limit" }],
+      symbols: [
+        { symbol: "→", name: "goes to", say: "goes to (approaches)", key: "to", means: "After many steps the left side gets as close to the right side as you like.", example: "A cache hit rate that levels off after warm-up." },
+        { symbol: `${SYM.beta}²`, name: "beta squared", say: "beta squared", key: "beta", means: "β × β: the share that survives two steps.", example: "0.9² = 0.81. A retry that succeeds 90% of the time, twice in a row." },
+        { symbol: "…", name: "and so on", say: "and so on", key: "series", means: "The pattern continues forever: β³, β⁴ …", example: "An infinite loop whose terms shrink to nothing." },
+        { symbol: frac("1", `1 − ${SYM.beta}`), name: "the limit of the series", say: "one over one minus beta", key: "limit", means: "What 1 + β + β² + … adds up to, when β is below 1.", example: "β = 0.9 → 10. β = 0.5 → 2." },
+        { ...DICT.grad, means: "Here: a gradient that stays the same from step to step." },
+      ],
+      symbolsRule: `<b>The rule:</b> 1 + β + β² + … is a <b>geometric series</b>: each term is the one before times β. Below β = 1 it has a finite total, 1 / ( 1 − β ).`,
+      parts: [
+        { key: "v", fig: "s1 s2 s5 s20", means: "The velocity, step after step.", depends: "how many steps the gradient has stayed the same" },
+        { key: "series", fig: "s1 s2 s5 s20", means: "One term per step so far. Newest = 1, one step old = β, two steps old = β².", depends: "β and the number of steps" },
+        { key: "limit", fig: "lim", means: "The ceiling the velocity climbs to.", depends: "only β (and the gradient)" },
+        { key: "beta", fig: "lim", means: "Closer to 1 = longer memory = higher ceiling.", depends: "your choice" },
+      ],
+      buildSteps: [
+        { math: `${SYM.v} ← ${SYM.beta} ${SYM.v} + ${SYM.grad}`, caption: "The momentum line from above. Now hold the gradient fixed and repeat.", step: 0 },
+        { math: `${SYM.v}<sub>1</sub> = ${SYM.grad}`, caption: "Step 1: v started at 0, so v is just the gradient.", step: 0 },
+        { math: `${SYM.v}<sub>2</sub> = ${SYM.beta} ${SYM.grad} + ${SYM.grad} = ${SYM.grad} · ( 1 + ${SYM.beta} )`, caption: "Step 2: β of the old v, plus the same gradient again.", step: 1 },
+        { math: `${SYM.v}<sub>3</sub> = ${SYM.grad} · ( 1 + ${SYM.beta} + ${SYM.beta}² )`, caption: "Step 3: once more. Every step adds one more power of β.", key: "series" },
+        { math: `S = 1 + ${SYM.beta} + ${SYM.beta}² + … &nbsp;⟹&nbsp; S = 1 + ${SYM.beta} · S`, caption: "The trick: the endless sum contains itself. Everything after the 1 is β times the whole sum." },
+        { math: `S = ${frac("1", `1 − ${SYM.beta}`)}`, caption: "Solve for S. That is the limit.", step: 4, key: "limit" },
+      ],
+      figure: { kind: "ladder", label: "The velocity after 1, 2, 5 and 20 steps of a steady gradient, and its limit", digits: 2,
+        data: () => ({ beta: LIVE.mom.beta, g: 1 }),
+        rows: [
+          { key: "s1", label: "after 1 step", kind: "grad", unit: "v", calc: (d) => d.g * builtUp(d.beta, 1) },
+          { key: "s2", label: "after 2 steps", kind: "grad", unit: "v", calc: (d) => d.g * builtUp(d.beta, 2), how: (d, v, t) => `${t(d.beta)} × ${t(v.s1)} + ${t(d.g)}` },
+          { key: "s5", label: "after 5 steps", kind: "grad", unit: "v", calc: (d) => d.g * builtUp(d.beta, 5) },
+          { key: "s20", label: "after 20 steps", kind: "grad", unit: "v", calc: (d) => d.g * builtUp(d.beta, 20) },
+          { key: "lim", label: "limit 1/(1−β)", kind: "grad", unit: "v", total: true, calc: (d) => d.g / (1 - Math.min(d.beta, 0.99)), how: (d, v, t) => `${t(d.g)} ÷ ( 1 − ${t(d.beta)} )` },
+        ],
+        results: [{ token: "lim", label: "limit of v ÷ gradient", kind: "grad", digits: 1 }] },
+      steps: [
+        { stage: "s1", title: "Step 1", html: `Take a steady gradient of {g|0} and ${SYM.beta} = {beta} (the slider above). The velocity starts at 0, so after one step ${SYM.v} = {s1}.` },
+        { stage: "s2", title: "Step 2", html: `{beta} × {s1} + {g|0} = <b class="s-grad">{s2}</b>. The old velocity is still there, and the same gradient comes on top.` },
+        { stage: "s5", title: "After 5 steps", html: `1 + β + β² + β³ + β⁴ = <b class="s-grad">{s5}</b>. Each new term is smaller than the last.` },
+        { stage: "s20", title: "After 20 steps", html: `<b class="s-grad">{s20}</b>. The growth slows down: what is added (the gradient) nearly equals what is lost (the share 1 − β).` },
+        { stage: "lim", title: "The ceiling", html: `1 ÷ ( 1 − {beta} ) = <b class="s-grad">{lim|1}</b>× the gradient. The live number in the formula above.` },
+      ],
+      whatIf: [
+        { label: "β = 0", set: { beta: 0 }, step: 4, html: `No memory: the velocity is {s1} after 1 step and {s20} after 20. The ceiling is {lim|1}×. Plain GD: no boost.` },
+        { label: "β = 0.5", set: { beta: 0.5 }, step: 4, html: `Ceiling {lim|1}× (your β: {lim.before|1}×). It is reached fast: {s5} after only 5 steps.` },
+        { label: "β = 0.9", set: { beta: 0.9 }, step: 4, html: `The classic setting: ceiling <b class="s-grad">{lim|1}</b>×. After 5 steps {s5}, after 20 steps {s20}. Most of the boost needs about 1 / ( 1 − β ) = 10 steps.` },
+        { label: "β = 0.99", set: { beta: 0.99 }, step: 4, html: `Ceiling {lim|1}×. But after 20 steps the velocity is only {s20}. A very heavy ball is slow to start, and just as slow to stop.` },
+      ],
+      whatIfReset: "Back to the slider's β",
+      why: [
+        `<b>Why does it level off?</b> Each step loses the share 1 − β of v and gains one gradient. At the ceiling the two are equal.`,
+        `<b>Why care?</b> Along the valley floor the gradient is small and steady. This factor is the speed-up momentum gives there.`,
+        `<b>The catch:</b> the effective step is η / ( 1 − β ). Raise β and you may have to lower η.`,
+      ],
+      again: [
+        { href: LAB, label: "03-05 · Training loop in PyTorch", note: "<code>momentum=0.9</code>: now you know it means “up to 10×”." },
+        { href: "02-05-overfitting-and-regularization.html", label: "02-05 · Overfitting", note: "the next knob that changes what the optimizer does: weight decay." },
+      ],
+    });
+
+    /* 6. Adam. The step the Adam demo just took (before the first step: the step it will take), knob w. */
+    const adamData = () => {
+      const { run, k, eta } = LIVE.adam, t = clamp(k, 1, Math.max(1, run.steps)), now = run.points[t], before = run.points[t - 1];
+      const old = before && before.state ? before.state : { m: [0, 0], s: [0, 0] };
+      return { g: now && now.used ? now.used[0] : 0, m0: old.m[0], s0: old.s[0], t, eta, w: before ? before.theta[0] : 0, b1: ADAM.b1, b2: ADAM.b2, fix: 1 };
+    };
+    EX.adam = AiLab.explain($("adam-formula"), {
+      says: `Smooth the gradient (<b>which way</b>). Smooth its square (<b>how big</b>). <b>Divide one by the other</b>: every knob then moves about ${SYM.eta} per step.`,
+      readAloud: [
+        [{ say: "m", key: "m" }, "becomes", { say: "beta one", key: "b1" }, "times m, plus one minus beta one, times", { say: "g", key: "g" }],
+        [{ say: "s", key: "s" }, "becomes", { say: "beta two", key: "b2" }, "times s, plus one minus beta two, times", { say: "g squared", key: "g2" }],
+        [{ say: "m hat", key: "mHat" }, "equals m over", { say: "one minus beta one to the t", key: "fix" }, ". The same for", { say: "s hat", key: "sHat" }],
+        [{ say: "w", key: "wNew" }, "becomes", { say: "w", key: "w" }, "minus", { say: "eta", key: "eta" }, "times", { say: "m hat", key: "mHat" }, "over",
+          { say: "the square root of s hat, plus epsilon", key: "root" }],
+      ],
+      symbols: [
+        { symbol: SYM.g, name: "gradient of one knob", say: "g", key: "g", means: "This step's slope of the loss for one knob. One entry of ∇L.", example: "<code>w.grad</code> for a single weight." },
+        { symbol: SYM.m, name: "first moment", say: "m", key: "m", means: "A running average of g. Sign and size: which way, smoothed.", example: "An EWMA of a metric." },
+        { symbol: SYM.s, name: "second moment", say: "s", key: "s", means: "A running average of g². Always ≥ 0: how big the gradients usually are.", example: "An EWMA of the squared metric: its typical swing." },
+        { symbol: `${SYM.b1} ${SYM.b2}`, name: "the two decay rates", say: "beta one, beta two", key: "b1", means: "How much of the old average is kept. Here 0.9 and 0.999.", example: "0.9 ≈ the last 10 steps. 0.999 ≈ the last 1000." },
+        { symbol: `<span class="s-grad">ˆ</span>`, name: "hat", say: "hat", key: "mHat", means: "“Corrected version of”. m̂ is m with the start-up error removed.", example: "Elsewhere a hat means “estimate”, as in ŷ." },
+        { symbol: `${SYM.b1}<sup><i>t</i></sup>`, name: "beta one to the power t", say: "beta one to the t", key: "fix", means: "β multiplied by itself t times. t = the step number, starting at 1.", example: "0.9¹ = 0.9, 0.9¹⁰ ≈ 0.35, 0.9¹⁰⁰ ≈ 0." },
+        { symbol: "√", name: "square root", say: "square root of", key: "root", means: "Undoes the square: back to the unit of g.", example: "Variance → standard deviation." },
+        { symbol: SYM.eps, name: "epsilon", say: "epsilon", key: "eps", means: "A tiny number, 10⁻⁸. Only there so you never divide by 0.", example: "<code>x / (y + 1e-8)</code>." },
+        DICT.eta,
+      ],
+      symbolsRule: `<b>The rule:</b> all five lines run once per step, <b>for every knob separately</b>. A network with a million weights keeps a million m's and a million s's.`,
+      parts: [
+        { key: "g", fig: "g", means: "The raw slope of this knob right now.", depends: "the knobs and the batch" },
+        { key: "m", fig: "m", means: "Smoothed direction: 90% old average, 10% new gradient.", depends: "the last ~10 gradients" },
+        { key: "s", fig: "s", means: "Smoothed size²: 99.9% old average, 0.1% new g².", depends: "the last ~1000 gradients" },
+        { key: "fix", fig: "mHat sHat", means: "The start-up correction. Small at step 1, then it tends to 1 and stops mattering.", depends: "only the step number t" },
+        { key: "mHat", fig: "mHat", means: "The corrected direction.", depends: "m and t" },
+        { key: "sHat", fig: "sHat", means: "The corrected size².", depends: "s and t" },
+        { key: "root", fig: "root", means: "The typical size of this knob's gradient.", depends: "ŝ (ε only matters when ŝ ≈ 0)" },
+        { key: "move", fig: "move", means: "Direction ÷ typical size is about ±1. Times η: a move of about η.", depends: "η, and how steady the gradient's sign is" },
+      ],
+      buildSteps: [
+        { math: `${SYM.w} ← ${SYM.w} − ${SYM.eta} · ${SYM.g}`, caption: `Plain GD for one knob (<a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">01-05</a>). A knob with a 100× bigger gradient moves 100× further.`, step: 0 },
+        { math: `${SYM.m} ← ${SYM.b1} ${SYM.m} + ( 1 − ${SYM.b1} ) ${SYM.g}`, caption: "Momentum from section 5, written as an average: the two weights add up to 1.", step: 1, key: "m" },
+        { math: `${SYM.s} ← ${SYM.b2} ${SYM.s} + ( 1 − ${SYM.b2} ) ${SYM.g}²`, caption: "The same average over g². A square is never negative, so it measures size and ignores the sign.", step: 2, key: "s" },
+        { math: `${SYM.mHat} = ${frac(SYM.m, `1 − ${SYM.b1}<sup><i>t</i></sup>`)}`,
+          caption: "Both averages start at 0. After step 1, m is only 0.1 · g. Divide by 1 − 0.9¹ = 0.1 and you get g back.", step: 3, key: "fix" },
+        { math: `${frac(SYM.mHat, `√${SYM.sHat} + ${SYM.eps}`)} ≈ ±1`, caption: "Direction ÷ typical size. The size cancels. What is left: the sign, and how steady it is.", step: 4, key: "root" },
+        { math: `${SYM.w} ← ${SYM.w} − ${SYM.eta} · ${frac(SYM.mHat, `√${SYM.sHat} + ${SYM.eps}`)}`, caption: "Use that instead of the raw gradient. Every knob now moves about η per step.", step: 5, key: "move" },
+      ],
+      figure: { kind: "ladder", label: "One Adam step for the knob w: gradient, the two averages, the corrections, the move, the new w",
+        data: adamData,
+        rows: [
+          { key: "g", label: "gradient g", kind: "grad", unit: "g", calc: (d) => d.g },
+          { key: "m", label: "m (direction)", kind: "grad", unit: "g", digits: 3, calc: (d) => d.b1 * d.m0 + (1 - d.b1) * d.g,
+            how: (d, v, t) => `${t(d.b1, 1)} × ${t(d.m0)} + ${t(1 - d.b1, 1)} × ${t(d.g, 2)}` },
+          { key: "s", label: "s (size²)", kind: "grad", digits: 3, calc: (d) => d.b2 * d.s0 + (1 - d.b2) * d.g * d.g,
+            how: (d, v, t) => `${t(d.b2)} × ${t(d.s0)} + ${t(1 - d.b2)} × ${t(d.g, 2)}²` },
+          { key: "mHat", label: "m̂ = m ÷ fix", kind: "grad", unit: "g", calc: (d, v) => (d.fix ? v.m / (1 - d.b1 ** d.t) : v.m),
+            how: (d, v, t) => (d.fix ? `${t(v.m, 3)} ÷ ( 1 − ${t(d.b1, 1)}<sup>${t(d.t, 0)}</sup> )` : `${t(v.m, 3)}, not corrected`) },
+          { key: "sHat", label: "ŝ = s ÷ fix", kind: "grad", calc: (d, v) => (d.fix ? v.s / (1 - d.b2 ** d.t) : v.s),
+            how: (d, v, t) => (d.fix ? `${t(v.s, 3)} ÷ ( 1 − ${t(d.b2, 3)}<sup>${t(d.t, 0)}</sup> )` : `${t(v.s, 3)}, not corrected`) },
+          { key: "root", label: "√ŝ + ε", kind: "grad", unit: "g", calc: (d, v) => Math.sqrt(Math.max(0, v.sHat)) + ADAM.eps, how: (d, v, t) => `√${t(v.sHat)} + 0.00000001` },
+          { key: "move", label: "−η × m̂ / √ŝ", kind: "grad", digits: 3, total: true, calc: (d, v) => -d.eta * v.mHat / v.root, how: (d, v, t) => `−${t(d.eta, 2)} × ${t(v.mHat, 2)} ÷ ${t(v.root, 2)}` },
+          { key: "wNew", label: "new w", kind: "param", digits: 3, calc: (d, v) => d.w + v.move, how: (d, v, t) => `${t(d.w)} + ${t(v.move)}` },
+        ],
+        results: [{ token: "move", label: "Adam step for w", kind: "grad", digits: 3 }, { token: "wNew", label: "new w", kind: "param", digits: 3 }] },
+      steps: [
+        { stage: "g", title: "The gradient of this knob", html: `Step {t|0} of the demo above, knob ${SYM.w} (b runs the same recipe). Its gradient: ${SYM.g} = <b class="s-grad">{g}</b>. The first row of the table above.` },
+        { stage: "m", title: `${SYM.m}: which way`, html: `0.9 × {m0|3} + 0.1 × {g|s} = <b class="s-grad">{m}</b>. A smoothed gradient. It keeps its sign.` },
+        { stage: "s", title: `${SYM.s}: how big`, html: `0.999 × {s0|3} + 0.001 × {g|s}² = <b class="s-grad">{s}</b>. A smoothed g². Never negative.` },
+        { stage: "sHat", title: "Fix the cold start", html: `Both averages started at 0, so they are still too small at step {t|0}. Divide each by 1 − β<sup>t</sup>: ${SYM.mHat} = <b class="s-grad">{mHat}</b>, ${SYM.sHat} = <b class="s-grad">{sHat}</b>.` },
+        { stage: "root", title: "Back to the unit of g", html: `√{sHat} = <b class="s-grad">{root}</b>: the typical size of this knob's gradient. Compare it with ${SYM.mHat} = {mHat}: about the same size.` },
+        { stage: "wNew", title: `Divide, scale, move`,
+          html: `−{eta} × {mHat|s} ÷ {root} = <b class="s-grad">{move}</b>. That is “Adam step” in the table. ${SYM.w}: {w|3} → <b class="s-param">{wNew}</b>. The gradient was {g}, the move is about ${SYM.eta} = {eta}.` },
+      ],
+      whatIf: [
+        { label: "A knob with 100× bigger gradients", set: { fn: (d) => ({ g: d.g * 100, m0: d.m0 * 100, s0: d.s0 * 1e4 }) }, step: 5,
+          html: `${SYM.g}: {g.before} → {g}. ${SYM.mHat} grows 100×, and so does √${SYM.sHat} ({root}). The move: {move.before} → <b class="s-grad">{move}</b>. Unchanged. Plain GD would move 100× further.` },
+        { label: "A knob with 1000× smaller gradients", set: { fn: (d) => ({ g: d.g / 1000, m0: d.m0 / 1000, s0: d.s0 / 1e6 }) }, step: 5,
+          html: `A knob on a plateau: ${SYM.g} = {g|5}. A tiny direction divided by a tiny size is still about 1. The move: {move.before} → <b class="s-grad">{move}</b>. Plain GD would barely move.` },
+        { label: "The gradient flips sign", set: { scale: { g: -1 } }, step: 5,
+          html: `${SYM.g}: {g.before} → {g}. ${SYM.m} still holds the history: {m.before} → {m}. ${SYM.s} does not care about signs: {s}. The move: {move.before} → <b class="s-grad">{move}</b>.` },
+        { label: "No bias correction", set: { fix: 0 }, step: 5,
+          html: `Use m and s as they are: ${SYM.mHat} {mHat.before} → {mHat}, √${SYM.sHat} {root.before} → {root}. The move: {move.before} → <b class="s-grad">{move}</b>. In the first steps that is far from the planned η = {eta}.` },
+        { label: "η = 0.001", set: { eta: 0.001 }, step: 5,
+          html: `The usual setting for deep networks. The move: <b class="s-grad">{move|4}</b>. Still about η, whatever the gradient ({g}). That is why one η fits a million knobs.` },
+      ],
+      whatIfReset: "Back to the demo's step",
+      why: [
+        `<b>Why divide by √ŝ?</b> It makes the step independent of the gradient's scale. Knobs with tiny gradients are no longer left behind.`,
+        `<b>Why g², then √?</b> Averaging g itself would let + and − cancel. A square cannot cancel, and the root brings back the unit of g.`,
+        `<b>Why the hats?</b> Without them the first steps come out wrong, because both averages start at 0.`,
+      ],
+      again: [
+        { href: "02-05-overfitting-and-regularization.html", label: "02-05 · Overfitting", note: "weight decay. Adam + weight decay = AdamW, the LLM default." },
+        { href: LAB, label: "03-05 · Training loop in PyTorch", note: "<code>torch.optim.Adam(params, lr=1e-3)</code>: these five lines, for every weight." },
+        { href: "../03-neural-networks/03-02-activation-functions.html", label: "03-02 · Activation functions", note: "vanishing gradients: the tiny-gradient knobs Adam helps with." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

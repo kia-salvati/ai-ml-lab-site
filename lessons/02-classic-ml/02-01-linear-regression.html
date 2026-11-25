@@ -1,0 +1,1516 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>02-01 · Linear regression, for real</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    .pair h4 { margin-bottom: 6px; }
+
+    /* Dot-product machine (section 1) and matrix picture (section 2) */
+    .dotm { display: grid; grid-template-columns: auto repeat(2, minmax(56px, 84px)) auto; gap: 6px 8px; align-items: center;
+      justify-content: center; font: 14px var(--mono); margin: 10px 0; }
+    .dotm .lab { color: var(--text-dim); font-size: 12.5px; text-align: right; }
+    .cell { min-width: 36px; padding: 3px 5px; text-align: center; border-radius: 5px; color: var(--c, var(--text));
+      border: 1px solid color-mix(in srgb, var(--c, var(--line)) 45%, transparent); font-weight: 700;
+      background: color-mix(in srgb, var(--c, transparent) 9%, transparent); transition: background .2s, box-shadow .2s; }
+    .cell.on { background: color-mix(in srgb, var(--c) 32%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 55%, transparent); }
+    .cell.empty { color: var(--text-dim); font-weight: 400; }
+    .dotm .op { color: var(--text-dim); text-align: center; }
+    .mx { display: flex; align-items: center; justify-content: center; gap: 7px; font: 13px var(--mono); margin: 8px 0; }
+    .mx .mcol { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+    .mx .m { display: grid; gap: 3px; padding: 5px 6px; border-left: 2px solid var(--c); border-right: 2px solid var(--c); border-radius: 7px; }
+    .mx .m.two { grid-template-columns: repeat(2, auto); }
+    .mx .cap { font-size: 11.5px; color: var(--text-dim); text-align: center; line-height: 1.25; }
+    .mx .sym { font: 700 18px var(--math); color: var(--text-dim); }
+    .mx .dots { grid-column: 1 / -1; text-align: center; color: var(--text-dim); line-height: 1; }
+    @media (max-width: 640px) { .mx { gap: 4px; font-size: 12px; } .mx .cell { min-width: 30px; padding: 2px 3px; } }
+
+    /* 3-D view */
+    #p3-svg { cursor: grab; touch-action: pan-y; user-select: none; }
+    #p3-svg:active { cursor: grabbing; }
+    .p3-floor { stroke: var(--line); stroke-width: 1; fill: none; }
+    .p3-edge { stroke: var(--neutral); stroke-width: 1.5; fill: none; }
+    .p3-drop { stroke: var(--neutral); stroke-width: 1; stroke-dasharray: 2 4; opacity: .6; }
+    .p3-plane { fill: color-mix(in srgb, var(--pred) 20%, transparent); stroke: var(--pred); stroke-width: 2; stroke-linejoin: round; }
+    .p3-mesh { stroke: var(--pred); stroke-width: 1; opacity: .4; }
+    .p3-stick { stroke: var(--loss); stroke-width: 3; stroke-linecap: round; }
+    .p3-pt { fill: var(--data); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .p3-under { opacity: .5; }
+    .p3-hat { fill: var(--pred); stroke: var(--bg-sunken); stroke-width: 1; }
+    .p3-label { font: 700 14px var(--sans); fill: var(--data); }
+    .p3-tick { font: 12px var(--mono); fill: var(--text-dim); }
+
+    /* Weight interpretation bar */
+    .stack { display: flex; height: 38px; border-radius: 8px; overflow: hidden; background: var(--bg-sunken); border: 1px solid var(--line); }
+    .stack > i { display: flex; align-items: center; justify-content: center; font: 700 12.5px var(--mono); font-style: normal;
+      color: #0d1117; white-space: nowrap; overflow: hidden; transition: width .35s; }
+    .stack .s-b { background: #2ea043; } .stack .s-1 { background: #56d364; } .stack .s-2 { background: #aff5b4; }
+    .stack-scale { display: flex; justify-content: space-between; font: 12px var(--mono); color: var(--text-dim); margin-top: 2px; }
+    .delta { font: 700 15px var(--mono); min-height: 24px; margin: 8px 0; }
+
+    /* Contour maps (.contour, .contour-label and .best-mark are in style.css) */
+    .gd-path { stroke: var(--param); stroke-width: 2; fill: none; stroke-linejoin: round; opacity: .95; }
+    .jump-arrow { stroke: var(--grad); stroke-width: 3.5; fill: none; stroke-linecap: round; }
+    .strip-dot { stroke: var(--bg-sunken); stroke-width: 1.5; fill: var(--data); }
+    .strip-name { font: 700 13px var(--sans); fill: var(--data); }
+    .res-zero { stroke: var(--neutral); stroke-width: 1.5; stroke-dasharray: 6 5; }
+    .res-trend { stroke: var(--warn, #d29922); stroke-width: 2.5; fill: none; stroke-dasharray: 3 5; stroke-linecap: round; }
+    .res-pt { fill: var(--loss); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .hat-pt { fill: none; stroke: var(--pred); stroke-width: 2.5; }
+    .costbar { height: 14px; border-radius: 7px; background: var(--loss); min-width: 3px; transition: width .2s; }
+    .cost { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: center; font: 14px var(--mono); margin: 10px 0; }
+    .cost .track { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+    .cost b { color: var(--loss); }
+    @media (max-width: 640px) {
+      .p3-label { font-size: 17px; } .p3-tick { font-size: 15px; } .strip-name { font-size: 16px; }
+      .dotm { gap: 5px; font-size: 13px; }
+    }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a class="current" href="02-01-linear-regression.html">02-01 Linear regression</a>
+  <a href="02-02-loss-functions.html">02-02 Loss functions</a>
+  <a href="02-03-gradient-descent-deep-dive.html">02-03 Gradient descent</a>
+  <a href="02-04-logistic-regression.html">02-04 Logistic regression</a>
+  <a href="02-05-overfitting-and-regularization.html">02-05 Overfitting</a>
+  <a href="02-06-train-val-test-and-metrics.html">02-06 Train/val/test</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 02 · Lesson 01 · ~40 min</span>
+  <h1>Linear regression, for real</h1>
+  <p class="lede">In 00-02 you fitted a line with <b>one</b> input. Real data has many inputs.
+    The model stays the same: a dot product plus a number. The line becomes a plane.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: features x, real price y</span>
+    <span class="chip c-param">parameters w, b</span>
+    <span class="chip c-pred">prediction ŷ</span>
+    <span class="chip c-loss">error / loss / residual</span>
+    <span class="chip c-grad">gradient / update</span>
+    <span class="chip c-neutral">structure: n, d, μ, σ</span>
+    <span class="chip" style="--c: var(--warn)">page-local · yellow dashes = a pattern in the residuals</span>
+  </div>
+
+  <!-- ─────────────────────────────── 1. One feature → many -->
+  <h2>1. From one feature to many</h2>
+  <p>A <b>feature</b> = one input column. Before: only size. Now each house has two:
+    <span class="s-data">x₁</span> = size, <span class="s-data">x₂</span> = rooms. Each feature gets its <b>own knob</b>.</p>
+  <div class="formula" id="model-formula">
+    <span class="eq"><span class="s-pred" data-sym="pred">ŷ</span> = <span data-sym="p1"><span class="s-param" data-sym="w">w₁</span>·<span class="s-data" data-sym="x">x₁</span></span> + <span data-sym="p2"><span class="s-param" data-sym="w">w₂</span>·<span class="s-data" data-sym="x">x₂</span></span> + <span class="s-param" data-sym="b">b</span></span>
+    <span class="eq">= <span data-sym="dot"><span class="s-param" data-sym="w"><b>w</b></span> · <span class="s-data" data-sym="x"><b>x</b></span></span> + <span class="s-param" data-sym="b">b</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data"><b>x</b></dt><dd>feature <b>vector</b> of one house: <span class="mexpr">[<span class="s-data">x₁</span>, <span class="s-data">x₂</span>]</span>. A list of numbers (<a href="../01-math-toolkit/01-01-vectors.html">01-01</a>).</dd>
+    <dt class="s-param"><b>w</b></dt><dd><b>weight</b> vector: one knob per feature. Same length as <span class="s-data"><b>x</b></span>.</dd>
+    <dt>·</dt><dd><b>dot product</b>: multiply pairs, add up (<a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>). Why: it scales to any number of features.</dd>
+    <dt class="s-param">b</dt><dd><b>bias</b>: the base price when every feature is 0. Shifts everything up or down.</dd>
+    <dt class="s-pred">ŷ</dt><dd>predicted price. Still one number.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="dotm" aria-label="Dot product of weights and features for one house">
+          <span class="lab">weights <span class="s-param">w</span></span>
+          <span class="cell c-param" id="d-w1"></span><span class="cell c-param" id="d-w2"></span><span></span>
+          <span class="lab">house <span class="s-data">x</span></span>
+          <span class="cell c-data" id="d-x1"></span><span class="cell c-data" id="d-x2"></span><span></span>
+          <span class="lab">multiply</span>
+          <span class="cell c-neutral" id="d-p1"></span><span class="cell c-neutral" id="d-p2"></span><span class="op">Σ</span>
+        </div>
+        <div class="formula sm">
+          <span class="live"><span class="eq"><span id="d-p1b"></span> + <span id="d-p2b"></span> + <span class="s-param" id="d-b"></span></span>
+            <span class="eq">= <span class="s-pred">ŷ</span> <span class="s-pred" id="d-yhat"></span></span></span>
+        </div>
+      </div>
+      <div>
+        <div id="d-house"></div>
+        <p class="small" id="d-text"></p>
+        <div class="readout"><span>real <span class="s-data">y</span> <b class="s-data" id="d-y"></b></span>
+          <span>error <b class="s-loss" id="d-err"></b></span></div>
+        <div class="btn-row"><button id="d-reset">↺ Reset</button></div>
+      </div>
+    </div>
+  </div>
+  <pre><code>y_hat = b
+for j in range(d):            # d = number of features
+    y_hat += w[j] * x[j]      # that loop IS the dot product
+# NumPy: y_hat = w @ x + b</code></pre>
+  <div class="grid">
+    <div class="card c-neutral"><h4>d = 1</h4><span class="muted small">one feature → a <b>line</b></span></div>
+    <div class="card c-neutral"><h4>d = 2</h4><span class="muted small">two features → a <b>plane</b> (section 3)</span></div>
+    <div class="card c-neutral"><h4>d = 768</h4><span class="muted small">cannot draw it. The formula is the same.</span></div>
+  </div>
+  <p class="muted small">Units as before: size in 100 m², price in $100k. Rooms is a plain count.</p>
+  <p class="muted small">New price list: these prices also depend on rooms, so they differ from 00-02.</p>
+
+  <!-- ─────────────────────────────── 2. Whole dataset -->
+  <h2>2. All houses at once: one matrix multiply</h2>
+  <p>Stack every house as one <b>row</b>. You get a matrix <span class="s-data">X</span>.
+    One multiply gives every prediction (<a href="../01-math-toolkit/01-03-matrices.html">01-03</a>: matrix × vector = one dot product per row).</p>
+  <div class="formula" id="batch-formula">
+    <span class="s-pred" data-sym="pred"><b>ŷ</b></span> = <span data-sym="mul"><span class="s-data" data-sym="X">X</span><span class="s-param" data-sym="w"><b>w</b></span></span> + <span class="s-param" data-sym="b">b</span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">X</dt><dd>data matrix. <span class="s-neutral">n</span> rows (houses) × <span class="s-neutral">d</span> columns (features). Here 12 × 2.</dd>
+    <dt class="s-param"><b>w</b></dt><dd>the same <span class="s-neutral">d</span> weights, shared by every row.</dd>
+    <dt class="s-param">+ b</dt><dd>added to <b>every</b> row (broadcasting).</dd>
+    <dt class="s-pred"><b>ŷ</b></dt><dd><span class="s-neutral">n</span> predictions, one per house.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="mx" id="mx"></div>
+    <p class="status center" id="mx-text"></p>
+    <div class="btn-row">
+      <button class="primary" id="mx-play">▶ Play</button>
+      <button id="mx-step">Step ×1</button>
+      <button id="mx-reset">↺ Reset</button>
+      <span class="muted small">first 6 of the 12 houses</span>
+    </div>
+  </div>
+  <div class="callout why">
+    <strong>Why write it as a matrix?</strong>
+    It is a <b>batch request</b>. One call, all rows. NumPy and GPUs run <code>X @ w + b</code> in optimized native code,
+    much faster than a Python <code>for</code> loop. Every model in this course is built from this shape.
+  </div>
+
+  <!-- ─────────────────────────────── 3. The plane -->
+  <h2>3. Two features make a plane</h2>
+  <p>Floor = the two features. Height = price. Each <span class="s-data">blue ball</span> is one house.
+    The model is the <span class="s-pred">green sheet</span>. Each <span class="s-loss">red stick</span> = one error.</p>
+
+  <div class="card">
+    <div class="stage">
+      <svg id="p3-svg" viewBox="0 0 640 450" role="img" aria-label="3-D scatter of size, rooms and price with an adjustable plane"></svg>
+      <p class="stage-caption"><b>Drag the picture</b> to rotate ·
+        <span class="s-data">●</span> real price <span class="s-data">y</span> ·
+        <span class="s-pred">▰</span> plane = all predictions <span class="s-pred">ŷ</span> ·
+        <span class="s-loss">┃</span> error · faded = under the sheet</p>
+    </div>
+    <div class="formula sm">
+      <span class="eq"><span class="s-pred">ŷ</span> = <span class="s-param" id="p3-fw1"></span>·<span class="s-data">x₁</span> + <span class="s-param" id="p3-fw2"></span>·<span class="s-data">x₂</span> + <span class="s-param" id="p3-fb"></span></span>
+      <span class="live"><span class="eq">&nbsp; <span class="s-loss">MSE</span> = <span class="s-loss" id="p3-mse"></span></span></span>
+    </div>
+    <div class="controls">
+      <div id="p3-w1"></div><div id="p3-w2"></div><div id="p3-b"></div>
+    </div>
+    <div class="controls">
+      <div id="p3-yaw"></div><div id="p3-pitch"></div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="p3-best">★ Best fit</button>
+      <button id="p3-spin">⟳ Spin</button>
+      <button id="p3-reset">↺ Reset</button>
+    </div>
+    <p class="status" id="p3-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>Feel each knob</strong>
+    <ol>
+      <li><span class="s-param">w₁</span> tilts the sheet along the <b>size</b> axis. <span class="s-param">w₂</span> tilts it along the <b>rooms</b> axis. <span class="s-param">b</span> lifts the whole sheet.</li>
+      <li>Try to shrink the red sticks by hand. Three knobs is already hard. Then press <b>★ Best fit</b>.</li>
+      <li>Rotate until you look along the sheet's edge. The balls sit close to it on both sides.</li>
+    </ol>
+  </div>
+  <p>The <span class="s-loss">loss</span> is the same MSE as before. Only the prediction inside it changed:</p>
+  <div class="formula" id="loss-formula">
+    <span class="s-loss" data-sym="L">L</span> =
+    <span class="frac s-neutral" data-sym="n"><span>1</span><span><i>n</i></span></span>
+    <span class="big s-neutral" data-sym="sum">Σ</span>
+    <span data-sym="miss">( <span data-sym="pred"><span class="s-param"><b>w</b></span>·<span class="s-data"><b>x</b><sub>i</sub></span> + <span class="s-param">b</span></span> − <span class="s-data" data-sym="y">y<sub>i</sub></span> )</span><sup class="s-loss" data-sym="sq">2</sup>
+  </div>
+
+  <!-- ─────────────────────────────── 4. Interpreting weights -->
+  <h2>4. What a weight means</h2>
+  <p>The best-fit weights are readable. That is the big selling point of linear models.</p>
+  <div class="card">
+    <div class="formula sm">
+      <span class="eq"><span class="s-pred">ŷ</span> = <span class="s-param" id="iw-w1"></span>·<span class="s-data" id="iw-x1"></span> + <span class="s-param" id="iw-w2"></span>·<span class="s-data" id="iw-x2"></span> + <span class="s-param" id="iw-b"></span></span>
+      <span class="live"><span class="eq">= <span class="s-pred" id="iw-yhat"></span></span></span>
+    </div>
+    <div class="stack" aria-label="The prediction split into its three parts">
+      <i class="s-b" id="iw-sb"></i><i class="s-1" id="iw-s1"></i><i class="s-2" id="iw-s2"></i>
+    </div>
+    <div class="stack-scale"><span>$0</span><span>base <b>b</b> · size part · rooms part</span><span>$600k</span></div>
+    <div class="controls"><div id="iw-size"></div><div id="iw-rooms"></div></div>
+    <div class="btn-row">
+      <button class="primary" id="iw-room">+1 room</button>
+      <button id="iw-m2">+10 m²</button>
+      <button id="iw-reset">↺ Reset</button>
+    </div>
+    <p class="delta" id="iw-delta"></p>
+  </div>
+  <div class="grid">
+    <div class="card c-param">
+      <h4><span class="s-param">w₂</span> ≈ 0.30</h4>
+      +1 room → <span class="s-pred">+$30k</span>, <b>all else equal</b> (same size). True for every house: the sheet is flat.
+    </div>
+    <div class="card c-param">
+      <h4><span class="s-param">w₁</span> ≈ 1.47</h4>
+      +100 m² → <span class="s-pred">+$147k</span>, with the same number of rooms. So +10 m² → +$14.7k.
+    </div>
+    <div class="card c-param">
+      <h4><span class="s-param">b</span> ≈ 0.46</h4>
+      Price at size 0 and 0 rooms: $46k. No such house exists. It is just where the sheet crosses the corner.
+    </div>
+  </div>
+  <div class="callout warn">
+    <strong>Two traps</strong>
+    <b>1 · Units.</b> <span class="s-param">w₁</span> = 1.47 is bigger than <span class="s-param">w₂</span> = 0.30. That does <b>not</b> mean size matters more.
+    Measure size in m² and <span class="s-param">w₁</span> becomes 0.0147. Same model. Compare weights only after scaling (next section).<br>
+    <b>2 · "All else equal" is a thought experiment.</b> Real big houses also have more rooms. If two features move together,
+    the model cannot cleanly split the credit between them.
+  </div>
+
+  <!-- ─────────────────────────────── 5. Feature scaling -->
+  <h2>5. Feature scaling: fix the valley</h2>
+  <p>Size values sit near <span class="s-data">1</span>. Rooms values sit near <span class="s-data">3</span>.
+    Different ranges bend the loss bowl into a <b>long narrow valley</b>. Gradient descent hates that.</p>
+  <div class="callout why">
+    <strong>One learning rate for every knob</strong>
+    Like one dashboard that mixes <b>milliseconds and seconds</b>. A step that is fine for the "seconds" knob is 1000× too big for the "milliseconds" knob.
+    <span class="s-grad">η</span> must be tiny for the steep direction, so the flat direction crawls. Scaling puts every feature in the same unit.
+  </div>
+
+  <h3>The fix: standardize each feature</h3>
+  <div class="formula" id="z-formula">
+    <span class="s-data" data-sym="z">z</span> =
+    <span class="frac"><span data-sym="diff"><span class="s-data" data-sym="x">x</span> − <span class="s-neutral" data-sym="mu">μ</span></span><span><span class="s-neutral" data-sym="sigma">σ</span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">μ</dt><dd><b>mean</b> of that feature column. Subtracting it centers the column on 0.</dd>
+    <dt class="s-neutral">σ</dt><dd><b>standard deviation</b>: the typical distance from the mean. Dividing makes the spread 1.</dd>
+    <dt class="s-data">z</dt><dd>the scaled feature: "how many σ above or below average". No unit left.</dd>
+  </dl>
+  <div class="card">
+    <div class="stage"><svg id="strip-svg" viewBox="0 0 640 170" role="img" aria-label="Both features on one number line, before and after scaling"></svg></div>
+    <div class="btn-row">
+      <button class="primary" id="strip-go">▶ Standardize</button>
+      <button id="strip-reset">↺ Reset</button>
+      <span class="muted small" id="strip-text"></span>
+    </div>
+  </div>
+
+  <h3>Same data, two valleys</h3>
+  <p>Each map shows the <span class="s-loss">loss</span> for every pair of weights (contour map from
+    <a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">01-05</a>). Both runs start with all weights at 0. Both use the same share of their own top speed.</p>
+  <div class="card">
+    <div class="pair">
+      <div>
+        <h4>Raw features</h4>
+        <div class="stage"><svg id="map-raw" viewBox="0 0 560 316" role="img" aria-label="Loss contours for raw features: a long narrow valley"></svg></div>
+        <div class="readout small"><span>step <b id="raw-step">0</b></span><span>loss <b class="s-loss" id="raw-loss"></b></span><span><span class="s-grad">η</span> <b class="s-grad" id="raw-lr"></b></span></div>
+        <p class="status" id="raw-status"></p>
+      </div>
+      <div>
+        <h4>Standardized features</h4>
+        <div class="stage"><svg id="map-std" viewBox="0 0 560 316" role="img" aria-label="Loss contours for standardized features: nearly round"></svg></div>
+        <div class="readout small"><span>step <b id="std-step">0</b></span><span>loss <b class="s-loss" id="std-loss"></b></span><span><span class="s-grad">η</span> <b class="s-grad" id="std-lr"></b></span></div>
+        <p class="status" id="std-status"></p>
+      </div>
+    </div>
+    <div class="controls"><div id="sc-pct"></div></div>
+    <div class="btn-row">
+      <button class="primary" id="sc-run">▶ Run both</button>
+      <button id="sc-one">Step ×1</button>
+      <button id="sc-reset">↺ Reset</button>
+      <span class="muted small"><span class="s-param">●─●</span> path of the weights · <span class="s-pred">★</span> best · both maps use equal axis scales</span>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Compare the paths</strong>
+    <ol>
+      <li>Press <b>▶ Run both</b> at 80%. Raw: zig-zag across the valley, then a long crawl, <b id="sc-n-raw">many</b> steps. Standardized: <b id="sc-n-std">few</b> steps.</li>
+      <li>Look at the <span class="s-grad">η</span> values. The raw valley forces a learning rate about 11× smaller.</li>
+      <li>Set the slider above 100%. Both blow up. The limit is set by the <b>steepest</b> direction.</li>
+    </ol>
+  </div>
+  <div class="grid">
+    <div class="card"><h4>How narrow?</h4>
+      <span class="small">Steepest ÷ flattest curvature (curvature = how fast the slope changes in that direction): raw <b id="sc-k-raw"></b>, standardized <b id="sc-k-std"></b>.
+      With size in plain m² it would be <b id="sc-k-m2"></b>. Round bowl = 1.</span></div>
+    <div class="card"><h4>Same predictions</h4>
+      <span class="small">Scaling does not change what a linear model can fit <b>with plain least squares</b> (no penalty, trained to the end). Only the weights change units: "per 1 σ" instead of "per 100 m²". Now you can compare their sizes. Two exceptions: the box below.</span></div>
+    <div class="card"><h4>Rule for later</h4>
+      <span class="small">Compute <span class="s-neutral">μ</span> and <span class="s-neutral">σ</span> on the training data. Reuse the same two numbers for every new input (see 02-06).</span></div>
+  </div>
+  <div class="callout warn" id="scaling-exceptions">
+    <strong>When scaling does change the answer</strong>
+    "Same predictions" is true only for plain least squares that is trained to the end. Two cases where the unit of a feature changes the model:
+    <ul>
+      <li><b>A penalty on the weights</b> (ridge, lasso: <a href="02-05-overfitting-and-regularization.html#regularization">02-05 §4</a>). The penalty charges for the size of each <span class="s-param">weight</span>, and that size depends on the unit.
+        Same 12 houses, same <span class="s-neutral">λ</span> = <span class="s-neutral" id="sp-lam"></span>, prediction for house 12 (195 m², 5 rooms):<br>
+        plain least squares <b class="s-pred" id="sp-ls"></b> in every unit ·
+        ridge, size in 100 m² <b class="s-pred" id="sp-raw"></b> ·
+        ridge, size in m² <b class="s-pred" id="sp-m2"></b> ·
+        ridge, standardized <b class="s-pred" id="sp-std"></b>.</li>
+      <li><b>Gradient descent stopped early.</b> After the same number of steps the raw run is still crawling along the valley, so its weights are not the final ones yet (the two maps above).</li>
+    </ul>
+    So <b>standardize first</b> whenever you use a penalty. The same holds for methods that measure distances between rows (k-NN, clustering) and for PCA.
+    <span class="muted small">The statistics book ISLP (James et al., section 6.2) says it this way: least squares is "scale equivariant", ridge is not.</span>
+  </div>
+  <p class="muted small">To draw two knobs, <span class="s-param">b</span> is frozen at its best value on both maps. Standardized features are not perfectly round here because size and rooms are a bit correlated.
+    Correlated features narrow the valley too (collinearity), and scaling cannot fix that: the more two features move together, the longer and flatter the valley, and the less sure the split of credit between them (trap 2 in section 4).</p>
+
+  <!-- ─────────────────────────────── 6. Normal equation -->
+  <h2>6. Aside: the exact answer in one shot</h2>
+  <p>For linear regression with MSE, the bottom of the bowl has a formula. No loop, no <span class="s-grad">η</span>. It is called the <b>normal equation</b>:</p>
+  <div class="formula" id="ne-formula">
+    <span class="s-param" data-sym="w"><b>w</b></span> = <span data-sym="inv">( <span data-sym="xtx"><span class="s-data">X</span><sup>T</sup><span class="s-data">X</span></span> )<sup>−1</sup></span> <span data-sym="xty"><span class="s-data">X</span><sup>T</sup><span class="s-data"><b>y</b></span></span>
+  </div>
+  <dl class="legend">
+    <dt><span class="s-data">X</span><sup>T</sup></dt><dd>X <b>transposed</b>: rows and columns swapped.</dd>
+    <dt>( )<sup>−1</sup></dt><dd>matrix <b>inverse</b>: the "divide" of matrices. This is the expensive part.</dd>
+    <dt class="s-data"><b>y</b></dt><dd>all real prices in one vector.</dd>
+    <dt class="s-param"><b>w</b></dt><dd>the best weights. Trick for <span class="s-param">b</span>: add a column of 1s to <span class="s-data">X</span>; its weight is <span class="s-param">b</span>.</dd>
+  </dl>
+  <p class="muted small">Where it comes from: set the gradient to zero (bottom of the bowl = flat) and solve for <b>w</b>. You do not need to derive it.</p>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="map-ne" viewBox="0 0 560 316" role="img" aria-label="The normal equation jumps straight to the minimum"></svg></div>
+      <div>
+        <div class="btn-row">
+          <button class="primary" id="ne-go">⚡ Solve exactly</button>
+          <button id="ne-reset">↺ Reset</button>
+        </div>
+        <p class="status" id="ne-status"></p>
+        <p class="small muted">Same narrow raw valley as above. Scaling does not matter here.</p>
+      </div>
+    </div>
+  </div>
+  <p>So why learn gradient descent at all? Because the formula does not scale:</p>
+  <div class="card">
+    <div class="controls"><div id="ne-d"></div></div>
+    <div class="cost">
+      <span>memory for <span class="s-data">X</span><sup>T</sup><span class="s-data">X</span></span><div class="track"><div class="costbar" id="ne-mem-bar"></div></div>
+      <span></span><b id="ne-mem"></b>
+      <span>time to invert</span><div class="track"><div class="costbar" id="ne-time-bar"></div></div>
+      <span></span><b id="ne-time"></b>
+    </div>
+    <p class="muted small">Rough numbers: <span class="s-data">X</span><sup>T</sup><span class="s-data">X</span> has d × d cells of 8 bytes. Inverting takes about d³ operations, at 10 billion per second. Bars use a log scale.</p>
+    <div class="btn-row"><button id="ne-d-reset">↺ Reset</button></div>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>Normal equation</th><th>Gradient descent</th></tr>
+    <tr><td><b>Works for</b></td><td>only linear model + squared loss</td><td>any model with a gradient</td></tr>
+    <tr><td><b>Cost</b></td><td>≈ d³. Fine up to a few thousand features.</td><td>cheap steps. Fine with billions of weights.</td></tr>
+    <tr><td><b>Data</b></td><td>all rows at once, in memory</td><td>small batches, streaming (02-03)</td></tr>
+    <tr><td><b>Knobs to tune</b></td><td>none</td><td><span class="s-grad">η</span>, steps</td></tr>
+  </table></div>
+  <p>Neural networks are not linear, so no such formula exists for them. Gradient descent is the tool that keeps working. Use the exact answer to <b>check</b> your GD code, as the lab does.</p>
+
+  <!-- ─────────────────────────────── 7. Residual plot -->
+  <h2>7. Residual plot: is the model missing something?</h2>
+  <p>With many features you cannot look at the fit. Look at what is left over instead:</p>
+  <div class="formula" id="res-formula">
+    <span class="s-loss" data-sym="res">residual</span> = <span class="s-data" data-sym="y">y</span> − <span class="s-pred" data-sym="pred">ŷ</span>
+  </div>
+  <p class="muted small">Same red stick as the error <span class="mexpr"><span class="s-pred">ŷ</span> − <span class="s-data">y</span></span>, sign flipped. Above 0: the model guessed too low.</p>
+  <div class="card">
+    <div class="btn-row" id="res-buttons">
+      <button data-case="size" aria-pressed="true">A · size only</button>
+      <button data-case="both">A fixed · add rooms</button>
+      <button data-case="line">B · line on a curve</button>
+      <button data-case="quad">B fixed · add x²</button>
+    </div>
+    <div class="pair">
+      <div>
+        <h4>The fit</h4>
+        <div class="stage"><svg id="res-fit" viewBox="0 0 560 360" role="img" aria-label="Data, predictions and error sticks"></svg></div>
+      </div>
+      <div>
+        <h4>The residual plot</h4>
+        <div class="stage"><svg id="res-plot" viewBox="0 0 560 360" role="img" aria-label="Residuals plotted against one variable"></svg></div>
+      </div>
+    </div>
+    <div class="readout"><span><span class="s-loss">MSE</span> <b class="s-loss" id="res-mse"></b></span></div>
+    <p class="status" id="res-status"></p>
+    <div class="btn-row"><button id="res-reset">↺ Reset</button></div>
+  </div>
+  <div class="grid">
+    <div class="card c-pred"><h4>Good: a shapeless cloud</h4><span class="small">Residuals scatter around 0 with no trend. What is left is noise. The model took everything it could.</span></div>
+    <div class="card c-loss"><h4>Bad: any pattern</h4><span class="small">A slope → a <b>missing feature</b>. A U-shape → a <b>missing curve</b>. A funnel → errors grow with the value.</span></div>
+  </div>
+  <div class="callout why">
+    <strong>Residuals are your error logs</strong>
+    Random noise in the logs is normal. A repeating pattern is a bug with a cause. Same here: a pattern in the residuals is signal the model has not used yet.
+  </div>
+
+  <div class="callout book">
+    <strong>Hands-On Large Language Models, Chapter 4</strong>
+    Alammar &amp; Grootendorst, <i>"Text Classification"</i>. The book turns each text into an embedding vector (hundreds of numbers),
+    then trains a simple classifier on top: logistic regression. Inside it is this lesson's formula, <span class="mexpr"><span class="s-param"><b>w</b></span>·<span class="s-data"><b>x</b></span> + <span class="s-param">b</span></span>,
+    with one weight per embedding dimension. Lesson 02-04 adds the last step that turns the number into a probability.
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>Many features, same model: <span class="mexpr"><span class="s-pred">ŷ</span> = <span class="s-param"><b>w</b></span>·<span class="s-data"><b>x</b></span> + <span class="s-param">b</span></span>. One weight per feature.</li>
+      <li>Whole dataset in one call: <span class="mexpr"><span class="s-pred"><b>ŷ</b></span> = <span class="s-data">X</span><span class="s-param"><b>w</b></span> + <span class="s-param">b</span></span>. Rows = examples, columns = features.</li>
+      <li>1 feature = line, 2 = plane, more = same math, no picture.</li>
+      <li>A weight = change in <span class="s-pred">ŷ</span> for +1 of that feature, all else equal. Its size depends on the feature's unit.</li>
+      <li><b>Standardize</b> features: <span class="mexpr"><span class="s-data">z</span> = (<span class="s-data">x</span> − μ) / σ</span>. The narrow valley turns round and GD gets fast.</li>
+      <li>The <b>normal equation</b> gives the exact answer for linear + MSE. It does not scale and does not work for other models. So: gradient descent.</li>
+      <li><span class="s-loss">Residual plot</span>: a shapeless cloud is good. A pattern means the model misses something.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/02-01_linear_regression.py</code></strong><br>
+    You code <code>X @ w + b</code>, the vector gradient, standardizing and the normal equation, then race GD on raw vs scaled features.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html"><small>◀ Previous</small>01-06 · Probability, softmax, log and cross-entropy</a>
+    <a class="next" href="02-02-loss-functions.html"><small>Next ▶</small>02-02 · Loss functions: how we score mistakes</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, clamp, fmt, svg } = AiLab;
+  const { mean, leastSquares } = AiLab.math;
+  AiLab.arrowhead();
+
+  /* 12 houses. x1 = size in 100 m² (same sizes as 00-02), x2 = rooms, y = price in $100k.
+     Prices were generated as 1.5·x1 + 0.3·x2 + 0.4 + small noise. */
+  const SIZES_M2 = [45, 60, 70, 85, 95, 110, 120, 135, 150, 165, 180, 195];
+  const ROOMS = [3, 2, 4, 1, 3, 5, 2, 4, 6, 3, 2, 5];
+  const PRICES = [2.08, 1.75, 2.70, 2.10, 2.52, 3.63, 2.95, 3.51, 4.50, 3.95, 3.60, 4.69];
+  const HOUSES = SIZES_M2.map((size, i) => ({ x1: size / 100, x2: ROOMS[i], y: PRICES[i] }));
+  const N = HOUSES.length;
+
+  const predict = (w1, w2, b, h) => w1 * h.x1 + w2 * h.x2 + b;
+  const mse = (w1, w2, b) => mean(HOUSES.map((h) => (predict(w1, w2, b, h) - h.y) ** 2));
+  const [BW1, BW2, BB] = leastSquares(HOUSES.map((h) => [h.x1, h.x2, 1]), HOUSES.map((h) => h.y));
+  const BEST = { w1: BW1, w2: BW2, b: BB, loss: mse(BW1, BW2, BB) };
+
+  /* Eased tween. always: this page animates the same with "reduce motion" on (its animations are the lesson). */
+  const tween = (ms, onFrame, onDone) => AiLab.tween(ms, onFrame, onDone, { ease: AiLab.smoothstep, always: true });
+
+  /* Sections 1, 2 and 4 calculate with the weights as shown (2 decimals), so the numbers on screen add up. */
+  const SHOWN = { w1: Number(BEST.w1.toFixed(2)), w2: Number(BEST.w2.toFixed(2)), b: Number(BEST.b.toFixed(2)) };
+
+  /* The formula explainers (end of this script) read the widgets' live numbers from LIVE. Each render function below fills its part. */
+  const LIVE = {}, EX = {};
+  const follow = (key, value, ...names) => { LIVE[key] = value; for (const name of names) if (EX[name]) EX[name].refresh(); };
+
+  /* ── 1. One house: the dot product ── */
+  {
+    const START = 7;
+    const houseSlider = AiLab.slider($("d-house"), { symbol: "", label: "pick a house", kind: "data", min: 1, max: N, step: 1, value: START,
+      format: (v) => `#${v}`, onInput: render });
+    function render() {
+      const h = HOUSES[houseSlider.value - 1];
+      follow("house", houseSlider.value - 1, "model", "z");
+      const p1 = SHOWN.w1 * h.x1, p2 = SHOWN.w2 * h.x2, yHat = p1 + p2 + SHOWN.b;
+      setText("d-w1", `w₁ ${fmt(SHOWN.w1)}`); setText("d-w2", `w₂ ${fmt(SHOWN.w2)}`);
+      setText("d-x1", `x₁ ${fmt(h.x1)}`); setText("d-x2", `x₂ ${h.x2}`);
+      setText("d-p1", fmt(p1)); setText("d-p2", fmt(p2));
+      setText("d-p1b", fmt(p1)); setText("d-p2b", fmt(p2)); setText("d-b", fmt(SHOWN.b));
+      setText("d-yhat", `= ${fmt(yHat)}`);
+      setText("d-y", fmt(h.y)); setText("d-err", fmt(yHat - h.y));
+      $("d-text").innerHTML = `House #${houseSlider.value}: <span class="s-data">${Math.round(h.x1 * 100)} m²</span> → x₁ = ${fmt(h.x1)} ·
+        <span class="s-data">${h.x2} room${h.x2 === 1 ? "" : "s"}</span> → x₂ = ${h.x2}.
+        Predicted <span class="s-pred">$${Math.round(yHat * 100)}k</span>, real <span class="s-data">$${Math.round(h.y * 100)}k</span>.`;
+    }
+    $("d-reset").addEventListener("click", () => { houseSlider.reset(); render(); });
+    render();
+  }
+
+  /* ── 2. ŷ = Xw + b, row by row ── */
+  {
+    const ROWS = 6;
+    const cell = (kind, text, id) => `<span class="cell c-${kind}"${id ? ` id="${id}"` : ""}>${text}</span>`;
+    $("mx").innerHTML = `
+      <div class="mcol"><div class="m two c-data">${HOUSES.slice(0, ROWS).map((h, i) => cell("data", fmt(h.x1), `mx-a${i}`) + cell("data", h.x2, `mx-c${i}`)).join("")}<span class="dots">⋮</span></div>
+        <span class="cap"><b class="s-data">X</b><br>12 × 2</span></div>
+      <span class="sym">·</span>
+      <div class="mcol"><div class="m c-param">${cell("param", fmt(SHOWN.w1), "mx-w1")}${cell("param", fmt(SHOWN.w2), "mx-w2")}</div>
+        <span class="cap"><b class="s-param">w</b><br>2</span></div>
+      <span class="sym">+</span>
+      <div class="mcol"><div class="m c-param">${cell("param", fmt(SHOWN.b), "mx-b")}</div><span class="cap"><b class="s-param">b</b></span></div>
+      <span class="sym">=</span>
+      <div class="mcol"><div class="m c-pred">${HOUSES.slice(0, ROWS).map((h, i) => cell("pred", "?", `mx-y${i}`)).join("")}<span class="dots">⋮</span></div>
+        <span class="cap"><b class="s-pred">ŷ</b><br>12</span></div>`;
+    let row = -1;   // last finished row
+    function render() {
+      follow("row", row, "batch");
+      for (let i = 0; i < ROWS; i += 1) {
+        const h = HOUSES[i], on = i === row;
+        $(`mx-a${i}`).classList.toggle("on", on); $(`mx-c${i}`).classList.toggle("on", on);
+        const out = $(`mx-y${i}`);
+        out.classList.toggle("on", on); out.classList.toggle("empty", i > row);
+        out.textContent = i <= row ? fmt(predict(SHOWN.w1, SHOWN.w2, SHOWN.b, h)) : "?";
+      }
+      ["mx-w1", "mx-w2", "mx-b"].forEach((id) => $(id).classList.toggle("on", row >= 0 && row < ROWS));
+      const text = $("mx-text");
+      if (row < 0) { text.className = "status center muted"; text.textContent = "Each row of X meets the same w. Press Play."; return; }
+      const h = HOUSES[row];
+      text.className = "status center";
+      text.innerHTML = `row ${row + 1}: <span class="s-data">${fmt(h.x1)}</span>·<span class="s-param">${fmt(SHOWN.w1)}</span> + <span class="s-data">${h.x2}</span>·<span class="s-param">${fmt(SHOWN.w2)}</span> + <span class="s-param">${fmt(SHOWN.b)}</span>
+        = <span class="s-pred">${fmt(predict(SHOWN.w1, SHOWN.w2, SHOWN.b, h))}</span> <span class="muted">(real <span class="s-data">${fmt(h.y)}</span>)</span>`;
+    }
+    const playButton = $("mx-play");
+    const ticker = AiLab.ticker(() => {
+      row += 1; render();
+      if (row >= ROWS - 1) { playButton.textContent = "↻ Replay"; return false; }
+      return true;
+    }, 800);
+    function stop() { ticker.stop(); playButton.textContent = row >= ROWS - 1 ? "↻ Replay" : "▶ Play"; }
+    playButton.addEventListener("click", () => {
+      if (ticker.running) { stop(); return; }
+      if (row >= ROWS - 1) row = -1;
+      row += 1; render();
+      playButton.textContent = "❚❚ Pause";
+      ticker.start();
+    });
+    $("mx-step").addEventListener("click", () => { ticker.stop(); row = row >= ROWS - 1 ? 0 : row + 1; render(); stop(); });
+    $("mx-reset").addEventListener("click", () => { ticker.stop(); row = -1; render(); stop(); });
+    render();
+  }
+
+  /* ── 3. The plane in 3-D ── */
+  {
+    const BOX = { x1: 2.2, x2: 7, y: 6, cx: 320, cy: 232, size: 280, height: 225 };
+    const START = { w1: 0.5, w2: 0, b: 1.5, yaw: -35, pitch: 24 };
+    const node = $("p3-svg");
+    const view = { yaw: START.yaw, pitch: START.pitch };
+    let cancelTween = () => {};
+
+    const sliders = {
+      w1: AiLab.slider($("p3-w1"), { symbol: "w₁", label: "tilt along size", kind: "param", min: -1, max: 4, step: 0.001, value: START.w1, onInput: () => { cancelTween(); render(); } }),
+      w2: AiLab.slider($("p3-w2"), { symbol: "w₂", label: "tilt along rooms", kind: "param", min: -0.5, max: 1.5, step: 0.001, value: START.w2, onInput: () => { cancelTween(); render(); } }),
+      b: AiLab.slider($("p3-b"), { symbol: "b", label: "lift", kind: "param", min: -2, max: 4, step: 0.001, value: START.b, onInput: () => { cancelTween(); render(); } }),
+      yaw: AiLab.slider($("p3-yaw"), { symbol: "", label: "camera: rotate", min: -180, max: 180, step: 1, value: START.yaw, format: (v) => `${v}°`, onInput: (v) => { spinStop(); view.yaw = v; render(); } }),
+      pitch: AiLab.slider($("p3-pitch"), { symbol: "", label: "camera: height", min: 6, max: 80, step: 1, value: START.pitch, format: (v) => `${v}°`, onInput: (v) => { view.pitch = v; render(); } }),
+    };
+
+    function render() {
+      const w1 = sliders.w1.value, w2 = sliders.w2.value, b = sliders.b.value;
+      if (!LIVE.plane || LIVE.plane.w1 !== w1 || LIVE.plane.w2 !== w2 || LIVE.plane.b !== b) follow("plane", { w1, w2, b }, "loss");
+      const yaw = view.yaw * Math.PI / 180, pitch = view.pitch * Math.PI / 180;
+      const cosY = Math.cos(yaw), sinY = Math.sin(yaw), cosP = Math.cos(pitch), sinP = Math.sin(pitch);
+      const depth = (x1, x2) => (x1 / BOX.x1 - 0.5) * sinY + (x2 / BOX.x2 - 0.5) * cosY;
+      const project = (x1, x2, y) => {
+        const u = x1 / BOX.x1 - 0.5, v = x2 / BOX.x2 - 0.5, h = y / BOX.y - 0.5;
+        return [BOX.cx + (u * cosY - v * sinY) * BOX.size, BOX.cy + (u * sinY + v * cosY) * BOX.size * sinP - h * BOX.height * cosP];
+      };
+      const line = (cls, a, c) => svg("line", { class: cls, x1: a[0], y1: a[1], x2: c[0], y2: c[1] }, node);
+      const label = (cls, at, text, anchor = "middle") => { svg("text", { class: cls, x: at[0], y: at[1], "text-anchor": anchor }, node).textContent = text; };
+      const plane = (x1, x2) => w1 * x1 + w2 * x2 + b;
+      /* keep a 3-D segment inside 0 ≤ y ≤ BOX.y (y changes linearly along it) */
+      const clipSegment = (p, q) => {
+        let t0 = 0, t1 = 1;
+        const dy = q[2] - p[2];
+        if (Math.abs(dy) < 1e-12) { if (p[2] < 0 || p[2] > BOX.y) return null; }
+        else {
+          const a = (0 - p[2]) / dy, c = (BOX.y - p[2]) / dy;
+          t0 = Math.max(t0, Math.min(a, c)); t1 = Math.min(t1, Math.max(a, c));
+          if (t0 >= t1) return null;
+        }
+        const at = (t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + dy * t];
+        return [at(t0), at(t1)];
+      };
+      /* clip the plane's quad to the box height (Sutherland–Hodgman against y ≥ 0 and y ≤ max) */
+      const clipPolygon = (points, inside, cross) => {
+        const out = [];
+        points.forEach((p, i) => {
+          const q = points[(i + 1) % points.length];
+          if (inside(p)) out.push(p);
+          if (inside(p) !== inside(q)) out.push(cross(p, q));
+        });
+        return out;
+      };
+      const crossAt = (level) => (p, q) => { const t = (level - p[2]) / (q[2] - p[2]); return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, level]; };
+
+      node.innerHTML = "";
+      /* floor grid */
+      for (let x1 = 0; x1 <= BOX.x1 + 1e-9; x1 += 0.55) line("p3-floor", project(x1, 0, 0), project(x1, BOX.x2, 0));
+      for (let x2 = 0; x2 <= BOX.x2 + 1e-9; x2 += 1) line("p3-floor", project(0, x2, 0), project(BOX.x1, x2, 0));
+      /* vertical axis on the corner that is farthest from the camera */
+      const corners = [[0, 0], [BOX.x1, 0], [BOX.x1, BOX.x2], [0, BOX.x2]];
+      const back = corners.reduce((best, c) => (depth(...c) < depth(...best) ? c : best));
+      line("p3-edge", project(back[0], back[1], 0), project(back[0], back[1], BOX.y));
+      for (const tick of [2, 4, 6]) {
+        const at = project(back[0], back[1], tick);
+        line("p3-edge", at, [at[0] - 6, at[1]]);
+        label("p3-tick", [at[0] - 10, at[1] + 4], tick, "end");
+      }
+      const top = project(back[0], back[1], BOX.y);
+      /* floor labels go on the two edges nearest to the camera, and are drawn last (on top) */
+      const nearX2 = depth(BOX.x1 / 2, 0) > depth(BOX.x1 / 2, BOX.x2) ? -1 : 1;   // which x₂ edge is in front
+      const nearX1 = depth(0, BOX.x2 / 2) > depth(BOX.x1, BOX.x2 / 2) ? -1 : 1;
+      const edgeX2 = (off) => (nearX2 < 0 ? -off : BOX.x2 + off), edgeX1 = (off) => (nearX1 < 0 ? -off : BOX.x1 + off);
+      const floorLabels = () => {
+        label("p3-label", [top[0], top[1] - 10], "y price");
+        const a1 = project(BOX.x1 / 2, edgeX2(1.25), 0), a2 = project(edgeX1(0.42), BOX.x2 / 2, 0);
+        label("p3-label", [a1[0], a1[1] + 5], "x₁ size");
+        label("p3-label", [a2[0], a2[1] + 5], "x₂ rooms");
+        for (const tick of [1, 2]) { const at = project(tick, edgeX2(0.45), 0); label("p3-tick", [at[0], at[1] + 4], tick); }
+        for (const tick of [2, 4, 6]) { const at = project(edgeX1(0.13), tick, 0); label("p3-tick", [at[0], at[1] + 4], tick); }
+      };
+
+      const drawHouse = (h, under) => {
+        const yHat = clamp(plane(h.x1, h.x2), -1.5, BOX.y + 1.5);
+        const at = project(h.x1, h.x2, h.y), hat = project(h.x1, h.x2, yHat);
+        const group = svg("g", under ? { class: "p3-under" } : {}, node);
+        svg("line", { class: "p3-drop", x1: at[0], y1: at[1], x2: project(h.x1, h.x2, 0)[0], y2: project(h.x1, h.x2, 0)[1] }, group);
+        svg("line", { class: "p3-stick", x1: at[0], y1: at[1], x2: hat[0], y2: hat[1] }, group);
+        svg("circle", { class: "p3-hat", cx: hat[0], cy: hat[1], r: 3 }, group);
+        svg("circle", { class: "p3-pt", cx: at[0], cy: at[1], r: 7 }, group);
+      };
+      /* far houses first, so near ones overlap them */
+      const ordered = [...HOUSES].sort((a, c) => depth(a.x1, a.x2) - depth(c.x1, c.x2));
+      ordered.filter((h) => h.y < plane(h.x1, h.x2)).forEach((h) => drawHouse(h, true));
+
+      /* the plane */
+      let quad = corners.map(([x1, x2]) => [x1, x2, plane(x1, x2)]);
+      quad = clipPolygon(quad, (p) => p[2] >= 0, crossAt(0));
+      quad = clipPolygon(quad, (p) => p[2] <= BOX.y, crossAt(BOX.y));
+      if (quad.length >= 3) {
+        svg("polygon", { class: "p3-plane", points: quad.map((p) => project(p[0], p[1], p[2]).join(",")).join(" ") }, node);
+        const mesh = (p, q) => { const seg = clipSegment(p, q); if (seg) line("p3-mesh", project(...seg[0]), project(...seg[1])); };
+        for (let x1 = 0.55; x1 < BOX.x1 - 1e-9; x1 += 0.55) mesh([x1, 0, plane(x1, 0)], [x1, BOX.x2, plane(x1, BOX.x2)]);
+        for (let x2 = 1; x2 < BOX.x2 - 1e-9; x2 += 1) mesh([0, x2, plane(0, x2)], [BOX.x1, x2, plane(BOX.x1, x2)]);
+      }
+      ordered.filter((h) => h.y >= plane(h.x1, h.x2)).forEach((h) => drawHouse(h, false));
+      floorLabels();
+
+      const loss = mse(w1, w2, b);
+      setText("p3-fw1", fmt(w1)); setText("p3-fw2", fmt(w2)); setText("p3-fb", fmt(b)); setText("p3-mse", fmt(loss, 3));
+      const status = $("p3-status");
+      if (loss < BEST.loss * 1.05 + 1e-4) { status.className = "status good"; status.textContent = `Best plane. MSE ${fmt(loss, 3)}. The sticks that remain are noise.`; }
+      else if (loss < 0.08) { status.className = "status good"; status.textContent = `Close. The best possible MSE is ${fmt(BEST.loss, 3)}.`; }
+      else { status.className = "status muted"; status.textContent = `Best possible MSE: ${fmt(BEST.loss, 3)}. Shrink the red sticks.`; }
+    }
+
+    /* drag to rotate */
+    let drag = null;
+    node.addEventListener("pointerdown", (event) => {
+      spinStop();
+      drag = { x: event.clientX, y: event.clientY, yaw: view.yaw, pitch: view.pitch };
+      try { node.setPointerCapture(event.pointerId); } catch (error) { /* synthetic events have no capture */ }
+    });
+    node.addEventListener("pointermove", (event) => {
+      if (!drag) return;
+      const yaw = drag.yaw - (event.clientX - drag.x) * 0.5;
+      view.yaw = ((yaw + 180) % 360 + 360) % 360 - 180;
+      view.pitch = clamp(drag.pitch + (event.clientY - drag.y) * 0.3, 6, 80);
+      sliders.yaw.set(Math.round(view.yaw)); sliders.pitch.set(Math.round(view.pitch));
+      render();
+    });
+    const endDrag = () => { drag = null; };
+    node.addEventListener("pointerup", endDrag);
+    node.addEventListener("pointercancel", endDrag);
+
+    const spinner = AiLab.ticker(() => {
+      view.yaw = ((view.yaw + 1 + 180) % 360) - 180;
+      sliders.yaw.set(Math.round(view.yaw)); render();
+      return true;
+    }, 40);
+    function spinStop() { spinner.stop(); $("p3-spin").textContent = "⟳ Spin"; }
+    $("p3-spin").addEventListener("click", () => {
+      if (spinner.running) { spinStop(); return; }
+      $("p3-spin").textContent = "❚❚ Stop"; spinner.start();
+    });
+    $("p3-best").addEventListener("click", () => {
+      cancelTween();
+      const from = { w1: sliders.w1.value, w2: sliders.w2.value, b: sliders.b.value };
+      cancelTween = tween(900, (t) => {
+        for (const key of ["w1", "w2", "b"]) sliders[key].set(from[key] + (BEST[key] - from[key]) * t);
+        render();
+      });
+    });
+    $("p3-reset").addEventListener("click", () => {
+      cancelTween(); spinStop();
+      Object.values(sliders).forEach((s) => s.reset());
+      view.yaw = START.yaw; view.pitch = START.pitch;
+      render();
+    });
+    render();
+  }
+
+  /* ── 4. What a weight means ── */
+  {
+    const START = { size: 1.2, rooms: 3 }, SCALE = 6;
+    const { w1, w2, b } = SHOWN;
+    const sizeSlider = AiLab.slider($("iw-size"), { symbol: "x₁", label: "size (×100 m²)", kind: "data", min: 0.4, max: 2, step: 0.05, value: START.size, onInput: () => render() });
+    const roomSlider = AiLab.slider($("iw-rooms"), { symbol: "x₂", label: "rooms", kind: "data", min: 1, max: 6, step: 1, value: START.rooms, format: (v) => String(v), onInput: () => render() });
+    const yHat = () => w1 * sizeSlider.value + w2 * roomSlider.value + b;
+    function render(message = "") {
+      const x1 = sizeSlider.value, x2 = roomSlider.value;
+      setText("iw-w1", fmt(w1)); setText("iw-w2", fmt(w2)); setText("iw-b", fmt(b));
+      setText("iw-x1", fmt(x1)); setText("iw-x2", x2); setText("iw-yhat", `${fmt(yHat())}  ($${Math.round(yHat() * 100)}k)`);
+      const parts = [["iw-sb", b], ["iw-s1", w1 * x1], ["iw-s2", w2 * x2]];
+      for (const [id, value] of parts) { $(id).style.width = `${(value / SCALE) * 100}%`; $(id).textContent = fmt(value); }
+      $("iw-delta").innerHTML = message || `<span class="muted">Press a button and watch only one part grow.</span>`;
+    }
+    function bump(slider, amount, unit, weightName, weight) {
+      const before = yHat();
+      if (slider.value + amount > Number(slider.input.max) + 1e-9) {
+        render(`<span class="muted">Slider is at its maximum. Lower it first.</span>`); return;
+      }
+      slider.set(Number((slider.value + amount).toFixed(2)));
+      render(`${unit} → <span class="s-pred">ŷ</span> ${fmt(before)} → ${fmt(yHat())}: <span class="s-pred">+${fmt(yHat() - before, 3)}</span>
+        = ${amount === 1 ? "" : `${amount} × `}<span class="s-param">${weightName}</span> (${fmt(weight)}). Same jump from any starting house.`);
+    }
+    $("iw-room").addEventListener("click", () => bump(roomSlider, 1, "+1 room", "w₂", w2));
+    $("iw-m2").addEventListener("click", () => bump(sizeSlider, 0.1, "+10 m²", "w₁", w1));
+    $("iw-reset").addEventListener("click", () => { sizeSlider.reset(); roomSlider.reset(); render(); });
+    render();
+  }
+
+  /* ── 5a. Standardizing on one number line ── */
+  const colStats = (values) => { const mu = mean(values); return { mu, sigma: Math.sqrt(mean(values.map((v) => (v - mu) ** 2))) }; };
+  const STAT1 = colStats(HOUSES.map((h) => h.x1)), STAT2 = colStats(HOUSES.map((h) => h.x2));
+
+  /* ── 5c. Scaling + a penalty. Ridge = MSE + λ·(w1² + w2²), b not penalized (02-05 §4).
+     Center both columns and y; then (FᵀF/n + λ·I)·w = Fᵀy/n is a 2 × 2 solve and b = mean(y) − w·mean(x).
+     Returns the prediction for the last house (195 m², 5 rooms). λ = 0 is plain least squares. */
+  {
+    const SP_LAMBDA = 0.1;
+    const ridgeLastHouse = (col1, col2, lambda) => {
+      const m1 = mean(col1), m2 = mean(col2), my = mean(PRICES);
+      const c1 = col1.map((v) => v - m1), c2 = col2.map((v) => v - m2), cy = PRICES.map((v) => v - my);
+      const a = mean(c1.map((v) => v * v)) + lambda, d = mean(c2.map((v) => v * v)) + lambda, o = mean(c1.map((v, i) => v * c2[i]));
+      const r1 = mean(c1.map((v, i) => v * cy[i])), r2 = mean(c2.map((v, i) => v * cy[i])), det = a * d - o * o;
+      const w1 = (r1 * d - o * r2) / det, w2 = (a * r2 - o * r1) / det;
+      return my + w1 * c1[N - 1] + w2 * c2[N - 1];
+    };
+    const raw1 = HOUSES.map((h) => h.x1), raw2 = HOUSES.map((h) => h.x2);
+    const z1 = raw1.map((v) => (v - STAT1.mu) / STAT1.sigma), z2 = raw2.map((v) => (v - STAT2.mu) / STAT2.sigma);
+    const dollars = (v) => `$${Math.round(v * 100)}k`;   // prices are in $100k
+    setText("sp-lam", SP_LAMBDA);
+    setText("sp-ls", dollars(ridgeLastHouse(raw1, raw2, 0)));
+    setText("sp-raw", dollars(ridgeLastHouse(raw1, raw2, SP_LAMBDA)));
+    setText("sp-m2", dollars(ridgeLastHouse(SIZES_M2, raw2, SP_LAMBDA)));
+    setText("sp-std", dollars(ridgeLastHouse(z1, z2, SP_LAMBDA)));
+  }
+  {
+    const node = $("strip-svg");
+    const plot = AiLab.plot(node, { xMin: -2.5, xMax: 6.5, yMin: 0, yMax: 2, xTicks: [-2, -1, 0, 1, 2, 3, 4, 5, 6], yTicks: [],
+      xLabel: "value of the feature", pad: { left: 96, right: 16, top: 12, bottom: 42 } });
+    svg("text", { class: "strip-name", x: 8, y: plot.y(1.5) + 4 }, node).textContent = "size";
+    svg("text", { class: "strip-name", x: 8, y: plot.y(0.5) + 4 }, node).textContent = "rooms";
+    const rows = [
+      { values: HOUSES.map((h) => h.x1), stat: STAT1, y: 1.5 },
+      { values: HOUSES.map((h) => h.x2), stat: STAT2, y: 0.5 },
+    ];
+    /* equal values (several houses have 3 rooms) are stacked a little so every dot stays visible */
+    rows.forEach((row) => {
+      const seen = new Map();
+      row.dots = row.values.map((value) => {
+        const count = seen.get(value) || 0; seen.set(value, count + 1);
+        return { value, dy: -count * 7, node: svg("circle", { class: "strip-dot", r: 6 }, plot.layer) };
+      });
+    });
+    let amount = 0, cancel = () => {};
+    function render() {
+      rows.forEach((row) => row.dots.forEach((dot) => {
+        const z = (dot.value - row.stat.mu) / row.stat.sigma;
+        dot.node.setAttribute("cx", plot.x(dot.value + (z - dot.value) * amount));
+        dot.node.setAttribute("cy", plot.y(row.y) + 10 + dot.dy);
+      }));
+      $("strip-text").textContent = amount < 0.5
+        ? `raw: size ${fmt(STAT1.mu)} ± ${fmt(STAT1.sigma)} · rooms ${fmt(STAT2.mu)} ± ${fmt(STAT2.sigma)}  (mean ± σ)`
+        : "standardized: both 0.00 ± 1.00. Same unit: σ.";
+    }
+    $("strip-go").addEventListener("click", () => {
+      cancel(); amount = 0; render();
+      cancel = tween(1100, (t) => { amount = t; render(); }, () => { $("strip-go").textContent = "↻ Replay"; });
+    });
+    $("strip-reset").addEventListener("click", () => { cancel(); amount = 0; render(); $("strip-go").textContent = "▶ Standardize"; });
+    render();
+  }
+
+  /* ── 5b. Loss bowls over (w1, w2) ──
+     With b frozen at its best value the loss is exactly quadratic:  L = Lmin + dᵀ H d,  d = w − w*,  H = FᵀF / n.
+     Gradient = 2·H·d.  GD is stable while η < 1 / λmax(H). */
+  const makeBowl = (features, best) => AiLab.bowl(features, best, BEST.loss);
+  const RAW = makeBowl(HOUSES.map((h) => [h.x1, h.x2]), [BEST.w1, BEST.w2]);
+  /* standardized features: best weights are just the raw ones times σ, and the best bias is mean(y) */
+  const STD = makeBowl(HOUSES.map((h) => [(h.x1 - STAT1.mu) / STAT1.sigma, (h.x2 - STAT2.mu) / STAT2.sigma]), [BEST.w1 * STAT1.sigma, BEST.w2 * STAT2.sigma]);
+
+  function drawBowl(svgNode, bowl, win, levels, ticks, labels) {
+    const view = { xMin: win.x0, xMax: win.x1, yMin: win.y0, yMax: win.y1 };
+    const mx = (win.x1 - win.x0) * 0.1, my = (win.y1 - win.y0) * 0.1, top = levels[levels.length - 1] * 1.6;
+    return AiLab.contourMap(svgNode, bowl, { ...view, xTicks: ticks.x, yTicks: ticks.y, xLabel: labels.x, yLabel: labels.y,
+      pad: { left: 58, right: 14, top: 12, bottom: 60 }, levels, steps: 200,
+      heat: AiLab.heatUrl(100, 50, view, bowl.loss, (value) => Math.sqrt(value / top)),
+      labels: { angles: [0, Math.PI, Math.PI / 2, -Math.PI / 2], inset: { left: mx * 0.4, right: mx * 1.6, bottom: my, top: my } } });
+  }
+  const RAW_VIEW = [{ x0: -1, x1: 4, y0: -1, y1: 1.5 }, [0.1, 0.5, 2, 5, 10, 20], { x: [-1, 0, 1, 2, 3, 4], y: [-1, 0, 1] },
+    { x: "w₁ (weight for size)", y: "w₂ (weight for rooms)" }];
+  const STD_VIEW = [{ x0: -0.5, x1: 2, y0: -0.25, y1: 1 }, [0.05, 0.2, 0.5, 1, 1.6], { x: [-0.5, 0, 0.5, 1, 1.5, 2], y: [0, 0.5, 1] },
+    { x: "w₁ (weight for scaled size)", y: "w₂ (weight for scaled rooms)" }];
+  const DONE = 0.001;   // "arrived" = loss within 0.001 of the best
+  const stepsNeeded = (bowl, pct) => {
+    let [u, v] = [0, 0];
+    for (let step = 0; step <= 100000; step += 1) {
+      if (bowl.loss(u, v) - BEST.loss < DONE) return step;
+      if (!Number.isFinite(u) || Math.abs(u) > 1e9) return Infinity;
+      const g = bowl.grad(u, v), lr = bowl.limit * pct / 100;
+      u -= lr * g[0]; v -= lr * g[1];
+    }
+    return Infinity;
+  };
+  {
+    const MAX_STEPS = 400;
+    const runs = [
+      { key: "raw", bowl: RAW, map: drawBowl($("map-raw"), RAW, ...RAW_VIEW) },
+      { key: "std", bowl: STD, map: drawBowl($("map-std"), STD, ...STD_VIEW) },
+    ];
+    runs.forEach((run) => {
+      run.pathNode = svg("polyline", { class: "gd-path" }, run.map.layer);
+      run.ball = svg("circle", { class: "ball", r: 8 }, run.map.layer);
+    });
+    const pctSlider = AiLab.slider($("sc-pct"), { symbol: "η", label: "learning rate, as % of each map's blow-up limit", kind: "grad", min: 20, max: 106, step: 1, value: 80,
+      format: (v) => `${v}%`, onInput: () => reset() });
+    const lrOf = (run) => run.bowl.limit * pctSlider.value / 100;
+    let timer = null, ticks = 0;
+
+    function renderRun(run) {
+      const [u, v] = run.at, loss = run.bowl.loss(u, v);
+      const far = 50;   // keep SVG numbers sane when the run explodes
+      run.pathNode.setAttribute("points", run.path.map((q) => `${run.map.x(clamp(q[0], -far, far))},${run.map.y(clamp(q[1], -far, far))}`).join(" "));
+      run.ball.setAttribute("cx", run.map.x(clamp(u, -far, far))); run.ball.setAttribute("cy", run.map.y(clamp(v, -far, far)));
+      setText(`${run.key}-step`, run.path.length - 1);
+      setText(`${run.key}-loss`, loss > 9999 ? "huge" : fmt(loss, 3));
+      setText(`${run.key}-lr`, fmt(lrOf(run), 3));
+      const status = $(`${run.key}-status`);
+      if (run.state === "done") { status.className = "status good"; status.textContent = `✓ Arrived in ${run.path.length - 1} steps.`; }
+      else if (run.state === "boom") { status.className = "status bad"; status.textContent = "✗ Diverged: every step lands higher."; }
+      else if (run.state === "slow") {
+        const need = stepsNeeded(run.bowl, pctSlider.value);
+        status.className = "status slow"; status.textContent = Number.isFinite(need) ? `Still crawling after ${MAX_STEPS} steps. It needs ${need}.` : `Not there after ${MAX_STEPS} steps. At this η it bounces forever.`;
+      }
+      else { status.className = "status muted"; status.textContent = run.path.length > 1 ? "walking…" : `Start: all weights 0. Blow-up limit η = ${fmt(run.bowl.limit, 3)}.`; }
+    }
+    function stepRun(run) {
+      if (run.state !== "run") return;
+      const g = run.bowl.grad(...run.at), lr = lrOf(run);
+      run.at = [run.at[0] - lr * g[0], run.at[1] - lr * g[1]];
+      run.path.push(run.at);
+      const loss = run.bowl.loss(...run.at);
+      if (loss - BEST.loss < DONE) run.state = "done";
+      else if (loss > 1e4) run.state = "boom";
+      else if (run.path.length - 1 >= MAX_STEPS) run.state = "slow";
+    }
+    const active = () => runs.some((run) => run.state === "run");
+    function stop() { clearTimeout(timer); timer = null; $("sc-run").textContent = active() ? "▶ Run both" : "↻ Replay"; }
+    function loop() {
+      ticks += 1;
+      const burst = ticks < 30 ? 1 : 4;
+      for (let i = 0; i < burst; i += 1) runs.forEach(stepRun);
+      runs.forEach(renderRun);
+      if (!active()) { stop(); return; }
+      timer = setTimeout(loop, ticks < 14 ? 240 : 45);
+    }
+    function reset() {
+      clearTimeout(timer); timer = null; ticks = 0;
+      runs.forEach((run) => { run.at = [0, 0]; run.path = [[0, 0]]; run.state = "run"; renderRun(run); });
+      $("sc-run").textContent = "▶ Run both";
+    }
+    $("sc-run").addEventListener("click", () => {
+      if (timer !== null) { stop(); return; }
+      if (!active()) reset();
+      $("sc-run").textContent = "❚❚ Pause";
+      loop();
+    });
+    $("sc-one").addEventListener("click", () => { stop(); if (!active()) reset(); else { runs.forEach(stepRun); runs.forEach(renderRun); } stop(); });
+    $("sc-reset").addEventListener("click", () => { pctSlider.reset(); reset(); });
+    reset();
+
+    setText("sc-n-raw", stepsNeeded(RAW, 80)); setText("sc-n-std", stepsNeeded(STD, 80));
+    setText("sc-k-raw", `${Math.round(RAW.kappa)}×`); setText("sc-k-std", `${fmt(STD.kappa, 1)}×`);
+    setText("sc-k-m2", `${Math.round(makeBowl(HOUSES.map((h) => [h.x1 * 100, h.x2]), [BEST.w1 / 100, BEST.w2]).kappa).toLocaleString("en-US")}×`);
+  }
+
+  /* ── 6. Normal equation ── */
+  {
+    const map = drawBowl($("map-ne"), RAW, ...RAW_VIEW);
+    const arrow = svg("path", { class: "jump-arrow", "marker-end": "url(#arrowhead)" }, map.layer);
+    const ball = svg("circle", { class: "ball", r: 8 }, map.layer);
+    let cancel = () => {};
+    const gdSteps = stepsNeeded(RAW, 80);
+    function place(t) {
+      const u = RAW.best[0] * t, v = RAW.best[1] * t;
+      ball.setAttribute("cx", map.x(u)); ball.setAttribute("cy", map.y(v));
+      arrow.setAttribute("d", t > 0.05 ? `M${map.x(0)},${map.y(0)} L${map.x(u)},${map.y(v)}` : "");
+    }
+    function reset() {
+      cancel(); place(0);
+      $("ne-go").textContent = "⚡ Solve exactly";
+      $("ne-status").className = "status muted"; $("ne-status").textContent = "Start: all weights 0.";
+    }
+    $("ne-go").addEventListener("click", () => {
+      cancel();
+      cancel = tween(700, place, () => {
+        $("ne-go").textContent = "↻ Replay";
+        $("ne-status").className = "status good";
+        $("ne-status").innerHTML = `✓ One jump: w₁ = ${fmt(BEST.w1, 3)}, w₂ = ${fmt(BEST.w2, 3)}, b = ${fmt(BEST.b, 3)}. Gradient descent needed ${gdSteps} steps on this map (section 5, at 80%).`;
+      });
+    });
+    $("ne-reset").addEventListener("click", reset);
+    reset();
+
+    const human = (value, units) => {   // units: [[size, name], …] ascending
+      let pick = units[0];
+      for (const unit of units) if (value >= unit[0]) pick = unit;
+      const scaled = value / pick[0];
+      return `${scaled >= 100 ? Math.round(scaled).toLocaleString("en-US") : scaled.toPrecision(2).replace(/\.0$/, "")} ${pick[1]}`;
+    };
+    const BYTES = [[1, "bytes"], [1e3, "KB"], [1e6, "MB"], [1e9, "GB"], [1e12, "TB"], [1e15, "PB"]];
+    const TIME = [[1e-6, "microseconds"], [1e-3, "milliseconds"], [1, "seconds"], [60, "minutes"], [3600, "hours"], [86400, "days"], [31557600, "years"]];
+    const dSlider = AiLab.slider($("ne-d"), { symbol: "d", label: "number of features (= weights)", kind: "neutral", min: 1, max: 6, step: 0.5, value: 2,
+      format: (v) => Math.round(10 ** v).toLocaleString("en-US"), onInput: renderCost });
+    function renderCost() {
+      const d = Math.round(10 ** dSlider.value), bytes = d * d * 8, seconds = d ** 3 / 1e10;
+      setText("ne-mem", human(bytes, BYTES)); setText("ne-time", seconds < 1e-6 ? "under a microsecond" : human(seconds, TIME));
+      /* log bars: full = 8 TB / 3 years at d = 1,000,000 */
+      $("ne-mem-bar").style.width = `${clamp(Math.log10(bytes) / Math.log10(8e12), 0.01, 1) * 100}%`;
+      $("ne-time-bar").style.width = `${clamp((Math.log10(seconds) + 7) / (Math.log10(1e8) + 7), 0.01, 1) * 100}%`;
+    }
+    $("ne-d-reset").addEventListener("click", () => { dSlider.reset(); renderCost(); });
+    renderCost();
+  }
+
+  /* ── 7. Residual plots ── */
+  {
+    /* Case B: a curved relation. x = load, y made as 1 + 0.5·x + 0.8·x² + small noise. */
+    const CURVE_X = [0.15, 0.3, 0.5, 0.65, 0.8, 1.0, 1.15, 1.3, 1.5, 1.65, 1.8, 1.95];
+    const CURVE_NOISE = [0.08, -0.1, 0.05, 0.1, -0.12, -0.05, 0.11, -0.08, 0.06, -0.1, 0.09, -0.04];
+    const CURVE = CURVE_X.map((x, i) => ({ x, y: Number((1 + 0.5 * x + 0.8 * x * x + CURVE_NOISE[i]).toFixed(2)) }));
+    const houseY = HOUSES.map((h) => h.y), curveY = CURVE.map((p) => p.y);
+    const fitWith = (rows, targets) => { const w = leastSquares(rows, targets); return rows.map((r) => r.reduce((s, v, j) => s + v * w[j], 0)); };
+    const CASES = {
+      size: { x: HOUSES.map((h) => h.x1), y: houseY, yHat: fitWith(HOUSES.map((h) => [h.x1, 1]), houseY), against: HOUSES.map((h) => h.x2),
+        fitAxis: "x₁ = size (×100 m²)", yAxis: "y = price", resAxis: "x₂ = rooms (not in the model!)", resRange: [0, 7, [1, 2, 3, 4, 5, 6]], curve: true, bad: true,
+        text: "Pattern: houses with many rooms sit above 0, few rooms below. The model misses a feature: rooms." },
+      both: { x: HOUSES.map((h) => h.x1), y: houseY, yHat: fitWith(HOUSES.map((h) => [h.x1, h.x2, 1]), houseY), against: HOUSES.map((h) => h.x2),
+        fitAxis: "x₁ = size (×100 m²)", yAxis: "y = price", resAxis: "x₂ = rooms", resRange: [0, 7, [1, 2, 3, 4, 5, 6]], curve: false, bad: false,
+        text: "No pattern left. Rooms is now a feature; the green rings are the plane's predictions. The rest is noise." },
+      line: { x: CURVE_X, y: curveY, yHat: fitWith(CURVE.map((p) => [p.x, 1]), curveY), against: CURVE_X,
+        fitAxis: "x", yAxis: "y", resAxis: "x", resRange: [0, 2.2, [0, 0.5, 1, 1.5, 2]], curve: true, bad: true,
+        text: "Pattern: a U-shape. Too low at both ends, too high in the middle. A straight line cannot bend." },
+      quad: { x: CURVE_X, y: curveY, yHat: fitWith(CURVE.map((p) => [p.x, p.x * p.x, 1]), curveY), against: CURVE_X,
+        fitAxis: "x", yAxis: "y", resAxis: "x", resRange: [0, 2.2, [0, 0.5, 1, 1.5, 2]], curve: true, bad: false,
+        text: "No pattern left. x² was added as a second feature. Still linear regression: linear in the weights." },
+    };
+    let current = "size";
+    function render() {
+      const c = CASES[current], n = c.x.length;
+      const residuals = c.y.map((y, i) => y - c.yHat[i]);
+      const worst = residuals.reduce((best, r, i) => (Math.abs(r) > Math.abs(residuals[best]) ? i : best), 0);
+      /* which fit the guess comes from, said in the explainer: the "size only" guess must not be mixed up with the 2-feature fit of the sections above */
+      const fitName = { size: "<b>A · size only</b>: a line with one feature. Not the size + rooms fit of the sections above, so ŷ differs from it",
+        both: "<b>A fixed</b>: size and rooms, the 2-feature fit of the sections above",
+        line: "<b>B</b>: a straight line on curved data", quad: "<b>B fixed</b>: a line in x and x²" }[current];
+      follow("res", { y: c.y[worst], yHat: c.yHat[worst], who: `${c.fitAxis === "x" ? "point" : "house"} ${worst + 1}`, fit: fitName }, "res");
+      const fitNode = $("res-fit"), resNode = $("res-plot");
+      fitNode.innerHTML = ""; resNode.innerHTML = "";
+      const fit = AiLab.plot(fitNode, { xMin: 0, xMax: 2.2, yMin: 0, yMax: 6, xTicks: [0, 0.5, 1, 1.5, 2], yTicks: [0, 2, 4, 6], xLabel: c.fitAxis, yLabel: c.yAxis });
+      const order = c.x.map((_, i) => i).sort((a, b) => c.x[a] - c.x[b]);
+      if (c.curve) svg("polyline", { class: "fit-line", points: order.map((i) => `${fit.x(c.x[i])},${fit.y(c.yHat[i])}`).join(" ") }, fit.layer);
+      for (let i = 0; i < n; i += 1) {
+        svg("line", { class: "err-line", x1: fit.x(c.x[i]), x2: fit.x(c.x[i]), y1: fit.y(c.y[i]), y2: fit.y(c.yHat[i]) }, fit.layer);
+        if (!c.curve) svg("circle", { class: "hat-pt", cx: fit.x(c.x[i]), cy: fit.y(c.yHat[i]), r: 5 }, fit.layer);
+        svg("circle", { class: "pt", cx: fit.x(c.x[i]), cy: fit.y(c.y[i]), r: 6 }, fit.layer);
+      }
+      const [lo, hi, ticks] = c.resRange;
+      const res = AiLab.plot(resNode, { xMin: lo, xMax: hi, yMin: -1.2, yMax: 1.2, xTicks: ticks, yTicks: [-1, -0.5, 0, 0.5, 1], xLabel: c.resAxis, yLabel: "residual", pad: { left: 56, right: 14, top: 14, bottom: 40 } });
+      svg("line", { class: "res-zero", x1: res.x(lo), x2: res.x(hi), y1: res.y(0), y2: res.y(0) }, res.layer);
+      /* trend of the residuals: a quadratic fitted to them. Flat when nothing is left. */
+      const trend = leastSquares(c.against.map((v) => [1, v, v * v]), residuals), points = [];
+      const from = Math.min(...c.against), to = Math.max(...c.against);
+      for (let i = 0; i <= 40; i += 1) { const v = from + (to - from) * i / 40; points.push(`${res.x(v)},${res.y(trend[0] + trend[1] * v + trend[2] * v * v)}`); }
+      if (c.bad) svg("polyline", { class: "res-trend", points: points.join(" ") }, res.layer);
+      for (let i = 0; i < n; i += 1) {
+        svg("line", { class: "err-line", x1: res.x(c.against[i]), x2: res.x(c.against[i]), y1: res.y(0), y2: res.y(residuals[i]) }, res.layer);
+        svg("circle", { class: "res-pt", cx: res.x(c.against[i]), cy: res.y(residuals[i]), r: 6 }, res.layer);
+      }
+      setText("res-mse", fmt(mean(residuals.map((r) => r * r)), 3));
+      $("res-status").className = `status ${c.bad ? "bad" : "good"}`;
+      $("res-status").textContent = (c.bad ? "✗ " : "✓ ") + c.text;
+      $("res-buttons").querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.case === current)));
+    }
+    $("res-buttons").addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-case]");
+      if (button) { current = button.dataset.case; render(); }
+    });
+    $("res-reset").addEventListener("click", () => { current = "size"; render(); });
+    render();
+  }
+
+  AiLab.wireAnimations();
+
+  /* ── Formula explainers ("👁 See it" under a formula). Data only: the spec format is in the assets/lab.js header.
+   *    They read the widgets' live numbers from LIVE (filled by follow() in the render functions above). ── */
+  {
+    const frac = (a, b, cls = "") => `<span class="frac ${cls}"><span>${a}</span><span>${b}</span></span>`;
+    const SYM = {
+      yhat: `<span class="s-pred">ŷ</span>`, yhats: `<span class="s-pred"><b>ŷ</b></span>`, y: `<span class="s-data">y</span>`, ys: `<span class="s-data"><b>y</b></span>`,
+      w: `<span class="s-param"><b>w</b></span>`, w1: `<span class="s-param">w₁</span>`, w2: `<span class="s-param">w₂</span>`, b: `<span class="s-param">b</span>`,
+      x: `<span class="s-data"><b>x</b></span>`, x1: `<span class="s-data">x₁</span>`, x2: `<span class="s-data">x₂</span>`, X: `<span class="s-data">X</span>`,
+      L: `<span class="s-loss">L</span>`, sigma: `<span class="big s-neutral">Σ</span>`, n: `<span class="s-neutral"><i>n</i></span>`,
+      mu: `<span class="s-neutral">μ</span>`, sd: `<span class="s-neutral">σ</span>`, z: `<span class="s-data">z</span>`, xs: `<span class="s-data">x</span>`,
+    };
+    SYM.XT = `${SYM.X}<sup>T</sup>`;
+    SYM.model = `${SYM.w}·${SYM.x} + ${SYM.b}`;
+    const DICT = {   // symbol dictionary entries shared by several explainers
+      yhat: { symbol: SYM.yhat, name: "y-hat", say: "y hat", key: "pred", means: "The model's guess: the predicted price.", example: "The hat means “estimated”. Forecast (ŷ) vs. actual (y)." },
+      w: { symbol: SYM.w, name: "weight vector", say: "w (bold: “vector w”)", key: "w", means: "All the weights in one list: [w₁, w₂]. One knob per feature.",
+        example: "A config array that training tunes. Bold = a list, not one number." },
+      x: { symbol: SYM.x, name: "feature vector", say: "x (bold: “vector x”)", key: "x", means: "All the features of one house in one list: [x₁, x₂] = [size, rooms].",
+        example: "One row of a table. One request with its fields." },
+      b: { symbol: SYM.b, name: "bias", say: "b", key: "b", means: "One number added at the end. The base price.", example: "A fixed fee on top of the per-unit rates." },
+      dot: { symbol: "·", name: "dot product", say: "dot", means: "Multiply pair by pair, then add up.", example: `<code>sum(w[j] * x[j] for j in range(d))</code>. See <a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>.` },
+      y: { symbol: SYM.y, name: "y", say: "y", key: "y", means: "The real price. A fact from the data.", example: "The actual, next to the forecast." },
+      X: { symbol: SYM.X, name: "data matrix", say: "capital X", means: "All houses stacked: one row per house, one column per feature. Here 12 × 2.",
+        example: "A database table: 12 rows, 2 columns." },
+    };
+    const SUB = ["₁", "₂", "₃", "₄", "₅", "₆"];
+    const sum = (list) => list.reduce((s, v) => s + v, 0);
+
+    /* 1. ŷ = w·x + b for one house. The house of the section 1 slider. */
+    EX.model = AiLab.explain($("model-formula"), {
+      says: `Multiply each feature by its own weight, add the results, add the bias. <b>Out comes one price.</b>`,
+      readAloud: [
+        [{ say: "y hat", key: "pred" }, "equals", { say: "w one times x one", key: "p1" }, "plus", { say: "w two times x two", key: "p2" }, "plus", { say: "b", key: "b" }],
+        ["which equals", { say: "w dot x", key: "dot" }, "plus", { say: "b", key: "b" }],
+      ],
+      symbols: [
+        DICT.yhat,
+        { symbol: `${SYM.x1} ${SYM.x2}`, name: "features", say: "x one, x two", key: "x", means: "The inputs of one house: x₁ = size, x₂ = rooms.", example: "Two columns of one table row." },
+        { symbol: `${SYM.w1} ${SYM.w2}`, name: "weights", say: "w one, w two", key: "w", means: "One knob per feature: the price of one unit of that feature.", example: "A rate card: $ per GB, $ per request." },
+        { symbol: `<span class="s-neutral">▫₁ ▫₂</span>`, name: "subscript", say: "… one, … two", means: "“Number 1 of the list, number 2 of the list.”", example: "An array index: <code>x[0]</code>, <code>x[1]</code>." },
+        DICT.b, DICT.w, DICT.x, DICT.dot,
+      ],
+      symbolsRule: `<b>The rule:</b> a bold letter is a whole list. ${SYM.w} · ${SYM.x} is short for “${SYM.w1}·${SYM.x1} + ${SYM.w2}·${SYM.x2} + … for every feature”.`,
+      parts: [
+        { key: "pred", fig: "result", means: "The predicted price of this house. One number.", depends: "the house's features and the three knobs" },
+        { key: "p1", fig: "prod", means: "What the size adds to the price.", depends: `${SYM.w1} and the house's size` },
+        { key: "p2", fig: "prod", means: "What the rooms add to the price.", depends: `${SYM.w2} and the house's rooms` },
+        { key: "b", fig: "bias", means: "The base price. Added once, the same for every house.", depends: "nothing but itself" },
+        { key: "dot", fig: "sum", means: "Both products added up, written short.", depends: "all weights and all features" },
+        { key: "x", symbol: SYM.x, fig: "a", means: "The data of one house. You cannot turn it.", depends: "which house you look at" },
+        { key: "w", symbol: SYM.w, fig: "b", means: "The knobs. The same for every house.", depends: "training" },
+      ],
+      buildSteps: [
+        { math: `${SYM.yhat} = <span class="s-param">w</span>·<span class="s-data">x</span> + ${SYM.b}`,
+          caption: `<a href="../00-big-picture/00-02-how-a-machine-learns.html">00-02</a>: one feature (size). One weight, one bias: a line.` },
+        { math: `${SYM.yhat} = ${SYM.w1}·${SYM.x1} + ${SYM.b}`, caption: "Same thing. The size is just called feature number 1 now.", step: 0 },
+        { math: `${SYM.yhat} = ${SYM.w1}·${SYM.x1} + ${SYM.w2}·${SYM.x2} + ${SYM.b}`, caption: "A second feature (rooms) gets its own weight. Its product is added.", step: 1, key: "p2" },
+        { math: `${SYM.w1}·${SYM.x1} + ${SYM.w2}·${SYM.x2} = ${SYM.w} · ${SYM.x}`,
+          caption: `“Multiply pairs, add up” is the dot product (<a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>).`, step: 2, key: "dot" },
+        { math: `${SYM.yhat} = ${SYM.model}`, caption: "So the short form. It stays the same for 2 features or 768.", step: 3 },
+      ],
+      figure: { kind: "dotSum", label: "One house: each feature times its weight, added up, plus the bias",
+        data: () => { const h = HOUSES[LIVE.house]; return { rows: [{ a: [h.x1, h.x2], b: [SHOWN.w1, SHOWN.w2], bias: SHOWN.b, label: `house #${LIVE.house + 1}`, out: "ŷ" }] }; },
+        aLabel: "x", bLabel: "w", aKind: "data", bKind: "param", names: ["size", "rooms"], resultLabel: "ŷ", resultKind: "pred", biasLabel: "b" },
+      steps: [
+        { stage: "pairs", title: "One house, two features, two weights",
+          html: `The house of the slider above ({row}): ${SYM.x1} = {a1} (size), ${SYM.x2} = {a2|0} (rooms). Under them their weights: ${SYM.w1} = {b1}, ${SYM.w2} = {b2}. Pick another house and this picture follows.` },
+        { stage: "multiply", title: "Each feature times its own weight",
+          html: `Size: {a1} × {b1} = {p1}. Rooms: {a2|0} × {b2} = {p2}. Each bar = what one feature adds to the price.` },
+        { stage: "sum", title: `${SYM.w} · ${SYM.x}: add the products`, html: `{p1} + {p2} = <b class="s-pred">{sum}</b>. That number is the dot product.` },
+        { stage: "bias", title: `+ ${SYM.b}: the base price`, html: `{sum} + {bias} = <b class="s-pred">{total}</b>. The widget above shows the same ŷ.` },
+      ],
+      whatIf: [
+        { label: "One more room", set: { fn: (row) => ({ a: [row.a[0], row.a[1] + 1] }) }, step: 3,
+          html: `Only ${SYM.x2} changed: {a2|0} rooms now. ŷ goes {result.before} → <b class="s-pred">{result}</b>. The jump is exactly ${SYM.w2} = {b2}.` },
+        { label: "Rooms weight = 0", set: { zeroB: 1 }, step: 3,
+          html: `${SYM.w2} = 0: the model ignores rooms. That bar is gone. ŷ = <b class="s-pred">{result}</b>, was {result.before}.` },
+        { label: "An empty lot (x = 0)", set: { a: [0, 0] }, step: 3,
+          html: `Every product is 0. Only the bias is left: ŷ = ${SYM.b} = <b class="s-pred">{result}</b>. That is what “base price” means.` },
+        { label: "Size in m²", set: { fn: (row) => ({ a: [row.a[0] * 100, row.a[1]], b: [row.b[0] / 100, row.b[1]] }) }, step: 3,
+          html: `${SYM.x1} = {a1|0} now, so the fitted weight becomes ${SYM.w1} = {b1|4}. Their product is still {p1}. Same ŷ: {result}. The size of a weight depends on the unit of its feature.` },
+      ],
+      whatIfReset: "Back to the slider's house",
+      why: [
+        `<b>Why one weight per feature?</b> Each feature needs its own price per unit. A room and 100 m² are not worth the same.`,
+        `<b>Why add the products?</b> It is the simplest way to combine them: each feature has its say, independent of the others.`,
+        `<b>Why write it as ${SYM.w} · ${SYM.x}?</b> One short line for any number of features. And hardware is very fast at dot products.`,
+      ],
+      again: [
+        { href: "02-04-logistic-regression.html", label: "02-04 · Logistic regression", note: "the same w · x + b, then squashed into a probability." },
+        { href: "../03-neural-networks/03-01-the-neuron.html", label: "03-01 · The neuron", note: "a neuron is w · x + b plus one more step." },
+        { href: "../05-transformers/05-01-attention.html", label: "05-01 · Attention", note: "dot products again, between word vectors." },
+      ],
+    });
+
+    /* 2. ŷ = Xw + b. The row the section 2 widget is on (row 1 before Play), and the row after it. */
+    EX.batch = AiLab.explain($("batch-formula"), {
+      says: `Do the dot product once per row of the table. <b>One call gives every prediction.</b>`,
+      readAloud: [{ say: "vector y hat", key: "pred" }, "equals", { say: "matrix X times vector w", key: "mul" }, "plus", { say: "b", key: "b" }],
+      symbols: [
+        { symbol: SYM.yhats, name: "prediction vector", say: "y hat (bold: “vector y hat”)", key: "pred", means: "All 12 predictions in one list, one per house.", example: "The response of a batch request." },
+        { ...DICT.X, key: "X" },
+        { ...DICT.w, means: "The 2 weights. Shared by every row." },
+        { symbol: `${SYM.X}${SYM.w}`, name: "matrix times vector", say: "X w (no sign between = multiply)", key: "mul", means: "One dot product per row of X.",
+          example: `<code>[row @ w for row in X]</code>. See <a href="../01-math-toolkit/01-03-matrices.html">01-03</a>.` },
+        { ...DICT.b, means: "One number, added to every row (broadcasting)." },
+      ],
+      symbolsRule: `<b>The rule:</b> capital letter = a table (matrix). Bold small letter = a list (vector). Plain small letter = one number.`,
+      parts: [
+        { key: "pred", fig: "result", means: "12 predictions. Row i of X gives entry i.", depends: "every row of X, and the same w and b" },
+        { key: "X", fig: "a", means: "The data: 12 houses × 2 features. One row at a time meets w.", depends: "the dataset" },
+        { key: "w", fig: "b", means: "The weights. The same two numbers for all 12 rows.", depends: "training" },
+        { key: "mul", fig: "prod sum", means: "Row · w, for every row: a list of 12 dot products.", depends: "X and w" },
+        { key: "b", fig: "bias", means: "The base price, added to each of the 12 results.", depends: "training" },
+      ],
+      buildSteps: [
+        { math: `${SYM.yhat} = ${SYM.model}`, caption: "Section 1: one house, one dot product, one prediction.", step: 3 },
+        { math: `${SYM.yhat}<sub>1</sub> = ${SYM.w}·${SYM.x}<sub>1</sub> + ${SYM.b} &nbsp; ${SYM.yhat}<sub>2</sub> = ${SYM.w}·${SYM.x}<sub>2</sub> + ${SYM.b} &nbsp; …`,
+          caption: "12 houses: the same line 12 times. Only the house changes.", step: 4 },
+        { math: `${SYM.X} = [ ${SYM.x}<sub>1</sub> ; ${SYM.x}<sub>2</sub> ; … ]`, caption: "Stack the houses as rows of one table: the matrix X (12 × 2).", key: "X" },
+        { math: `${SYM.X}${SYM.w} = [ ${SYM.x}<sub>1</sub>·${SYM.w} ; ${SYM.x}<sub>2</sub>·${SYM.w} ; … ]`,
+          caption: `Matrix × vector is defined as exactly this: one dot product per row (<a href="../01-math-toolkit/01-03-matrices.html">01-03</a>).`, step: 2, key: "mul" },
+        { math: `${SYM.yhats} = ${SYM.X}${SYM.w} + ${SYM.b}`, caption: "Add b to every entry. All 12 predictions in one line.", step: 3 },
+      ],
+      figure: { kind: "dotSum", label: "One row of X times w, plus b: one prediction. Then the next row.",
+        data: () => {
+          const first = clamp(LIVE.row, 0, 5);
+          return { rows: [first, (first + 1) % 6].map((i) => ({ a: [HOUSES[i].x1, HOUSES[i].x2], b: [SHOWN.w1, SHOWN.w2], bias: SHOWN.b, label: `row ${i + 1} of X`, out: `ŷ${SUB[i]}` })) };
+        },
+        aLabel: "X row", bLabel: "w", aKind: "data", bKind: "param", names: ["size", "rooms"], resultLabel: "ŷ", resultKind: "pred", biasLabel: "b" },
+      steps: [
+        { stage: "pairs", row: 0, title: "One row of X meets w",
+          html: `{row}: one house, [ {a1}, {a2|0} ]. Under it ${SYM.w} = [ {b1}, {b2} ]. X has 12 such rows. Step the widget above and this picture follows its row.` },
+        { stage: "multiply", row: 0, title: "Pair by pair", html: `{a1} × {b1} = {p1} and {a2|0} × {b2} = {p2}. The same two multiplies as in section 1.` },
+        { stage: "sum", row: 0, title: "Row · w: one entry of Xw", html: `{p1} + {p2} = <b class="s-pred">{sum}</b>. “${SYM.X}${SYM.w}” means: do this for every row.` },
+        { stage: "bias", row: 0, title: `+ ${SYM.b}: the prediction of this row`, html: `{sum} + {bias} = <b class="s-pred">{total}</b>. That is {out}, this row's entry of ${SYM.yhats}.` },
+        { stage: "bias", row: 1, title: "Next row: same w, same b",
+          html: `{r2.row}: [ {r2.a1}, {r2.a2|0} ] · [ {r2.b1}, {r2.b2} ] + {r2.bias} = <b class="s-pred">{r2.total}</b>. New house, same knobs. 12 rows in, 12 predictions out.` },
+      ],
+      whatIf: [
+        { label: "Raise b by 1", set: { fn: (row) => ({ bias: row.bias + 1 }) }, step: 3,
+          html: `Every row gets the same +1: {r1.result.before} → <b class="s-pred">{r1.result}</b>, and the next row {r2.result.before} → <b class="s-pred">{r2.result}</b>. b lifts all predictions together.` },
+        { label: "Double every weight", set: { scaleB: 2 }, step: 3,
+          html: `Every product doubles: Row · w = {sum.before} → {sum}. b did not double, so ŷ goes {result.before} → <b class="s-pred">{result}</b>: a bit less than 2×.` },
+        { label: "All weights 0", set: { scaleB: 0 }, step: 3,
+          html: `${SYM.X}${SYM.w} is 0 for every row. Every prediction is just b: {r1.result} and {r2.result}. The model ignores the data.` },
+      ],
+      whatIfReset: "Back to the widget's row",
+      why: [
+        `<b>Why a matrix?</b> It is a batch request: all rows in one call. NumPy and GPUs run it in fast native code.`,
+        `<b>Why the same w for every row?</b> The model is one rule for all houses. Only the data changes from row to row.`,
+        `<b>Why does the shape matter?</b> X is 12 × 2, w has 2 entries: the 2s must match. The result has 12 entries: one per row.`,
+      ],
+      again: [
+        { href: "../03-neural-networks/03-03-layers-and-forward-pass.html", label: "03-03 · Layers and the forward pass", note: "a layer is this formula with many weight rows: Wx + b." },
+        { href: "../03-neural-networks/03-05-training-loop-in-pytorch.html", label: "03-05 · Training loop in PyTorch", note: "<code>nn.Linear</code> is exactly X w + b on a batch." },
+      ],
+    });
+
+    /* 3. The MSE with a vector inside. The sheet of the section 3 sliders; the house it misses most. */
+    const missOf = (d, h) => predict(d.w1, d.w2, d.b, h) - h.y;
+    EX.loss = AiLab.explain($("loss-formula"), {
+      says: `Predict every house with ${SYM.model}. Square each miss. Average. <b>One number for how wrong the sheet is.</b>`,
+      readAloud: [{ say: "L", key: "L" }, "equals", { say: "one over n", key: "n" }, "times", { say: "the sum over i of", key: "sum" },
+        { say: "w dot x i plus b", key: "pred" }, "minus", { say: "y i", key: "y" }, { say: "all squared", key: "sq" }],
+      symbols: [
+        { symbol: SYM.L, name: "L", say: "L", key: "L", means: "The loss: one number for “how wrong”. Here the MSE.", example: "The metric you want to push down." },
+        { symbol: SYM.sigma, name: "sigma", say: "sum of", key: "sum", means: "Add them all up.", example: "<code>SUM()</code> in SQL. A for-loop with <code>+=</code>." },
+        { symbol: frac("1", "<i>n</i>", "s-neutral"), name: "one over n", say: "one over n", key: "n", means: "Divide by the number of houses (12).", example: "Sum ÷ count = average." },
+        { ...DICT.w, key: "pred" },
+        { symbol: `${SYM.x}<sub>i</sub>`, name: "x i", say: "x i", key: "pred", means: "The feature list of house number i.", example: "<code>X[i]</code>: row i of the table." },
+        { ...DICT.b, key: "pred" },
+        { symbol: `${SYM.y}<sub>i</sub>`, name: "y i", say: "y i", key: "y", means: "The real price of house i.", example: "<code>y[i]</code>" },
+        { symbol: `<span class="s-loss">▫<sup>2</sup></span>`, name: "squared", say: "squared", key: "sq", means: "Multiply it by itself.", example: "3² = 9. And (−3)² = 9 too." },
+      ],
+      symbolsRule: `<b>How to read it:</b> from the inside out. First the prediction ${SYM.model}, then − y, then <span class="s-loss">²</span>, then ${SYM.sigma}, then ${frac("1", "<i>n</i>", "s-neutral")}.`,
+      parts: [
+        { key: "L", fig: "L", means: "The loss. 0 = perfect, bigger = worse.", depends: "all three knobs and all 12 houses" },
+        { key: "pred", fig: "dot yhat", means: "The sheet's price for house i. The only part that changed since 00-02.", depends: "w, b and that house's features" },
+        { key: "y", fig: "yreal", means: "The real price. A fact.", depends: "nothing you can turn" },
+        { key: "miss", symbol: `<span class="s-loss">( … − ${SYM.y}<sub>i</sub> )</span>`, fig: "miss", means: "The miss of one house: its red stick. + = guess too high.", depends: "the sheet and that house" },
+        { key: "sq", symbol: `<span class="s-loss">( )<sup>2</sup></span>`, fig: "sq", means: "No sign left, and big misses count much more.", depends: "only the size of the miss" },
+        { key: "sum", fig: "sum", means: "Add the squares of all 12 houses.", depends: "every house, each counted once" },
+        { key: "n", fig: "L", means: "÷ 12: the total becomes an average.", depends: "only how many houses there are" },
+      ],
+      buildSteps: [
+        { math: `${SYM.L} = ${frac("1", "<i>n</i>", "s-neutral")} ${SYM.sigma} ( ${SYM.yhat}<sub>i</sub> − ${SYM.y}<sub>i</sub> )<sup class="s-loss">2</sup>`,
+          caption: `The MSE from <a href="../00-big-picture/00-02-how-a-machine-learns.html">00-02</a>: miss, squared, averaged.` },
+        { math: `${SYM.yhat}<sub>i</sub> = <span class="s-param">w</span>·<span class="s-data">x</span><sub>i</sub> + ${SYM.b}`, caption: "There, the prediction was a line: one weight, one feature." },
+        { math: `${SYM.yhat}<sub>i</sub> = ${SYM.w}·${SYM.x}<sub>i</sub> + ${SYM.b}`, caption: "Now it is a dot product over all features (section 1).", step: 0, key: "pred" },
+        { math: `( ${SYM.w}·${SYM.x}<sub>i</sub> + ${SYM.b} − ${SYM.y}<sub>i</sub> )<sup class="s-loss">2</sup>`, caption: "Put the new prediction into the miss. Square it as before.", step: 2, key: "sq" },
+        { math: `${SYM.L} = ${frac("1", "<i>n</i>", "s-neutral")} ${SYM.sigma} ( ${SYM.w}·${SYM.x}<sub>i</sub> + ${SYM.b} − ${SYM.y}<sub>i</sub> )<sup class="s-loss">2</sup>`,
+          caption: "Sum and average as before. Nothing else changed: the loss does not care how many features there are.", step: 4, key: "L" },
+      ],
+      figure: { kind: "ladder", label: "The loss as a recipe: predict one house, miss, square, sum over all houses, average",
+        data: () => {
+          const d = LIVE.plane, k = HOUSES.reduce((best, h, i) => (Math.abs(missOf(d, h)) > Math.abs(missOf(d, HOUSES[best])) ? i : best), 0);
+          return { ...d, x1: HOUSES[k].x1, x2: HOUSES[k].x2, y: HOUSES[k].y, house: `house ${k + 1}` };
+        },
+        rows: [
+          { key: "dot", label: "w · x", kind: "pred", unit: "price", calc: (d) => d.w1 * d.x1 + d.w2 * d.x2, how: (d, v, t) => `${t(d.w1)} × ${t(d.x1)} + ${t(d.w2)} × ${t(d.x2)}` },
+          { key: "yhat", label: "ŷ = w·x + b", kind: "pred", unit: "price", calc: (d, v) => v.dot + d.b, how: (d, v, t) => `${t(v.dot)} + ${t(d.b)}` },
+          { key: "yreal", label: "y (real price)", kind: "data", unit: "price", calc: (d) => d.y },
+          { key: "miss", label: "miss ŷ − y", kind: "loss", unit: "price", calc: (d, v) => v.yhat - v.yreal, how: (d, v, t) => `${t(v.yhat)} − ${t(v.yreal)}` },
+          { key: "sq", label: "miss²", kind: "loss", digits: 3, calc: (d, v) => v.miss ** 2, how: (d, v, t) => `${t(v.miss, 2)} × ${t(v.miss, 2)}` },
+          { key: "sum", label: "Σ all 12", kind: "loss", digits: 3, calc: (d) => sum(HOUSES.map((h) => missOf(d, h) ** 2)), how: (d, v, t) => `${t(v.sq)} + the squares of the other 11 houses` },
+          { key: "L", label: "L = Σ ÷ 12", kind: "loss", digits: 3, total: true, calc: (d, v) => v.sum / N, how: (d, v, t) => `${t(v.sum)} ÷ ${N}` },
+        ],
+        results: [{ token: "L", label: "L (MSE)", kind: "loss", digits: 3 }] },
+      steps: [
+        { stage: "yhat", title: `${SYM.model}: predict one house`,
+          html: `The sheet of the sliders above: ${SYM.w1} = {w1}, ${SYM.w2} = {w2}, ${SYM.b} = {b}. Take {house}, the one it misses most: size {x1}, {x2|0} rooms. ${SYM.w} · ${SYM.x} = {dot}. Plus b: ŷ = <b class="s-pred">{yhat}</b>.` },
+        { stage: "miss", title: `− ${SYM.y}<sub>i</sub>: the miss`, html: `The real price is {yreal}. Miss = {yhat} − {yreal} = <b class="s-loss">{miss}</b>. That is this house's red stick in the 3-D picture.` },
+        { stage: "sq", title: `( )<sup>2</sup>: square it`, html: `{miss|s} × {miss|s} = <b class="s-loss">{sq|3}</b>. The sign is gone. A miss twice as big costs 4×.` },
+        { stage: "sum", title: `${SYM.sigma}: all 12 houses`, html: `Do the same for every house and add the squares: <b class="s-loss">{sum|3}</b>. This house alone brought {sq|3} of it.` },
+        { stage: "L", title: `${frac("1", "<i>n</i>", "s-neutral")}: average`, html: `{sum|3} ÷ 12 = <b class="s-loss">{L|3}</b>. The MSE readout of the widget above shows the same number. Move a slider and it follows.` },
+      ],
+      whatIf: [
+        { label: "The best sheet", set: { w1: BEST.w1, w2: BEST.w2, b: BEST.b }, step: 4,
+          html: `The ★ Best fit knobs: ${SYM.w1} = {w1}, ${SYM.w2} = {w2}, ${SYM.b} = {b}. L: {L.before|3} → <b class="s-loss">{L|3}</b>. No sheet gets lower. What is left is noise.` },
+        { label: "Lift the sheet by 1", set: { add: { b: 1 } }, step: 4,
+          html: `Every prediction rises by 1. So every miss rises by 1: this house {miss.before} → {miss}. L: {L.before|3} → <b class="s-loss">{L|3}</b>.` },
+        { label: "Both weights 0", set: { w1: 0, w2: 0 }, step: 4,
+          html: `${SYM.w} · ${SYM.x} = {dot} for every house: the sheet is flat. Every prediction is b = {yhat}. L = <b class="s-loss">{L|3}</b> (was {L.before|3}).` },
+      ],
+      whatIfReset: "Back to your sheet",
+      why: [
+        `<b>Why the same loss as before?</b> The loss only sees predictions and real prices. How the prediction was made does not matter to it.`,
+        `<b>Why square?</b> Misses cannot cancel, big misses count more, and the loss is a smooth bowl. For this model the bowl has exactly one bottom.`,
+        `<b>Why average?</b> So the number means the same for 12 houses or 12 million.`,
+      ],
+      again: [
+        { href: "02-02-loss-functions.html", label: "02-02 · Loss functions", note: "MSE next to MAE and Huber, and what one outlier does." },
+        { href: "02-03-gradient-descent-deep-dive.html", label: "02-03 · Gradient descent deep dive", note: "pushing this number down, one batch at a time." },
+        { href: "02-05-overfitting-and-regularization.html", label: "02-05 · Overfitting and regularization", note: "this loss plus a penalty on big weights." },
+      ],
+    });
+
+    /* 4. z-score. The size of the house picked in section 1; μ and σ of the size column (the numbers under the strip plot). */
+    const SIZE_COL = HOUSES.map((h) => h.x1), ROOM_COL = HOUSES.map((h) => h.x2);
+    const spread = (list) => { const mu = mean(list); return Math.sqrt(mean(list.map((v) => (v - mu) ** 2))); };
+    EX.z = AiLab.explain($("z-formula"), {
+      says: `Subtract the column's average, then divide by its typical spread. <b>Every feature ends up on the same scale.</b>`,
+      readAloud: [{ say: "z", key: "z" }, "equals", { say: "x", key: "x" }, "minus", { say: "mu", key: "mu" }, "all divided by", { say: "sigma", key: "sigma" }],
+      symbols: [
+        { symbol: SYM.z, name: "z-score", say: "z", key: "z", means: "The scaled value: how many σ above or below average.", example: "“This request was 2 σ slower than normal.”" },
+        { symbol: SYM.xs, name: "x", say: "x", key: "x", means: "One raw value of one feature: this house's size.", example: "One cell of a table column." },
+        { symbol: SYM.mu, name: "mu", say: "mu (“mew”)", key: "mu", means: "The mean of that column over the training data.", example: "<code>AVG(size)</code> in SQL." },
+        { symbol: SYM.sd, name: "sigma (small)", say: "sigma", key: "sigma", means: "The standard deviation: the typical distance from the mean.", example: "<code>STDDEV(size)</code>. The “± 20 ms” of a latency." },
+        { symbol: "—", name: "fraction bar", say: "divided by", means: "Everything on top is divided by everything below.", example: "(x − μ) / σ. The brackets matter." },
+      ],
+      symbolsRule: `<b>Careful:</b> small ${SYM.sd} is a spread. Big ${SYM.sigma} is a sum. Same Greek letter, different jobs.`,
+      parts: [
+        { key: "z", fig: "z", means: "The scaled feature. 0 = average. +1 = one typical step above.", depends: "the value and its whole column" },
+        { key: "x", fig: "x", means: "The raw value, in its own unit.", depends: "the house" },
+        { key: "mu", fig: "mu", means: "The center of the column.", depends: "all 12 values of that column" },
+        { key: "diff", fig: "diff", means: "The distance from the average, still in the raw unit.", depends: "the value and the mean" },
+        { key: "sigma", fig: "sigma", means: "The width of the column, in the raw unit.", depends: "all 12 values of that column" },
+      ],
+      buildSteps: [
+        { math: `${SYM.xs}<sub>size</sub> ≈ 1 &nbsp;&nbsp; ${SYM.xs}<sub>rooms</sub> ≈ 3`, caption: "The problem: each feature lives in its own range. The loss bowl turns into a narrow valley.", step: 0 },
+        { math: `${SYM.mu} = ${frac("1", "<i>n</i>")} ${SYM.sigma} ${SYM.xs}<sub>i</sub>`, caption: "Measure the center of a column: its mean.", step: 1, key: "mu" },
+        { math: `${SYM.xs} − ${SYM.mu}`, caption: "Shift: now the column is centered on 0.", step: 2, key: "diff" },
+        { math: `${SYM.sd} = √( ${frac("1", "<i>n</i>")} ${SYM.sigma} (${SYM.xs}<sub>i</sub> − ${SYM.mu})<sup>2</sup> )`,
+          caption: `Measure the width: square the distances, average, take the root. The same “square, then root” as the length of a vector (<a href="../01-math-toolkit/01-01-vectors.html">01-01</a>).`, step: 3, key: "sigma" },
+        { math: `${SYM.z} = ${frac(`${SYM.xs} − ${SYM.mu}`, SYM.sd)}`, caption: "Shrink: divide by the width. Now the spread is 1, for every feature.", step: 4, key: "z" },
+      ],
+      figure: { kind: "ladder", label: "The z-score as a recipe: the value, the mean, the distance, the spread, the result",
+        data: () => ({ x: HOUSES[LIVE.house].x1, col: SIZE_COL, house: `house #${LIVE.house + 1}`, feature: "size" }),
+        rows: [
+          { key: "x", label: "x (this house)", kind: "data", unit: "raw", calc: (d) => d.x },
+          { key: "mu", label: "μ (mean)", kind: "neutral", unit: "raw", calc: (d) => mean(d.col), how: () => "the average of the column's 12 values" },
+          { key: "diff", label: "x − μ", kind: "data", unit: "raw", calc: (d, v) => d.x - v.mu, how: (d, v, t) => `${t(d.x)} − ${t(v.mu)}` },
+          { key: "sigma", label: "σ (spread)", kind: "neutral", unit: "raw", calc: (d) => spread(d.col), how: () => "the typical distance from μ in the column" },
+          { key: "z", label: "z = (x−μ) ÷ σ", kind: "data", total: true, calc: (d, v) => (v.sigma > 1e-12 ? v.diff / v.sigma : 0), how: (d, v, t) => `${t(v.diff)} ÷ ${t(v.sigma)}`, full: () => 2 },
+        ],
+        results: [{ token: "z", label: "z", kind: "data" }] },
+      steps: [
+        { stage: "x", title: "One raw value", html: `The {house} of section 1. Its {feature}: ${SYM.xs} = {x}. Pick another house there and this picture follows.` },
+        { stage: "mu", title: `${SYM.mu}: the column's center`, html: `The mean {feature} of all 12 houses: ${SYM.mu} = <b>{mu}</b>. The same number as under the strip plot above.` },
+        { stage: "diff", title: `${SYM.xs} − ${SYM.mu}: shift`, html: `{x} − {mu} = <b class="s-data">{diff}</b>. Plus = above average. Minus = below. Still in the raw unit.` },
+        { stage: "sigma", title: `${SYM.sd}: the column's width`, html: `The typical distance from the mean in this column: ${SYM.sd} = <b>{sigma}</b>.` },
+        { stage: "z", title: `÷ ${SYM.sd}: shrink`, html: `{diff|s} ÷ {sigma} = <b class="s-data">{z}</b>. This house sits {z} σ from the average. The unit is gone.` },
+      ],
+      whatIf: [
+        { label: "The rooms column", set: { fn: () => ({ x: HOUSES[LIVE.house].x2, col: ROOM_COL, feature: "rooms" }) }, step: 4,
+          html: `Other raw numbers: ${SYM.xs} = {x|0}, ${SYM.mu} = {mu}, ${SYM.sd} = {sigma}. But z = <b class="s-data">{z}</b> is on the same scale as the size z ({z.before}). Now the two features can be compared.` },
+        { label: "Size in m²", set: { fn: (d) => ({ x: d.x * 100, col: d.col.map((v) => v * 100) }) }, step: 4,
+          html: `${SYM.xs} = {x|0}, ${SYM.mu} = {mu|1}, ${SYM.sd} = {sigma|1}: all three grew 100×. z = <b class="s-data">{z}</b>, the same as before ({z.before}). The unit cancels out.` },
+        { label: "A house at the mean", set: { fn: (d) => ({ x: mean(d.col) }) }, step: 4,
+          html: `${SYM.xs} = ${SYM.mu} = {mu}, so ${SYM.xs} − ${SYM.mu} = {diff} and z = <b class="s-data">{z}</b>. Zero means “exactly average”.` },
+        { label: "One σ above the mean", set: { fn: (d) => ({ x: mean(d.col) + spread(d.col) }) }, step: 4,
+          html: `${SYM.xs} = {x}: the mean plus one spread. z = <b class="s-data">{z}</b>. That is what “1” means after scaling: one typical step.` },
+      ],
+      whatIfReset: "Back to the picked house",
+      why: [
+        `<b>Why subtract ${SYM.mu}?</b> So every feature is centered on 0. Then the bias and the weights stop fighting each other.`,
+        `<b>Why divide by ${SYM.sd}?</b> So every feature has the same width. One learning rate then fits every knob, and the valley turns round.`,
+        `<b>Why not just divide by the maximum?</b> You can (min-max scaling). But one extreme value would squeeze everything else together. σ is steadier.`,
+      ],
+      again: [
+        { href: "02-03-gradient-descent-deep-dive.html", label: "02-03 · Gradient descent deep dive", note: "why a round bowl is fast and a narrow valley is slow." },
+        { href: "02-06-train-val-test-and-metrics.html", label: "02-06 · Train / val / test", note: "μ and σ come from the training data only. Why that matters." },
+        { href: "02-05-overfitting-and-regularization.html", label: "02-05 · Overfitting and regularization", note: "a penalty on big weights is only fair when all features share one scale. With a penalty, scaling changes the fit itself." },
+      ],
+    });
+
+    /* 5. The normal equation, on the 12 houses. With centered columns the bias drops out, so XᵀX is only 2 × 2:
+     *    w = (XᵀX)⁻¹ Xᵀy  is then the two-unknown solve below, and  b = mean(y) − w · mean(x).  Same result as leastSquares (BEST). */
+    const centered = (list) => { const mu = mean(list); return list.map((v) => v - mu); };
+    const dots = (a, c) => sum(centered(a).map((v, i) => v * centered(c)[i]));
+    const solve = (top, v) => (Math.abs(v.det) > 1e-12 ? top / v.det : 0);
+    EX.ne = AiLab.explain($("ne-formula"), {
+      says: `A recipe of sums and one “divide”. <b>It lands on the best weights in one shot.</b> No loop, no learning rate.`,
+      readAloud: [{ say: "vector w", key: "w" }, "equals", { say: "the inverse of X transpose X", key: "inv" }, "times", { say: "X transpose y", key: "xty" }],
+      symbols: [
+        { ...DICT.w, means: "The best weights: the bottom of the loss bowl." },
+        { ...DICT.X },
+        { symbol: `▫<sup>T</sup>`, name: "transpose", say: "transpose", means: "Flip the table: rows become columns.", example: "A pivot. 12 × 2 becomes 2 × 12." },
+        { symbol: `${SYM.XT}${SYM.X}`, name: "X transpose X", say: "X transpose X", key: "xtx", means: "Every feature column dotted with every feature column. A small d × d table.",
+          example: "Here 2 × 2, however many houses there are." },
+        { symbol: `( )<sup>−1</sup>`, name: "inverse", say: "inverse", key: "inv", means: "The “divide” of matrices: it undoes a multiplication.", example: "Like ÷ 5 undoes × 5. Fails when the “5” is 0." },
+        { symbol: SYM.ys, name: "y vector", say: "y (bold: “vector y”)", key: "xty", means: "All 12 real prices in one list.", example: "The target column of the table." },
+        { symbol: `${SYM.XT}${SYM.ys}`, name: "X transpose y", say: "X transpose y", key: "xty", means: "Every feature column dotted with the prices. A list of d numbers.",
+          example: "“How much does each feature move together with the price?”" },
+      ],
+      symbolsRule: `<b>The rule:</b> matrices multiply from right to left here. First ${SYM.XT}${SYM.ys}, then the inverse of ${SYM.XT}${SYM.X} is applied to it.`,
+      parts: [
+        { key: "w", fig: "w1 w2 b", means: "The answer: the weights with the lowest possible MSE.", depends: "only the data. No starting point, no η" },
+        { key: "xtx", fig: "sxx sxr srr", means: "How the features relate to each other: their spread and their overlap.", depends: "only X, not the prices" },
+        { key: "inv", fig: "det", means: "Undo that table. Needs a division by its determinant. The costly step when d is big.", depends: "only X. Breaks when two features say the same thing" },
+        { key: "xty", fig: "sxy sry", means: "How each feature relates to the price.", depends: "X and y" },
+      ],
+      buildSteps: [
+        { math: `${SYM.L} = ${frac("1", "<i>n</i>")} ${SYM.sigma} ( ${SYM.w}·${SYM.x}<sub>i</sub> − ${SYM.y}<sub>i</sub> )<sup class="s-loss">2</sup>`,
+          caption: `The loss of section 3. (b is hidden: subtract each column's mean first and it drops out. It comes back in the last step.)` },
+        { math: `<span class="s-grad">∇</span>${SYM.L} = ${frac("2", "<i>n</i>")} ${SYM.XT}( ${SYM.X}${SYM.w} − ${SYM.ys} )`,
+          caption: `Its gradient: the misses, weighted by the features (<a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">01-05</a>). One slope per weight.` },
+        { math: `<span class="s-grad">∇</span>${SYM.L} = 0`, caption: "The bottom of the bowl is flat: every slope is 0 there. Demand exactly that." },
+        { math: `${SYM.XT}${SYM.X} ${SYM.w} = ${SYM.XT}${SYM.ys}`, caption: "Multiply out and move the y part to the right. Two equations, two unknown weights.", step: 1, key: "xty" },
+        { math: `${SYM.w} = ( ${SYM.XT}${SYM.X} )<sup>−1</sup> ${SYM.XT}${SYM.ys}`, caption: "“Divide” both sides by XᵀX. With matrices, divide = multiply by the inverse.", step: 3, key: "inv" },
+      ],
+      figure: { kind: "ladder", label: "The normal equation as a recipe: sums of the data, one determinant, the weights",
+        data: () => ({ x1: SIZE_COL, x2: ROOM_COL, y: HOUSES.map((h) => h.y) }),
+        rows: [
+          { key: "sxx", label: "Σ size·size", kind: "data", unit: "xtx", calc: (d) => dots(d.x1, d.x1), how: () => "size column · size column (each minus its mean)" },
+          { key: "sxr", label: "Σ size·rooms", kind: "data", unit: "xtx", calc: (d) => dots(d.x1, d.x2), how: () => "size column · rooms column" },
+          { key: "srr", label: "Σ rooms·rooms", kind: "data", unit: "xtx", calc: (d) => dots(d.x2, d.x2), how: () => "rooms column · rooms column" },
+          { key: "sxy", label: "Σ size·price", kind: "data", unit: "xty", calc: (d) => dots(d.x1, d.y), how: () => "size column · price column" },
+          { key: "sry", label: "Σ rooms·price", kind: "data", unit: "xty", calc: (d) => dots(d.x2, d.y), how: () => "rooms column · price column" },
+          { key: "det", label: "determinant", kind: "neutral", digits: 3, calc: (d, v) => v.sxx * v.srr - v.sxr ** 2, how: (d, v, t) => `${t(v.sxx, 2)} × ${t(v.srr, 2)} − ${t(v.sxr, 2)}²` },
+          { key: "w1", label: "w₁ (size)", kind: "param", digits: 3, calc: (d, v) => solve(v.srr * v.sxy - v.sxr * v.sry, v),
+            how: (d, v, t) => `(${t(v.srr, 2)} × ${t(v.sxy, 2)} − ${t(v.sxr, 2)} × ${t(v.sry, 2)}) ÷ ${t(v.det)}` },
+          { key: "w2", label: "w₂ (rooms)", kind: "param", digits: 3, calc: (d, v) => solve(v.sxx * v.sry - v.sxr * v.sxy, v),
+            how: (d, v, t) => `(${t(v.sxx, 2)} × ${t(v.sry, 2)} − ${t(v.sxr, 2)} × ${t(v.sxy, 2)}) ÷ ${t(v.det)}` },
+          { key: "b", label: "b", kind: "param", digits: 3, total: true, calc: (d, v) => mean(d.y) - v.w1 * mean(d.x1) - v.w2 * mean(d.x2),
+            how: (d, v, t) => `${t(mean(d.y))} − ${t(v.w1)} × ${t(mean(d.x1))} − ${t(v.w2)} × ${t(mean(d.x2))}` },
+        ],
+        results: [{ token: "w1", label: "w₁", kind: "param", digits: 3 }, { token: "w2", label: "w₂", kind: "param", digits: 3 }, { token: "b", label: "b", kind: "param", digits: 3 }] },
+      steps: [
+        { stage: "srr", title: `${SYM.XT}${SYM.X}: features against features`,
+          html: `Each column minus its mean first. Then three sums over the 12 houses: size·size = {sxx}, size·rooms = {sxr}, rooms·rooms = {srr}. Together a 2 × 2 table: [ {sxx}, {sxr} ] over [ {sxr}, {srr} ].` },
+        { stage: "sry", title: `${SYM.XT}${SYM.ys}: features against the price`,
+          html: `Two more sums: size·price = {sxy}, rooms·price = {sry}. Big = this feature moves together with the price.` },
+        { stage: "det", title: `( )<sup>−1</sup>: the divide`,
+          html: `To undo a 2 × 2 table you divide by its determinant: {sxx} × {srr} − {sxr}² = <b>{det}</b>. Far from 0 = a safe divide.` },
+        { stage: "w2", title: `${SYM.w}: both weights at once`,
+          html: `${SYM.w1} = ({srr} × {sxy} − {sxr} × {sry}) ÷ {det} = <b class="s-param">{w1|3}</b>. The mirror image gives ${SYM.w2} = <b class="s-param">{w2|3}</b>. No loop. No η.` },
+        { stage: "b", title: `${SYM.b}: the bias comes back`,
+          html: `b = mean price − ${SYM.w} · mean features = <b class="s-param">{b|3}</b>. The same three numbers as “⚡ Solve exactly” above.` },
+      ],
+      whatIf: [
+        { label: "Size in m²", set: { fn: (d) => ({ x1: d.x1.map((v) => v * 100) }) }, step: 4,
+          html: `${SYM.w1} = <b class="s-param">{w1|4}</b> now (was {w1.before|3}): per m² instead of per 100 m². ${SYM.w2} = {w2|3} and b = {b|3} did not move. Same predictions, and still one shot: this formula does not care about scaling.` },
+        { label: "Rooms ≈ a copy of size", set: { fn: (d) => ({ x2: d.x1.map((v, i) => 2 * v + 0.01 * (d.x2[i] - mean(d.x2))) }) }, step: 4,
+          html: `Two columns that say almost the same thing. The determinant falls from {det.before} to <b>{det|4}</b>. Dividing by almost 0 gives wild weights: ${SYM.w1} = <b class="s-param">{w1|1}</b>, ${SYM.w2} = <b class="s-param">{w2|1}</b>. That is trap 2 of section 4.` },
+        { label: "Every price doubles", set: { fn: (d) => ({ y: d.y.map((v) => v * 2) }) }, step: 4,
+          html: `XᵀX did not change: same houses. Xᵀy doubled. So everything doubles: ${SYM.w1} {w1.before|3} → <b class="s-param">{w1|3}</b>, b {b.before|3} → <b class="s-param">{b|3}</b>.` },
+        { label: "House 9 sells for +$200k", set: { fn: (d) => ({ y: d.y.map((v, i) => (i === 8 ? v + 2 : v)) }) }, step: 4,
+          html: `One odd price (the 6-room house). The exact answer moves at once: ${SYM.w2} {w2.before|3} → <b class="s-param">{w2|3}</b>, b {b.before|3} → <b class="s-param">{b|3}</b>. Squared loss listens hard to one point (<a href="02-02-loss-functions.html">02-02</a>).` },
+      ],
+      whatIfReset: "Back to the 12 houses",
+      why: [
+        `<b>Why does a formula exist at all?</b> The MSE of a linear model is a perfect bowl. “Slope = 0” is then a set of plain linear equations, and those can be solved exactly.`,
+        `<b>Why ${SYM.XT}${SYM.X}?</b> It holds everything the answer needs to know about the features. It is only d × d, even for a million houses.`,
+        `<b>Why not always use it?</b> The inverse costs about d³ steps, and no such formula exists for other models. Gradient descent keeps working.`,
+      ],
+      again: [
+        { href: "02-02-loss-functions.html", label: "02-02 · Loss functions", note: "the MSE line there is fitted with this formula." },
+        { href: "02-03-gradient-descent-deep-dive.html", label: "02-03 · Gradient descent deep dive", note: "the tool for when there is no formula." },
+        { href: "02-05-overfitting-and-regularization.html", label: "02-05 · Overfitting and regularization", note: "ridge: a penalty on big weights. It tames the wild weights that near-copies cause." },
+      ],
+    });
+
+    /* 6. The residual. The point with the biggest miss in the case picked in section 7. */
+    EX.res = AiLab.explain($("res-formula"), {
+      says: `What is left over after the model has made its guess. <b>Real value minus prediction.</b>`,
+      readAloud: [{ say: "the residual", key: "res" }, "equals", { say: "y", key: "y" }, "minus", { say: "y hat", key: "pred" }],
+      symbols: [
+        { symbol: `<span class="s-loss">residual</span>`, name: "residual", say: "residual", key: "res", means: "The part of the real value the model did not explain.", example: "The diff between expected and actual in a test." },
+        DICT.y, DICT.yhat,
+      ],
+      symbolsRule: `<b>Watch the order:</b> residual = ${SYM.y} − ${SYM.yhat}. The error in the loss was ${SYM.yhat} − ${SYM.y}. Same size, other sign.`,
+      parts: [
+        { key: "res", fig: "res", means: "One number per point. Above 0: the model guessed too low. Below 0: too high.", depends: "the model and that point" },
+        { key: "y", fig: "y", means: "The real value. A fact.", depends: "the data" },
+        { key: "pred", fig: "yhat", means: "The model's guess for the same point.", depends: "the weights and the point's features" },
+      ],
+      buildSteps: [
+        { math: `error = ${SYM.yhat} − ${SYM.y}`, caption: `The red stick from <a href="../00-big-picture/00-02-how-a-machine-learns.html">00-02</a>: guess minus real.`, step: 3 },
+        { math: `<span class="s-loss">L</span> = average of error<sup>2</sup>`, caption: "The loss squares it, so the sign never mattered there." },
+        { math: `${SYM.y} = ${SYM.yhat} + <span class="s-loss">residual</span>`, caption: "Now ask the other way round: what must be added to the guess to get the real value?", step: 1 },
+        { math: `<span class="s-loss">residual</span> = ${SYM.y} − ${SYM.yhat}`, caption: "Solve for it. The leftover: positive when the real value is above the guess.", step: 2, key: "res" },
+      ],
+      figure: { kind: "ladder", label: "The residual of one point: the real value, the guess, and what is left",
+        data: () => ({ real: LIVE.res.y, guess: LIVE.res.yHat, who: LIVE.res.who, fit: LIVE.res.fit }),
+        rows: [
+          { key: "y", label: "y (real)", kind: "data", unit: "value", calc: (d) => d.real },
+          { key: "yhat", label: "ŷ (guess)", kind: "pred", unit: "value", calc: (d) => d.guess },
+          { key: "res", label: "residual y − ŷ", kind: "loss", unit: "value", digits: 3, calc: (d, v) => v.y - v.yhat, how: (d, v, t) => `${t(v.y, 2)} − ${t(v.yhat, 2)}` },
+          { key: "err", label: "error ŷ − y", kind: "loss", unit: "value", digits: 3, calc: (d, v) => v.yhat - v.y, how: (d, v, t) => `${t(v.yhat, 2)} − ${t(v.y, 2)}` },
+        ],
+        results: [{ token: "res", label: "residual", kind: "loss", digits: 3 }] },
+      steps: [
+        { stage: "y", title: `${SYM.y}: the real value`, html: `The case picked above, and in it {who}: the biggest miss. Its real value: ${SYM.y} = {y}.` },
+        { stage: "yhat", title: `${SYM.yhat}: the guess`, html: `The fit of case {fit}. It says ŷ = {yhat} for {who}. Press another case button above and this picture follows.` },
+        { stage: "res", title: `${SYM.y} − ${SYM.yhat}: what is left`, html: `{y} − {yhat} = <b class="s-loss">{res|3}</b>. Above 0 = the model guessed too low. Below 0 = too high. This is one red dot of the residual plot.` },
+        { stage: "err", title: "The error: same stick, other sign", html: `ŷ − y = {err|3}. The residual is {res|3}. Squared, both give the same loss.` },
+      ],
+      whatIf: [
+        { label: "A perfect guess", set: { fn: (d) => ({ guess: d.real }) }, step: 2,
+          html: `ŷ = y = {y}. Residual = <b class="s-loss">{res|3}</b>. The dot sits on the dashed zero line.` },
+        { label: "Guess 1 too high", set: { fn: (d) => ({ guess: d.real + 1 }) }, step: 2,
+          html: `ŷ = {yhat}, real {y}. Residual = <b class="s-loss">{res|3}</b>: below the zero line. Negative residual = guessed too high.` },
+        { label: "Guess 1 too low", set: { fn: (d) => ({ guess: d.real - 1 }) }, step: 2,
+          html: `ŷ = {yhat}, real {y}. Residual = <b class="s-loss">{res|+}</b>: above the zero line. The model left 1 unexplained.` },
+      ],
+      whatIfReset: "Back to the picked case",
+      why: [
+        `<b>Why y − ŷ and not ŷ − y?</b> A convention: “data = model + residual”. A positive residual means there is more in the data than the model said.`,
+        `<b>Why look at residuals at all?</b> With many features you cannot draw the fit. But you can always plot what is left over.`,
+        `<b>Why does a pattern matter?</b> Noise has no pattern. A pattern is signal the model has not used yet.`,
+      ],
+      again: [
+        { href: "02-05-overfitting-and-regularization.html", label: "02-05 · Overfitting and regularization", note: "when the model fits even the noise in the residuals." },
+        { href: "02-06-train-val-test-and-metrics.html", label: "02-06 · Train / val / test and metrics", note: "RMSE and R²: the residuals boiled down to one number." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

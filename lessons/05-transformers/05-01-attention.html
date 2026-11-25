@@ -1,0 +1,1548 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>05-01 · Attention: each token looks at the others</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* ══ MODULE 05 COLORS — page-local, the same hex in 05-01, 05-02 and 05-03 ══
+       pink   --q   query  q, Q      "what am I looking for?"
+       cyan   --k   key    k, K      "what do I offer as a match?"
+       lilac  --v   value  v, V      "what I hand over"
+       --heat0 → --heat1   attention weights (softmax outputs): dark gray = 0 … white = 1
+       W_Q, W_K, W_V are learned parameters → the global orange (.s-param). */
+    :root { --q: #f778ba; --k: #56d4dd; --v: #d2a8ff; --heat0: #1b222b; --heat1: #ffffff; }
+    .c-q { --c: var(--q); } .c-k { --c: var(--k); } .c-v { --c: var(--v); }
+    .s-q { color: var(--q); font-weight: 700; } .s-k { color: var(--k); font-weight: 700; } .s-v { color: var(--v); font-weight: 700; }
+    .heat-swatch { display: inline-block; width: 54px; height: 10px; border-radius: 5px; vertical-align: middle; border: 1px solid var(--neutral);
+      background: linear-gradient(to right, var(--heat0), var(--heat1)); }
+
+    .stage svg { user-select: none; -webkit-user-select: none; }
+    .calc { font: 14.5px/1.9 var(--mono); color: var(--text-dim); margin: 8px 0; overflow-wrap: anywhere; }
+    .calc b { font-size: 1.05rem; }
+    pre .k-q { color: var(--q); } pre .k-k { color: var(--k); } pre .k-v { color: var(--v); } pre .k-pred { color: var(--pred); } pre .k-dim { color: var(--text-dim); }
+    pre { overflow-x: auto; }
+    .tok.focus { box-shadow: 0 0 0 2.5px var(--q); }
+
+    /* vector cells (as in 04-03) */
+    .cells { display: inline-flex; gap: 4px; flex-wrap: wrap; vertical-align: middle; }
+    .cells i { font: 700 13.5px var(--mono); font-style: normal; min-width: 3.3em; padding: 4px 3px; text-align: center; border-radius: 6px;
+      color: var(--c, var(--data)); border: 1.5px solid var(--c, var(--data)); background: color-mix(in srgb, var(--c, var(--data)) 13%, transparent); }
+
+    /* weight bars (as in 04-03), filled with the heat color */
+    .wbars { display: grid; gap: 5px; margin: 10px 0; }
+    .wbars > div { display: grid; grid-template-columns: var(--name, 5.5em) minmax(0, 1fr) 3.2em; gap: 8px; align-items: center; font: 13.5px var(--mono); }
+    .wbars .track { height: 13px; border-radius: 6px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .wbars .track i { display: block; height: 100%; border-radius: 6px; transition: width .3s, background-color .3s; }
+    .wbars b { text-align: right; color: var(--text); }
+    .wbars .off { opacity: .4; }
+
+    /* 1. who does a token look at */
+    .look { display: flex; flex-wrap: wrap; gap: 10px 6px; justify-content: center; margin: 10px 0; }
+    .look button { display: flex; flex-direction: column; align-items: center; gap: 5px; background: none; border: 0; padding: 2px 3px; border-radius: 8px; }
+    .look button:hover:not(:disabled) { background: #1c232c; }
+    .look .col { display: flex; align-items: flex-end; width: 24px; height: 78px; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+    .look .col i { display: block; width: 100%; height: 0; border-radius: 4px 4px 0 0; transition: height .6s cubic-bezier(.2, .8, .3, 1), background-color .6s; }
+    .look b { font: 700 12.5px var(--mono); color: var(--text); }
+
+    /* 2. lookup tables, roles, projection matrices */
+    .lookup { font: 13.5px var(--mono); margin: 6px 0; }
+    .lookup td, .lookup th { padding: 5px 6px; vertical-align: middle; }
+    .lookup tr.hit td { background: color-mix(in srgb, var(--pred) 12%, transparent); }
+    .lookup .m { display: inline-block; min-width: 3.2em; text-align: center; padding: 1px 4px; border-radius: 5px; font-weight: 700; }
+    .panel { border: 2px solid var(--line); border-radius: var(--radius); padding: 12px 14px; background: var(--bg-raised); }
+    .panel h4 { margin: 0 0 4px; } .panel .kind { font: 600 12px var(--mono); color: var(--text-dim); text-transform: uppercase; letter-spacing: .06em; }
+    .roles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin: 12px 0; }
+    .roles .box { text-align: left; } .roles .box b { font-size: 1.05rem; } .roles .box small { font-size: 13px; } .roles .box small b { display: inline; color: var(--text); font-size: inherit; }
+    .roles .say { display: block; font: italic 15px var(--math); color: var(--text); margin: 4px 0; }
+    .matrow { display: flex; flex-wrap: wrap; gap: 12px 8px; align-items: center; justify-content: center; margin: 10px 0; }
+    .matbox { text-align: center; }
+    .matbox .cap { font: 700 14px var(--mono); color: var(--c); margin-bottom: 4px; }
+    .matbox .cap small { color: var(--text-dim); font-weight: 600; }
+    .mat { display: inline-grid; grid-template-columns: auto repeat(var(--cols), 3em); gap: 3px; font: 700 12.5px var(--mono); align-items: center; }
+    .mat.plain { grid-template-columns: repeat(var(--cols), 3.5em); }
+    .mat i { font-style: normal; padding: 3px 0; text-align: center; border-radius: 5px; color: var(--c); border: 1.5px solid var(--c);
+      background: color-mix(in srgb, var(--c) 13%, transparent); transition: opacity .25s, box-shadow .2s; }
+    .mat i.lit { box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 55%, transparent); background: color-mix(in srgb, var(--c) 30%, transparent); }
+    .mat i.wait { opacity: .22; }
+    .mat .ch { font: 600 10px var(--mono); color: var(--text-dim); text-align: center; }
+    .mat .rl { font: 600 12px var(--mono); color: var(--text-dim); text-align: right; padding: 2px 6px 2px 2px; white-space: nowrap; }
+    .mat button.rl { background: none; border: 0; border-radius: 5px; }
+    .mat button.rl:hover { color: var(--text); background: #1c232c; }
+    .mat button.rl.on { color: var(--text); background: #26303b; }
+    .matrow .op { font: 700 20px var(--mono); color: var(--text-dim); }
+    .shape { font: 600 14px var(--mono); text-align: center; color: var(--text-dim); margin: 8px 0; }
+    .shape u { text-decoration: none; border-bottom: 2px solid var(--param); padding-bottom: 1px; color: var(--text); }
+
+    /* 3. stepper pictures */
+    .bars text { font: 600 13px var(--mono); fill: var(--text-dim); }
+    .bars text.name { fill: var(--text); } .bars text.name.focus { fill: var(--q); font-weight: 700; }
+    .bars text.val { fill: var(--text); font-weight: 700; }
+    .bars text.title { font: 600 13px var(--sans); }
+    .bars .zero { stroke: var(--text-dim); stroke-width: 1.5; }
+    .bars rect.bar { stroke: var(--neutral); stroke-width: 1; }
+    .chain { fill: none; stroke: var(--v); stroke-width: 2; stroke-dasharray: 5 4; opacity: .9; }
+    .hull { fill: color-mix(in srgb, var(--v) 9%, transparent); stroke: var(--v); stroke-width: 1.2; stroke-dasharray: 4 5; }
+    .vec.thin line { stroke-width: 2.5; }
+
+    /* 5. heatmap */
+    .heat text { font: 600 13px var(--mono); fill: var(--text-dim); }
+    .heat text.sel { fill: var(--text); font-weight: 700; }
+    .heat text.num { font-size: 11.5px; font-weight: 700; pointer-events: none; }
+    .heat rect.cell { stroke: var(--bg-sunken); stroke-width: 1.5; transition: fill .35s; }
+    .heat rect.rowbox { fill: none; stroke: var(--q); stroke-width: 2.5; pointer-events: none; }
+    .heat rect.rowhit { fill: transparent; cursor: pointer; outline: none; }
+    .heat rect.rowhit:hover, .heat rect.rowhit:focus-visible { stroke: var(--text-dim); stroke-width: 1.5; }
+    .heat .blocked { stroke: var(--neutral); stroke-width: 1.2; opacity: .55; }
+
+    /* 9. cost */
+    .dbl { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: flex-end; justify-content: center; margin: 10px 0; }
+    .dbl figure { margin: 0; text-align: center; font: 600 12.5px var(--mono); color: var(--text-dim); }
+    .dbl .g { display: inline-grid; grid-template-columns: repeat(var(--n), 9px); gap: 2px; margin-bottom: 5px; }
+    .dbl .g i { width: 9px; height: 9px; border-radius: 2px; background: var(--neutral); }
+    .cost-curve { stroke: var(--text); stroke-width: 2.5; fill: none; }
+    .cost-dot { fill: var(--text); stroke: var(--bg-sunken); stroke-width: 2; }
+    .cost-limit { stroke: var(--neutral); stroke-width: 1.5; stroke-dasharray: 6 5; }
+    .cost-limit-label { fill: var(--text-dim); font: 600 12px var(--mono); }
+
+    /* 1b. n-gram window */
+    .ng .tok { transition: opacity .35s, box-shadow .35s; } .ng .tok.out { opacity: .22; } .ng .tok.next { border-style: dashed; }
+    .ng-table { font: 13.5px var(--mono); }
+
+    /* 9b. sparse attention grid */
+    .spg { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 2px; max-width: 336px; margin: 8px auto; }
+    .spg i { aspect-ratio: 1; border-radius: 3px; background: var(--bg-sunken); border: 1px solid var(--line); transition: background-color .25s, opacity .25s; }
+    .spg i.see { background: color-mix(in srgb, var(--data) 55%, transparent); border-color: var(--data); }
+    .spg i.me { background: var(--data); border-color: var(--text); }
+    .spg i.fut { opacity: .28; border-style: dashed; }
+    .spg i.dimrow { opacity: .45; }
+    .mix-stack { display: grid; gap: 6px; max-width: 420px; margin: 10px auto; }
+    .mix-stack > div { display: grid; grid-template-columns: 5.2em minmax(0, 1fr); gap: 10px; align-items: center; padding: 6px 10px; border: 1.5px solid var(--c); border-radius: 9px;
+      background: color-mix(in srgb, var(--c) 10%, transparent); font-size: 14px; }
+    .mix-stack b { font: 700 13px var(--mono); color: var(--c); }
+
+    /* 9c. flash attention: two memory tiers */
+    .mem { display: grid; grid-template-columns: minmax(0, 1.5fr) auto minmax(0, 1fr); gap: 8px; align-items: stretch; margin: 10px 0; }
+    .mem .tier { border: 2px solid var(--line); border-radius: var(--radius); padding: 8px 10px; background: var(--bg-sunken); min-width: 0; transition: border-color .3s, box-shadow .3s; }
+    .mem .tier.on { border-color: var(--text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 18%, transparent); }
+    .mem .tier h4 { margin: 0; font-size: 14px; } .mem .tier small { display: block; color: var(--text-dim); font-size: 12px; line-height: 1.35; margin-bottom: 6px; }
+    .mem .bus { align-self: center; font: 700 12px var(--mono); color: var(--text-dim); text-align: center; min-width: 3.6em; }
+    .mem .bus b { display: block; font-size: 20px; color: var(--text); min-height: 26px; }
+    .mem .chips { display: flex; flex-wrap: wrap; gap: 4px; min-height: 34px; align-items: center; }
+    .mem .chips i { font: 700 12px var(--mono); font-style: normal; padding: 3px 7px; border-radius: 6px; color: var(--c, var(--neutral)); border: 1.5px solid var(--c, var(--neutral));
+      background: color-mix(in srgb, var(--c, var(--neutral)) 14%, transparent); animation: memin .45s both; }
+    .mem .chips i.big { padding: 9px 12px; border-width: 2px; --c: var(--loss); }
+    .mem .chips i.tile { border-style: dashed; }
+    @keyframes memin { from { opacity: 0; transform: scale(.7); } to { opacity: 1; transform: none; } }
+    @media (max-width: 640px) { .mem { grid-template-columns: minmax(0, 1fr); } .mem .bus b { display: inline; } }
+
+    /* explainer figures of this page (.xfig = one HTML picture; [data-fig] = a layer) */
+    .xfig { display: grid; gap: 6px; padding: 8px 6px; }
+    .xfig [data-fig] { transition: opacity .15s; } .xfig.ex-dim [data-fig]:not(.ex-glow) { opacity: .22; }
+    .xfig [data-new] { animation: memin .45s both; }
+    .xfig small { color: var(--text-dim); font: 12px var(--mono); }
+    .ag { display: grid; grid-template-columns: 4.6em repeat(var(--n), minmax(0, 1fr)) var(--extra, 0); gap: 3px; font: 700 12px var(--mono); align-items: center; }
+    .ag > span { text-align: right; padding-right: 5px; color: var(--text-dim); font-weight: 600; white-space: nowrap; overflow: hidden; }
+    .ag > span.col { text-align: center; padding: 0; color: var(--k); } .ag > span.rowq { color: var(--q); } .ag > span.focus { color: var(--text); font-weight: 700; }
+    .ag i { font-style: normal; text-align: center; padding: 6px 0; border-radius: 5px; border: 1px solid var(--line); background: var(--bg-sunken); color: var(--text); overflow: hidden; white-space: nowrap; }
+    .ag i.blocked { color: var(--loss); border-style: dashed; } .ag i.focus { box-shadow: 0 0 0 2px var(--q); }
+    .ag b { font: 700 11.5px var(--mono); text-align: left; padding-left: 6px; white-space: nowrap; }
+    .ag b.bad { color: var(--loss); } .ag b.ok { color: var(--pred); }
+
+    @media (max-width: 640px) {
+      .ag { font-size: 10.5px; grid-template-columns: 3.9em repeat(var(--n), minmax(0, 1fr)) var(--extra, 0); } .ag b { font-size: 10px; padding-left: 3px; } .ag > span.col { font-size: 9.5px; }
+      .cells i { font-size: 12px; min-width: 2.9em; }
+      .mat { font-size: 11.5px; grid-template-columns: auto repeat(var(--cols), 2.7em); }
+      .mat.plain { grid-template-columns: repeat(var(--cols), 3.4em); } .mat .ch { font-size: 8.5px; }
+      .bars text { font-size: 17px; } .bars text.title { font-size: 16px; }
+      .heat text { font-size: 16px; } .heat text.num { font-size: 14px; }
+      .cost-limit-label { font-size: 16px; }
+      .wbars > div { gap: 6px; }
+    }
+    /* 7. the book's Q / K / V picture: bottom row = current position */
+    .qkv3 { display: grid; grid-template-columns: 5.2em repeat(3, minmax(0, 1fr)); gap: 3px 10px; align-items: center; font: 12.5px var(--mono); margin: 8px 0; }
+    .qkv3 .h { text-align: center; font-weight: 700; color: var(--c); }
+    .qkv3 .lab { text-align: right; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .qkv3 .r { height: 14px; border-radius: 4px; border: 1.5px solid var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); opacity: .5; }
+    .qkv3 .cur { color: var(--text); font-weight: 700; } .qkv3 .r.cur { opacity: 1; background: color-mix(in srgb, var(--c) 60%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--text) 45%, transparent); }
+    @media (max-width: 640px) { .qkv3 { grid-template-columns: 4.2em repeat(3, minmax(0, 1fr)); gap: 3px 5px; font-size: 11px; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="05-01-attention.html">05-01 Attention</a>
+  <a href="05-02-multi-head-attention-and-transformer-block.html">05-02 Transformer block</a>
+  <a href="05-03-generating-text.html">05-03 Generating text</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 05 · Lesson 01 · ~55 min</span>
+  <h1>Attention: each token looks at the others</h1>
+  <p class="lede">The one idea that makes a Transformer. Every token <b>asks a question</b>, every token <b>offers an answer</b>,
+    and each token rebuilds its vector from the answers that fit best.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">X · token vectors going in</span>
+    <span class="chip c-param">W<sub>Q</sub> W<sub>K</sub> W<sub>V</sub> · learned projection matrices</span>
+    <span class="chip c-q">q, Q · query</span>
+    <span class="chip c-k">k, K · key</span>
+    <span class="chip c-v">v, V · value</span>
+    <span class="chip c-pred">z, Z · output: the new vectors</span>
+    <span class="chip c-neutral">scores, d<sub>k</sub>, T · computed numbers and sizes</span>
+    <span class="chip">attention weights <span class="heat-swatch"></span> 0 → 1</span>
+    <span class="chip">token chips <span class="toks"><span class="tok">6</span><span class="tok">co</span><span class="tok">lo</span><span class="tok">rs</span><span class="tok">in</span><span class="tok">turn</span></span></span>
+  </div>
+
+  <!-- ─────────────────────────────── 1. The problem and the idea -->
+  <h2 id="idea">1. The problem, and the idea</h2>
+  <p>An embedding table gives one <b>static</b> vector per token (<a href="../04-tokens-and-embeddings/04-03-from-bag-of-words-to-contextual-embeddings.html#contextual">04-03</a>):
+    "bank" is the same by the river and at the loan desk. Here is a second case. What is <b>it</b>?</p>
+  <div class="card">
+    <div class="toks" id="id-sentence" style="justify-content:center"></div>
+    <p class="center muted small" style="margin:8px 0 0">The vector of "it" says "some thing, mentioned before". It must <b>pull in</b> information from the right token.</p>
+  </div>
+  <p><b>The idea:</b> every token builds a <b>new vector</b> = a <b>weighted mix</b> of all tokens' vectors. The weights come from <b>relevance</b>.</p>
+  <div class="card">
+    <div class="flow">
+      <div class="box c-neutral"><b>1 · Relevance scoring</b><small>how much does each token<br>matter to this one?</small></div>
+      <span class="arrow">→</span>
+      <div class="box c-pred"><b>2 · Combining information</b><small>mix the tokens' vectors,<br>weighted by those scores</small></div>
+    </div>
+    <p class="center muted small" style="margin:0 0 6px">Click a token: who does it look at? Bar = its attention weight on each token. The bars of one token add up to 1.</p>
+    <div class="look" id="lk-row"></div>
+    <p class="status" id="lk-note"></p>
+    <div class="btn-row"><button id="lk-replay">↻ Replay</button><button id="lk-reset">↺ Reset</button></div>
+    <p class="muted small" style="margin-bottom:0"><b>No mask yet.</b> In this widget every token sees all nine, also the ones <b>after</b> it. That is how a representation model (BERT) reads.
+      A generative LLM (GPT, Phi-3) lets a token look only at <b>itself and the tokens before it</b>: the causal mask, <a href="#mask">section 7</a>. Sections 1 to 6 leave it off to keep the math bare.</p>
+  </div>
+  <div class="callout warn" id="learned">
+    <strong>The weights are learned, not looked up</strong>
+    No rule in the model says "it = the last animal". The model picks what "it" attends to from <b>patterns it saw in its training data</b>.
+    So the rest of the context can change the answer. The book's example: <i>"The dog chased the squirrel because it …"</i>. If an earlier sentence called the dog <b>"she"</b>,
+    that is a clue that "it" is the squirrel, and a trained model can use it. On this page the weights are hand-set, so they never change.
+  </div>
+  <div class="callout why">
+    <strong>Why does this exist?</strong>
+    04-03 mixed neighbours with fixed, hand-made weights. A real model must <b>learn</b> who matters to whom: "it" → a noun, a verb → its subject.
+    Attention is that mixing step, with learnable parts. The numbers on this page come from a tiny hand-set model, so every step fits on screen.
+  </div>
+
+  <h3 id="ngram">Before attention: how far back could a model look?</h3>
+  <p>Before neural networks, a language model was an <b>n-gram</b> table: count which word follows the previous <b>n − 1</b> words, then look it up.
+    A <b>bigram</b> (n = 2) sees one word back. The toy model of <a href="05-03-generating-text.html">05-03 §1</a> is one.</p>
+  <div class="card">
+    <div class="btn-row pick" id="ng-pick">
+      <button data-ng="2">bigram · n = 2</button>
+      <button data-ng="3">trigram · n = 3</button>
+      <button data-ng="5">5-gram</button>
+      <button data-ng="0">attention</button>
+    </div>
+    <div class="toks ng" id="ng-row" style="justify-content:center; margin:10px 0"></div>
+    <div class="table-scroll"><table class="nums ng-table" id="ng-table"></table></div>
+    <p class="status" id="ng-note"></p>
+    <div class="btn-row"><button class="primary" id="ng-play">▶ Play</button><button id="ng-reset">↺ Reset</button></div>
+  </div>
+  <div class="callout why">
+    <strong>Why n-grams hit a wall</strong>
+    To see "dog" from "it" you need n = 7 (six tokens of context). But the table has one row per possible context: V<sup>n−1</sup> rows. Almost all of them never appear in any text, so there is nothing to count.
+    "Memorize and interpolate from the previous token(s)" only goes so far. Attention looks at <b>every</b> earlier token, and <b>learns</b> which ones matter.
+    <br><span class="muted small">The book points to Jurafsky &amp; Martin, <i>Speech and Language Processing</i>, chapter 3 "N-gram Language Models", for the full story.</span>
+  </div>
+
+  <!-- ─────────────────────────────── 2. Q, K, V -->
+  <h2 id="qkv">2. Three roles: query, key, value</h2>
+  <p>You know this pattern: a <b>key-value lookup</b>. Attention is the same lookup, made <b>soft</b>.</p>
+  <div class="card" data-anim style="--stagger: .25s">
+    <div class="pair">
+      <div class="panel">
+        <span class="kind">dict / DB index · exact</span>
+        <h4><code>store["dog"]</code></h4>
+        <table class="lookup">
+          <tr><th>key</th><th>match</th><th>value</th></tr>
+          <tr class="hit a" style="--i:0"><td class="s-k">"dog"</td><td><span class="m" style="background:var(--heat1);color:#0d1117">1</span></td><td class="s-v">row_dog</td></tr>
+          <tr class="a" style="--i:1"><td class="s-k">"ball"</td><td><span class="m" style="background:var(--heat0)">0</span></td><td class="s-v">row_ball</td></tr>
+          <tr class="a" style="--i:2"><td class="s-k">"the"</td><td><span class="m" style="background:var(--heat0)">0</span></td><td class="s-v">row_the</td></tr>
+        </table>
+        <p class="small a" style="--i:3; margin:6px 0 0">Result: <span class="s-pred">row_dog</span>. One key matches, or you get a miss.</p>
+      </div>
+      <div class="panel">
+        <span class="kind">attention · soft</span>
+        <h4><span class="s-q">query</span> of "it": <i>"which thing am I?"</i></h4>
+        <table class="lookup">
+          <tr><th>key</th><th>match</th><th>value</th></tr>
+          <tr class="hit a" style="--i:4"><td class="s-k">k<sub>dog</sub></td><td><span class="m" id="lu-m1"></span></td><td class="s-v">v<sub>dog</sub></td></tr>
+          <tr class="hit a" style="--i:5"><td class="s-k">k<sub>ball</sub></td><td><span class="m" id="lu-m2"></span></td><td class="s-v">v<sub>ball</sub></td></tr>
+          <tr class="hit a" style="--i:6"><td class="s-k">7 other keys</td><td><span class="m" id="lu-m3"></span></td><td class="s-v">their values</td></tr>
+        </table>
+        <p class="small a" style="--i:7; margin:6px 0 0">Result: <span class="s-pred" id="lu-res"></span>. <b>Every</b> key matches a bit. The results are blended. Never a miss.</p>
+      </div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+  <pre><code><span class="k-dim">-- exact lookup: one row comes back</span>
+SELECT <span class="k-v">value</span> FROM tokens WHERE <span class="k-k">key</span> = <span class="k-q">:query</span>;
+<span class="k-dim">-- attention: every row comes back a little, then they are summed</span>
+SELECT SUM(match(<span class="k-q">:query</span>, <span class="k-k">key</span>) * <span class="k-v">value</span>) FROM tokens;   <span class="k-dim">-- all match() values add up to 1</span></code></pre>
+
+  <p>Each token plays <b>three roles</b>, so it gets three vectors:</p>
+  <div class="roles">
+    <div class="box c-q"><b>query q</b><span class="say">"What am I looking for?"</span><small>Used when this token is the one <b>asking</b>.</small></div>
+    <div class="box c-k"><b>key k</b><span class="say">"What do I offer as a match?"</span><small>Used when another token checks <b>if I am relevant</b>.</small></div>
+    <div class="box c-v"><b>value v</b><span class="say">"What I hand over."</span><small>The content that gets <b>mixed in</b> when I am picked.</small></div>
+  </div>
+  <div class="callout why">
+    <strong>Why three vectors and not one?</strong>
+    Asking, matching and giving are different jobs. "it" must <b>ask</b> for a noun but should not <b>look like</b> one.
+    The label on a box (key) is not its content (value). One vector cannot do all three well.
+  </div>
+
+  <h3 id="projections">Where q, k and v come from: three learned matrices</h3>
+  <div class="formula" id="pj-formula">
+    <span class="eq"><span class="s-q" data-sym="Q">Q</span> = <span class="s-data" data-sym="X">X</span> <span class="s-param" data-sym="W">W<sub>Q</sub></span></span>
+    <span class="eq"><span class="s-k" data-sym="K">K</span> = <span class="s-data" data-sym="X">X</span> <span class="s-param" data-sym="W">W<sub>K</sub></span></span>
+    <span class="eq"><span class="s-v" data-sym="V">V</span> = <span class="s-data" data-sym="X">X</span> <span class="s-param" data-sym="W">W<sub>V</sub></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">X</dt><dd>the token vectors going in, one <b>row</b> per token. Shape T × d<sub>model</sub>. Here: 9 tokens × 4 numbers.</dd>
+    <dt class="s-param">W<sub>Q</sub> W<sub>K</sub> W<sub>V</sub></dt><dd>the query, key and value <b>projection matrices</b>. Learned in training, like every weight (<a href="../03-neural-networks/03-04-backpropagation.html">03-04</a>). Shape d<sub>model</sub> × d<sub>k</sub>. Here: 4 × 2.</dd>
+    <dt><span class="s-q">Q</span> <span class="s-k">K</span> <span class="s-v">V</span></dt><dd>the queries, keys and values matrices. Row i = the query / key / value of token i. Shape T × d<sub>k</sub>. Here: 9 × 2.</dd>
+    <dt class="s-neutral">d<sub>k</sub></dt><dd>how many numbers a query and a key have. Real models: 64 … 128 per attention head.</dd>
+  </dl>
+  <div class="card">
+    <div class="btn-row pick" id="pj-pick">
+      <button data-pj="q" style="--pick: var(--q)" aria-pressed="true">Q = X W<sub>Q</sub></button>
+      <button data-pj="k" style="--pick: var(--k)">K = X W<sub>K</sub></button>
+      <button data-pj="v" style="--pick: var(--v)">V = X W<sub>V</sub></button>
+    </div>
+    <div class="matrow">
+      <div class="matbox c-data"><div class="cap">X <small>9 × 4</small></div><div class="mat" id="pj-x" style="--cols:4"></div></div>
+      <span class="op">×</span>
+      <div class="matbox c-param"><div class="cap" id="pj-wcap"></div><div class="mat" id="pj-w" style="--cols:2"></div></div>
+      <span class="op">=</span>
+      <div class="matbox" id="pj-outbox"><div class="cap" id="pj-outcap"></div><div class="mat plain" id="pj-out" style="--cols:2"></div></div>
+    </div>
+    <p class="shape">(9 × <u>4</u>) · (<u>4</u> × 2) → (9 × 2) &nbsp; the inner sizes match (<a href="../01-math-toolkit/01-03-matrices.html#shape-rule">01-03 shape rule</a>)</p>
+    <p class="calc" id="pj-calc"></p>
+    <div class="btn-row"><button class="primary" id="pj-play">▶ Play row by row</button><button id="pj-reset">↺ Reset</button><span class="muted small">or click a token name</span></div>
+  </div>
+  <p class="small muted">The 4 toy features of X: <b>alive</b>, <b>thing</b>, <b>action</b>, <b>ptr</b> (pointer: a word that refers to something else, like "it").
+    Read the <b>ptr</b> row of W<sub>Q</sub>: a pointer asks for "something alive, or at least a thing". Attention <b>dereferences the pointer</b>.
+    One matrix × all rows = every token projected in one go (<a href="../01-math-toolkit/01-03-matrices.html#matrix-times-vector">01-03</a>).</p>
+
+  <!-- ─────────────────────────────── 3. Step by step -->
+  <h2 id="steps">3. Step by step, for one token: "it"</h2>
+  <p>One <span class="s-q">query</span> against nine <span class="s-k">keys</span>, then a blend of nine <span class="s-v">values</span>.</p>
+  <div class="card">
+    <div class="toks" id="st-sentence" style="justify-content:center; margin-bottom:10px"></div>
+    <div id="st-stepper"></div>
+    <div class="two-col">
+      <div class="stage"><svg id="st-bars" class="bars" viewBox="0 0 470 330" role="img" aria-label="Bar chart: one bar per token, first the scores, then the attention weights of the token it"></svg></div>
+      <div class="stage"><svg id="st-plane" role="img" aria-label="Arrows: the query of it and the keys, later the values and the blended output"></svg>
+        <p class="stage-caption" id="st-cap"></p></div>
+    </div>
+  </div>
+  <div class="callout warn" id="st-past">
+    <strong>The past-only rule (causal attention)</strong>
+    These steps use <b>no mask</b>: "it" also scores the two later tokens, "was" and "hungry". A BERT-style encoder works like that.
+    In a generative LLM, which is what the book describes, the inputs to this step are the <b>current token's vector and the vectors of the previous tokens</b>. Nothing later exists yet: the model has not written it.
+    <span id="st-causal"></span>
+    Same five steps, fewer keys. The mask that enforces this is in <a href="#mask">section 7</a>.
+  </div>
+
+  <!-- ─────────────────────────────── 4. Why sqrt(d_k) -->
+  <h2 id="scale">4. Why divide by √d<sub>k</sub>?</h2>
+  <p>A dot product is a <b>sum of d<sub>k</sub> terms</b>. More terms → bigger sums → softmax turns into "winner takes all".</p>
+  <div class="formula sm" id="dk-formula">
+    <span class="eq"><span class="s-neutral" data-sym="w">weights</span> = <span data-sym="sm">softmax</span><span class="big">(</span> <span class="frac"><span data-sym="dot"><span class="s-q">q</span> · <span class="s-k">k<sub>i</sub></span></span><span class="s-neutral" data-sym="root">√d<sub>k</sub></span></span> <span class="big">)</span></span>
+  </div>
+  <div class="card">
+    <div class="controls"><div id="dk-slider"></div></div>
+    <div class="pair">
+      <div><h4>Without scaling: softmax(q · k)</h4><div class="wbars" id="dk-raw" style="--name: 4em"></div><p class="calc" id="dk-raw-note"></p></div>
+      <div><h4>With scaling: softmax(q · k / √d<sub>k</sub>)</h4><div class="wbars" id="dk-scaled" style="--name: 4em"></div><p class="calc" id="dk-scaled-note"></p></div>
+    </div>
+    <p class="status" id="dk-status"></p>
+    <div class="btn-row"><button class="primary" id="dk-play">▶ Grow d<sub>k</sub></button><button id="dk-reset">↺ Reset</button></div>
+    <p class="small muted" style="margin:0">1 query and 8 keys, every number random (mean 0, spread 1). Bars: the 8 weights sorted from biggest to smallest, averaged over 150 random draws.</p>
+  </div>
+  <div class="callout why">
+    <strong>Why it matters</strong>
+    The spread of q · k grows like √d<sub>k</sub> (sum d<sub>k</sub> random terms: the total wanders √d<sub>k</sub> far).
+    Feed big scores to softmax and one weight becomes ≈ 1, the rest ≈ 0. Then softmax is flat almost everywhere: its <b>gradients are ≈ 0</b>
+    and learning stalls (the saturation problem of <a href="../03-neural-networks/03-02-activation-functions.html">03-02</a>).
+    Dividing by √d<sub>k</sub> puts the spread back to ≈ 1 for <b>any</b> d<sub>k</sub>. It is a fixed <b>temperature</b> of √d<sub>k</sub>
+    (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06, section 5</a>).
+  </div>
+
+  <!-- ─────────────────────────────── 5. Matrix form -->
+  <h2 id="matrix">5. All tokens at once: the matrix form</h2>
+  <p>Section 3 was one row. Do it for every token in parallel and you get one line of matrix math.</p>
+  <div class="formula" id="att-formula">
+    <span class="eq"><span data-sym="Z">Attention</span>(<span class="s-q">Q</span>, <span class="s-k">K</span>, <span class="s-v">V</span>)</span>
+    <span class="eq cont">&nbsp;= <span data-sym="sm">softmax</span><span class="big">(</span> <span class="frac"><span data-sym="QK"><span class="s-q">Q</span> <span class="s-k">K<sup>T</sup></span></span><span class="s-neutral" data-sym="root">√d<sub>k</sub></span></span> <span class="big">)</span> <span class="s-v" data-sym="V">V</span></span>
+  </div>
+  <dl class="legend">
+    <dt><span class="s-q">Q</span> <span class="s-k">K<sup>T</sup></span></dt><dd>every query · every key. <span class="s-k">K<sup>T</sup></span> is K flipped (<a href="../01-math-toolkit/01-03-matrices.html#transpose">transpose</a>), so (T × d<sub>k</sub>) · (d<sub>k</sub> × T) → a <b>T × T</b> table of scores. Row i, column j = q<sub>i</sub> · k<sub>j</sub>.</dd>
+    <dt class="s-neutral">√d<sub>k</sub></dt><dd>the scale from section 4.</dd>
+    <dt>softmax</dt><dd>applied to <b>each row</b> on its own. Every row becomes weights that add up to 1: the <b>attention weights</b>.</dd>
+    <dt class="s-v">V</dt><dd>(T × T) · (T × d<sub>v</sub>) → T × d<sub>v</sub>. Row i of the result = Σ<sub>j</sub> w<sub>ij</sub> v<sub>j</sub>.</dd>
+    <dt class="s-neutral">d<sub>v</sub></dt><dd>numbers per value (here 2, often = d<sub>k</sub>).</dd>
+    <dt class="s-pred">Z</dt><dd>the result: one new vector per token, <span class="s-pred">z<sub>i</sub></span>. Same number of rows as X.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="hm-svg" class="heat" role="img" aria-label="9 by 9 heatmap of attention weights. Each row is one token looking at all tokens."></svg>
+        <p class="stage-caption">Row = the token that looks (its query). Column = the token looked at (its key). White = weight 1.</p></div>
+      <div>
+        <h4 id="hm-title"></h4>
+        <div class="wbars" id="hm-bars"></div>
+        <p class="calc" id="hm-out"></p>
+        <div class="btn-row"><button class="primary" id="hm-play">▶ Sweep the rows</button><button id="hm-reset">↺ Reset</button></div>
+        <p class="small muted" style="margin:0">Click a row of the heatmap.</p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Read the heatmap</strong>
+    <ol>
+      <li>Row <b>it</b>: the brightest cell is under <b>dog</b>. That is section 3 again.</li>
+      <li>Row <b>chased</b>: an action looks for who and what: <b>dog</b> and <b>ball</b>.</li>
+      <li>Rows <b>dog</b> and <b>ball</b>: nouns look for their actions: <b>chased</b>, <b>was</b>, <b>hungry</b>.</li>
+      <li>Rows <b>The</b> and <b>the</b> are identical. Same input vector → same row. Attention by itself does not know <b>positions</b> (added later in this module).</li>
+    </ol>
+  </div>
+  <div class="callout">
+    <strong>Why "self"-attention?</strong>
+    Q, K and V are all made from the <b>same</b> sequence X. The sequence attends to itself. That is <b>self-attention</b>.
+    One run of this formula with one set of W<sub>Q</sub>, W<sub>K</sub>, W<sub>V</sub> is one <b>attention head</b>. 05-02 runs several heads side by side.
+  </div>
+
+  <!-- ─────────────────────────────── 6. Play -->
+  <h2 id="play">6. Play with it: drag the vectors</h2>
+  <p>One <span class="s-q">query</span>, three tokens. Drag any arrow tip. Left decides <b>who matters</b>. Right decides <b>what you get</b>.</p>
+  <div class="card">
+    <div class="pair">
+      <div><h4>Relevance: <span class="s-q">q</span> against the <span class="s-k">keys</span></h4>
+        <div class="stage"><svg id="dr-qk" role="img" aria-label="Draggable query arrow and three key arrows"></svg></div></div>
+      <div><h4>Blend: the <span class="s-v">values</span> and the <span class="s-pred">output z</span></h4>
+        <div class="stage"><svg id="dr-v" role="img" aria-label="Three draggable value arrows and the blended output arrow"></svg></div></div>
+    </div>
+    <div class="table-scroll"><table class="nums" id="dr-table"></table></div>
+    <p class="calc" id="dr-calc"></p>
+    <p class="status" id="dr-status"></p>
+    <div class="btn-row">
+      <button id="dr-hard">Long q on k<sub>dog</sub></button>
+      <button id="dr-zero">q = 0</button>
+      <button id="dr-reset">↺ Reset</button>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Four things to find</strong>
+    <ol>
+      <li>Turn <span class="s-q">q</span> toward <span class="s-k">k<sub>ball</sub></span>. The weight moves to ball. <span class="s-pred">z</span> slides toward <span class="s-v">v<sub>ball</sub></span>.</li>
+      <li>Press <b>Long q on k<sub>dog</sub></b>. Weight ≈ 1 on dog: the soft lookup became an <b>exact</b> dict lookup.</li>
+      <li>Press <b>q = 0</b>. All scores are 0 → equal weights → z is the plain <b>average</b> of the values (mean pooling, 04-03).</li>
+      <li>Drag the values around. <span class="s-pred">z</span> never leaves the dashed triangle: weights are positive and add up to 1, so z is always <b>between</b> the values.</li>
+    </ol>
+  </div>
+
+  <!-- ─────────────────────────────── 7. Causal mask -->
+  <h2 id="mask">7. The causal mask: no peeking at the future</h2>
+  <p>A generative model (decoder, GPT) writes left to right. A token may look at <b>itself and the past</b>, never at later tokens
+    (the two panels in <a href="../04-tokens-and-embeddings/04-03-from-bag-of-words-to-contextual-embeddings.html#history">04-03</a>).</p>
+  <div class="formula sm wrap" id="mk-formula">
+    <span class="eq"><span class="s-neutral" data-sym="s">s<sub>ij</sub></span> = <span data-sym="keep"><span class="frac"><span><span class="s-q">q<sub>i</sub></span> · <span class="s-k">k<sub>j</sub></span></span><span class="s-neutral">√d<sub>k</sub></span></span> &nbsp;if j ≤ i</span></span>
+    <span class="eq"><span class="s-neutral" data-sym="s">s<sub>ij</sub></span> = <span data-sym="inf"><span class="s-loss">−∞</span> &nbsp;if j &gt; i</span></span>
+    <span class="eq"><span class="s-neutral" data-sym="w">w<sub>i</sub></span> = <span data-sym="sm">softmax</span>(row i of <span class="s-neutral">s</span>)</span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">s<sub>ij</sub></dt><dd>the score of token i (the one that looks) for token j (the one looked at). Row i, column j of the T × T table.</dd>
+    <dt>j ≤ i</dt><dd>token j is token i itself or comes before it: allowed.</dd>
+    <dt class="s-loss">−∞</dt><dd>"never". e<sup>−∞</sup> = 0, so softmax gives this cell a weight of exactly 0. In code: <code>scores.masked_fill(mask, float("-inf"))</code>.</dd>
+    <dt class="s-neutral">w<sub>i</sub></dt><dd>the attention weights of token i. Still add up to 1.</dd>
+  </dl>
+  <div class="card">
+    <div class="flow">
+      <div class="box c-neutral"><b>scores</b><small>Q K<sup>T</sup> / √d<sub>k</sub></small></div>
+      <span class="arrow">→</span>
+      <div class="box c-neutral"><b>mask</b><small>above the diagonal:<br>score = −∞</small></div>
+      <span class="arrow">→</span>
+      <div class="box c-neutral"><b>softmax</b><small>e<sup>−∞</sup> = 0</small></div>
+      <span class="arrow">→</span>
+      <div class="box c-neutral"><b>weights</b><small>future = exactly 0,<br>row still sums to 1</small></div>
+    </div>
+    <div class="two-col">
+      <div class="stage"><svg id="mk-svg" class="heat" role="img" aria-label="Attention heatmap with an optional causal mask that blocks the upper triangle"></svg>
+        <p class="stage-caption" id="mk-cap"></p></div>
+      <div>
+        <div class="btn-row pick" id="mk-pick">
+          <button data-mk="off" aria-pressed="true">No mask · encoder (BERT)</button>
+          <button data-mk="on">Causal mask · decoder (GPT)</button>
+        </div>
+        <h4 id="mk-title"></h4>
+        <div class="table-scroll"><table class="nums" id="mk-table"></table></div>
+        <div class="btn-row"><button id="mk-reset">↺ Reset</button><span class="muted small">click a row</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="callout why">
+    <strong>Why −∞, and why before softmax?</strong>
+    Setting a weight to 0 <b>after</b> softmax would leave a row that no longer adds up to 1. A score of −∞ <b>before</b> softmax gives weight e<sup>−∞</sup> = 0,
+    and softmax shares the full 1 among the tokens that are left.
+    Training needs the mask too: the model predicts the next token at <b>every</b> position in one pass. Without the mask each position would just read the answer.
+    A representation model (encoder, BERT) uses <b>no</b> mask: it looks both ways.
+  </div>
+
+  <h3 id="bottom-row">The book's picture: the bottom row is "now"</h3>
+  <p>The book draws <span class="s-q">Q</span>, <span class="s-k">K</span> and <span class="s-v">V</span> as three stacks of rows, one row per token (its Figure 3-19), for the prompt <i>"The dog chased the squirrel because it"</i>.</p>
+  <div class="card">
+    <div class="qkv3"><span></span><span class="h c-q">queries Q</span><span class="h c-k">keys K</span><span class="h c-v">values V</span><span class="lab">The</span><i class="r c-q"></i><i class="r c-k"></i><i class="r c-v"></i><span class="lab">dog</span><i class="r c-q"></i><i class="r c-k"></i><i class="r c-v"></i><span class="lab">chased</span><i class="r c-q"></i><i class="r c-k"></i><i class="r c-v"></i><span class="lab">the</span><i class="r c-q"></i><i class="r c-k"></i><i class="r c-v"></i><span class="lab">squirrel</span><i class="r c-q"></i><i class="r c-k"></i><i class="r c-v"></i><span class="lab">because</span><i class="r c-q"></i><i class="r c-k"></i><i class="r c-v"></i><span class="lab cur">it ◀</span><i class="r c-q cur"></i><i class="r c-k cur"></i><i class="r c-v cur"></i></div>
+    <ul class="small" style="margin-bottom:0">
+      <li>The <b>bottom row</b> of all three belongs to the <b>current position</b>: the last token, the one the next token is predicted from.</li>
+      <li>The <b>rows above</b> belong to the <b>previous positions</b>.</li>
+      <li>To write the next token, only the bottom <span class="s-q">query</span> row is needed. It scores against <b>every</b> <span class="s-k">key</span> row (relevance scoring), then blends <b>every</b> <span class="s-v">value</span> row (combining information).</li>
+      <li>In the masked heatmap above this is the <b>last row</b>: nothing is blocked for it, because nothing comes after it. The older rows' K and V do not change later, which is why they can be cached (<a href="05-03-generating-text.html#kv-cache">05-03 §5</a>).</li>
+    </ul>
+  </div>
+
+  <!-- ─────────────────────────────── 8. vs the 04-03 toy -->
+  <h2 id="vs-toy">8. What changed since the 04-03 toy?</h2>
+  <p>The toy scored neighbours with the raw vectors: x<sub>bank</sub> · x<sub>j</sub>. That finds <b>similar</b> words. "it" and "dog" are not similar.</p>
+  <div class="card">
+    <div class="pair">
+      <div><h4>No projections, no scale: Q = K = V = <span class="s-data">X</span></h4>
+        <div class="stage"><svg id="vs-a" class="heat" role="img" aria-label="Heatmap without projections: each token looks mostly at itself"></svg></div>
+        <p class="calc" id="vs-a-note"></p></div>
+      <div><h4>With <span class="s-param">W<sub>Q</sub> W<sub>K</sub> W<sub>V</sub></span></h4>
+        <div class="stage"><svg id="vs-b" class="heat" role="img" aria-label="Heatmap with projections: clear structure"></svg></div>
+        <p class="calc" id="vs-b-note"></p></div>
+    </div>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>04-03 toy</th><th>Self-attention</th></tr>
+    <tr><td>Score</td><td><span class="s-data">x<sub>i</sub></span> · <span class="s-data">x<sub>j</sub></span>: "are we similar?"</td><td><span class="s-q">q<sub>i</sub></span> · <span class="s-k">k<sub>j</sub></span>: "are you what I look for?"</td></tr>
+    <tr><td>Roles</td><td>one vector does everything</td><td>three vectors per token, from <span class="s-param">W<sub>Q</sub> W<sub>K</sub> W<sub>V</sub></span></td></tr>
+    <tr><td>What is mixed</td><td>the raw <span class="s-data">x<sub>j</sub></span></td><td>the values <span class="s-v">v<sub>j</sub></span></td></tr>
+    <tr><td>The token itself</td><td>left out, then blended back with a fixed α</td><td>one of the T candidates; softmax decides</td></tr>
+    <tr><td>Scale</td><td>none</td><td>÷ √d<sub>k</sub></td></tr>
+    <tr><td>Who gets a new vector</td><td>one token ("bank")</td><td>all T tokens at once</td></tr>
+    <tr><td>Learned</td><td>nothing</td><td>the three projection matrices, by gradient descent</td></tr>
+  </table></div>
+  <p class="small muted">The <b>learned projections</b> are the difference. The rest (dot product → softmax → weighted average) you already built in 04-03.</p>
+
+  <!-- ─────────────────────────────── 9. Cost -->
+  <h2 id="cost">9. The bill: T × T</h2>
+  <p>Every token scores every token. T tokens → <b>T² scores</b>, per head, per layer. Double the context → <b>4×</b> the work.</p>
+  <div class="card">
+    <div class="dbl">
+      <figure><div class="g" style="--n:2"><i></i><i></i><i></i><i></i></div><br>T = 2 → 4</figure>
+      <figure><div class="g" id="dbl-4" style="--n:4"></div><br>T = 4 → 16</figure>
+      <figure><div class="g" id="dbl-8" style="--n:8"></div><br>T = 8 → 64</figure>
+      <figure><div class="g" id="dbl-16" style="--n:16"></div><br>T = 16 → 256</figure>
+    </div>
+    <div class="two-col">
+      <div class="stage"><svg id="ct-svg" viewBox="0 0 520 300" role="img" aria-label="Memory of one T by T score matrix against context length T: a parabola"></svg></div>
+      <div>
+        <div class="controls"><div id="ct-slider"></div></div>
+        <table class="nums" id="ct-table"></table>
+        <p class="status" id="ct-status"></p>
+        <div class="btn-row"><button class="primary" id="ct-play">▶ Grow the context</button><button id="ct-reset">↺ Reset</button></div>
+      </div>
+    </div>
+    <p class="small muted" style="margin:0">Context sizes: 512 = BERT · 1,024 = GPT-2 · 4,096 = Phi-3-mini-4k (the book's model) · 131,072 = a "128k" model. Memory = T² scores × 4 bytes (float32). 1 GB = 1024³ bytes.</p>
+  </div>
+  <div class="callout why">
+    <strong>Devops view: why long context is expensive</strong>
+    It is an all-pairs join of the prompt with itself: O(T²) time and memory. That is why long prompts cost more and context windows have a hard limit,
+    and why a long prompt is slower than its length suggests. The attention calculation is the most expensive part of the model, so it is where most research goes.
+    The book's ch 3 ("More Efficient Attention") names three kinds of fixes. Two are below; the third (share K and V between heads) is <a href="05-02-multi-head-attention-and-transformer-block.html#gqa">05-02 §2</a>.
+  </div>
+
+  <h3 id="sparse">Fix 1 · Local / sparse attention: score fewer pairs</h3>
+  <p>Don't let a token look at <b>all</b> earlier tokens. Give it a short list. Fewer pairs → less work.</p>
+  <div class="card">
+    <div class="btn-row pick" id="sp-pick">
+      <button data-sp="full">full (causal)</button>
+      <button data-sp="window">sliding window</button>
+      <button data-sp="strided">window + strides</button>
+    </div>
+    <div class="controls"><div id="sp-w"></div></div>
+    <div class="spg" id="sp-grid" role="img" aria-label="16 by 16 grid: which earlier tokens each token may attend to"></div>
+    <p class="center muted small" style="margin:0">Row = the token being processed (bright). Light cells = the earlier tokens it may attend to. Dashed = the future (causal mask). Hover or tap a row.</p>
+    <div class="table-scroll"><table class="nums" id="sp-table"></table></div>
+    <p class="status" id="sp-status"></p>
+    <div class="btn-row"><button class="primary" id="sp-play">▶ Sweep the rows</button><button id="sp-reset">↺ Reset</button></div>
+  </div>
+  <ul>
+    <li><b>Full attention</b>: every earlier token. T(T + 1)/2 pairs with the causal mask. Grows like T².</li>
+    <li><b>Sliding window</b> ("Longformer: The Long-Document Transformer", 2020): only the last <span class="s-neutral">w</span> tokens. T · w pairs: grows like T. (Longformer is an encoder, so its window reaches both ways; it also keeps a few <b>global</b> tokens that see everything.)</li>
+    <li><b>Sparse / strided</b> ("Generating Long Sequences with Sparse Transformers", 2019): the last w tokens <b>plus</b> every w-th token further back. Still cheap, and far tokens stay reachable.</li>
+  </ul>
+  <div class="callout why">
+    <strong>The catch, and what GPT-3 did</strong>
+    A token that only sees its last few neighbors is an n-gram model again (section 1). The book: quality "would vastly degrade".
+    So GPT-3 did <b>not</b> use sparse attention everywhere. It <b>alternates</b>: full-attention blocks and sparse blocks, one after the other.
+  </div>
+  <div class="card" data-anim style="--stagger: .3s">
+    <div class="mix-stack">
+      <div class="c-neutral a" style="--i:3"><b>block 4</b><span>sparse attention · cheap</span></div>
+      <div class="c-data a" style="--i:2"><b>block 3</b><span>full attention · sees the whole context</span></div>
+      <div class="c-neutral a" style="--i:1"><b>block 2</b><span>sparse attention · cheap</span></div>
+      <div class="c-data a" style="--i:0"><b>block 1</b><span>full attention · sees the whole context</span></div>
+    </div>
+    <p class="center muted small a" style="--i:4; margin:0">Read bottom-up (block 1 runs first). The book's example: blocks 1 and 3 full, blocks 2 and 4 sparse.
+      What a full block gathered rides the residual stream (<a href="05-02-multi-head-attention-and-transformer-block.html#block">05-02 §4</a>) into the sparse block above it. About half the blocks pay the T² bill.</p>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+
+  <h3 id="flash">Fix 2 · Flash Attention: same math, fewer trips to slow memory</h3>
+  <p>Sparse attention changes <b>what</b> is computed. Flash Attention changes only <b>how</b>: the result is <b>exactly</b> the same.
+    A GPU has two kinds of memory, like a CPU has cache and RAM:</p>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>HBM <span class="muted small">high bandwidth memory</span></th><th>SRAM <span class="muted small">on-chip, the book: "shared memory"</span></th></tr>
+    <tr><td>What it is</td><td>the GPU's main memory: the "VRAM" on the box</td><td>tiny memory right next to the compute units</td></tr>
+    <tr><td>Size (NVIDIA A100)</td><td>40 – 80 GB</td><td>about 192 KB per compute unit (108 units ≈ 20 MB in all)</td></tr>
+    <tr><td>Speed</td><td>≈ 1.5 – 2 TB/s</td><td>≈ 19 TB/s: about 10× faster</td></tr>
+    <tr><td>Dev analogy</td><td>RAM (or a remote DB)</td><td>the CPU cache (or a local in-process cache)</td></tr>
+  </table></div>
+  <div class="card">
+    <div class="btn-row pick" id="fl-pick">
+      <button data-fl="std">standard attention</button>
+      <button data-fl="flash">Flash Attention</button>
+    </div>
+    <div class="mem">
+      <div class="tier" id="fl-hbm"><h4>HBM · big, slow</h4><small>holds the model and every tensor</small><div class="chips" id="fl-hbm-chips"></div></div>
+      <div class="bus"><b id="fl-arrow"></b><span id="fl-trips"></span></div>
+      <div class="tier" id="fl-sram"><h4>SRAM · tiny, fast</h4><small>where the math happens</small><div class="chips" id="fl-sram-chips"></div></div>
+    </div>
+    <p class="calc" id="fl-calc"></p>
+    <p class="status" id="fl-status"></p>
+    <div class="btn-row"><button class="primary" id="fl-play">▶ Play</button><button id="fl-step">Step ▶</button><button id="fl-reset">↺ Reset</button></div>
+  </div>
+  <ul>
+    <li><b>Standard</b>: the T × T scores are written to HBM, read back for softmax, written again as weights, read back again for · V. The slow part is the <b>moving</b>, not the math.</li>
+    <li><b>Flash Attention</b>: cut Q, K, V into <b>tiles</b> that fit in SRAM. For one tile do scores → softmax → · V in one go, keep a running total for the softmax, and write only the <b>output</b> back. The T × T table never exists in HBM.</li>
+    <li>Result: the <b>same numbers</b>, faster training and inference, and extra memory that grows like T instead of T². The T² <b>compute</b> stays.</li>
+    <li>Papers: "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness" (2022) and "FlashAttention-2" (2023).</li>
+  </ul>
+  <pre><code><span class="k-dim"># You rarely write it yourself. PyTorch 2 picks a fused kernel (Flash Attention when the GPU supports it):</span>
+out = torch.nn.functional.scaled_dot_product_attention(<span class="k-q">q</span>, <span class="k-k">k</span>, <span class="k-v">v</span>, is_causal=True)
+<span class="k-dim"># Hugging Face: ask for it when loading (needs the flash-attn package; not in the lab's Python environment)</span>
+model = AutoModelForCausalLM.from_pretrained(name, attn_implementation="flash_attention_2")</code></pre>
+  <div class="table-scroll"><table>
+    <tr><th>Idea</th><th>What it saves</th><th>Same result?</th><th>Where</th></tr>
+    <tr><td>Sparse / sliding-window attention</td><td>compute + memory: fewer pairs</td><td>no: the model sees less</td><td>this section</td></tr>
+    <tr><td>Multi-query / grouped-query attention</td><td>memory: fewer K and V matrices (smaller KV cache)</td><td>no: a slightly different model, trained that way</td><td><a href="05-02-multi-head-attention-and-transformer-block.html#gqa">05-02 §2</a></td></tr>
+    <tr><td>Flash Attention</td><td>time + memory: fewer HBM trips</td><td><b>yes, exact</b></td><td>this section</td></tr>
+    <tr><td>KV cache</td><td>time, while generating: don't recompute old tokens</td><td>yes, exact</td><td><a href="05-03-generating-text.html#kv-cache">05-03 §5</a></td></tr>
+  </table></div>
+
+  <div class="callout book">
+    <strong>Hands-On Large Language Models, Chapter 3 (and Chapter 1)</strong>
+    Alammar &amp; Grootendorst. <b>Ch 3</b> <i>"Looking Inside Large Language Models"</i>: "The Attention Layer", "Attention is all you need"
+    (the two steps: <b>relevance scoring</b> and <b>combining information</b>), "How attention is calculated" (the query, key and value <b>projection matrices</b>;
+    the queries, keys and values matrices), "Self-attention: Relevance scoring", "Self-attention: Combining information". Sections 1–5 here, in that order.
+    The book's example is "The dog chased the squirrel because it"; it processes the <b>last</b> position and looks only at the previous ones. Here: the notes in sections 1 and 3, and section 7 (mask, and the book's "bottom row = current position" picture).
+    <b>Substitution:</b> this page's sentence is "The dog chased the ball because it was hungry", with hand-set weights and no mask in sections 1 to 6.
+    "The attention layer at a glance" mentions n-gram language models (section 1, "Before attention").
+    "More Efficient Attention" (local / sparse attention, GPT-3's alternating blocks) and "Flash Attention" are section 9. The book gives Flash Attention one paragraph; the SRAM / HBM numbers here come from the FlashAttention paper.
+    <b>Ch 1</b>: "Encoding and Decoding Context with Attention" and "Attention Is All You Need" tell the history (04-03, section 5; the RNN pictures and cross-attention are in <a href="05-02-multi-head-attention-and-transformer-block.html#enc-dec">05-02 §7</a>).
+    The book does not show the ÷ √d<sub>k</sub> step; it comes from the original paper, where the formula is called <b>scaled dot-product attention</b>.
+    <b>Sources the book names:</b> <i>"Attention is all you need"</i> (Vaswani et al., 2017); attention on RNNs, <i>"Neural machine translation by jointly learning to align and translate"</i> (Bahdanau, Cho &amp; Bengio, 2014);
+    <i>"Generating long sequences with sparse Transformers"</i> (2019) and <i>"Longformer: The long-document Transformer"</i> (2020) for local attention;
+    <i>"FlashAttention: Fast and memory-efficient exact attention with IO-awareness"</i> (2022) and <i>"FlashAttention-2: Faster attention with better parallelism and work partitioning"</i> (2023).
+    Further reading by the book's first author: <a href="https://jalammar.github.io/illustrated-transformer/"><i>The Illustrated Transformer</i></a>.
+    <a href="https://github.com/HandsOnLLM/Hands-On-Large-Language-Models">Chapter notebooks</a>
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Attention</b> = each token builds a new vector as a weighted mix of all tokens' vectors. Two steps: <b>relevance scoring</b>, then <b>combining information</b>.</li>
+      <li>Three roles per token: <span class="s-q">query</span> (what I look for), <span class="s-k">key</span> (what I offer as a match), <span class="s-v">value</span> (what I hand over). A <b>soft</b> key-value lookup.</li>
+      <li><span class="s-q">Q</span> = <span class="s-data">X</span><span class="s-param">W<sub>Q</sub></span>, <span class="s-k">K</span> = <span class="s-data">X</span><span class="s-param">W<sub>K</sub></span>, <span class="s-v">V</span> = <span class="s-data">X</span><span class="s-param">W<sub>V</sub></span>. The three projection matrices are <b>learned</b>.</li>
+      <li>For one token: scores = q · k<sub>i</sub> → ÷ √d<sub>k</sub> → softmax → weights → <span class="s-pred">z</span> = Σ w<sub>i</sub> v<sub>i</sub>.</li>
+      <li>÷ √d<sub>k</sub> keeps the scores' spread ≈ 1, so softmax stays soft and gradients keep flowing.</li>
+      <li>All tokens at once: <b>softmax(Q K<sup>T</sup> / √d<sub>k</sub>) V</b>. The T × T table of weights is the attention heatmap. Every row sums to 1.</li>
+      <li><b>Causal mask</b> (decoder / GPT): scores above the diagonal = −∞ before softmax → weight exactly 0 on the future. Encoders use no mask.</li>
+      <li>Cost: T² scores per head per layer. Double the context → 4×.</li>
+      <li>Cheaper attention: <b>sparse / sliding-window</b> (fewer pairs; GPT-3 alternates full and sparse blocks) and <b>Flash Attention</b> (exact, fewer trips between the GPU's slow HBM and fast SRAM).</li>
+      <li>An <b>n-gram</b> model sees only the last n − 1 tokens. Attention sees all of them and learns which ones matter.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/05-01_attention.py</code></strong>
+    You write a stable softmax, attention for one query, the full matrix form and the causal mask in NumPy.
+    The checks compare them with a plain loop, with this page's numbers ("it" → dog), and with PyTorch's own <code>scaled_dot_product_attention</code>.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html"><small>◀ Previous</small>04-04 · Landscape</a>
+    <a class="next" href="05-02-multi-head-attention-and-transformer-block.html"><small>Next ▶</small>05-02 · Transformer block</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, fmt, num, signed, svg, tween, vecGrid, clamp, pressOne, slider, smoothstep, chip, stepper, plot, rng, sleep, player } = AiLab;
+  const span = (kind, text) => `<span class="s-${kind}">${text}</span>`;
+  const cellsHtml = (list, cls, digits = 2) => `<span class="cells ${cls}">${list.map((v) => `<i>${fmt(v, digits)}</i>`).join("")}</span>`;
+  const vecText = (list, digits = 2) => `[${list.map((v) => num(v, digits)).join(", ")}]`;
+  const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
+  const matmul = (A, B) => A.map((row) => B[0].map((_, j) => row.reduce((sum, value, k) => sum + value * B[k][j], 0)));
+  const softmax = (scores) => {
+    const top = Math.max(...scores);
+    const exps = scores.map((score) => Math.exp(score - top));   // −∞ → 0
+    const sum = exps.reduce((a, b) => a + b, 0);
+    return exps.map((value) => value / sum);
+  };
+  const scoreText = (value, digits = 2) => (value === -Infinity ? "−∞" : fmt(value, digits));
+  /* attention weight → heat color: dark gray (0) … white (1) */
+  const heat = (weight) => `color-mix(in srgb, var(--heat1) ${(clamp(weight, 0, 1) * 100).toFixed(1)}%, var(--heat0))`;
+  const inkOn = (weight) => (weight > 0.45 ? "#0d1117" : "#e6edf3");
+  const weightBars = (names, weights, off = []) => names.map((name, j) =>
+    `<div class="${off[j] ? "off" : ""}"><span>${name}</span><span class="track"><i style="width:${(weights[j] * 100).toFixed(1)}%; background-color:${heat(weights[j])}"></i></span><b>${fmt(weights[j], 2)}</b></div>`).join("");
+
+  /* ── The toy model of this page (the lab uses the same numbers) ──
+     X: one row per token. Features: alive, thing, action, ptr (pointer). */
+  const WORDS = ["The", "dog", "chased", "the", "ball", "because", "it", "was", "hungry"];
+  const FEATURES = ["alive", "thing", "action", "ptr"];
+  const X = [[0, 0, 0, 0.2], [1, 0.2, 0, 0], [0.2, 0, 1, 0], [0, 0, 0, 0.2], [0, 1, 0, 0], [0, 0, 0.2, 0.3], [0, 0, 0, 1], [0, 0, 0.6, 0.2], [0.3, 0, 0.8, 0]];
+  const W_Q = [[-1, -1], [-1, -1], [1.2, 1.2], [2, 1.4]];
+  const W_K = [[2, 0], [0, 2], [-1.5, -1.5], [0, 0]];
+  const W_V = [[1.5, 0], [0, 1.5], [-0.5, -0.5], [0.2, 0.2]];
+  const T = WORDS.length, IT = 6, DOG = 1, BALL = 4;
+  const Q = matmul(X, W_Q), K = matmul(X, W_K), V = matmul(X, W_V);
+
+  function attention(queries, keys, values, masked = false, scale = Math.sqrt(keys[0].length)) {
+    const raw = queries.map((q) => keys.map((k) => dot(q, k)));
+    const scores = raw.map((row, i) => row.map((score, j) => (masked && j > i ? -Infinity : score / scale)));
+    const weights = scores.map(softmax);
+    const out = weights.map((row) => values[0].map((_, d) => row.reduce((sum, weight, j) => sum + weight * values[j][d], 0)));
+    return { raw, scores, weights, out };
+  }
+  const FULL = attention(Q, K, V), MASKED = attention(Q, K, V, true), PLAIN = attention(X, X, X, false, 1);   // the 04-03 toy: raw x · x, no scale
+
+  /* ── Heatmap (sections 5, 7, 8) ── */
+  let heatCount = 0;
+  function heatmap(node, { numbers = true, onPick = null } = {}) {
+    const left = 84, top = 82, cell = 40, id = `hatch-${heatCount += 1}`;
+    node.setAttribute("viewBox", `0 0 ${left + T * cell + 6} ${top + T * cell + 6}`);
+    const defs = svg("defs", {}, node);
+    const pattern = svg("pattern", { id, width: 8, height: 8, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, defs);
+    svg("rect", { width: 8, height: 8, fill: "#10151b" }, pattern);
+    svg("line", { class: "blocked", x1: 0, y1: 0, x2: 0, y2: 8 }, pattern);
+    const colNames = WORDS.map((word, j) => {
+      const x = left + j * cell + cell / 2 + 5, y = top - 8;
+      const text = svg("text", { x, y, transform: `rotate(-90 ${x} ${y})` }, node); text.textContent = word; return text;
+    });
+    const rowNames = WORDS.map((word, i) => {
+      const text = svg("text", { x: left - 8, y: top + i * cell + cell / 2 + 5, "text-anchor": "end" }, node); text.textContent = word; return text;
+    });
+    const rects = [], labels = [];
+    for (let i = 0; i < T; i += 1) {
+      rects.push([]); labels.push([]);
+      for (let j = 0; j < T; j += 1) {
+        rects[i].push(svg("rect", { class: "cell", x: left + j * cell, y: top + i * cell, width: cell, height: cell, rx: 4 }, node));
+        labels[i].push(svg("text", { class: "num", x: left + j * cell + cell / 2, y: top + i * cell + cell / 2 + 4, "text-anchor": "middle" }, node));
+      }
+    }
+    const box = svg("rect", { class: "rowbox", x: left - 1, width: T * cell + 2, height: cell, rx: 5 }, node);
+    if (onPick) WORDS.forEach((word, i) => {
+      const hit = svg("rect", { class: "rowhit", x: 2, y: top + i * cell, width: left + T * cell, height: cell, rx: 5, tabindex: 0, role: "button", "aria-label": `Show the weights of ${word}` }, node);
+      hit.addEventListener("click", () => onPick(i));
+      hit.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onPick(i); } });
+    });
+    return function draw(weights, selected, masked = false) {
+      for (let i = 0; i < T; i += 1) for (let j = 0; j < T; j += 1) {
+        const blocked = masked && j > i, weight = weights[i][j];
+        rects[i][j].style.fill = blocked ? `url(#${id})` : heat(weight);
+        labels[i][j].textContent = !numbers || blocked || weight < 0.095 ? "" : fmt(weight, 2).replace(/^0/, "");
+        labels[i][j].style.fill = inkOn(weight);
+      }
+      box.setAttribute("y", top + selected * cell);
+      rowNames.forEach((text, i) => text.classList.toggle("sel", i === selected));
+      colNames.forEach((text, j) => text.classList.toggle("sel", weights[selected][j] >= 0.2 && !(masked && j > selected)));
+    };
+  }
+
+  /* ── 1. The sentence, and who looks at whom ── */
+  {
+    const sentence = WORDS.map((word, i) => chip(word, i === IT ? "focus" : "")).join("");
+    setHtml("id-sentence", sentence); setHtml("st-sentence", sentence);
+    const row = $("lk-row");
+    row.innerHTML = WORDS.map((word, i) => `<button data-i="${i}" aria-label="Show who ${word} looks at"><span class="col"><i></i></span>${chip(word)}<b></b></button>`).join("");
+    /* chips are not direct children of .toks here, so give them their cycling color by hand */
+    row.querySelectorAll(".tok").forEach((node, i) => node.classList.add(`tk${i % 6}`));
+    const fills = [...row.querySelectorAll(".col i")], values = [...row.querySelectorAll("b")], chips = [...row.querySelectorAll(".tok")];
+    let picked = IT;
+    function draw(animate) {
+      const weights = FULL.weights[picked];
+      chips.forEach((node, i) => node.classList.toggle("focus", i === picked));
+      if (animate) { fills.forEach((fill) => { fill.style.transitionDelay = "0s"; fill.style.transitionDuration = "0s"; fill.style.height = "0"; }); void row.offsetHeight; }
+      fills.forEach((fill, j) => {
+        fill.style.transitionDuration = ""; fill.style.transitionDelay = animate ? `${j * 0.07}s` : "0s";
+        fill.style.height = `${(weights[j] * 100).toFixed(1)}%`; fill.style.backgroundColor = heat(Math.max(weights[j], 0.25));
+        values[j].textContent = fmt(weights[j], 2);
+      });
+      const best = weights.indexOf(Math.max(...weights));
+      const flat = Math.max(...weights) < 0.25;
+      setHtml("lk-note", flat ? `"${WORDS[picked]}" has no strong question: its weights are spread almost evenly.`
+        : `"${WORDS[picked]}" looks mostly at "${WORDS[best]}" (${fmt(weights[best], 2)}).` + (picked === IT ? ` So "it" = the dog. The ball gets ${fmt(weights[BALL], 2)}.` : ""));
+    }
+    row.addEventListener("click", (event) => { const button = event.target.closest("[data-i]"); if (!button) return; picked = Number(button.dataset.i); draw(true); });
+    $("lk-replay").addEventListener("click", () => draw(true));
+    $("lk-reset").addEventListener("click", () => { picked = IT; draw(true); });
+    draw(false);
+  }
+
+  /* ── 2. Soft lookup numbers + projection matrices ── */
+  {
+    const w = FULL.weights[IT], rest = 1 - w[DOG] - w[BALL];
+    [["lu-m1", w[DOG]], ["lu-m2", w[BALL]], ["lu-m3", rest]].forEach(([id, weight]) => {
+      const node = $(id); node.textContent = fmt(weight, 2); node.style.background = heat(weight); node.style.color = inkOn(weight);
+    });
+    setHtml("lu-res", `${fmt(w[DOG], 2)}·v<sub>dog</sub> + ${fmt(w[BALL], 2)}·v<sub>ball</sub> + …`);
+
+    const PROJ = {
+      q: { W: W_Q, out: Q, cls: "c-q", kind: "q", big: "Q", sym: "q", wName: "W<sub>Q</sub>", cols: ["q₁", "q₂"], role: "what this token asks for" },
+      k: { W: W_K, out: K, cls: "c-k", kind: "k", big: "K", sym: "k", wName: "W<sub>K</sub>", cols: ["k₁", "k₂"], role: "what this token offers as a match" },
+      v: { W: W_V, out: V, cls: "c-v", kind: "v", big: "V", sym: "v", wName: "W<sub>V</sub>", cols: ["v₁", "v₂"], role: "what this token hands over" },
+    };
+    let which = "q", row = IT, shown = T, run = 0;
+    function draw() {
+      const p = PROJ[which];
+      pressOne($("pj-pick"), "data-pj", which);
+      $("pj-x").innerHTML = `<span></span>${FEATURES.map((name) => `<span class="ch">${name}</span>`).join("")}` +
+        X.map((values, i) => `<button class="rl${i === row ? " on" : ""}" data-row="${i}">${WORDS[i]}</button>` + values.map((value) => `<i class="${i === row ? "lit" : ""}">${num(value, 1)}</i>`).join("")).join("");
+      setHtml("pj-wcap", `${p.wName} <small>4 × 2</small>`);
+      $("pj-w").innerHTML = `<span></span>${p.cols.map((name) => `<span class="ch">${name}</span>`).join("")}` +
+        p.W.map((values, f) => `<span class="rl">${FEATURES[f]}</span>` + values.map((value) => `<i>${num(value, 1)}</i>`).join("")).join("");
+      $("pj-outbox").className = `matbox ${p.cls}`;
+      setHtml("pj-outcap", `${p.big} <small>9 × 2</small>`);
+      $("pj-out").innerHTML = p.cols.map((name) => `<span class="ch">${name}</span>`).join("") +
+        p.out.map((values, i) => values.map((value) => `<i class="${i === row ? "lit" : ""}${i >= shown ? " wait" : ""}">${fmt(value, 2)}</i>`).join("")).join("");
+      const x = X[row], first = x.map((value, f) => `${num(value, 1)}·${signed(p.W[f][0], 1)}`).join(" + ");
+      setHtml("pj-calc", `${span(p.kind, `${p.sym}<sub>${WORDS[row]}</sub>`)} = ${span("data", `x<sub>${WORDS[row]}</sub>`)} ${span("param", p.wName)} = ${span("data", vecText(x, 1))} ${span("param", p.wName)} = ${span(p.kind, vecText(p.out[row]))}<br>` +
+        `first number: ${first} = ${span(p.kind, fmt(p.out[row][0], 2))} &nbsp;·&nbsp; ${p.role}`);
+    }
+    $("pj-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-pj]"); if (!button) return; run += 1; which = button.dataset.pj; shown = T; draw(); });
+    $("pj-x").addEventListener("click", (event) => { const button = event.target.closest("[data-row]"); if (!button) return; run += 1; row = Number(button.dataset.row); shown = T; draw(); });
+    $("pj-play").addEventListener("click", async () => {
+      const mine = run += 1;
+      for (let i = 0; i < T && mine === run; i += 1) { row = i; shown = i + 1; draw(); await sleep(520); }
+    });
+    $("pj-reset").addEventListener("click", () => { run += 1; which = "q"; row = IT; shown = T; draw(); });
+    draw();
+  }
+
+  /* ── 3. Stepper for "it" ── */
+  {
+    const q = Q[IT], raw = FULL.raw[IT], scaled = FULL.scores[IT], weights = FULL.weights[IT], out = FULL.out[IT];
+    const cosine = (a, b) => dot(a, b) / Math.sqrt(dot(a, a) * dot(b, b));
+    /* bars */
+    const bars = $("st-bars"), rowH = 32, topY = 34;
+    const GEOM = { score: { zero: 250, unit: 30 }, weight: { zero: 100, unit: 290 } };
+    const title = svg("text", { class: "title", x: 100, y: 16 }, bars);
+    const zeroLine = svg("line", { class: "zero", y1: topY - 6, y2: topY + T * rowH }, bars);
+    const rows = WORDS.map((word, i) => {
+      const y = topY + i * rowH;
+      svg("text", { class: "name" + (i === IT ? " focus" : ""), x: 88, y: y + 18, "text-anchor": "end" }, bars).textContent = word;
+      return { bar: svg("rect", { class: "bar", y: y + 5, height: rowH - 12, rx: 3 }, bars), value: svg("text", { class: "val", x: 464, y: y + 18, "text-anchor": "end" }, bars) };
+    });
+    let now = { zero: GEOM.score.zero, ends: WORDS.map(() => GEOM.score.zero) };
+    let cancelBars = () => {}, cancelChain = () => {};
+    function paint(state) {
+      zeroLine.setAttribute("x1", state.zero); zeroLine.setAttribute("x2", state.zero);
+      rows.forEach((row, i) => { row.bar.setAttribute("x", Math.min(state.zero, state.ends[i])); row.bar.setAttribute("width", Math.max(0.5, Math.abs(state.ends[i] - state.zero))); });
+    }
+    function barsTo(kind, values, text, heading, stagger) {
+      cancelBars();
+      const geom = GEOM[kind], from = now, to = { zero: geom.zero, ends: values.map((value) => geom.zero + value * geom.unit) };
+      title.textContent = heading;
+      rows.forEach((row, i) => { row.value.textContent = text ? text(values[i]) : ""; row.bar.style.fill = kind === "weight" ? heat(values[i]) : "var(--neutral)"; });
+      cancelBars = tween(900, (t) => {
+        const ends = to.ends.map((end, i) => { const local = stagger ? clamp(t * 2 - i / T, 0, 1) : t; return from.ends[i] + (end - from.ends[i]) * smoothstep(local); });
+        now = { zero: from.zero + (to.zero - from.zero) * smoothstep(t), ends };
+        paint(now);
+      });
+    }
+    /* plane */
+    const grid = vecGrid($("st-plane"), { xMin: -2, xMax: 2.5, yMin: -2, yMax: 2.5, unit: 72, pad: 22 });
+    const keyLayer = svg("g", {}, grid.layer), valueLayer = svg("g", {}, grid.layer);
+    const named = (list, i) => Math.hypot(list[i][0], list[i][1]) > 1.45;
+    K.forEach((k, i) => { const arrow = grid.arrow("c-k thin", keyLayer); arrow.set(0, 0, k[0], k[1], named(K, i) ? WORDS[i] : ""); });
+    grid.arrow("c-q", keyLayer).set(0, 0, q[0], q[1], "q it");
+    const valueArrows = V.map((v, i) => { const arrow = grid.arrow("c-v thin", valueLayer); arrow.set(0, 0, v[0], v[1], named(V, i) ? WORDS[i] : ""); return arrow; });
+    const chain = svg("polyline", { class: "chain" }, valueLayer);
+    const outArrow = grid.arrow("c-pred", valueLayer);
+    function plane(mode, progress = 1) {
+      cancelChain();
+      keyLayer.style.display = mode === "keys" ? "" : "none";
+      valueLayer.style.display = mode === "keys" ? "none" : "";
+      if (mode === "keys") return;
+      valueArrows.forEach((arrow, i) => { arrow.g.style.opacity = clamp(0.18 + weights[i] * 1.6, 0, 1); });
+      const drawChain = (t) => {
+        /* add w_i · v_i tip to tail, token by token */
+        const points = [[0, 0]], steps = t * T;
+        for (let i = 0; i < T; i += 1) {
+          const part = clamp(steps - i, 0, 1); if (part <= 0) break;
+          const last = points[points.length - 1];
+          points.push([last[0] + part * weights[i] * V[i][0], last[1] + part * weights[i] * V[i][1]]);
+        }
+        const tip = points[points.length - 1];
+        chain.setAttribute("points", points.map((p) => `${grid.X(p[0]).toFixed(1)},${grid.Y(p[1]).toFixed(1)}`).join(" "));
+        outArrow.set(0, 0, tip[0], tip[1], t > 0.3 ? "z it" : "");
+      };
+      if (progress === 0) cancelChain = tween(2600, drawChain); else drawChain(1);
+    }
+    const kd = K[DOG];
+    const steps = [
+      { title: "0 · The setup", cap: `${span("q", "q")} = the query of "it". ${span("k", "Cyan")} = the keys. The short arrows are "was" and "hungry". "The", "the", "it" and "because" have keys near 0.`,
+        html: `"it" takes its ${span("q", "query")} ${span("q", `q<sub>it</sub> = ${vecText(q)}`)}: row "it" of Q. Every token, "it" included, offers a ${span("k", "key")}.
+          The picture on the right shows them as arrows.` },
+      { title: "1 · Relevance scoring: one dot product per token", cap: `Same direction as ${span("q", "q")} → big score. Opposite → negative.`,
+        html: `score<sub>i</sub> = ${span("q", "q")} · ${span("k", "k<sub>i</sub>")} (<a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>).
+          For dog: ${num(q[0])}·${num(kd[0])} + ${num(q[1])}·${num(kd[1])} = <b>${fmt(raw[DOG], 2)}</b>.
+          ${span("k", "k<sub>dog</sub>")} points the same way as ${span("q", "q")}. "chased" points the other way: ${fmt(raw[2], 2)}. A key of 0 gives score 0.` },
+      { title: "2 · Scale: divide by √d_k", cap: "Every bar shrinks by the same factor. The order stays.",
+        html: `d<sub>k</sub> = 2 numbers per key, so divide by √2 ≈ ${fmt(Math.SQRT2, 2)}. Dog: ${fmt(raw[DOG], 2)} / ${fmt(Math.SQRT2, 2)} = <b>${fmt(scaled[DOG], 2)}</b>.
+          Here it changes little. With d<sub>k</sub> = 64 it matters a lot: section 4.` },
+      { title: "3 · Softmax: scores → weights", cap: "Now the bars are weights: 0 … 1, gray → white.",
+        html: `Softmax (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>) makes every score positive and makes them add up to 1.
+          Dog <b>${fmt(weights[DOG], 2)}</b>, ball <b>${fmt(weights[BALL], 2)}</b>, the other seven share ${fmt(1 - weights[DOG] - weights[BALL], 2)}. Negative scores end up near 0.` },
+      { title: "4 · Combining information: blend the values", hold: 3600, cap: `Dashed path: w<sub>i</sub>·${span("v", "v<sub>i</sub>")} added tip to tail, token by token. It ends at ${span("pred", "z")}.`,
+        html: `${span("pred", "z<sub>it</sub>")} = Σ w<sub>i</sub> ${span("v", "v<sub>i</sub>")} = ${fmt(weights[0], 2)}·${span("v", "v<sub>The</sub>")} + ${fmt(weights[DOG], 2)}·${span("v", "v<sub>dog</sub>")} + … + ${fmt(weights[8], 2)}·${span("v", "v<sub>hungry</sub>")}.
+          A weighted average of the ${span("v", "value")} vectors. Faint arrows = small weight.` },
+      { title: "5 · The result: a new vector for \"it\"", cap: `${span("pred", "z")} points almost where ${span("v", "v<sub>dog</sub>")} points.`,
+        html: `${span("pred", `z<sub>it</sub> = ${vecText(out)}`)}. Compare ${span("v", `v<sub>dog</sub> = ${vecText(V[DOG])}`)}: cosine ${fmt(cosine(out, V[DOG]), 2)}.
+          "it" now carries mostly <b>dog</b> information, plus a little ball. The pointer is resolved. A real model does this with hundreds of numbers per vector.` },
+    ];
+    stepper($("st-stepper"), steps, (step, index) => {
+      setHtml("st-cap", step.cap);
+      if (index === 0) barsTo("score", raw.map(() => 0), null, "score q · k (not computed yet)", false);
+      if (index === 1) { now = { zero: GEOM.score.zero, ends: WORDS.map(() => GEOM.score.zero) }; barsTo("score", raw, (v) => fmt(v, 2), "score = q · k", true); }
+      if (index === 2) barsTo("score", scaled, (v) => fmt(v, 2), "scaled score = q · k / √2", false);
+      if (index >= 3) barsTo("weight", weights, (v) => fmt(v, 2), "attention weight (the 9 add up to 1)", false);
+      plane(index <= 3 ? "keys" : "values", index === 4 ? 0 : 1);
+    });
+    /* the same row with the causal mask: only the 7 tokens up to "it" */
+    {
+      const causal = MASKED.weights[IT], later = FULL.weights[IT].slice(IT + 1).reduce((sum, weight) => sum + weight, 0);
+      setHtml("st-causal", `For "it" that means 7 keys, not 9. Here "was" + "hungry" hold only ${fmt(later, 2)} of the weight, so little changes:
+        dog ${fmt(FULL.weights[IT][DOG], 2)} → <b>${fmt(causal[DOG], 2)}</b>, ball ${fmt(FULL.weights[IT][BALL], 2)} → <b>${fmt(causal[BALL], 2)}</b>, later tokens → <b>0</b>.`);
+    }
+  }
+
+  /* ── 4. Why √d_k ── */
+  {
+    const SIZES = [2, 4, 8, 16, 32, 64, 128, 256, 512], KEYS = 8, DRAWS = 150;
+    /* for each d_k: average of the sorted weights, and the average spread of the scores */
+    const random = rng(5);
+    const stats = SIZES.map((size) => {
+      const raw = new Array(KEYS).fill(0), scaled = new Array(KEYS).fill(0);
+      let spread = 0;
+      for (let draw = 0; draw < DRAWS; draw += 1) {
+        const q = Array.from({ length: size }, () => random.normal());
+        const scores = [];
+        for (let i = 0; i < KEYS; i += 1) { let sum = 0; for (let d = 0; d < size; d += 1) sum += q[d] * random.normal(); scores.push(sum); }
+        const mean = scores.reduce((a, b) => a + b, 0) / KEYS;
+        spread += Math.sqrt(scores.reduce((a, b) => a + (b - mean) ** 2, 0) / (KEYS - 1));
+        softmax(scores).sort((a, b) => b - a).forEach((weight, i) => { raw[i] += weight / DRAWS; });
+        softmax(scores.map((score) => score / Math.sqrt(size))).sort((a, b) => b - a).forEach((weight, i) => { scaled[i] += weight / DRAWS; });
+      }
+      return { size, raw, scaled, spread: spread / DRAWS };
+    });
+    const names = ["top", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th"];
+    let timer = null;
+    function draw() {
+      const s = stats[dkSlider.value];
+      setHtml("dk-raw", weightBars(names, s.raw)); setHtml("dk-scaled", weightBars(names, s.scaled));
+      setHtml("dk-raw-note", `spread of the scores ≈ <b>${fmt(s.spread, 1)}</b> (√${s.size} = ${fmt(Math.sqrt(s.size), 1)})<br>top weight ≈ <b>${fmt(s.raw[0], 2)}</b>`);
+      setHtml("dk-scaled-note", `spread of the scores ≈ <b>${fmt(s.spread / Math.sqrt(s.size), 1)}</b><br>top weight ≈ <b>${fmt(s.scaled[0], 2)}</b>`);
+      const status = $("dk-status"), peaky = s.raw[0] > 0.9;
+      status.className = "status " + (peaky ? "bad" : s.raw[0] > 0.6 ? "slow" : "good");
+      status.textContent = peaky ? `d_k = ${s.size}: without scaling one token takes almost everything. The right side has not moved.`
+        : s.raw[0] > 0.6 ? `d_k = ${s.size}: without scaling the top token already dominates.` : `d_k = ${s.size}: small sums. Scaling barely matters yet.`;
+    }
+    const stop = () => { clearInterval(timer); timer = null; };
+    const dkSlider = slider($("dk-slider"), { label: "numbers per query / key", symbol: "dₖ", min: 0, max: SIZES.length - 1, step: 1, value: 0,
+      format: (index) => String(SIZES[index]), onInput: () => { stop(); draw(); } });
+    $("dk-play").addEventListener("click", () => {
+      stop(); dkSlider.set(0); draw();
+      timer = setInterval(() => { if (dkSlider.value >= SIZES.length - 1) { stop(); return; } dkSlider.set(dkSlider.value + 1); draw(); }, 650);
+    });
+    $("dk-reset").addEventListener("click", () => { stop(); dkSlider.reset(); draw(); });
+    draw();
+  }
+
+  /* ── 5. The full heatmap ── */
+  {
+    let selected = IT, run = 0;
+    const paint = heatmap($("hm-svg"), { onPick: (i) => { run += 1; selected = i; draw(); } });
+    function draw() {
+      paint(FULL.weights, selected);
+      const weights = FULL.weights[selected];
+      setHtml("hm-title", `Row "${WORDS[selected]}": its weights`);
+      setHtml("hm-bars", weightBars(WORDS, weights));
+      setHtml("hm-out", `row sum = <b>${fmt(weights.reduce((a, b) => a + b, 0), 2)}</b><br>${span("pred", `z<sub>${WORDS[selected]}</sub>`)} = Σ w<sub>j</sub> ${span("v", "v<sub>j</sub>")} = ${cellsHtml(FULL.out[selected], "c-pred")}`);
+    }
+    $("hm-play").addEventListener("click", async () => {
+      const mine = run += 1;
+      for (let i = 0; i < T && mine === run; i += 1) { selected = i; draw(); await sleep(700); }
+    });
+    $("hm-reset").addEventListener("click", () => { run += 1; selected = IT; draw(); });
+    draw();
+  }
+
+  /* ── 6. Drag the vectors ── */
+  {
+    const NAMES = ["dog", "ball", "the"];
+    const START = { q: [2, 1], keys: [[2, 0.5], [0, 2], [-0.5, -1.5]], values: [[2.5, -1], [-1, 2.5], [-2, -1.5]] };
+    const options = { xMin: -3, xMax: 3, yMin: -3, yMax: 3, unit: 52, pad: 24 };
+    const left = vecGrid($("dr-qk"), options), right = vecGrid($("dr-v"), options);
+    const hull = svg("polygon", { class: "hull" }, right.layer);
+    const keyArrows = NAMES.map(() => left.arrow("c-k")), qArrow = left.arrow("c-q");
+    const valueArrows = NAMES.map(() => right.arrow("c-v")), zArrow = right.arrow("c-pred");
+    const qHandle = left.handle({ x: START.q[0], y: START.q[1], cls: "c-q", snap: 0.25, label: "the query q", onMove: draw });
+    const keyHandles = NAMES.map((name, i) => left.handle({ x: START.keys[i][0], y: START.keys[i][1], cls: "c-k", snap: 0.25, label: `the key of ${name}`, onMove: draw }));
+    const valueHandles = NAMES.map((name, i) => right.handle({ x: START.values[i][0], y: START.values[i][1], cls: "c-v", snap: 0.25, label: `the value of ${name}`, onMove: draw }));
+    function draw() {
+      const q = [qHandle.x, qHandle.y], keys = keyHandles.map((h) => [h.x, h.y]), values = valueHandles.map((h) => [h.x, h.y]);
+      const raw = keys.map((k) => dot(q, k)), scaled = raw.map((score) => score / Math.SQRT2), weights = softmax(scaled);
+      const z = [0, 1].map((d) => weights.reduce((sum, weight, i) => sum + weight * values[i][d], 0));
+      qArrow.set(0, 0, q[0], q[1], "q");
+      keys.forEach((k, i) => keyArrows[i].set(0, 0, k[0], k[1], NAMES[i]));
+      values.forEach((v, i) => { valueArrows[i].set(0, 0, v[0], v[1], NAMES[i]); valueArrows[i].g.style.opacity = clamp(0.3 + weights[i], 0, 1); });
+      hull.setAttribute("points", values.map((v) => `${right.X(v[0])},${right.Y(v[1])}`).join(" "));
+      zArrow.set(0, 0, z[0], z[1], "z");
+      setHtml("dr-table", `<tr><th>token</th><th class="r">${span("q", "q")} · ${span("k", "k")}</th><th class="r">÷ √2</th><th>weight</th></tr>` + NAMES.map((name, i) =>
+        `<tr><td>${name}</td><td class="r">${fmt(raw[i], 2)}</td><td class="r">${fmt(scaled[i], 2)}</td>
+           <td><span class="wbars" style="margin:0; --name: 0px"><div><span></span><span class="track"><i style="width:${(weights[i] * 100).toFixed(1)}%; background-color:${heat(weights[i])}"></i></span><b>${fmt(weights[i], 2)}</b></div></span></td></tr>`).join(""));
+      setHtml("dr-calc", `${span("pred", "z")} = ${weights.map((weight, i) => `${fmt(weight, 2)}·${span("v", vecText(values[i]))}`).join(" + ")} = ${span("pred", vecText(z))}`);
+      const top = Math.max(...weights), best = NAMES[weights.indexOf(top)], status = $("dr-status");
+      status.className = "status " + (top > 0.95 ? "good" : "");
+      status.textContent = top > 0.95 ? `Almost an exact lookup: z ≈ the value of "${best}".`
+        : top - Math.min(...weights) < 0.02 ? "Equal weights: z is the plain average of the three values."
+        : `A soft lookup: mostly "${best}" (${fmt(top, 2)}), with some of the others mixed in.`;
+    }
+    function place(q, keys = START.keys, values = START.values) {
+      qHandle.set(q[0], q[1]); keys.forEach((k, i) => keyHandles[i].set(k[0], k[1])); values.forEach((v, i) => valueHandles[i].set(v[0], v[1])); draw();
+    }
+    $("dr-hard").addEventListener("click", () => { const k = [keyHandles[0].x, keyHandles[0].y], length = Math.hypot(k[0], k[1]) || 1;
+      qHandle.set(Math.round(k[0] / length * 12) / 4, Math.round(k[1] / length * 12) / 4); draw(); });
+    $("dr-zero").addEventListener("click", () => { qHandle.set(0, 0); draw(); });
+    $("dr-reset").addEventListener("click", () => place(START.q));
+    place(START.q);
+  }
+
+  /* ── 7. Causal mask ── */
+  {
+    let selected = IT, masked = false;
+    const paint = heatmap($("mk-svg"), { onPick: (i) => { selected = i; draw(); } });
+    function draw() {
+      const result = masked ? MASKED : FULL, weights = result.weights[selected];
+      pressOne($("mk-pick"), "data-mk", masked ? "on" : "off");
+      paint(result.weights, selected, masked);
+      const seen = masked ? selected + 1 : T;
+      setHtml("mk-cap", masked ? "Hatched = blocked. Row i may only use columns 1 … i: the lower triangle." : "No mask: every token may look at every token, left and right.");
+      setHtml("mk-title", `"${WORDS[selected]}" may look at ${seen} of ${T} tokens`);
+      setHtml("mk-table", `<tr><th>token</th><th class="r">scaled score</th><th class="r">weight</th></tr>` + WORDS.map((word, j) => {
+        const blocked = masked && j > selected;
+        return `<tr${blocked ? ' style="opacity:.5"' : ""}><td>${word}${j === selected ? " ◀" : ""}</td><td class="r">${scoreText(result.scores[selected][j])}</td>
+          <td class="r"><b style="padding:1px 6px; border-radius:5px; background:${heat(weights[j])}; color:${inkOn(weights[j])}">${blocked ? "0" : fmt(weights[j], 2)}</b></td></tr>`; }).join("") +
+        `<tr><td>sum</td><td></td><td class="r"><b>${fmt(weights.reduce((a, b) => a + b, 0), 2)}</b></td></tr>`);
+    }
+    $("mk-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-mk]"); if (!button) return; masked = button.dataset.mk === "on"; draw(); });
+    $("mk-reset").addEventListener("click", () => { selected = IT; masked = false; draw(); });
+    draw();
+  }
+
+  /* ── 8. With and without projections ── */
+  {
+    heatmap($("vs-a"), { numbers: false })(PLAIN.weights, IT);
+    heatmap($("vs-b"), { numbers: false })(FULL.weights, IT);
+    const a = PLAIN.weights[IT], b = FULL.weights[IT];
+    setHtml("vs-a-note", `"it" → dog: <b>${fmt(a[DOG], 2)}</b> · "it" → itself: <b>${fmt(a[IT], 2)}</b><br>weights = softmax(x<sub>i</sub> · x<sub>j</sub>), as in 04-03. The biggest weight is on the token itself. Nothing in x<sub>it</sub> looks like x<sub>dog</sub>.`);
+    setHtml("vs-b-note", `"it" → dog: <b>${fmt(b[DOG], 2)}</b> · "it" → itself: <b>${fmt(b[IT], 2)}</b><br>W<sub>Q</sub> turns "ptr" into a question. W<sub>K</sub> turns "alive" into the answer.`);
+  }
+
+  /* ── 9. Cost ── */
+  {
+    for (const n of [4, 8, 16]) $(`dbl-${n}`).innerHTML = "<i></i>".repeat(n * n);
+    const MAX = 131072, KB = 1024, MB = 1024 ** 2, GB = 1024 ** 3, LIMIT = 10;   // 1 GB = 1024³ bytes, as in 05-02 and 05-03
+    const memory = (tokens) => tokens * tokens * 4;   // bytes, float32
+    const bytesText = (bytes) => bytes >= GB ? `${fmt(bytes / GB, bytes >= 10 * GB ? 0 : 1)} GB` : bytes >= MB ? `${fmt(bytes / MB, bytes >= 10 * MB ? 0 : 1)} MB` : bytes >= KB ? `${fmt(bytes / KB, bytes >= 10 * KB ? 0 : 1)} KB` : `${bytes} bytes`;
+    const chart = plot($("ct-svg"), { xMin: 0, xMax: MAX, yMin: 0, yMax: 72,
+      xTicks: [{ at: 0, label: "0" }, { at: 32768, label: "32k" }, { at: 65536, label: "64k" }, { at: 98304, label: "96k" }, { at: MAX, label: "128k" }],
+      yTicks: [0, 20, 40, 60], xLabel: "context length T (tokens)", yLabel: "one T × T matrix (GB)", pad: { right: 22 } });
+    const curve = [];
+    for (let i = 0; i <= 80; i += 1) { const tokens = MAX * i / 80; curve.push(`${chart.x(tokens).toFixed(1)},${chart.y(memory(tokens) / GB).toFixed(1)}`); }
+    svg("polyline", { class: "cost-curve", points: curve.join(" ") }, chart.layer);
+    svg("line", { class: "cost-limit", x1: chart.x(0), x2: chart.x(MAX), y1: chart.y(LIMIT), y2: chart.y(LIMIT) }, chart.layer);
+    svg("text", { class: "cost-limit-label", x: chart.x(MAX * 0.03), y: chart.y(LIMIT) - 7 }, chart.layer).textContent = "a 10 GB GPU";
+    const dotMark = svg("circle", { class: "cost-dot", r: 7 }, chart.layer);
+    let timer = null;
+    function draw() {
+      const tokens = 2 ** ctSlider.value, bytes = memory(tokens);
+      dotMark.setAttribute("cx", chart.x(tokens)); dotMark.setAttribute("cy", chart.y(bytes / GB));
+      setHtml("ct-table", `<tr><td>tokens T</td><td class="r"><b>${tokens.toLocaleString("en-US")}</b></td></tr>
+        <tr><td>scores T² (per head, per layer)</td><td class="r"><b>${(tokens * tokens).toLocaleString("en-US")}</b></td></tr>
+        <tr><td>one T × T matrix</td><td class="r"><b>${bytesText(bytes)}</b></td></tr>
+        <tr><td>work compared with T = 1,024</td><td class="r"><b>${((tokens / 1024) ** 2).toLocaleString("en-US", { maximumFractionDigits: 4 })}×</b></td></tr>`);
+      const status = $("ct-status"), over = bytes > LIMIT * GB;
+      status.className = "status " + (over ? "bad" : bytes >= GB ? "slow" : "good");
+      status.textContent = over ? "One score matrix alone no longer fits in 10 GB of GPU memory." : bytes >= GB ? "Gigabytes for one matrix of one head." : "Small. For now.";
+    }
+    const stop = () => { clearInterval(timer); timer = null; };
+    const ctSlider = slider($("ct-slider"), { label: "context length", symbol: "T", min: 3, max: 17, step: 1, value: 10, format: (power) => (2 ** power).toLocaleString("en-US"), onInput: () => { stop(); draw(); } });
+    $("ct-play").addEventListener("click", () => {
+      stop(); ctSlider.set(3); draw();
+      timer = setInterval(() => { if (ctSlider.value >= 17) { stop(); return; } ctSlider.set(ctSlider.value + 1); draw(); }, 420);
+    });
+    $("ct-reset").addEventListener("click", () => { stop(); ctSlider.reset(); draw(); });
+    draw();
+  }
+
+  /* ── 1b. n-gram window: how far back a model looks ── */
+  {
+    const CTX = WORDS.slice(0, IT + 1), KINDS = ["2", "3", "5", "0"];
+    const ROWS = { 2: "50,257", 3: "≈ 2.5 billion", 5: "≈ 6.4 × 10¹⁸", 0: "no table" };
+    const NAME = { 2: "bigram (n = 2)", 3: "trigram (n = 3)", 5: "5-gram", 0: "attention" };
+    let kind = "2";
+    function draw() {
+      const n = Number(kind), seen = n === 0 ? CTX.length : n - 1, visible = CTX.slice(CTX.length - seen), seesDog = visible.includes("dog");
+      setHtml("ng-row", CTX.map((word, i) => chip(word, `tk${i % 6}${i < CTX.length - seen ? " out" : ""}`)).join("") + chip("?", "ghost next"));
+      setHtml("ng-table", `<tr><td>model</td><td class="r"><b>${NAME[kind]}</b></td></tr>
+        <tr><td>context it sees</td><td class="r"><b>"${visible.join(" ")}"</b> (${seen} token${seen === 1 ? "" : "s"})</td></tr>
+        <tr><td>rows in its table, V = 50,257</td><td class="r"><b>${ROWS[kind]}</b>${n ? ` = V<sup>${n - 1}</sup>` : `: ${CTX.length} × ${CTX.length} scores, computed`}</td></tr>`);
+      const status = $("ng-note");
+      status.className = `status ${seesDog ? "good" : "bad"}`;
+      status.textContent = n === 0 ? "Attention sees every earlier token. \"it\" can find \"dog\", 5 tokens back."
+        : n === 5 ? "\"the ball because it\": the dog is still out of view. And the table is already far too big to fill."
+        : n === 3 ? "\"because it\": no noun in sight. The model can only guess a word that often follows \"because it\"."
+        : "\"it\" alone: the model picks a word that often follows \"it\". It cannot know what \"it\" is.";
+      pressOne($("ng-pick"), "data-ng", kind);
+    }
+    const step = () => { const at = KINDS.indexOf(kind); if (at >= KINDS.length - 1) return false; kind = KINDS[at + 1]; draw(); return at + 1 < KINDS.length - 1; };
+    const play = player($("ng-play"), "▶ Play", step, 1500);
+    $("ng-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } kind = "2"; draw(); play.start(); });
+    $("ng-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-ng]"); if (!button) return; play.stop(); kind = button.dataset.ng; draw(); });
+    $("ng-reset").addEventListener("click", () => { play.stop(); kind = "2"; draw(); });
+    draw();
+  }
+
+  /* ── 9b. Sparse / local attention patterns ── */
+  {
+    const N = 16, REAL = 4096;
+    let mode = "full", row = 12;
+    const allowed = (i, j, w) => j <= i && (mode === "full" || i - j < w || (mode === "strided" && (i - j) % w === 0));
+    const count = (T, w) => { let total = 0; for (let i = 0; i < T; i += 1) total += mode === "full" ? i + 1 : Math.min(i + 1, w) + (mode === "strided" ? Math.floor(i / w) : 0); return total; };
+    const grid = $("sp-grid");
+    grid.innerHTML = Array.from({ length: N * N }, (_, n) => `<i data-row="${Math.floor(n / N)}"></i>`).join("");
+    const cellsAll = [...grid.children];
+    function draw() {
+      const w = wSlider.value;
+      cellsAll.forEach((cell, n) => {
+        const i = Math.floor(n / N), j = n % N;
+        cell.className = j > i ? "fut" : `${allowed(i, j, w) ? (i === j && i === row ? "me" : "see") : ""}${i === row ? "" : " dimrow"}`;
+      });
+      const here = count(N, w), full = (N * (N + 1)) / 2, real = count(REAL, w), realFull = (REAL * (REAL + 1)) / 2;
+      let sees = 0; for (let j = 0; j <= row; j += 1) if (allowed(row, j, w)) sees += 1;
+      setHtml("sp-table", `<tr><td>token ${row} may attend to</td><td class="r"><b>${sees}</b> of ${row + 1} tokens (itself + the past)</td></tr>
+        <tr><td>pairs scored here, T = 16</td><td class="r"><b>${here}</b> of ${full} (${fmt((here / full) * 100, 0)}%)</td></tr>
+        <tr><td>same rule at T = 4,096</td><td class="r"><b>${real.toLocaleString("en-US")}</b> of ${realFull.toLocaleString("en-US")} (${fmt((real / realFull) * 100, 1)}%)</td></tr>`);
+      const status = $("sp-status"), far = allowed(row, 0, w);
+      status.className = `status ${mode === "full" ? "muted" : far ? "good" : "slow"}`;
+      status.textContent = mode === "full" ? "Full attention: nothing is hidden, and nothing is saved."
+        : far ? `Token ${row} still reaches token 0${mode === "strided" ? " through a stride" : ""}.`
+        : `Token ${row} cannot see token 0 in this block. Something else must carry that information up.`;
+      pressOne($("sp-pick"), "data-sp", mode);
+      wSlider.input.disabled = mode === "full";
+    }
+    const wSlider = slider($("sp-w"), { label: "window", symbol: "w", min: 1, max: 8, step: 1, value: 4, format: (v) => `${v} token${v === 1 ? "" : "s"}`, onInput: () => { play.stop(); draw(); } });
+    const step = () => { row = (row + 1) % N; draw(); return row < N - 1; };
+    const play = player($("sp-play"), "▶ Sweep the rows", step, 380);
+    $("sp-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } row = -1; play.start(); });
+    $("sp-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-sp]"); if (!button) return; mode = button.dataset.sp; draw(); });
+    const pickRow = (event) => { const cell = event.target.closest("[data-row]"); if (!cell || play.running) return; row = Number(cell.dataset.row); draw(); };
+    grid.addEventListener("pointerover", (event) => { if (event.pointerType === "mouse") pickRow(event); });
+    grid.addEventListener("click", pickRow);
+    $("sp-reset").addEventListener("click", () => { play.stop(); mode = "full"; row = 12; wSlider.reset(); draw(); });
+    draw();
+  }
+
+  /* ── 9c. Flash Attention: what crosses between HBM and SRAM ── */
+  {
+    const c = (text, color, cls = "") => `<i class="${cls}" style="--c: var(--${color})">${text}</i>`;
+    const Qc = c("Q", "q"), Kc = c("K", "k"), Vc = c("V", "v"), Zc = c("Z", "pred");
+    const S = c("scores T × T", "loss", "big"), P = c("weights T × T", "loss", "big");
+    const tile = (name, color, n) => c(`${name} tile ${n}`, color, "tile");
+    const PHASES = {
+      std: [
+        { hbm: Qc + Kc + Vc, sram: "", arrow: "", on: "hbm", text: "Start. Q, K and V sit in HBM.", moved: 0 },
+        { hbm: Qc + Kc + Vc, sram: Qc + Kc, arrow: "→", on: "sram", text: "Load Q and K. Compute the scores Q Kᵀ / √d<sub>k</sub>.", moved: 0 },
+        { hbm: Qc + Kc + Vc + S, sram: "", arrow: "←", on: "hbm", text: "The scores do not fit in SRAM. <b>Write the whole T × T table</b> to HBM.", moved: 1 },
+        { hbm: Qc + Kc + Vc + S, sram: c("scores, piece by piece", "loss"), arrow: "→", on: "sram", text: "Read the scores back for the softmax.", moved: 2 },
+        { hbm: Qc + Kc + Vc + S + P, sram: "", arrow: "←", on: "hbm", text: "<b>Write the T × T weights</b> to HBM.", moved: 3 },
+        { hbm: Qc + Kc + Vc + S + P, sram: c("weights, piece by piece", "loss") + Vc, arrow: "→", on: "sram", text: "Read the weights back, and V. Compute weights · V.", moved: 4 },
+        { hbm: Qc + Kc + Vc + S + P + Zc, sram: "", arrow: "←", on: "hbm", text: "Write the output Z. Done.", moved: 4 },
+      ],
+      flash: [
+        { hbm: Qc + Kc + Vc, sram: "", arrow: "", on: "hbm", text: "Start. Q, K and V sit in HBM.", moved: 0 },
+        { hbm: Qc + Kc + Vc, sram: tile("Q", "q", 1) + tile("K", "k", 1) + tile("V", "v", 1), arrow: "→", on: "sram", text: "Load one <b>tile</b> of Q, K and V: small enough for SRAM.", moved: 0 },
+        { hbm: Qc + Kc + Vc, sram: c("scores → softmax → · V", "neutral") + c("running total", "neutral"), arrow: "", on: "sram", text: "All three steps on this tile, inside SRAM. A running total keeps the softmax exact across tiles.", moved: 0 },
+        { hbm: Qc + Kc + Vc + c("Z tile 1", "pred", "tile"), sram: c("running total", "neutral"), arrow: "←", on: "hbm", text: "Write only this tile's <b>output</b>.", moved: 0 },
+        { hbm: Qc + Kc + Vc + c("Z tile 1", "pred", "tile"), sram: tile("Q", "q", 2) + tile("K", "k", 2) + tile("V", "v", 2) + c("running total", "neutral"), arrow: "→", on: "sram", text: "Next tile. Same again.", moved: 0 },
+        { hbm: Qc + Kc + Vc + Zc, sram: "", arrow: "←", on: "hbm", text: "… until every tile is done. Z is complete. The T × T table was never stored.", moved: 0 },
+      ],
+    };
+    let mode = "std", at = 0;
+    function draw() {
+      const list = PHASES[mode], phase = list[at], last = at === list.length - 1;
+      setHtml("fl-hbm-chips", phase.hbm); setHtml("fl-sram-chips", phase.sram || `<span class="muted small">empty</span>`);
+      setText("fl-arrow", phase.arrow); setText("fl-trips", `step ${at + 1} / ${list.length}`);
+      $("fl-hbm").classList.toggle("on", phase.on === "hbm"); $("fl-sram").classList.toggle("on", phase.on === "sram");
+      setHtml("fl-calc", `${phase.text}<br>T × T tables moved between HBM and SRAM so far: <b>${phase.moved}</b>`);
+      const status = $("fl-status");
+      status.className = `status ${!last ? "muted" : mode === "std" ? "bad" : "good"}`;
+      status.textContent = !last ? "At T = 4,096 one T × T table is 64 MB (float32), per head, per layer."
+        : mode === "std" ? "4 moves of a T × T table, and 2 of them stay in HBM. That traffic is the bottleneck."
+        : "0 moves of a T × T table. Same Z, to the last digit.";
+      pressOne($("fl-pick"), "data-fl", mode);
+      $("fl-step").disabled = last;
+    }
+    const step = () => { const list = PHASES[mode]; if (at >= list.length - 1) return false; at += 1; draw(); return at < list.length - 1; };
+    const play = player($("fl-play"), "▶ Play", step, 1500);
+    $("fl-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (at >= PHASES[mode].length - 1) at = 0; draw(); play.start(); });
+    $("fl-step").addEventListener("click", () => { play.stop(); step(); });
+    $("fl-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-fl]"); if (!button) return; play.stop(); mode = button.dataset.fl; at = 0; draw(); });
+    $("fl-reset").addEventListener("click", () => { play.stop(); mode = "std"; at = 0; draw(); });
+    draw();
+  }
+
+  /* ══ FORMULA EXPLAINERS ══ */
+  /* A page-local explainer figure from one draw function (pattern: headFigure in 05-03).
+     def = { order: [stage names], draw(c) → html, calc(c) → text, values(set) → tokens, results(set, changed) → [...] }   c = { stage, at, set, f } */
+  function htmlFigure(def) {
+    return function (stageEl, f, ui) {
+      let set = null, stage = def.order[0], glow = [], timer = 0, pending = null;
+      const ctx = () => ({ stage, at: Math.max(0, def.order.indexOf(stage)), set: { ...(def.base || {}), ...(set || {}) }, f });
+      function draw() {
+        stageEl.innerHTML = `<div class="xfig${glow.length ? " ex-dim" : ""}">${def.draw(ctx())}</div>`;
+        stageEl.querySelectorAll("[data-fig]").forEach((node) => node.classList.toggle("ex-glow", node.dataset.fig.split(" ").some((name) => glow.includes(name))));
+        ui.calc.innerHTML = def.calc ? def.calc(ctx()) : "";
+      }
+      const finish = (value) => { clearTimeout(timer); if (pending) { const resolve = pending; pending = null; resolve(value); } };
+      return {
+        go(step, animate) { finish(false); stage = step.stage || def.order[0]; draw(); return animate ? new Promise((resolve) => { pending = resolve; timer = setTimeout(() => finish(true), 800); }) : Promise.resolve(true); },
+        stop() { finish(false); }, refresh: draw,
+        highlight(layers) { glow = layers; draw(); },
+        apply(change) { set = change; draw(); },
+        values: () => (def.values ? def.values(ctx().set) : {}),
+        results: () => (def.results ? def.results(ctx().set, set !== null) : []),
+      };
+    };
+  }
+
+  /* The T × T table on a 5-token cut of the sentence, so the numbers fit on a phone. */
+  const SUB = [DOG, 2, BALL, IT, 8], SUB_WORDS = SUB.map((i) => WORDS[i]), SUB_IT = 3;
+  const cut = (M) => SUB.map((i) => M[i]);
+  function subAttention(set) {
+    const q = cut(set.plain ? X : Q), k = cut(set.plain ? X : K), v = cut(set.plain ? X : V);
+    const scale = set.noScale || set.plain ? 1 : Math.sqrt(k[0].length);
+    const raw = q.map((a) => k.map((b) => dot(a, b))), scaled = raw.map((line) => line.map((value) => value / scale));
+    const blocked = (i, j) => Boolean(set.masked) && j > i;
+    const masked = scaled.map((line, i) => line.map((value, j) => (blocked(i, j) && !set.after ? -Infinity : value)));
+    let w = masked.map(softmax);
+    if (set.after) w = w.map((line, i) => line.map((value, j) => (blocked(i, j) ? 0 : value)));
+    const sums = w.map((line) => line.reduce((a, b) => a + b, 0));
+    const out = w.map((line) => v[0].map((_, d) => line.reduce((sum, weight, j) => sum + weight * v[j][d], 0)));
+    return { raw, scaled, masked, w, sums, out, scale, blocked, row: set.row === undefined ? SUB_IT : set.row };
+  }
+  function tableFigure(order, base) {
+    const VIEW = { qk: "raw", scale: "scaled", scores: "scaled", mask: "masked", softmax: "w", blend: "w", sum: "w" };
+    return htmlFigure({
+      order, base,
+      draw({ stage, set }) {
+        const A = subAttention(set), view = VIEW[stage], extra = stage === "blend" ? "z" : stage === "sum" ? "sum" : "";
+        const cell = (i, j) => {
+          const value = A[view][i][j], focus = i === A.row ? " focus" : "";
+          if (view !== "w") return `<i class="${value === -Infinity ? "blocked" : ""}${focus}" data-fig="${value === -Infinity ? "inf mask" : "score"}">${scoreText(value, 1)}</i>`;
+          const hidden = A.blocked(i, j);
+          return `<i class="${hidden ? "blocked" : ""}${focus}" data-fig="w${hidden ? " inf mask" : ""}" style="background-color:${heat(value)}; color:${inkOn(value)}">${fmt(value, 2)}</i>`;
+        };
+        const tail = (i) => (extra === "z" ? `<b class="ok" data-fig="z" data-new>→ [${A.out[i].map((value) => fmt(value, 1)).join(", ")}]</b>`
+          : extra === "sum" ? `<b class="${Math.abs(A.sums[i] - 1) < 1e-6 ? "ok" : "bad"}" data-fig="sum" data-new>Σ = ${fmt(A.sums[i], 2)}</b>` : "");
+        return `<div class="ag" style="--n: ${SUB.length}${extra ? "; --extra: 7.4em" : ""}">
+          <span></span>${SUB_WORDS.map((word) => `<span class="col" data-fig="K">${word}</span>`).join("")}${extra ? `<span class="col" style="color:var(--text-dim)">${extra === "z" ? "· V" : "row sum"}</span>` : ""}
+          ${SUB_WORDS.map((word, i) => `<span class="rowq${i === A.row ? " focus" : ""}" data-fig="Q">${word}</span>${SUB.map((_, j) => cell(i, j)).join("")}${tail(i)}`).join("")}</div>
+          <small>Row = the token that looks (query). Column = the token looked at (key). 5 of the 9 tokens.</small>`;
+      },
+      calc({ stage, set }) {
+        const A = subAttention(set);
+        return { qk: "every query · every key: one dot product per cell", scale: `every cell ÷ ${fmt(A.scale, 2)}`, scores: "the scaled scores, before any mask",
+          mask: "above the diagonal: −∞", softmax: "softmax, one row at a time: each row becomes shares of 1", blend: "each row of weights mixes the 5 value vectors", sum: "add up each row" }[stage];
+      },
+      values(set) {
+        const A = subAttention(set), B = subAttention({ ...(base || {}) }), r = A.row, top = A.w[r].indexOf(Math.max(...A.w[r]));
+        return { raw_dog: A.raw[r][0], sc_dog: A.scaled[r][0], w_dog: A.w[r][0], "w_dog.before": B.w[SUB_IT][0], w_ball: A.w[r][2], w_self: A.w[r][r],
+          z1: A.out[r][0], z2: A.out[r][1], sum: A.sums[r], lost: 1 - A.sums[r],
+          "w_dog.free": subAttention({ ...set, masked: false, after: false }).w[r][0], fut: A.w[r].reduce((total, weight, j) => total + (j > r ? weight : 0), 0), root: A.scale, word: SUB_WORDS[r], top: SUB_WORDS[top], "top.w": A.w[r][top], hidden: SUB.length - 1 - r,
+          "#digits": { hidden: 0 } };
+      },
+      results(set, changed) {
+        const A = subAttention(set), B = subAttention({ ...(base || {}) });
+        return base ? [{ label: `row sum of “${SUB_WORDS[A.row]}”`, kind: "neutral", value: A.sums[A.row], digits: 2 }]
+          : [{ label: `weight ${span("q", "it")} → ${span("k", "dog")}`, kind: "neutral", value: A.w[SUB_IT][0], before: changed ? B.w[SUB_IT][0] : undefined, digits: 2 }];
+      },
+    });
+  }
+
+  const HERE = "05-01-attention.html", M01 = "../01-math-toolkit/";
+  const SY = {
+    X: span("data", "X"), W: span("param", "W<sub>Q</sub>"), Q: span("q", "Q"), K: span("k", "K"), KT: span("k", "K<sup>T</sup>"), V: span("v", "V"),
+    q: span("q", "q"), k: span("k", "k<sub>i</sub>"), root: span("neutral", "√d<sub>k</sub>"), dk: span("neutral", "d<sub>k</sub>"),
+    s: span("neutral", "s<sub>ij</sub>"), inf: span("loss", "−∞"), w: span("neutral", "w<sub>i</sub>"),
+  };
+  const col = (M, c) => M.map((line) => line[c]);
+
+  /* 1 · Q = X W_Q */
+  AiLab.explain($("pj-formula"), {
+    says: `Multiply every token vector by one learned matrix and you get that token's query. Two more matrices give its key and its value.`,
+    readAloud: [
+      [{ say: "Q", key: "Q" }, "equals", { say: "X", key: "X" }, "times", { say: "W Q", key: "W" }],
+      [{ say: "K", key: "K" }, "equals", { say: "X", key: "X" }, "times", { say: "W K", key: "W" }],
+      [{ say: "V", key: "V" }, "equals", { say: "X", key: "X" }, "times", { say: "W V", key: "W" }],
+    ],
+    symbols: [
+      { symbol: SY.X, name: "input matrix", say: "X", key: "X", means: "The token vectors, one row per token.", example: "Here 9 rows × 4 numbers. A table with 9 records and 4 columns." },
+      { symbol: SY.W, name: "projection matrix", say: "W Q (W sub Q)", key: "W", means: "A learned matrix. Its job: turn a token vector into a query.", example: "4 rows × 2 columns here. Real: <code>q_proj</code>, a Linear layer without bias." },
+      { symbol: `<span class="s-neutral">▫<sub>Q</sub></span>`, name: "subscript", say: "… sub Q", means: "A name tag, not a number: “the W that makes queries”.", example: "Like a variable name: <code>w_query</code>." },
+      { symbol: SY.Q, name: "queries matrix", say: "Q", key: "Q", means: "Row i = the query of token i: what it looks for.", example: "9 × 2 here." },
+      { symbol: SY.K, name: "keys matrix", say: "K", key: "K", means: "Row i = the key of token i: what it offers as a match.", example: "Same shape as Q, so q · k works." },
+      { symbol: SY.V, name: "values matrix", say: "V", key: "V", means: "Row i = the value of token i: what it hands over.", example: "May have another width than Q and K." },
+    ],
+    symbolsRule: `<b>Reading rule:</b> two letters side by side = a matrix product (<a href="${M01}01-03-matrices.html">01-03</a>). The data stands left, the weights right: each <b>row</b> of X is projected.`,
+    parts: [
+      { key: "X", fig: "b", means: "What each token is, before attention.", depends: "the embeddings, and every block below this one" },
+      { key: "W", fig: "a", means: "Three learned matrices. Each column is a “question” asked of the token's features.", depends: "training only" },
+      { key: "Q", fig: "result sum", means: "What each token looks for.", depends: "X and W<sub>Q</sub>" },
+      { key: "K", means: "What each token offers as a match.", depends: "X and W<sub>K</sub>" },
+      { key: "V", means: "What each token hands over when picked.", depends: "X and W<sub>V</sub>" },
+    ],
+    buildSteps: [
+      { math: `${span("q", "q<sub>1</sub>")} = ${span("data", "x")} · (column 1 of ${SY.W})`, caption: "One number of a query: a dot product between the token's features and one column of the matrix.", step: 2, key: "W" },
+      { math: `${SY.q} = ${span("data", "x")} ${SY.W}`, caption: "Do it for every column: a row vector × a matrix. 4 numbers in, 2 numbers out.", step: 4, key: "Q" },
+      { math: `${SY.Q} = ${SY.X} ${SY.W}`, caption: "Do it for every token: stack the rows. One matrix product, all 9 tokens at once.", key: "Q" },
+      { math: `${SY.K} = ${SY.X} ${span("param", "W<sub>K</sub>")} &nbsp;&nbsp; ${SY.V} = ${SY.X} ${span("param", "W<sub>V</sub>")}`, caption: "Same recipe, two more matrices. Three roles, three projections.", key: "K" },
+    ],
+    figure: { kind: "dotSum", aLabel: "W_Q", bLabel: "x", aKind: "param", bKind: "data", names: FEATURES, resultKind: "q", digits: 1,
+      label: "The query of the token it: its 4 features times each column of W_Q",
+      data: () => ({ b: X[IT], rows: [0, 1].map((c) => ({ a: col(W_Q, c), label: `column ${c + 1} of W_Q`, out: `q<sub>${c + 1}</sub>` })) }) },
+    steps: [
+      { stage: "pairs", row: 0, title: `The token “it” meets column 1 of ${SY.W}`, html: `x<sub>it</sub> = [{b1}, {b2}, {b3}, {b4}]: only <b>ptr</b> is on. Column 1 of W<sub>Q</sub> = [{r1.a1}, {r1.a2}, {r1.a3}, {r1.a4}].` },
+      { stage: "multiply", row: 0, title: "Multiply pair by pair", html: `Three products are 0, because three features of “it” are 0. ptr: {r1.a4} × {r1.b4} = <b>{r1.p4}</b>.` },
+      { stage: "sum", row: 0, title: `Add → ${span("q", "q<sub>1</sub>")}`, html: `Sum: <b class="s-q">{r1.sum}</b>. The first number of the query of “it”.` },
+      { stage: "multiply", row: 1, title: "Column 2: the same again", html: `Column 2 = [{r2.a1}, {r2.a2}, {r2.a3}, {r2.a4}]. ptr: {r2.a4} × {r2.b4} = <b>{r2.p4}</b>.` },
+      { stage: "sum", row: 1, title: `Add → ${span("q", "q<sub>2</sub>")}`, html: `Sum: <b class="s-q">{r2.sum}</b>. So q<sub>it</sub> = [{r1.result}, {r2.result}]: the row “it” of Q in the card below.` },
+    ],
+    whatIf: [
+      { label: "Another token: “dog”", set: { b: X[DOG] }, step: 4, html: `x<sub>dog</sub> = [{b1}, {b2}, {b3}, {b4}]. Its query: [{r1.result}, {r2.result}]. Negative: a noun does not look for other nouns. Same matrix, another row of X.` },
+      { label: "Use W_K instead", set: { fn: (rowNow, c) => ({ a: col(W_K, c) }) }, step: 4, html: `The <b>key</b> of “it”: [{r1.result}, {r2.result}]. All zero: the ptr row of W<sub>K</sub> is 0, so “it” offers nothing as a match. It asks, it does not answer.` },
+      { label: "Double W_Q", set: { scaleA: 2 }, step: 4, html: `Every number of the query doubles: [{r1.result}, {r2.result}]. Longer query → bigger scores → sharper attention (section 6, “Long q”).` },
+      { label: "Switch ptr off", set: { zeroB: 3 }, step: 4, html: `Without its only feature, “it” has the query [{r1.result}, {r2.result}]: it asks for nothing, and attention falls back to a plain average.` },
+    ],
+    whatIfReset: "Back to “it” and W_Q",
+    why: [
+      `<b>Why a matrix?</b> It is the simplest learnable map from one vector space to another: every output number is a weighted sum of the inputs.`,
+      `<b>Why three of them?</b> Asking, matching and giving are different jobs. One vector per job.`,
+      `<b>Why no activation here?</b> The softmax that follows is the nonlinearity.`,
+    ],
+    again: [
+      { href: "#steps", label: "Section 3 · Step by step", note: "these q, k and v in action." },
+      { href: "05-02-multi-head-attention-and-transformer-block.html#multi-head", label: "05-02 · Multi-head attention", note: "every head has its own three matrices." },
+      { href: "05-02-multi-head-attention-and-transformer-block.html#cross-attention", label: "05-02 · Cross-attention", note: "Q from one sequence, K and V from another." },
+      { href: `${M01}01-03-matrices.html`, label: "01-03 · Matrices", note: "the matrix product itself." },
+    ],
+  });
+
+  /* 2 · softmax(q · k / √d_k) */
+  const SCORES_IT = SUB.map((i) => dot(Q[IT], K[i]));
+  AiLab.explain($("dk-formula"), {
+    says: `Score every key against the query, <b>divide the scores by √d<sub>k</sub></b>, then turn them into shares of 1.`,
+    readAloud: [{ say: "weights", key: "w" }, "equal", { say: "softmax of", key: "sm" }, { say: "q dot k i", key: "dot" }, "over", { say: "the square root of d k", key: "root" }],
+    symbols: [
+      { symbol: SY.q, name: "query", say: "q", key: "dot", means: "The vector of the token that looks.", example: "q of “it” = [2, 1.4]." },
+      { symbol: SY.k, name: "key of token i", say: "k i", key: "dot", means: "The vector token i offers as a match.", example: "k of “dog” = [2, 0.4]." },
+      { symbol: "·", name: "dot product", say: "dot", key: "dot", means: "Multiply pair by pair, add up. Big when the two point the same way.", example: `<a href="${M01}01-02-dot-product.html">01-02</a>` },
+      { symbol: SY.dk, name: "key size", say: "d k", key: "root", means: "How many numbers a query and a key have.", example: "2 on this page. 64 … 128 in real models." },
+      { symbol: "√", name: "square root", say: "the square root of", key: "root", means: "The number that, times itself, gives what is under it.", example: "√64 = 8. <code>math.sqrt(d_k)</code>." },
+      { symbol: "softmax", name: "softmax", say: "softmax of", key: "sm", means: "Scores → positive shares that add up to 1.", example: `<a href="${M01}01-06-probability-softmax-cross-entropy.html">01-06</a>` },
+    ],
+    symbolsRule: `<b>Reading rule:</b> inside out. First the dot products (one per key), then the division, then softmax over all of them together.`,
+    parts: [
+      { key: "dot", fig: "z", means: "The raw match score of one key. A sum of d<sub>k</sub> products.", depends: "how well q and k line up, and how long they are" },
+      { key: "root", fig: "temp", means: "A fixed number that shrinks every score.", depends: "only the size d<sub>k</sub>. Not learned" },
+      { key: "sm", fig: "exp sum p", means: "Makes the scores positive and lets them share a budget of 1.", depends: "all scores together" },
+      { key: "w", fig: "p", means: "The attention weights: how much of each value gets mixed in.", depends: "the gaps between the scaled scores" },
+    ],
+    buildSteps: [
+      { math: `softmax( ${SY.q} · ${SY.k} )`, caption: "First idea: softmax of the raw scores.", step: 0, key: "dot" },
+      { math: `spread of ${SY.q} · ${SY.k} ≈ √d<sub>k</sub>`, caption: "A dot product adds d_k terms. Add more random terms and the total wanders further: like √d_k." },
+      { math: `<span class="frac"><span>${SY.q} · ${SY.k}</span><span>${SY.root}</span></span>`, caption: "So divide by exactly that. The spread is ≈ 1 again, for any d_k.", step: 1, key: "root" },
+      { math: `${span("neutral", "weights")} = softmax<span class="big">(</span> <span class="frac"><span>${SY.q} · ${SY.k}</span><span>${SY.root}</span></span> <span class="big">)</span>`, caption: "Then softmax as usual.", step: 4, key: "w" },
+    ],
+    figure: { kind: "softmaxFlow", zLabel: "q·k", data: () => ({ z: SCORES_IT, labels: SUB_WORDS, T: Math.SQRT2 }), label: "The scores of the token it against 5 keys: divided by root d k, then softmax",
+      results: [{ token: "top.p", label: "biggest weight", kind: "neutral" }] },
+    steps: [
+      { stage: "logits", title: `${SY.q} · ${SY.k}: the raw scores`, html: `The query of “it” against 5 keys: {label1} {z1}, {label2} {z2}, {label3} {z3}, {label4} {z4}, {label5} {z5}.` },
+      { stage: "temper", title: `÷ ${SY.root}`, html: `Here d<sub>k</sub> = 2, so every score ÷ {T}. “{top}”: {top.z} → {s1}. Dashed = before.` },
+      { stage: "exp", title: "softmax, part 1: exp", html: `The top two are now {gap} apart, so after exp the leader is {ratio}× ahead.` },
+      { stage: "sum", title: "softmax, part 2: the total", html: `All exp values end to end: {total}.` },
+      { stage: "divide", title: "÷ total: the weights", html: `“{top}” gets <b>{top.pct}</b>, “{label3}” {pct3}. Soft: more than one token counts.` },
+    ],
+    whatIf: [
+      { label: "No scaling", set: { T: 1 }, step: 4, html: `Bigger gaps: “{top}” {top.pct.before} → <b>{top.pct}</b>. With d<sub>k</sub> = 2 the difference is small.` },
+      { label: "d_k = 128, no scaling", set: { fn: ({ z }) => ({ z: z.map((value) => value * 8), T: 1 }) }, step: 4, html: `64× more terms per dot product → scores ≈ 8× bigger. “{top}” takes <b>{top.pct}</b>, the rest ≈ 0. Winner takes all: softmax is flat, gradients ≈ 0.` },
+      { label: "d_k = 128, with ÷ √128", set: { fn: ({ z }) => ({ z: z.map((value) => value * 8), T: Math.sqrt(128) }) }, step: 4, html: `The same big scores ÷ {T}: “{top}” is back at <b>{top.pct}</b>. The scale grows with d<sub>k</sub> and cancels the growth.` },
+      { label: "Divide by d_k, not √d_k", set: { fn: ({ z }) => ({ z: z.map((value) => value * 8), T: 128 }) }, step: 4, html: `Too much: all scores ≈ 0, all weights ≈ equal ({pct1}, {pct2}, {pct3} …). Attention would be a plain average.` },
+    ],
+    whatIfReset: "Back to d_k = 2",
+    why: [
+      `<b>Why √d<sub>k</sub> and not d<sub>k</sub>?</b> The spread of a sum of d<sub>k</sub> random terms grows like the square root. Dividing by more would flatten everything.`,
+      `<b>Why care?</b> A saturated softmax has almost no slope, so the weights behind it stop learning (<a href="../03-neural-networks/03-02-activation-functions.html">03-02</a>).`,
+      `<b>It is a temperature.</b> A fixed one, set by the size of the vectors.`,
+    ],
+    again: [
+      { href: "#matrix", label: "Section 5 · The matrix form", note: "the same division, for all tokens at once." },
+      { href: `${M01}01-06-probability-softmax-cross-entropy.html`, label: "01-06 · Temperature", note: "softmax(z / T) with a slider." },
+      { href: "05-03-generating-text.html#decoding", label: "05-03 · Decoding", note: "temperature τ, this time one you choose." },
+    ],
+  });
+
+  /* 3 · Attention(Q, K, V) */
+  AiLab.explain($("att-formula"), {
+    says: `Score every token against every token, turn each row of scores into shares of 1, and use the shares to mix the value vectors.`,
+    readAloud: [{ say: "Attention of Q, K and V", key: "Z" }, "equals", { say: "softmax of", key: "sm" }, { say: "Q times K transpose", key: "QK" }, "over", { say: "the square root of d k", key: "root" }, "times", { say: "V", key: "V" }],
+    symbols: [
+      { symbol: SY.Q, name: "queries matrix", say: "Q", key: "QK", means: "One query per row.", example: "T × d_k. Here 9 × 2." },
+      { symbol: SY.KT, name: "K transpose", say: "K transpose", key: "QK", means: "K flipped: rows become columns. Needed so the shapes fit.", example: `<code>K.T</code> · <a href="${M01}01-03-matrices.html#transpose">01-03</a>` },
+      { symbol: SY.root, name: "scale", say: "the square root of d k", key: "root", means: "The fixed scale from section 4.", example: "√2 = 1.41 here." },
+      { symbol: "softmax", name: "softmax", say: "softmax of", key: "sm", means: "Per <b>row</b>: scores → weights that add up to 1.", example: "<code>softmax(scores, dim=-1)</code>" },
+      { symbol: SY.V, name: "values matrix", say: "V", key: "V", means: "One value per row: what gets mixed.", example: "T × d_v." },
+    ],
+    symbolsRule: `<b>Reading rule:</b> inside out, left to right: Q Kᵀ → ÷ → softmax → · V. Four operations, three matrix shapes: (T × T), (T × T), (T × d<sub>v</sub>).`,
+    parts: [
+      { key: "QK", fig: "score Q K", means: "The T × T table of raw scores. Cell (i, j) = q<sub>i</sub> · k<sub>j</sub>.", depends: "Q and K, so X and two projection matrices" },
+      { key: "root", fig: "score", means: "Keeps the scores in a range where softmax stays soft.", depends: "d<sub>k</sub> only" },
+      { key: "sm", fig: "w", means: "Each row becomes attention weights.", depends: "the scores of that one row" },
+      { key: "V", fig: "z", means: "The content. Row i of the result = Σ<sub>j</sub> w<sub>ij</sub> v<sub>j</sub>.", depends: "X and W<sub>V</sub>" },
+      { key: "Z", symbol: span("pred", "Z"), fig: "z", means: "The output: one new vector per token.", depends: "everything above" },
+    ],
+    buildSteps: [
+      { math: `scores<sub>i</sub> = [${span("q", "q<sub>i</sub>")} · ${span("k", "k<sub>1</sub>")}, …, ${span("q", "q<sub>i</sub>")} · ${span("k", "k<sub>T</sub>")}]`, caption: "Section 3: one query against all keys.", key: "QK" },
+      { math: `${SY.Q} ${SY.KT}`, caption: "All queries against all keys: one matrix product gives the whole T × T table.", step: 0, key: "QK" },
+      { math: `<span class="frac"><span>${SY.Q} ${SY.KT}</span><span>${SY.root}</span></span>`, caption: "Scale every cell.", step: 1, key: "root" },
+      { math: `softmax<span class="big">(</span> <span class="frac"><span>${SY.Q} ${SY.KT}</span><span>${SY.root}</span></span> <span class="big">)</span>`, caption: "Softmax on each row: the attention weights (the heatmap).", step: 2, key: "sm" },
+      { math: `softmax<span class="big">(</span> <span class="frac"><span>${SY.Q} ${SY.KT}</span><span>${SY.root}</span></span> <span class="big">)</span> ${SY.V}`, caption: "Weights × values: every row mixes the value vectors.", step: 3, key: "V" },
+    ],
+    figure: tableFigure(["qk", "scale", "softmax", "blend"]),
+    steps: [
+      { stage: "qk", title: `${SY.Q} ${SY.KT}: every query · every key`, html: `25 dot products in one matrix product. Row “it”, column “dog”: <b>{raw_dog}</b>, the biggest of its row.` },
+      { stage: "scale", title: `÷ ${SY.root}`, html: `Every cell ÷ {root}. “it” → “dog”: {raw_dog} → <b>{sc_dog}</b>.` },
+      { stage: "softmax", title: "softmax, row by row", html: `Each row now adds up to 1. “it” puts <b>{w_dog}</b> on “dog”, {w_ball} on “ball”, {w_self} on itself. White = 1.` },
+      { stage: "blend", title: `· ${SY.V}: mix the values`, html: `Row “it”: {w_dog} · v<sub>dog</sub> + {w_ball} · v<sub>ball</sub> + … = <b class="s-pred">[{z1}, {z2}]</b>. The new vector of “it”, mostly dog.` },
+    ],
+    whatIf: [
+      { label: "Causal mask on", set: { masked: true, row: 1 }, step: 2, html: `Above the diagonal every weight is 0. Follow “chased”: it can no longer see “ball”, so its weight on “dog” goes from {w_dog.free} to <b>{w_dog}</b>. “dog” (first here) can only look at itself. Section 7.` },
+      { label: "No ÷ √d_k", set: { noScale: true }, step: 2, html: `Bigger scores, sharper rows: “it” → “dog” {w_dog.before} → <b>{w_dog}</b>.` },
+      { label: "No projections: Q = K = V = X", set: { plain: true }, step: 2, html: `The 04-03 toy. A vector matches <b>itself</b> best: “it” puts {w_self} on itself and only {w_dog} on “dog”. Similar ≠ relevant (section 8).` },
+      { label: "Follow “chased”", set: { row: 1 }, step: 3, html: `An action looks for who and what: its top weight is on “{top}” ({top.w}). Its new vector: [{z1}, {z2}].` },
+    ],
+    whatIfReset: "Back to the lesson's table",
+    why: [
+      `<b>Why matrices?</b> All T tokens in one go, on a GPU. No loop, no waiting for the previous token: this is what made Transformers fast to train.`,
+      `<b>Why softmax, not a hard pick?</b> A soft mix has a slope everywhere, so gradient descent can learn the projections.`,
+      `<b>Why a weighted average?</b> The output stays between the values (section 6): attention moves information, it does not invent it.`,
+    ],
+    again: [
+      { href: "#mask", label: "Section 7 · The causal mask", note: "one more step between ÷ and softmax." },
+      { href: "05-02-multi-head-attention-and-transformer-block.html#multi-head", label: "05-02 · Multi-head attention", note: "this formula, h times in parallel." },
+      { href: "05-02-multi-head-attention-and-transformer-block.html#cross-attention", label: "05-02 · Cross-attention", note: "the same formula with K and V from another sequence." },
+      { href: "../06-using-llms/06-05-semantic-search-and-rag.html", label: "06-05 · Semantic search", note: "the same idea outside the model: score a query against stored keys, return the best values." },
+    ],
+  });
+
+  /* 4 · the causal mask */
+  AiLab.explain($("mk-formula"), {
+    says: `Compute the scores as before, but replace every score for a <b>later</b> token by −∞. Softmax then gives those tokens a weight of exactly 0.`,
+    readAloud: [
+      [{ say: "s i j", key: "s" }, "equals", { say: "q i dot k j over root d k, if j is at most i", key: "keep" }],
+      [{ say: "s i j", key: "s" }, "equals", { say: "minus infinity, if j is greater than i", key: "inf" }],
+      [{ say: "w i", key: "w" }, "equals", { say: "softmax of", key: "sm" }, "row i of s"],
+    ],
+    symbols: [
+      { symbol: SY.s, name: "score", say: "s i j", key: "s", means: "The score of token i for token j.", example: "<code>scores[i][j]</code>" },
+      { symbol: `<span class="s-neutral">▫<sub>ij</sub></span>`, name: "two subscripts", say: "… i j", means: "Row i, column j. i = who looks, j = who is looked at.", example: "A 2-D array index." },
+      { symbol: "j ≤ i", name: "at most", say: "j is at most i", key: "keep", means: "Token j is token i itself, or earlier.", example: "The diagonal and everything left of it." },
+      { symbol: SY.inf, name: "minus infinity", say: "minus infinity", key: "inf", means: "Smaller than any number. e<sup>−∞</sup> = 0.", example: `<code>float("-inf")</code>` },
+      { symbol: SY.w, name: "weights of token i", say: "w i", key: "w", means: "One row of attention weights.", example: "Adds up to 1." },
+    ],
+    symbolsRule: `<b>Reading rule:</b> a formula with “if” is an if / else. Pick the line whose condition is true for this cell.`,
+    parts: [
+      { key: "keep", symbol: "j ≤ i", fig: "score", means: "The past and the token itself: the normal score.", depends: "q<sub>i</sub>, k<sub>j</sub>, d<sub>k</sub>" },
+      { key: "inf", symbol: `j &gt; i: ${span("loss", "−∞")}`, fig: "inf", means: "The future: a score that can never win.", depends: "only the positions i and j, never the content" },
+      { key: "sm", fig: "w", means: "Shares the full 1 among the allowed tokens.", depends: "the allowed scores of row i" },
+      { key: "w", fig: "w sum", means: "Row i's attention weights. 0 on every later token.", depends: "the row's scores and the mask" },
+    ],
+    buildSteps: [
+      { math: `${SY.s} = <span class="frac"><span>${span("q", "q<sub>i</sub>")} · ${span("k", "k<sub>j</sub>")}</span><span>${SY.root}</span></span>`, caption: "The scaled scores, every cell.", step: 0, key: "keep" },
+      { math: `w<sub>ij</sub> = 0 &nbsp;if j &gt; i &nbsp;✗`, caption: "First idea: zero the future weights after softmax. Then a row no longer adds up to 1." },
+      { math: `${SY.s} = ${SY.inf} &nbsp;if j &gt; i`, caption: "Better: make those scores −∞ before softmax.", step: 1, key: "inf" },
+      { math: `${SY.w} = softmax(row i of s)`, caption: "e^−∞ = 0, so the future gets exactly 0 and the rest share the full 1.", step: 2, key: "w" },
+    ],
+    figure: tableFigure(["scores", "mask", "softmax", "sum"], { masked: true, row: 1 }),
+    steps: [
+      { stage: "scores", title: "The scores, before the mask", html: `The same 5 × 5 table as in section 5. Row “{word}” can still see the tokens after it.` },
+      { stage: "mask", title: `Above the diagonal: ${SY.inf}`, html: `Row “{word}” has {hidden} later token(s). Their scores are now −∞. The rest is untouched.` },
+      { stage: "softmax", title: "softmax, row by row", html: `Future cells: exactly 0. “{word}” spreads its weight over what is left: {w_dog} on “dog”, {w_self} on itself. The first row has one choice: itself.` },
+      { stage: "sum", title: "Check: every row adds up to 1", html: `Row “{word}”: Σ = <b>{sum}</b>. Nothing leaked, nothing got lost.` },
+    ],
+    whatIf: [
+      { label: "Mask after softmax instead", set: { after: true }, step: 3, html: `Zero the future weights <b>after</b> softmax: row “{word}” adds up to only <b>{sum}</b>. The other {lost} sat on tokens it may not see, and is gone. Rows near the top lose most.` },
+      { label: "No mask (encoder, BERT)", set: { masked: false }, step: 3, html: `Every token sees both ways. “{word}” puts {fut} of its weight on <b>later</b> tokens. Good for understanding a finished text, useless for writing one left to right.` },
+      { label: "Row “dog” (first token)", set: { row: 0 }, step: 2, html: `{hidden} later tokens, all masked. One score left → weight <b>{w_self}</b> on itself, whatever the score is.` },
+      { label: "Row “hungry” (last token)", set: { row: 4 }, step: 2, html: `The last token has no future: nothing is masked for it. It is the row that predicts the next token (05-03).` },
+    ],
+    whatIfReset: "Back to the row of “chased”",
+    why: [
+      `<b>Why before softmax?</b> So the weights that are left still add up to 1.`,
+      `<b>Why does training need it?</b> One pass predicts the next token at every position. Without the mask, position i would just read token i + 1.`,
+      `<b>Why is it free?</b> The mask depends on positions only: one fixed triangle, the same for every text.`,
+    ],
+    again: [
+      { href: "05-03-generating-text.html", label: "05-03 · Generating text", note: "left-to-right generation, and the KV cache the mask makes possible." },
+      { href: "05-02-multi-head-attention-and-transformer-block.html#enc-dec", label: "05-02 §7 · Encoder-decoder", note: "the decoder is masked, the encoder is not, cross-attention is not." },
+      { href: "#sparse", label: "Section 9 · Sparse attention", note: "a mask that also hides most of the past." },
+    ],
+  });
+
+  AiLab.wireAnimations();
+</script>
+</body>
+</html>

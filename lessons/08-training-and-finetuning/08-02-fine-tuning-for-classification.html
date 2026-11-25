@@ -1,0 +1,1357 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>08-02 · Fine-tuning BERT for classification</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Class colors (global variables from style.css): --vec2 (deep teal) = positive / class A, --neg (amber) = negative / class B. */
+    .c-pos { --c: var(--vec2); } .s-pos { color: var(--vec2); font-weight: 700; }
+    .c-neg { --c: var(--neg); } .s-neg { color: var(--neg); font-weight: 700; }
+    .stage svg { user-select: none; -webkit-user-select: none; }
+    .mono { font-family: var(--mono); }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    pre .k-data { color: var(--data); } pre .k-param { color: var(--param); } pre .k-pred { color: var(--pred); } pre .k-loss { color: var(--loss); }
+    pre .k-grad { color: var(--grad); } pre .k-dim { color: var(--text-dim); } pre .k-set { color: var(--neutral); font-weight: 700; }
+    .args td:first-child, .args td:nth-child(2) { font: 13px var(--mono); white-space: nowrap; }
+    .args td, .args th { padding: 6px 8px; font-size: 14px; }
+    .ok { color: var(--pred); font-weight: 700; } .no { color: var(--loss); font-weight: 700; }
+    .slip { border-left-color: var(--loss); }
+    .slip > strong:first-child::before { content: "Book slip  "; color: var(--loss); font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+    .flow-title { font: 700 12px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text-dim); margin: 10px 0 0; }
+
+    .hbars { display: grid; gap: 6px; margin: 8px 0; }
+    .hbars > div { display: grid; grid-template-columns: minmax(6.5em, auto) minmax(0, 1fr) 4.6em; gap: 8px; align-items: center; font: 13px var(--mono); }
+    .hbars .track { height: 14px; border-radius: 7px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .hbars .track i { display: block; height: 100%; width: 0; background: var(--c, var(--pred)); border-radius: 7px; transition: width .35s; }
+    .hbars b { text-align: right; color: var(--c, var(--pred)); }
+    .hbars span { color: var(--c, var(--text)); font-weight: 700; overflow-wrap: anywhere; }
+
+    /* 1 + 3. the layer strip */
+    .strip { display: grid; grid-template-columns: repeat(15, minmax(0, 1fr)); gap: 3px; margin: 10px 0 4px; }
+    .lay { border: 2px solid var(--param); border-radius: 6px; padding: 10px 0; text-align: center; font: 700 12px var(--mono); color: var(--param);
+      background: color-mix(in srgb, var(--param) 12%, transparent); transition: box-shadow .2s, background .2s, opacity .2s; }
+    .lay.frozen { border-style: dashed; border-color: var(--neutral); color: var(--neutral); background: transparent; }
+    .lay.fwd { box-shadow: 0 0 0 3px var(--data); background: color-mix(in srgb, var(--data) 30%, transparent); }
+    .lay.bwd { box-shadow: 0 0 0 3px var(--grad); background: color-mix(in srgb, var(--grad) 35%, transparent); }
+    .strip-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--text-dim); }
+    .fr-pt { fill: var(--pred); stroke: var(--bg-sunken); stroke-width: 2; }
+    .fr-lab { font: 700 12px var(--mono); fill: var(--pred); }
+    .fr-now { stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 5 4; }
+
+    /* 2. dynamic padding */
+    .pad-rows { display: grid; gap: 5px; margin: 8px 0; }
+    .pad-rows > div { display: flex; height: 18px; border-radius: 5px; overflow: hidden; background: var(--bg-sunken); border: 1px solid var(--line); }
+    .pad-rows i { display: block; height: 100%; transition: width .4s; }
+    .pad-rows .real { background: var(--data); } .pad-rows .padd { background: repeating-linear-gradient(45deg, var(--line) 0 4px, transparent 4px 8px); }
+
+    /* 4. SetFit */
+    .sf-pos { stroke: var(--pred); stroke-width: 1.3; opacity: .55; }
+    .sf-negl { stroke: var(--loss); stroke-width: 1; stroke-dasharray: 3 4; opacity: .4; }
+    .sf-pt { stroke: var(--bg-sunken); stroke-width: 2; }
+    .sf-n { font: 700 11px var(--mono); fill: #0d1117; pointer-events: none; }
+    .sf-line { stroke: var(--param); stroke-width: 3; stroke-linecap: round; }
+    .sf-new { fill: var(--bg-sunken); stroke: var(--text); stroke-width: 2.5; }
+    .sf-list { list-style: none; margin: 6px 0; padding: 0; font-size: 13.5px; display: grid; gap: 2px; }
+    .sf-list b { font-family: var(--mono); }
+
+    /* 5. MLM */
+    .mk { display: grid; gap: 4px; margin: 8px 0; }
+    .mk > div { display: grid; grid-template-columns: 4.6em repeat(var(--n), minmax(3.3em, 1fr)); gap: 3px; align-items: center; font: 12px var(--mono); min-width: calc(4.6em + var(--n) * 3.4em); }
+    .mk .h { color: var(--text-dim); font-weight: 700; }
+    .mk span.c { text-align: center; padding: 3px 2px; border-radius: 5px; border: 1.5px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mk .orig { border-color: var(--data); color: var(--data); }
+    .mk .m-mask { background: color-mix(in srgb, var(--loss) 22%, transparent); border-color: var(--loss); color: var(--loss); font-weight: 700; }
+    .mk .m-rand { background: color-mix(in srgb, var(--neg) 22%, transparent); border-color: var(--neg); color: var(--neg); font-weight: 700; }
+    .mk .m-same { border-color: var(--pred); color: var(--pred); font-weight: 700; }
+    .mk .lab-on { border-color: var(--pred); color: var(--pred); font-weight: 700; }
+    .mk .dim { opacity: .4; }
+    .fm { list-style: none; margin: 6px 0; padding: 0; font: 14px var(--mono); display: grid; gap: 4px; }
+    .fm li { padding: 4px 10px; border-left: 4px solid var(--c); background: var(--bg-sunken); border-radius: 0 8px 8px 0; }
+    .fm b { color: var(--c); }
+
+    /* 6. NER */
+    .tag { display: inline-block; font: 700 11.5px var(--mono); padding: 1px 6px; border-radius: 99px; border: 1.5px solid var(--c, var(--line)); color: var(--c, var(--text-dim));
+      background: color-mix(in srgb, var(--c, transparent) 14%, transparent); white-space: nowrap; }
+    .t-PER { --c: var(--data); } .t-ORG { --c: var(--param); } .t-LOC { --c: var(--pred); } .t-MISC { --c: var(--grad); } .t-skip { --c: var(--loss); }
+    .al { display: grid; gap: 5px; margin: 8px 0; }
+    .al > div { display: grid; grid-template-columns: 5.2em repeat(var(--n), minmax(3.6em, 1fr)); gap: 3px; align-items: center; font: 12px var(--mono); min-width: calc(5.2em + var(--n) * 3.7em); }
+    .al .h { color: var(--text-dim); font-weight: 700; }
+    .al span.c { text-align: center; padding: 3px 2px; border-radius: 5px; border: 1.5px solid var(--line); white-space: nowrap; }
+    .al .w { border-color: var(--data); color: var(--data); font-weight: 700; }
+    .al .hid { visibility: hidden; }
+    .al .cur { box-shadow: 0 0 0 2px var(--text); }
+    .sq td, .sq th { padding: 5px 6px; font: 12.5px var(--mono); text-align: center; }
+    .sq td.bad { background: color-mix(in srgb, var(--loss) 20%, transparent); }
+    .pair .flow { gap: 5px; } .pair .flow .box { min-width: 0; padding: 6px 8px; font-size: 13.5px; }
+    .ent { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; font-size: 13.5px; align-items: center; }
+
+    /* page-local explainer figures (panelFigure) */
+    .pf { font: 13px var(--mono); padding: 4px; }
+    .pf [data-fig] { transition: opacity .15s; }
+    .pf.ex-dim [data-fig]:not(.ex-glow) { opacity: .18; }
+    .pf-off { visibility: hidden; }
+    .pf-new { animation: pop-in .5s cubic-bezier(.2,.9,.3,1.2) both; }
+    .pf .hbars > div { grid-template-columns: 5.6em minmax(0, 1fr) 4.2em; }
+    .pf .sum { margin: 8px 0 0; padding-top: 6px; border-top: 1px solid var(--line); text-align: right; font-size: 14px; }
+    .pf .toks2 { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 10px; }
+    .pf .toks2 span { padding: 3px 7px; border-radius: 6px; border: 1.5px solid var(--line); font-weight: 700; }
+    .pf .toks2 .mm { border-color: var(--loss); color: var(--loss); background: color-mix(in srgb, var(--loss) 18%, transparent); }
+
+    @media (max-width: 640px) {
+      .flow.stack-sm { flex-direction: column; flex-wrap: nowrap; gap: 2px; }
+      .flow.stack-sm .arrow { font-size: 0; line-height: 1; }
+      .flow.stack-sm .arrow::after { content: "↓"; font-size: 20px; }
+      .strip { gap: 2px; } .lay { font-size: 9.5px; padding: 9px 0; border-width: 1.5px; }
+      .fr-lab { font-size: 16px; } .sf-n { font-size: 14px; }
+      .args td:first-child, .args td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; }
+      .sq td, .sq th { padding: 4px 2px; font-size: 10.5px; }
+    }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="08-01-creating-text-embedding-models.html">08-01 Embedding models</a>
+  <a href="08-02-fine-tuning-for-classification.html">08-02 Fine-tune BERT</a>
+  <a href="08-03-fine-tuning-generation-models.html">08-03 Fine-tune LLMs</a>
+  <a href="08-04-preference-tuning-and-evaluation.html">08-04 Preference tuning</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 08 · Lesson 02 · ~60 min · book ch 11</span>
+  <h1>Fine-tuning BERT for classification</h1>
+  <p class="lede">In <a href="../06-using-llms/06-01-text-classification.html">06-01</a> the models stayed <b>frozen</b>: you only used them.
+    Now the weights <b>move</b>. Four ways to fine-tune a representation model, from "lots of labels" to "no labels", from one label per text to one label per token.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">text · tokens (data)</span>
+    <span class="chip c-param">trainable weights</span>
+    <span class="chip c-neutral">frozen weights · settings</span>
+    <span class="chip c-pred">logits · predicted label (output)</span>
+    <span class="chip c-loss">loss · [MASK]</span>
+    <span class="chip c-grad">gradient · η learning rate</span>
+    <span class="chip c-pos">class: positive</span>
+    <span class="chip c-neg">class: negative</span>
+  </div>
+
+  <div class="grid">
+    <a class="card" href="#supervised" style="text-decoration: none; color: inherit"><h4>1–3 · Supervised</h4><p class="small">Many labels. Train BERT + a head together. What if you freeze layers?</p></a>
+    <a class="card" href="#setfit" style="text-decoration: none; color: inherit"><h4>4 · Few-shot (SetFit)</h4><p class="small">16 labels per class. Contrastive learning does the heavy lifting.</p></a>
+    <a class="card" href="#mlm" style="text-decoration: none; color: inherit"><h4>5 · Continued pretraining</h4><p class="small">No labels. Masked language modeling on your own texts.</p></a>
+    <a class="card" href="#ner" style="text-decoration: none; color: inherit"><h4>6 · NER</h4><p class="small">One label <b>per token</b>: find people, places, organizations.</p></a>
+  </div>
+
+  <!-- ─────────────────────────────── 1. Supervised -->
+  <h2 id="supervised">1. Frozen vs fine-tuned</h2>
+  <p>A <b>task-specific model</b> = a pretrained BERT + a small <b>classification head</b> (one linear layer) on top.
+    Chapter 4 (<a href="../06-using-llms/06-01-text-classification.html#embeddings">06-01</a>) kept BERT frozen and trained only a classifier on its outputs.
+    Fine-tuning lets the <b>backward pass</b> (<a href="../03-neural-networks/03-04-backpropagation.html">03-04</a>) run through BERT too: head and BERT are updated <b>jointly</b>.</p>
+
+  <div class="card">
+    <div class="btn-row pick" id="fz-pick" style="--pick: var(--param)">
+      <button data-fz="head">frozen BERT · train the head only</button>
+      <button data-fz="all">fine-tune everything</button>
+      <button data-fz="top2">freeze blocks 0–9</button>
+    </div>
+    <div class="strip" id="fz-strip"></div>
+    <div class="strip-key"><span><b class="s-param">■</b> trainable</span><span><b class="s-neutral">▫</b> frozen</span><span><b class="s-data">■</b> forward pass</span><span><b class="s-grad">■</b> backward pass (gradients)</span></div>
+    <p class="muted small">E = embedding layers · 0 – 11 = the 12 encoder blocks of BERT base · P = pooler · H = classification head</p>
+    <div class="btn-row"><button class="primary" id="fz-run">▶ Play one training step</button><button id="fz-replay">↻ Replay</button><button id="fz-reset">↺ Reset</button></div>
+    <div class="readout"><span>trainable weights <b class="s-param" id="fz-n"></b></span><span>book F1 <b class="s-pred" id="fz-f1"></b></span></div>
+    <p class="status" id="fz-status"></p>
+  </div>
+  <div class="callout why">
+    <strong>The trade-off</strong>
+    <b>Accuracy:</b> a frozen BERT gives general-purpose features. A fine-tuned BERT reshapes its features <b>for this task</b>, so head and body learn from each other.
+    <b>Speed:</b> the forward pass always runs through all layers. The backward pass only has to reach the <b>lowest trainable layer</b>, and only trainable weights need gradient memory and updates. Fewer trainable layers = faster and cheaper steps, lower score.
+  </div>
+
+  <!-- ─────────────────────────────── 2. Trainer -->
+  <h2 id="trainer">2. Fine-tune BERT with the Hugging Face Trainer</h2>
+  <p>Data: <b>Rotten Tomatoes</b>, 5,331 positive + 5,331 negative movie reviews (8,530 train · 1,066 validation · 1,066 test). Model: <code>bert-base-cased</code>, pretrained on English Wikipedia and a large set of unpublished books.</p>
+<pre><code><span class="k-dim">from</span> datasets <span class="k-dim">import</span> load_dataset
+<span class="k-dim">from</span> transformers <span class="k-dim">import</span> AutoTokenizer, AutoModelForSequenceClassification
+
+tomatoes = load_dataset(<span class="k-data">"rotten_tomatoes"</span>)
+train_data, test_data = tomatoes[<span class="k-data">"train"</span>], tomatoes[<span class="k-data">"test"</span>]
+
+model_id = <span class="k-data">"bert-base-cased"</span>
+<span class="k-param">model</span> = AutoModelForSequenceClassification.from_pretrained(model_id, num_labels=<span class="k-set">2</span>)
+tokenizer = AutoTokenizer.from_pretrained(model_id)</code></pre>
+  <ul>
+    <li><code>AutoModelForSequenceClassification</code> = BERT + a classification head for <b>whole texts</b> ("sequence").</li>
+    <li><code>num_labels=2</code> sizes the head: 768 inputs → 2 outputs (negative, positive). It must be known <b>before</b> the head is created.</li>
+    <li>You will see a warning: "Some weights … <code>classifier.weight</code>, <code>classifier.bias</code> … are newly initialized". Correct: BERT is pretrained, the head is <b>random</b>. That is why you must train before predicting.</li>
+  </ul>
+
+  <h3 id="collator">Tokenize, then pad per batch</h3>
+<pre><code><span class="k-dim">from</span> transformers <span class="k-dim">import</span> DataCollatorWithPadding
+
+data_collator = DataCollatorWithPadding(tokenizer=tokenizer)   <span class="k-dim"># pad to the longest sequence in the batch</span>
+
+<span class="k-dim">def</span> preprocess_function(examples):
+    <span class="k-dim">"""Tokenize input data"""</span>
+    <span class="k-dim">return</span> tokenizer(examples[<span class="k-data">"text"</span>], truncation=True)
+
+tokenized_train = train_data.map(preprocess_function, batched=True)
+tokenized_test = test_data.map(preprocess_function, batched=True)</code></pre>
+  <div class="card">
+    <div class="btn-row pick" id="pd-pick">
+      <button data-pd="dynamic">DataCollatorWithPadding · longest in the batch</button>
+      <button data-pd="max">pad everything to 512</button>
+    </div>
+    <div class="pad-rows" id="pd-rows"></div>
+    <p class="status" id="pd-status"></p>
+    <div class="btn-row"><button id="pd-next">↻ Next batch</button><button id="pd-reset">↺ Reset</button></div>
+    <p class="muted small"><b class="s-data">■</b> real tokens · hatched = <code>[PAD]</code>. A batch must be a rectangle (one tensor), so short texts are filled up. The collator also builds the <code>attention_mask</code> (1 = real, 0 = pad).</p>
+  </div>
+  <div class="table-scroll"><table class="args">
+    <tr><th>Piece</th><th>Argument</th><th>Meaning</th></tr>
+    <tr><td>tokenizer(…)</td><td>truncation=True</td><td>Cut texts longer than the model's maximum (512 tokens for BERT). No padding here: that happens per batch.</td></tr>
+    <tr><td>.map(fn)</td><td>batched=True</td><td>Call the function with many rows at once (<code>examples["text"]</code> is a list). Much faster with fast tokenizers. Adds the columns <code>input_ids</code>, <code>token_type_ids</code>, <code>attention_mask</code>.</td></tr>
+    <tr><td>DataCollatorWithPadding</td><td>tokenizer</td><td>A <b>data collator</b> turns a list of rows into one batch. This one pads to the longest row <b>of that batch</b> ("dynamic padding"). Other collators also change the data (masking, section 5).</td></tr>
+  </table></div>
+
+  <h3 id="metrics">The metric: F1</h3>
+<pre><code><span class="k-dim">import</span> numpy <span class="k-dim">as</span> np
+<span class="k-dim">from</span> datasets <span class="k-dim">import</span> load_metric
+
+<span class="k-dim">def</span> compute_metrics(eval_pred):
+    <span class="k-dim">"""Calculate F1 score"""</span>
+    <span class="k-pred">logits</span>, labels = eval_pred
+    <span class="k-pred">predictions</span> = np.argmax(<span class="k-pred">logits</span>, axis=-1)
+
+    load_f1 = load_metric(<span class="k-data">"f1"</span>)
+    f1 = load_f1.compute(predictions=<span class="k-pred">predictions</span>, references=labels)[<span class="k-data">"f1"</span>]
+    <span class="k-dim">return</span> {<span class="k-data">"f1"</span>: f1}</code></pre>
+  <ul>
+    <li>The Trainer calls it after each evaluation with <code>eval_pred</code> = (<span class="s-pred">logits</span> of shape [n, 2], true labels of shape [n]).</li>
+    <li><code>np.argmax(logits, axis=-1)</code>: the index of the larger of the two scores = the predicted class.</li>
+    <li>Return a dict. Every key shows up in the logs with the prefix <code>eval_</code>. Add accuracy, precision … as you like: watching them during training is how you spot <a href="../02-classic-ml/02-05-overfitting-and-regularization.html">overfitting</a>.</li>
+  </ul>
+  <div class="formula" id="f1-formula">
+    <span class="eq"><span class="s-pred" data-sym="f1">F1</span> = <span class="frac"><span>2 · <span class="s-data" data-sym="P">P</span> · <span class="s-param" data-sym="R">R</span></span><span><span class="s-data">P</span> + <span class="s-param">R</span></span></span></span>
+    <span class="eq"><span class="s-data" data-sym="P">P</span> = <span class="frac"><span data-sym="tp">TP</span><span><span>TP</span> + <span class="s-loss" data-sym="fp">FP</span></span></span></span>
+    <span class="eq"><span class="s-param" data-sym="R">R</span> = <span class="frac"><span>TP</span><span><span>TP</span> + <span class="s-loss" data-sym="fn">FN</span></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt>TP</dt><dd>true positives: predicted positive, really positive.</dd>
+    <dt class="s-loss">FP · FN</dt><dd>false positives (false alarms) · false negatives (misses).</dd>
+    <dt class="s-data">P</dt><dd>precision: of everything I flagged, how much was right?</dd>
+    <dt class="s-param">R</dt><dd>recall: of everything I should have found, how much did I find?</dd>
+    <dt class="s-pred">F1</dt><dd>one number that is high only when <b>both</b> are high. First met in <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html">02-06</a> and <a href="../06-using-llms/06-01-text-classification.html#evaluate">06-01</a>.</dd>
+  </dl>
+
+  <h3 id="trainer-args">TrainingArguments and Trainer</h3>
+<pre><code><span class="k-dim">from</span> transformers <span class="k-dim">import</span> TrainingArguments, Trainer
+
+training_args = TrainingArguments(
+    <span class="k-data">"model"</span>,
+    learning_rate=<span class="k-grad">2e-5</span>,
+    per_device_train_batch_size=<span class="k-set">16</span>,
+    per_device_eval_batch_size=<span class="k-set">16</span>,
+    num_train_epochs=<span class="k-set">1</span>,
+    weight_decay=<span class="k-set">0.01</span>,
+    save_strategy=<span class="k-data">"epoch"</span>,
+    report_to=<span class="k-data">"none"</span>
+)
+
+trainer = Trainer(
+    model=<span class="k-param">model</span>,
+    args=training_args,
+    train_dataset=tokenized_train,
+    eval_dataset=tokenized_test,
+    tokenizer=tokenizer,
+    data_collator=data_collator,
+    compute_metrics=compute_metrics,
+)
+trainer.train()
+trainer.evaluate()
+<span class="k-dim"># {'eval_loss': 0.3663, 'eval_f1': 0.8492, 'eval_runtime': 4.5792,
+#  'eval_samples_per_second': 232.791, 'eval_steps_per_second': 14.631, 'epoch': 1.0}</span></code></pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>Piece</th><th>Argument</th><th>Meaning</th></tr>
+    <tr><td>TrainingArguments</td><td>"model"</td><td><code>output_dir</code>: the folder for checkpoints.</td></tr>
+    <tr><td></td><td>learning_rate=2e-5</td><td><span class="s-grad">η</span> = 0.00002, the peak step size. Small on purpose: the pretrained weights are good; nudge them, do not wreck them. (Default 5e-5.)</td></tr>
+    <tr><td></td><td>per_device_train_batch_size=16</td><td>Reviews per step, per GPU. 8,530 ÷ 16 → <b>534 steps</b> in one epoch.</td></tr>
+    <tr><td></td><td>per_device_eval_batch_size=16</td><td>Reviews per step during evaluation.</td></tr>
+    <tr><td></td><td>num_train_epochs=1</td><td>One pass over the training set.</td></tr>
+    <tr><td></td><td>weight_decay=0.01</td><td>Each step also shrinks the weights a little toward 0: regularization against overfitting (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html">02-05</a>). The optimizer is AdamW; the "W" is this decay.</td></tr>
+    <tr><td></td><td>save_strategy="epoch"</td><td>Save a checkpoint at the end of every epoch (default: every 500 steps).</td></tr>
+    <tr><td></td><td>report_to="none"</td><td>No logging to external trackers (Weights &amp; Biases, TensorBoard …).</td></tr>
+    <tr><td>Trainer</td><td>model, args</td><td>What to train, and how.</td></tr>
+    <tr><td></td><td>train_dataset, eval_dataset</td><td>The tokenized splits. The book evaluates on the <b>test</b> split.</td></tr>
+    <tr><td></td><td>tokenizer</td><td>Saved next to the checkpoints, and used by the default collator.</td></tr>
+    <tr><td></td><td>data_collator</td><td>How rows become a batch.</td></tr>
+    <tr><td></td><td>compute_metrics</td><td>Your metric function.</td></tr>
+    <tr><td>trainer.train()</td><td></td><td>The loop of <a href="../03-neural-networks/03-05-training-loop-in-pytorch.html">03-05</a>: batch → forward → loss → backward → optimizer step, 534 times. (The book's listing leaves this line out before <code>evaluate()</code>; it is needed.)</td></tr>
+    <tr><td>trainer.evaluate()</td><td></td><td>Runs the eval set once. <code>eval_loss</code> = mean cross-entropy · <code>eval_f1</code> = your metric · the rest is speed.</td></tr>
+  </table></div>
+
+  <p>Where does the loss come from? You never wrote one. A <code>…ForSequenceClassification</code> model computes it itself when the batch has a <code>labels</code> column: <b>cross-entropy over the classes</b>.</p>
+  <div class="formula" id="ce-formula">
+    <span class="eq"><span class="s-loss" data-sym="L">L</span> = <span data-sym="neg">−</span> <span data-sym="log">log</span> <span class="s-pred" data-sym="pc">p<sub>correct</sub></span></span>
+    <span class="eq"><span class="s-pred" data-sym="p">p<sub>k</sub></span> = <span class="frac"><span>e<sup><span class="s-pred" data-sym="z">z<sub>k</sub></span></sup></span><span><span class="big s-neutral" data-sym="sum">Σ</span><sub>j</sub> e<sup><span class="s-pred">z<sub>j</sub></span></sup></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">z<sub>k</sub></dt><dd>the head's raw score (logit) for class k. Two classes → two logits.</dd>
+    <dt class="s-pred">p<sub>k</sub></dt><dd>softmax turns the logits into probabilities that add up to 1.</dd>
+    <dt class="s-pred">p<sub>correct</sub></dt><dd>the probability on the true label of this review.</dd>
+    <dt class="s-loss">L</dt><dd>0 when the model is sure and right; large when it is sure and wrong. Averaged over the batch.</dd>
+  </dl>
+  <div class="callout book">
+    <strong>The result</strong>
+    F1 <b>0.85</b> after one epoch, a couple of minutes on a GPU. The ready-made task-specific model of chapter 4 scored 0.80 on the same test set. Fine-tuning on <b>your</b> data beats a model that was fine-tuned on someone else's.
+  </div>
+  <div class="callout slip">
+    <strong>Version notes (checked against this course's venv, transformers 5.x)</strong>
+    <b>1.</b> <code>datasets.load_metric</code> was removed. Use <code>import evaluate; evaluate.load("f1")</code> (same <code>.compute(predictions=…, references=…)</code>), and load it once, outside the function.<br>
+    <b>2.</b> <code>Trainer(tokenizer=…)</code> is now <code>Trainer(processing_class=tokenizer)</code>.<br>
+    <b>3.</b> The book says "a task-specific model similar to the one we used in Chapter 2" and "as we did in Chapter 2". It means <b>chapter 4</b> (text classification).
+  </div>
+
+  <!-- ─────────────────────────────── 3. Freezing -->
+  <h2 id="freezing">3. Freezing layers: the experiment</h2>
+  <p>Same model, same data, same arguments. Only change: which weights may move. First, look at what is inside:</p>
+<pre><code><span class="k-dim">for</span> name, param <span class="k-dim">in</span> <span class="k-param">model</span>.named_parameters():
+    print(name)
+
+<span class="k-dim"># bert.embeddings.word_embeddings.weight            index 0
+# bert.embeddings.position_embeddings.weight
+# bert.embeddings.token_type_embeddings.weight
+# bert.embeddings.LayerNorm.weight / .bias           … index 4
+# bert.encoder.layer.0.attention.self.query.weight   index 5   ← encoder block 0: 16 tensors
+# …
+# bert.encoder.layer.11.output.LayerNorm.bias        index 196
+# bert.pooler.dense.weight / .bias                   index 197, 198
+# classifier.weight / .bias                          index 199, 200   ← the head</span></code></pre>
+  <p>201 named tensors: 5 for the embeddings, 12 blocks × 16, 2 for the pooler, 2 for the head. Each block holds attention (query, key, value, output), a feedforward network and two layer norms (<a href="../05-transformers/05-02-multi-head-attention-and-transformer-block.html">05-02</a>).</p>
+<pre><code><span class="k-dim"># Experiment A: train ONLY the classification head</span>
+<span class="k-dim">for</span> name, param <span class="k-dim">in</span> <span class="k-param">model</span>.named_parameters():
+    <span class="k-dim">if</span> name.startswith(<span class="k-data">"classifier"</span>):
+        param.requires_grad = True       <span class="k-dim"># trainable</span>
+    <span class="k-dim">else</span>:
+        param.requires_grad = False      <span class="k-dim"># frozen</span>
+
+<span class="k-dim"># Experiment B: freeze the embeddings and encoder blocks 0–9 (the first 165 tensors)</span>
+<span class="k-dim">for</span> index, (name, param) <span class="k-dim">in</span> enumerate(<span class="k-param">model</span>.named_parameters()):
+    <span class="k-dim">if</span> index &lt; 165:
+        param.requires_grad = False</code></pre>
+  <p><code>requires_grad = False</code> tells PyTorch: compute no gradient for this tensor. The optimizer then never changes it. Reload the model before each experiment, or you continue from the last one.</p>
+
+  <div class="card">
+    <div class="controls"><div id="fr-k"></div></div>
+    <div class="strip" id="fr-strip"></div>
+    <div class="two-col">
+      <div>
+        <div class="hbars">
+          <div class="c-param"><span>trainable</span><div class="track"><i id="fr-bar"></i></div><b id="fr-pct"></b></div>
+        </div>
+        <div class="readout"><span>trainable weights <b class="s-param" id="fr-n"></b></span><span>of <b>108,311,810</b></span></div>
+        <p class="status" id="fr-status"></p>
+        <div class="btn-row pick" id="fr-pick" style="--pick: var(--param)">
+          <button data-fr="0">A · head only</button><button data-fr="2">B · blocks 10–11 + head</button><button data-fr="12">everything</button>
+        </div>
+      </div>
+      <div>
+        <div class="stage"><svg id="fr-svg" viewBox="0 0 400 250" role="img" aria-label="F1 score against the number of trainable encoder blocks: the three runs of the book."></svg></div>
+        <p class="stage-caption">● = measured in the book's text. Dashed line = your slider.</p>
+      </div>
+    </div>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>Run</th><th>Trainable</th><th>Weights that move</th><th>eval_loss</th><th>F1</th></tr>
+    <tr><td>Everything (section 2)</td><td>embeddings + 12 blocks + pooler + head</td><td>108,311,810 (100%)</td><td>0.366</td><td><b class="s-pred">0.85</b></td></tr>
+    <tr><td>A · head only</td><td><code>classifier.*</code></td><td>1,538 (0.0014%)</td><td>0.682</td><td><b class="s-pred">0.63</b></td></tr>
+    <tr><td>B · index ≥ 165</td><td>blocks 10, 11 + pooler + head</td><td>14,767,874 (13.6%)</td><td>0.408</td><td><b class="s-pred">0.80</b></td></tr>
+  </table></div>
+  <ul>
+    <li><b>A is fast and weak.</b> Its loss, 0.682, is barely below <span class="mexpr">ln 2 = 0.693</span>: the loss of a coin flip between 2 classes. One epoch at <span class="s-grad">η</span> = 2e-5 hardly moves a fresh head.</li>
+    <li><b>B is the bargain.</b> 14% of the weights move, and 0.80 of the 0.85 is back.</li>
+    <li><b>The book's Figure 11-7</b> repeats this for every number of trainable blocks: the score climbs quickly and is almost flat from about <b>5 trainable blocks</b> on. Training more helps, with shrinking returns.</li>
+    <li><b>Rule:</b> frozen layers first, trainable layers after them (near the output). A frozen layer on top of a trainable one saves less than you'd think: the backward pass must still go through it (its own weight gradients and optimizer state are still saved).</li>
+    <li><b>More epochs</b> make the time and resource gap between frozen and unfrozen bigger. Find your own balance.</li>
+  </ul>
+  <div class="callout slip">
+    <strong>Counting from 0</strong>
+    The book's comment says "Encoder block 11 starts at index 165". Index 165 is <code>bert.encoder.layer.10…</code>: the <b>11th</b> block, numbered 10 because counting starts at 0. So "freeze the first 10 encoder blocks" = blocks 0–9, and blocks 10 and 11 train. The pooler (197, 198) trains too in run B, but not in run A.
+  </div>
+
+  <!-- ─────────────────────────────── 4. SetFit -->
+  <h2 id="setfit">4. Few-shot classification with SetFit</h2>
+  <p><b>Few-shot</b>: only a handful of labeled examples per class. <b>SetFit</b> builds on sentence-transformers (<a href="08-01-creating-text-embedding-models.html">08-01</a>) and turns a few labels into a lot of training signal. Three steps:</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="sf-svg" viewBox="0 0 360 250" role="img" aria-label="Eight sentences as points: pairs are generated, the points regroup into two clusters, then a classifier line separates them."></svg></div>
+        <ol class="sf-list" id="sf-list"></ol>
+      </div>
+      <div id="sf-stepper"></div>
+    </div>
+  </div>
+  <div class="card">
+    <h4>How many pairs from <span class="s-neutral">n</span> labeled sentences per class? (2 classes)</h4>
+    <div class="controls"><div id="sn-n"></div></div>
+    <div class="hbars">
+      <div class="c-pred"><span>positive pairs</span><div class="track"><i id="sn-bar-p"></i></div><b id="sn-p"></b></div>
+      <div class="c-loss"><span>negative pairs</span><div class="track"><i id="sn-bar-n"></i></div><b id="sn-ng"></b></div>
+    </div>
+    <p class="status" id="sn-status"></p>
+    <p class="muted small">All possible pairs: inside one class <span class="mexpr">n · (n − 1) / 2</span> (the book's example: 16 sentences → 120). Across the two classes: <span class="mexpr">n · n</span>. SetFit does not use all of them; it <b>samples</b> (see <code>num_iterations</code> below).</p>
+  </div>
+
+<pre><code><span class="k-dim">from</span> setfit <span class="k-dim">import</span> sample_dataset, SetFitModel
+<span class="k-dim">from</span> setfit <span class="k-dim">import</span> TrainingArguments <span class="k-dim">as</span> SetFitTrainingArguments
+<span class="k-dim">from</span> setfit <span class="k-dim">import</span> Trainer <span class="k-dim">as</span> SetFitTrainer
+
+<span class="k-dim"># few-shot: 16 examples per class → 32 reviews instead of 8,530</span>
+sampled_train_data = sample_dataset(tomatoes[<span class="k-data">"train"</span>], num_samples=<span class="k-set">16</span>)
+
+<span class="k-param">model</span> = SetFitModel.from_pretrained(<span class="k-data">"sentence-transformers/all-mpnet-base-v2"</span>)
+
+args = SetFitTrainingArguments(
+    num_epochs=<span class="k-set">3</span>,        <span class="k-dim"># epochs of contrastive learning</span>
+    num_iterations=<span class="k-set">20</span>    <span class="k-dim"># text pairs to generate</span>
+)
+args.eval_strategy = args.evaluation_strategy
+
+trainer = SetFitTrainer(
+    model=<span class="k-param">model</span>, args=args,
+    train_dataset=sampled_train_data, eval_dataset=test_data,
+    metric=<span class="k-data">"f1"</span>
+)
+trainer.train()
+<span class="k-dim"># ***** Running training *****
+#   Num unique pairs = 1280 · Batch size = 16 · Num epochs = 3 · Total optimization steps = 240</span>
+trainer.evaluate()       <span class="k-dim"># {'f1': 0.8363988383349468}</span></code></pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>Piece</th><th>Argument</th><th>Meaning</th></tr>
+    <tr><td>sample_dataset</td><td>num_samples=16</td><td>Pick 16 random rows <b>per class</b>: a simulated few-shot setting.</td></tr>
+    <tr><td>SetFitModel.from_pretrained</td><td>"…/all-mpnet-base-v2"</td><td>The <b>body</b>: a pretrained sentence-transformers model (strong on MTEB). SetFit adds a <b>head</b>: by default a scikit-learn <b>logistic regression</b>.</td></tr>
+    <tr><td>TrainingArguments</td><td>num_epochs=3</td><td>Passes over the generated pairs in step 2 (contrastive fine-tuning).</td></tr>
+    <tr><td></td><td>num_iterations=20</td><td>Per training sentence: 20 positive and 20 negative pairs. 20 × 32 sentences × 2 = <b>1,280 pairs</b>.</td></tr>
+    <tr><td>args.eval_strategy = …</td><td></td><td>A compatibility patch: newer transformers versions look for <code>eval_strategy</code>, older setfit versions only have <code>evaluation_strategy</code>. Copying one to the other avoids an error.</td></tr>
+    <tr><td>Trainer</td><td>train_dataset, eval_dataset</td><td>Columns <code>text</code> and <code>label</code>. No tokenizing, no collator: SetFit does it.</td></tr>
+    <tr><td></td><td>metric="f1"</td><td>What <code>evaluate()</code> reports.</td></tr>
+    <tr><td>log line</td><td>240 steps</td><td>1,280 pairs ÷ batch 16 = 80 steps per epoch × 3 epochs.</td></tr>
+  </table></div>
+  <p>Result: F1 <b>0.84</b> from <b>32 labeled reviews</b>. Full fine-tuning needed 8,530 for 0.85. Chapter 4 reached about the same with logistic regression on frozen embeddings of the full training set.</p>
+  <div class="callout slip">
+    <strong>Two numbers</strong>
+    The book writes "20 * 32 = 680 … 680 * 2 = 1,280". 20 × 32 = <b>640</b>, and 640 × 2 = 1,280. And its text says "an F1 score of 0.85" under an output of 0.836.
+  </div>
+  <div class="callout book">
+    <strong>Two tips from the book</strong>
+    <b>A neural head.</b> Replace the logistic regression with a small PyTorch head:
+    <code>SetFitModel.from_pretrained(name, use_differentiable_head=True, head_params={"out_features": num_classes})</code>. "Differentiable" = it can be trained with gradients, together with the body.<br>
+    <b>Zero-shot.</b> No labels at all? SetFit can <b>generate</b> training sentences from the label names ("happy" → "The example is happy", "sad" → "This example is sad") and train on those. In the library: <code>get_templated_dataset(candidate_labels=[…], sample_size=8)</code>.
+  </div>
+
+  <!-- ─────────────────────────────── 5. MLM -->
+  <h2 id="mlm">5. Continued pretraining with masked language modeling</h2>
+  <p>Fine-tuning is normally two steps: pretrain (done for you) → fine-tune. The pretraining data was general (Wikipedia). Your domain has its own words. So add a step <b>in the middle</b>:</p>
+  <div class="card" data-anim style="--stagger: .4s">
+    <div class="flow stack-sm">
+      <div class="box c-neutral a" style="--i:0"><b>1 · pretraining</b><small>MLM on general text<br>→ BERT</small></div><span class="arrow a" style="--i:1">→</span>
+      <div class="box c-param a" style="--i:1"><b>2 · continued pretraining</b><small>MLM on <b>your</b> texts, no labels<br>→ e.g. BioBERT</small></div><span class="arrow a" style="--i:2">→</span>
+      <div class="box c-pred a" style="--i:2"><b>3 · fine-tuning</b><small>labels, target task<br>→ e.g. classify medication</small></div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+    <p class="muted small center">A company version: BERT → BERT on your internal documents → one fine-tuned model per task (routing, sentiment, NER …).</p>
+  </div>
+  <p><b>Masked language modeling (MLM)</b> is how BERT was pretrained (<a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#families">04-04</a>): hide some tokens, predict them from both sides. The text is its own label, so any pile of raw text works.</p>
+
+  <div class="card">
+    <div class="btn-row pick" id="mk-pick" style="--pick: var(--loss)">
+      <button data-mk="token">token masking</button><button data-mk="word">whole-word masking</button>
+    </div>
+    <div class="table-scroll"><div class="mk" id="mk-grid"></div></div>
+    <div class="btn-row"><button class="primary" id="mk-again">🎲 Mask again</button><button id="mk-replay">↻ Replay</button><button id="mk-reset">↺ Reset</button></div>
+    <p class="status" id="mk-status"></p>
+    <p class="muted small">Row 1: the tokens of <code>bert-base-cased</code>. Row 2: what the model <b>sees</b>. Row 3: the <code>labels</code>: the original token where something was picked, <code>-100</code> = "ignore this position in the loss" everywhere else.</p>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>Step</th><th>Rule</th><th>Why</th></tr>
+    <tr><td>Pick</td><td>each token with probability <b>15%</b> (<code>mlm_probability</code>)</td><td>Too few: slow learning. Too many: not enough context left to guess from.</td></tr>
+    <tr><td>80% of the picked</td><td>→ <code class="s-loss">[MASK]</code></td><td>The real exercise.</td></tr>
+    <tr><td>10%</td><td>→ a <b class="s-neg">random token</b></td><td>The model cannot trust that non-[MASK] tokens are right.</td></tr>
+    <tr><td>10%</td><td>→ <b class="s-pred">left unchanged</b></td><td><code>[MASK]</code> never appears in real text; the model must also give good outputs for normal tokens.</td></tr>
+  </table></div>
+  <p><b>Token masking</b> may hide one piece of a word (<code>##tta</code> of "unforgettable"): easy to guess from the other pieces. <b>Whole-word masking</b> hides all pieces of a picked word: harder, so the model learns more precise representations, but it converges more slowly. The book uses token masking for speed.</p>
+
+  <div class="formula wrap" id="mlm-formula">
+    <span class="eq"><span class="s-loss" data-sym="L">L</span> = − <span class="frac"><span>1</span><span data-sym="count">|<span class="s-neutral">M</span>|</span></span> <span class="big s-neutral" data-sym="sum">Σ</span><sub>t ∈ <span class="s-neutral" data-sym="M">M</span></sub>
+      <span data-sym="log">log</span> <span class="s-pred" data-sym="p">p( <span class="s-data" data-sym="x">x<sub>t</sub></span> | masked text )</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">M</dt><dd>the set of picked positions (about 15% of the tokens). |M| = how many.</dd>
+    <dt class="s-data">x<sub>t</sub></dt><dd>the original token at position t.</dd>
+    <dt class="s-pred">p( x<sub>t</sub> | … )</dt><dd>the probability the model gives to that original token, out of all 28,996 tokens of the vocabulary.</dd>
+    <dt class="s-loss">L</dt><dd>cross-entropy, averaged over the picked positions only. All other positions have label −100 and are skipped.</dd>
+  </dl>
+
+<pre><code><span class="k-dim">from</span> transformers <span class="k-dim">import</span> AutoTokenizer, AutoModelForMaskedLM, DataCollatorForLanguageModeling
+
+<span class="k-param">model</span> = AutoModelForMaskedLM.from_pretrained(<span class="k-data">"bert-base-cased"</span>)
+tokenizer = AutoTokenizer.from_pretrained(<span class="k-data">"bert-base-cased"</span>)
+
+<span class="k-dim">def</span> preprocess_function(examples):
+    <span class="k-dim">return</span> tokenizer(examples[<span class="k-data">"text"</span>], truncation=True)
+
+tokenized_train = train_data.map(preprocess_function, batched=True)
+tokenized_train = tokenized_train.remove_columns(<span class="k-data">"label"</span>)     <span class="k-dim"># not a supervised task</span>
+tokenized_test = test_data.map(preprocess_function, batched=True)
+tokenized_test = tokenized_test.remove_columns(<span class="k-data">"label"</span>)
+
+data_collator = DataCollatorForLanguageModeling(
+    tokenizer=tokenizer,
+    mlm=True,
+    mlm_probability=<span class="k-set">0.15</span>
+)
+
+training_args = TrainingArguments(
+    <span class="k-data">"model"</span>, learning_rate=<span class="k-grad">2e-5</span>,
+    per_device_train_batch_size=<span class="k-set">16</span>, per_device_eval_batch_size=<span class="k-set">16</span>,
+    num_train_epochs=<span class="k-set">10</span>, weight_decay=<span class="k-set">0.01</span>,
+    save_strategy=<span class="k-data">"epoch"</span>, report_to=<span class="k-data">"none"</span>
+)
+trainer = Trainer(
+    model=<span class="k-param">model</span>, args=training_args,
+    train_dataset=tokenized_train, eval_dataset=tokenized_test,
+    tokenizer=tokenizer, data_collator=data_collator
+)
+
+tokenizer.save_pretrained(<span class="k-data">"mlm"</span>)     <span class="k-dim"># the tokenizer does not change during training: save it now</span>
+trainer.train()
+<span class="k-param">model</span>.save_pretrained(<span class="k-data">"mlm"</span>)         <span class="k-dim"># the updated weights, into the same folder</span></code></pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>Piece</th><th>Argument</th><th>Meaning</th></tr>
+    <tr><td>AutoModelForMaskedLM</td><td>"bert-base-cased"</td><td>BERT + its original <b>MLM head</b>: 768 → 28,996 scores, one per vocabulary token, at <b>every</b> position. Pretrained, so no "newly initialized" warning.</td></tr>
+    <tr><td>.remove_columns</td><td>"label"</td><td>The sentiment labels are not used. The collator creates its own <code>labels</code> (row 3 of the widget).</td></tr>
+    <tr><td>DataCollatorForLanguageModeling</td><td>mlm=True</td><td>Masked LM. (<code>mlm=False</code> = next-token labels for GPT-style models.)</td></tr>
+    <tr><td></td><td>mlm_probability=0.15</td><td>The 15%. Masks are drawn <b>fresh for every batch</b>, so each epoch hides different tokens.</td></tr>
+    <tr><td>whole-word masking</td><td></td><td>The book: swap in <code>DataCollatorForWholeWordMask</code>. In transformers 5.x: <code>DataCollatorForLanguageModeling(…, whole_word_mask=True)</code>.</td></tr>
+    <tr><td>TrainingArguments</td><td>num_train_epochs=10</td><td>Longer than before: there is more to learn. Try other values of <span class="s-grad">η</span> and weight decay.</td></tr>
+    <tr><td>Trainer</td><td>no compute_metrics</td><td>The eval loss (the formula above) is the metric.</td></tr>
+    <tr><td>save_pretrained("mlm")</td><td></td><td>Tokenizer + model in one folder = a model you can load by path: <code>from_pretrained("mlm")</code>.</td></tr>
+  </table></div>
+
+  <p>Did it learn the domain? Ask both models to fill a mask:</p>
+  <div class="card">
+    <div class="btn-row pick" id="fm-pick">
+      <button data-fm="before">bert-base-cased</button><button data-fm="after">after 10 epochs on movie reviews</button>
+    </div>
+    <p class="mono">What a horrible <b class="s-loss">[MASK]</b>!</p>
+    <ol class="fm" id="fm-list"></ol>
+    <div class="btn-row"><button id="fm-replay">↻ Replay</button><button id="fm-reset">↺ Reset</button></div>
+    <p class="status" id="fm-status"></p>
+  </div>
+<pre><code><span class="k-dim">from</span> transformers <span class="k-dim">import</span> pipeline
+
+mask_filler = pipeline(<span class="k-data">"fill-mask"</span>, model=<span class="k-data">"bert-base-cased"</span>)     <span class="k-dim"># then: model="mlm"</span>
+preds = mask_filler(<span class="k-data">"What a horrible [MASK]!"</span>)
+<span class="k-dim">for</span> pred <span class="k-dim">in</span> preds:
+    print(f<span class="k-data">">>> {pred['sequence']}"</span>)</code></pre>
+  <p class="small muted"><code>pipeline("fill-mask")</code> returns the 5 most likely tokens (<code>top_k=5</code>), each with <code>score</code>, <code>token_str</code> and the filled <code>sequence</code>.
+    The book writes <code>pred["sequence"]</code> inside a double-quoted f-string; that needs Python 3.12 or newer. Single quotes work everywhere.</p>
+  <p>The last step is section 2 again, starting from the adapted model:</p>
+<pre><code><span class="k-param">model</span> = AutoModelForSequenceClassification.from_pretrained(<span class="k-data">"mlm"</span>, num_labels=<span class="k-set">2</span>)
+tokenizer = AutoTokenizer.from_pretrained(<span class="k-data">"mlm"</span>)</code></pre>
+  <div class="callout book">
+    <strong>Book notes</strong>
+    Continued pretraining has been shown to improve classification results; it is a worthwhile extra step. To really measure it you would fine-tune the adapted model on several tasks; the mask test is a quick look.
+    The same trick adapts the base of an <b>embedding model</b> before contrastive training (<a href="08-01-creating-text-embedding-models.html#finetune">08-01</a>).
+  </div>
+  <div class="callout slip">
+    <strong>Epochs</strong>
+    The listing sets <code>num_train_epochs=10</code>; the sentence below it says "We train for 20 epochs". The code is what runs: 10.
+  </div>
+
+  <!-- ─────────────────────────────── 6. NER -->
+  <h2 id="ner">6. Named-entity recognition: one label per token</h2>
+  <p><b>NER</b> finds the names in a text: people, organizations, places. Use: pulling facts out of documents, and <b>de-identification</b> (find and remove personal data).
+    The model is the same BERT. The difference: no pooling. The head classifies <b>every token</b>.</p>
+  <div data-anim style="--stagger: .3s">
+  <div class="pair">
+    <div class="card">
+      <h4>Sequence classification (sections 1–3)</h4>
+      <div class="flow">
+        <div class="box c-data a" style="--i:0"><b>tokens</b></div><span class="arrow a" style="--i:1">→</span>
+        <div class="box c-param a" style="--i:1"><b>BERT</b></div><span class="arrow a" style="--i:2">→</span>
+        <div class="box c-neutral a" style="--i:2"><b>[CLS] only</b></div><span class="arrow a" style="--i:3">→</span>
+        <div class="box c-pred a" style="--i:3"><b>1 label</b><small>logits [2]</small></div>
+      </div>
+    </div>
+    <div class="card">
+      <h4>Token classification (NER)</h4>
+      <div class="flow">
+        <div class="box c-data a" style="--i:4"><b>tokens</b></div><span class="arrow a" style="--i:5">→</span>
+        <div class="box c-param a" style="--i:5"><b>BERT</b></div><span class="arrow a" style="--i:6">→</span>
+        <div class="box c-neutral a" style="--i:6"><b>every token</b></div><span class="arrow a" style="--i:7">→</span>
+        <div class="box c-pred a" style="--i:7"><b>T labels</b><small>logits [T, 9]</small></div>
+      </div>
+    </div>
+  </div>
+  <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+
+  <h3 id="ner-data">The data: CoNLL-2003 and BIO tags</h3>
+<pre><code>dataset = load_dataset(<span class="k-data">"conll2003"</span>, trust_remote_code=True)     <span class="k-dim"># about 14,000 training sentences</span>
+example = dataset[<span class="k-data">"train"</span>][848]
+<span class="k-dim"># {'id': '848',
+#  'tokens':   ['Dean', 'Palmer', 'hit', 'his', '30th', 'homer', 'for', 'the', 'Rangers', '.'],
+#  'pos_tags': [22, 22, 38, 29, 16, 21, 15, 12, 23, 7],      part of speech (not used)
+#  'chunk_tags': [11, 12, 21, 11, 12, 12, 13, 11, 12, 0],    phrase chunks (not used)
+#  'ner_tags': [1, 2, 0, 0, 0, 0, 0, 0, 3, 0]}</span>
+
+label2id = {
+    <span class="k-data">"O"</span>: 0, <span class="k-data">"B-PER"</span>: 1, <span class="k-data">"I-PER"</span>: 2, <span class="k-data">"B-ORG"</span>: 3, <span class="k-data">"I-ORG"</span>: 4,
+    <span class="k-data">"B-LOC"</span>: 5, <span class="k-data">"I-LOC"</span>: 6, <span class="k-data">"B-MISC"</span>: 7, <span class="k-data">"I-MISC"</span>: 8
+}
+id2label = {index: label <span class="k-dim">for</span> label, index <span class="k-dim">in</span> label2id.items()}</code></pre>
+  <div class="grid">
+    <div class="card"><h4>4 entity types</h4><p class="small"><span class="tag t-PER">PER</span> person · <span class="tag t-ORG">ORG</span> organization · <span class="tag t-LOC">LOC</span> location · <span class="tag t-MISC">MISC</span> miscellaneous · <span class="tag">O</span> no entity ("outside")</p></div>
+    <div class="card"><h4>B and I</h4><p class="small"><b>B-</b> = <b>beginning</b> of an entity. <b>I-</b> = <b>inside</b>: continues the entity before it.
+      <span class="tag t-PER">B-PER</span> Dean <span class="tag t-PER">I-PER</span> Palmer = <b>one</b> person. Two B-PER in a row = two people.</p></div>
+    <div class="card"><h4>The number trick</h4><p class="small">B tags are the <b>odd</b> ids (1, 3, 5, 7); each I tag is its B tag <b>+ 1</b>. The alignment code below relies on that.</p></div>
+  </div>
+  <p class="small muted"><code>trust_remote_code=True</code>: this dataset is built by a Python script from the Hub; you allow that script to run. (Newest <code>datasets</code> versions no longer run such scripts; they load a converted copy.)
+    Other datasets the book suggests: <code>wnut_17</code> (rare and emerging entities), <code>tner/mit_movie_trivia</code> (actor, plot, soundtrack), <code>tner/mit_restaurant</code> (amenity, dish, cuisine).</p>
+
+  <h3 id="align">The catch: labels are per word, the model works per token</h3>
+<pre><code><span class="k-dim">from</span> transformers <span class="k-dim">import</span> AutoModelForTokenClassification
+
+tokenizer = AutoTokenizer.from_pretrained(<span class="k-data">"bert-base-cased"</span>)
+<span class="k-param">model</span> = AutoModelForTokenClassification.from_pretrained(
+    <span class="k-data">"bert-base-cased"</span>,
+    num_labels=len(id2label),      <span class="k-dim"># 9 outputs per token</span>
+    id2label=id2label,             <span class="k-dim"># stored in the config: predictions come back as names</span>
+    label2id=label2id
+)
+
+token_ids = tokenizer(example[<span class="k-data">"tokens"</span>], is_split_into_words=True)[<span class="k-data">"input_ids"</span>]
+tokenizer.convert_ids_to_tokens(token_ids)
+<span class="k-dim"># ['[CLS]', 'Dean', 'Palmer', 'hit', 'his', '30th', 'home', '##r', 'for', 'the', 'Rangers', '.', '[SEP]']</span></code></pre>
+  <p><code>is_split_into_words=True</code>: the input is already a list of words; keep track of which word each token came from. 10 words became 13 tokens: <code>[CLS]</code>, <code>[SEP]</code>, and "homer" → <code>home</code> + <code>##r</code>
+    (WordPiece, <a href="../04-tokens-and-embeddings/04-01-tokenization.html">04-01</a>: <code>##</code> = glued to the previous piece). 10 labels for 13 tokens: they must be <b>aligned</b>.</p>
+
+  <div class="card">
+    <div class="btn-row pick" id="al-pick">
+      <button data-al="0">Dean Palmer … (book)</button><button data-al="1">My name is Maarten .</button><button data-al="2">Maarten Grootendorst …</button>
+    </div>
+    <div class="table-scroll"><div class="al" id="al-grid"></div></div>
+    <div class="btn-row">
+      <button class="primary" id="al-run">▶ Align</button><button id="al-step">Step ▶</button><button id="al-replay">↻ Replay</button><button id="al-reset">↺ Reset</button>
+    </div>
+    <p class="status" id="al-status"></p>
+    <div class="btn-row pick" id="al-rule" style="--pick: var(--neutral)">
+      <button data-rule="book">the book's rule: later pieces get I-</button><button data-rule="first">other convention: later pieces get −100</button>
+    </div>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>Token is …</th><th>Label</th><th>Why</th></tr>
+    <tr><td>a special token (<code>word_id</code> is <code>None</code>)</td><td><span class="tag t-skip">-100</span></td><td><code>[CLS]</code> / <code>[SEP]</code> are not words. −100 = ignored by the loss.</td></tr>
+    <tr><td>the first piece of a word</td><td>the word's label</td><td>Ma → <span class="tag t-PER">B-PER</span></td></tr>
+    <tr><td>a later piece of the same word</td><td>the word's label; a B- becomes its I-</td><td>##arte, ##n → <span class="tag t-PER">I-PER</span>. Three B-PER would mean three people.</td></tr>
+  </table></div>
+<pre><code><span class="k-dim">def</span> align_labels(examples):
+    token_ids = tokenizer(examples[<span class="k-data">"tokens"</span>], truncation=True, is_split_into_words=True)
+    labels = examples[<span class="k-data">"ner_tags"</span>]
+
+    updated_labels = []
+    <span class="k-dim">for</span> index, label <span class="k-dim">in</span> enumerate(labels):
+        word_ids = token_ids.word_ids(batch_index=index)      <span class="k-dim"># per token: its word number, or None</span>
+        previous_word_idx = None
+        label_ids = []
+        <span class="k-dim">for</span> word_idx <span class="k-dim">in</span> word_ids:
+            <span class="k-dim">if</span> word_idx != previous_word_idx:                  <span class="k-dim"># the start of a new word</span>
+                previous_word_idx = word_idx
+                updated_label = -100 <span class="k-dim">if</span> word_idx <span class="k-dim">is</span> None <span class="k-dim">else</span> label[word_idx]
+                label_ids.append(updated_label)
+            <span class="k-dim">elif</span> word_idx <span class="k-dim">is</span> None:                              <span class="k-dim"># special token</span>
+                label_ids.append(-100)
+            <span class="k-dim">else</span>:                                              <span class="k-dim"># a later piece of the same word</span>
+                updated_label = label[word_idx]
+                <span class="k-dim">if</span> updated_label % 2 == 1:                     <span class="k-dim"># odd = a B- tag …</span>
+                    updated_label += 1                         <span class="k-dim"># … → its I- tag</span>
+                label_ids.append(updated_label)
+        updated_labels.append(label_ids)
+
+    token_ids[<span class="k-data">"labels"</span>] = updated_labels
+    <span class="k-dim">return</span> token_ids
+
+tokenized = dataset.map(align_labels, batched=True)
+<span class="k-dim"># Original: [1, 2, 0, 0, 0, 0, 0, 0, 3, 0]
+# Updated:  [-100, 1, 2, 0, 0, 0, 0, 0, 0, 0, 3, 0, -100]</span></code></pre>
+  <p class="small muted"><code>.word_ids(batch_index=i)</code> exists only on <b>fast</b> tokenizers. <code>label % 2 == 1</code> is the number trick: odd = B. Another common convention labels only the <b>first</b> piece and gives the later pieces −100 (second rule button above): then each word is scored exactly once.</p>
+
+  <h3 id="seqeval">The metric: seqeval counts whole entities</h3>
+  <p>Most tokens are <code>O</code>, so token accuracy flatters. What you care about: <b>did the model find each entity, with the right borders and the right type?</b></p>
+  <div class="card">
+    <div class="btn-row pick" id="sq-pick">
+      <button data-sq="perfect">perfect</button><button data-sq="border">wrong border</button><button data-sq="type">wrong type</button>
+      <button data-sq="missed">missed one</button><button data-sq="extra">one too many</button><button data-sq="allo">predict only O</button>
+    </div>
+    <div class="table-scroll"><table class="sq" id="sq-table"></table></div>
+    <div class="ent" id="sq-ents"></div>
+    <div class="hbars">
+      <div class="c-neutral"><span>token accuracy</span><div class="track"><i id="sq-bar-a"></i></div><b id="sq-a"></b></div>
+      <div class="c-data"><span>precision</span><div class="track"><i id="sq-bar-p"></i></div><b id="sq-p"></b></div>
+      <div class="c-param"><span>recall</span><div class="track"><i id="sq-bar-r"></i></div><b id="sq-r"></b></div>
+      <div class="c-pred"><span>F1 (entities)</span><div class="track"><i id="sq-bar-f"></i></div><b id="sq-f"></b></div>
+    </div>
+    <p class="status" id="sq-status"></p>
+  </div>
+<pre><code><span class="k-dim">import</span> evaluate
+seqeval = evaluate.load(<span class="k-data">"seqeval"</span>)
+
+<span class="k-dim">def</span> compute_metrics(eval_pred):
+    <span class="k-pred">logits</span>, labels = eval_pred
+    <span class="k-pred">predictions</span> = np.argmax(<span class="k-pred">logits</span>, axis=2)          <span class="k-dim"># logits: [sentences, tokens, 9] → best class per token</span>
+
+    true_predictions, true_labels = [], []
+    <span class="k-dim">for</span> prediction, label <span class="k-dim">in</span> zip(<span class="k-pred">predictions</span>, labels):                 <span class="k-dim"># each sentence</span>
+        <span class="k-dim">for</span> token_prediction, token_label <span class="k-dim">in</span> zip(prediction, label):     <span class="k-dim"># each token</span>
+            <span class="k-dim">if</span> token_label != -100:                                      <span class="k-dim"># skip special tokens</span>
+                true_predictions.append([id2label[token_prediction]])
+                true_labels.append([id2label[token_label]])
+
+    results = seqeval.compute(predictions=true_predictions, references=true_labels)
+    <span class="k-dim">return</span> {<span class="k-data">"f1"</span>: results[<span class="k-data">"overall_f1"</span>]}</code></pre>
+  <ul>
+    <li><code>seqeval</code> takes tag <b>names</b> (lists of lists of strings), rebuilds the entities from the B / I tags and returns <code>overall_precision</code>, <code>overall_recall</code>, <code>overall_f1</code>, <code>overall_accuracy</code>, plus the same per entity type.</li>
+    <li>Positions with label −100 are dropped first, in both lists, so they line up.</li>
+  </ul>
+  <div class="callout warn">
+    <strong>Going deeper: what the book's listing really scores</strong>
+    It appends every token as its <b>own one-token list</b> (<code>[id2label[…]]</code>). seqeval then sees thousands of tiny "sentences" and scores <b>piece by piece</b>: "Dean" and "Palmer" count as two separate items.
+    The usual way keeps <b>one list per sentence</b> (collect the tags of a sentence in a list, append that list). Then an entity counts only if the whole span matches, as in the widget.
+  </div>
+
+  <h3 id="ner-train">Train and use it</h3>
+<pre><code><span class="k-dim">from</span> transformers <span class="k-dim">import</span> DataCollatorForTokenClassification
+data_collator = DataCollatorForTokenClassification(tokenizer=tokenizer)
+
+<span class="k-dim"># TrainingArguments: exactly as in section 2 (η = 2e-5, batch 16, 1 epoch, weight decay 0.01)</span>
+trainer = Trainer(
+    model=<span class="k-param">model</span>, args=training_args,
+    train_dataset=tokenized[<span class="k-data">"train"</span>], eval_dataset=tokenized[<span class="k-data">"test"</span>],
+    tokenizer=tokenizer, data_collator=data_collator, compute_metrics=compute_metrics,
+)
+trainer.train()
+trainer.evaluate()
+
+trainer.save_model(<span class="k-data">"ner_model"</span>)
+token_classifier = pipeline(<span class="k-data">"token-classification"</span>, model=<span class="k-data">"ner_model"</span>)
+token_classifier(<span class="k-data">"My name is Maarten."</span>)
+<span class="k-dim"># [{'entity': 'B-PER', 'score': 0.9953, 'index': 4, 'word': 'Ma',     'start': 11, 'end': 13},
+#  {'entity': 'I-PER', 'score': 0.9928, 'index': 5, 'word': '##arte', 'start': 13, 'end': 17},
+#  {'entity': 'I-PER', 'score': 0.9954, 'index': 6, 'word': '##n',    'start': 17, 'end': 18}]</span></code></pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>Piece</th><th>Argument</th><th>Meaning</th></tr>
+    <tr><td>DataCollatorForTokenClassification</td><td>tokenizer</td><td>Pads the inputs <b>and the labels</b> to the longest row of the batch. Label padding = −100, so padding is ignored by the loss.</td></tr>
+    <tr><td>trainer.save_model</td><td>"ner_model"</td><td>Model + tokenizer + config (with <code>id2label</code>) in one folder.</td></tr>
+    <tr><td>pipeline</td><td>"token-classification"</td><td>Text in → one dict per token that is not <code>O</code>.</td></tr>
+    <tr><td>output</td><td>entity, score</td><td>The predicted tag and its softmax probability.</td></tr>
+    <tr><td></td><td>index</td><td>Token position (0 = <code>[CLS]</code>, so "Ma" is 4).</td></tr>
+    <tr><td></td><td>word</td><td>The token text. Pieces, not words.</td></tr>
+    <tr><td></td><td>start, end</td><td>Character positions in the input: <code>text[11:18]</code> = "Maarten".</td></tr>
+  </table></div>
+  <p>"Maarten" came back as <span class="tag t-PER">B-PER</span> <span class="tag t-PER">I-PER</span> <span class="tag t-PER">I-PER</span>: one person, three pieces. To get merged words directly, add <code>aggregation_strategy="simple"</code> to the pipeline: one dict, <code>entity_group: 'PER'</code>, <code>word: 'Maarten'</code>.
+    The book prints no score for this run; with these settings, entity F1 on CoNLL-2003 is typically around 0.9.</p>
+
+  <div class="callout book">
+    <strong>Substitutions in this lesson</strong>
+    All code, models, hyperparameters and scores are the book's (bert-base-cased, Rotten Tomatoes, all-mpnet-base-v2, CoNLL-2003).
+    Added here: the parameter counts per layer, the reading of the loss 0.682 as "ln 2", the 80 / 10 / 10 masking rule, the seqeval widget and the sentence-level caveat, the first-piece-only label convention, <code>aggregation_strategy</code>, and the version notes.
+    The widgets use toy numbers; the token splits shown are the real output of the <code>bert-base-cased</code> tokenizer.
+    The lab builds a tiny random BERT from a config instead of downloading weights; the book's training runs are in the lab, switched off.
+    <a href="https://github.com/HandsOnLLM/Hands-On-Large-Language-Models">Chapter notebooks</a>
+    <br><b>Sources the book cites:</b>
+    BERT: Devlin et al., <i>"BERT: Pre-training of deep bidirectional transformers for language understanding"</i> (2018) ·
+    SetFit: Tunstall et al., <i>"Efficient few-shot learning without prompts"</i> (2022) ·
+    continued pretraining helps classification: Sun et al., <i>"How to fine-tune BERT for text classification?"</i> (2019; the book's footnote misprints it as "GERT") ·
+    CoNLL-2003: Tjong Kim Sang &amp; De Meulder, <i>"Introduction to the CoNLL-2003 shared task: Language-independent named entity recognition"</i> (2003) ·
+    the <code>tner/mit_restaurant</code> dataset the book suggests: Liu et al., <i>"Asgard: A portable architecture for multilingual dialogue systems"</i> (2013).
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Fine-tuning</b> = pretrained BERT + a classification head, trained <b>jointly</b>: the backward pass runs through BERT. F1 0.85 vs 0.80 for a ready-made model.</li>
+      <li><b>Code</b>: <code>AutoModelForSequenceClassification(num_labels)</code> → tokenize with <code>.map</code> → <code>DataCollatorWithPadding</code> → <code>compute_metrics</code> → <code>TrainingArguments</code> → <code>Trainer.train()</code> / <code>.evaluate()</code>.</li>
+      <li><b>Freezing</b>: <code>param.requires_grad = False</code>. Head only: 1,538 weights, F1 0.63. Top 2 blocks: 14% of the weights, F1 0.80. Everything: 0.85. Returns flatten after about 5 blocks.</li>
+      <li><b>SetFit</b> (few-shot): labels → positive / negative pairs → contrastive fine-tuning of an embedding model → a small classifier. 32 labeled reviews → F1 0.84.</li>
+      <li><b>Continued pretraining</b>: MLM on your own unlabeled text (15% picked; 80 / 10 / 10) between pretraining and fine-tuning. "What a horrible [MASK]!" → idea → <b>movie</b>.</li>
+      <li><b>NER</b> = token classification: 9 BIO tags, a label for every token. Align word labels to subword tokens (−100 for special tokens, I- for later pieces). Score whole entities with seqeval.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/08-02_fine_tuning_for_classification.py</code></strong>
+    You code softmax cross-entropy, F1, freezing by name and by index (counted on a tiny random BERT built from a config), dynamic padding, SetFit's pair generation, the MLM masking function with the 80 / 10 / 10 rule, the MLM loss with −100, label alignment for NER (with the real <code>bert-base-cased</code> tokenizer from your cache, offline) and entity-level F1.
+    Optional: one real training step on the tiny BERT, frozen vs unfrozen. No weights are downloaded; the book's full runs are included, switched off.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="08-01-creating-text-embedding-models.html"><small>◀ Previous</small>08-01 · Embedding models</a>
+    <a class="next" href="08-03-fine-tuning-generation-models.html"><small>Next ▶</small>08-03 · Fine-tune LLMs</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  AiLab.wireAnimations();
+  const { $, setText, setHtml, fmt, num, clamp, svg, esc, slider, player, pressOne, plot, rng, tween, smoothstep } = AiLab;
+  const big = (n) => Math.round(n).toLocaleString("en-US");
+  const pct = (v) => `${(clamp(v, 0, 1) * 100).toFixed(1)}%`;
+  const mean = (list) => list.reduce((s, v) => s + v, 0) / list.length;
+  const frac = (top, bottom) => `<span class="frac"><span>${top}</span><span>${bottom}</span></span>`;
+
+  /* Page-local explainer figure: an HTML picture with ordered stages (same helper as in 08-01).
+     def = { stages, scenario(set) → S, render(S, k, cls) → { html, calc, item }, values(S, base) → tokens, results(S, base) }
+     cls(n) → the class for a part that appears at stage n: hidden before, pops in when it is new. */
+  function panelFigure(def) {
+    return (stageEl, f, ui) => {
+      let set = null, k = 0, glow = [], timer = 0, pending = null;
+      const S = () => def.scenario(set);
+      function draw(fresh) {
+        const cls = (n) => (k < n ? " pf-off" : fresh && k === n ? " pf-new" : "");
+        const out = def.render(S(), k, cls);
+        stageEl.innerHTML = `<div class="pf${glow.length ? " ex-dim" : ""}">${out.html}</div>`;
+        stageEl.querySelectorAll("[data-fig]").forEach((node) => node.classList.toggle("ex-glow", node.dataset.fig.split(" ").some((name) => glow.includes(name))));
+        ui.calc.innerHTML = out.calc || ""; ui.item.innerHTML = out.item || "";
+      }
+      const finish = (value) => { clearTimeout(timer); if (pending) { const resolve = pending; pending = null; resolve(value); } };
+      draw(false);
+      return {
+        go(step, animate) {
+          finish(false); k = Math.max(0, def.stages.indexOf(step.stage)); draw(Boolean(animate));
+          return animate ? new Promise((resolve) => { pending = resolve; timer = setTimeout(() => finish(true), 900); }) : Promise.resolve(true);
+        },
+        stop() { finish(false); }, refresh() { draw(false); },
+        highlight(layers) { glow = layers; draw(false); },
+        apply(change) { set = change || null; draw(false); },
+        values() { return def.values(S(), def.scenario(null)); },
+        results() { return def.results ? def.results(S(), set ? def.scenario(null) : null) : []; },
+      };
+    };
+  }
+
+  /* ── BERT base (cased) + a 2-class head: the real parameter counts ── */
+  const LAYERS = ["E", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "P", "H"];      // strip index 0 … 14
+  const N_EMB = 22665216, N_BLOCK = 7087872, N_POOL = 590592, N_HEAD = 1538, N_ALL = N_EMB + 12 * N_BLOCK + N_POOL + N_HEAD;
+  const stripHtml = (from) => LAYERS.map((name, i) => `<div class="lay${i < from ? " frozen" : ""}" data-i="${i}">${name}</div>`).join("");
+
+  /* ── 1. One training step: forward through everything, backward only as far as needed ── */
+  const FZ = {
+    head: { from: 14, n: N_HEAD, f1: "0.63", say: "The gradient stops right after the head. BERT's features stay as they were pretrained." },
+    all: { from: 0, n: N_ALL, f1: "0.85", say: "The gradient runs all the way back. Every layer adapts to movie reviews." },
+    top2: { from: 11, n: 2 * N_BLOCK + N_POOL + N_HEAD, f1: "0.80", say: "The gradient stops at block 10. Blocks 0–9 and the embeddings keep their pretrained weights." },
+  };
+  let fzMode = "all", fzT = -1;
+  function fzPaint() {
+    const cfg = FZ[fzMode], back = fzT - 16;                          // t 0 … 14 forward · 15 loss · 16 … backward
+    [...$("fz-strip").children].forEach((node, i) => {
+      node.classList.toggle("fwd", fzT >= 0 && fzT <= 15 && i <= fzT);
+      node.classList.toggle("bwd", fzT >= 16 && i >= 14 - back && i >= cfg.from);
+    });
+    const status = $("fz-status"), last = 16 + (14 - cfg.from);
+    status.className = "status";
+    status.innerHTML = fzT < 0 ? `${cfg.say} Press Play.` : fzT < 15 ? `Forward pass: the review flows through <b>all</b> layers, frozen or not.`
+      : fzT === 15 ? `The head outputs 2 logits → <span class="s-loss">loss</span> against the true label.`
+      : fzT < last ? `Backward pass: gradients flow back through the trainable layers …` : `… and stop at the first frozen layer. Only the orange layers are updated. ${cfg.say}`;
+  }
+  function fzSet(mode) {
+    fzPlayer.stop(); fzMode = mode; fzT = -1;
+    pressOne($("fz-pick"), "data-fz", mode);
+    setHtml("fz-strip", stripHtml(FZ[mode].from));
+    setText("fz-n", big(FZ[mode].n)); setText("fz-f1", FZ[mode].f1);
+    fzPaint();
+  }
+  const fzPlayer = player($("fz-run"), "▶ Play one training step", () => { fzT += 1; fzPaint(); return fzT < 16 + (14 - FZ[fzMode].from); }, 170);
+  $("fz-run").addEventListener("click", () => { if (fzPlayer.running) fzPlayer.stop(); else { if (fzT >= 16 + (14 - FZ[fzMode].from)) fzT = -1; fzPlayer.start(); } });
+  $("fz-replay").addEventListener("click", () => { fzPlayer.stop(); fzT = -1; fzPaint(); fzPlayer.start(); });
+  $("fz-reset").addEventListener("click", () => fzSet("all"));
+  $("fz-pick").addEventListener("click", (event) => { const b = event.target.closest("[data-fz]"); if (b) fzSet(b.dataset.fz); });
+  fzSet("all");
+
+  /* ── 2. Dynamic padding ── */
+  const PD_BATCHES = [[12, 31, 19, 44], [8, 11, 9, 14], [27, 62, 35, 21]];
+  let pdMode = "dynamic", pdBatch = 0;
+  function pdDraw() {
+    const lengths = PD_BATCHES[pdBatch], longest = Math.max(...lengths), width = pdMode === "dynamic" ? longest : 512, real = lengths.reduce((s, v) => s + v, 0), total = width * lengths.length;
+    setHtml("pd-rows", lengths.map((n) => `<div><i class="real" style="width: ${(n / width * 100).toFixed(2)}%"></i><i class="padd" style="width: ${((width - n) / width * 100).toFixed(2)}%"></i></div>`).join(""));
+    pressOne($("pd-pick"), "data-pd", pdMode);
+    const status = $("pd-status");
+    status.className = `status ${pdMode === "dynamic" ? "good" : "bad"}`;
+    status.textContent = `Reviews of ${lengths.join(", ")} tokens → tensor ${lengths.length} × ${width} = ${big(total)} tokens, ${big(total - real)} of them padding (${fmt((total - real) / total * 100, 0)}%).`
+      + (pdMode === "dynamic" ? " Each batch is only as wide as its longest review." : " The model computes attention over hundreds of [PAD] positions for nothing.");
+  }
+  $("pd-pick").addEventListener("click", (event) => { const b = event.target.closest("[data-pd]"); if (b) { pdMode = b.dataset.pd; pdDraw(); } });
+  $("pd-next").addEventListener("click", () => { pdBatch = (pdBatch + 1) % PD_BATCHES.length; pdDraw(); });
+  $("pd-reset").addEventListener("click", () => { pdBatch = 0; pdMode = "dynamic"; pdDraw(); });
+  pdDraw();
+
+  /* ── 3. Freezing: how many encoder blocks train? ── */
+  const FR_BOOK = { 0: { f1: 0.63, loss: 0.682 }, 2: { f1: 0.80, loss: 0.408 }, 12: { f1: 0.85, loss: 0.366 } };
+  const frPlot = plot($("fr-svg"), { xMin: -0.6, xMax: 12.6, yMin: 0.55, yMax: 0.9, xTicks: [0, 2, 4, 6, 8, 10, 12], yTicks: [0.6, 0.7, 0.8, 0.9], xLabel: "trainable encoder blocks", yLabel: "F1" });
+  const frNow = svg("line", { class: "fr-now", y1: frPlot.y(0.55), y2: frPlot.y(0.9) }, frPlot.layer);
+  Object.entries(FR_BOOK).forEach(([k, run]) => {
+    svg("circle", { class: "fr-pt", cx: frPlot.x(Number(k)), cy: frPlot.y(run.f1), r: 7 }, frPlot.layer);
+    svg("text", { class: "fr-lab", x: frPlot.x(Number(k)) + (k === "12" ? -12 : 12), y: frPlot.y(run.f1) + 18, "text-anchor": k === "12" ? "end" : "start" }, frPlot.layer).textContent = fmt(run.f1, 2);
+  });
+  const frK = slider($("fr-k"), { label: "trainable encoder blocks (counted from the top)", min: 0, max: 12, step: 1, value: 2, format: (v) => (v === 12 ? "12 + embeddings (everything)" : String(v)), onInput: frDraw });
+  function frDraw() {
+    const k = frK.value, from = k === 0 ? 14 : k === 12 ? 0 : 13 - k, n = k === 0 ? N_HEAD : k === 12 ? N_ALL : k * N_BLOCK + N_POOL + N_HEAD, run = FR_BOOK[k];
+    setHtml("fr-strip", stripHtml(from));
+    setText("fr-n", big(n)); setText("fr-pct", `${fmt(n / N_ALL * 100, n / N_ALL < 0.001 ? 4 : 1)}%`);
+    $("fr-bar").style.width = pct(n / N_ALL);
+    frNow.setAttribute("x1", frPlot.x(k)); frNow.setAttribute("x2", frPlot.x(k));
+    pressOne($("fr-pick"), "data-fr", String(k));
+    const what = k === 0 ? "Only the head trains (the pooler is frozen too)." : k === 12 ? `Nothing is frozen: embeddings, all 12 blocks, pooler, head. (The 12 blocks + pooler + head alone, embeddings frozen: ${big(12 * N_BLOCK + N_POOL + N_HEAD)}.)`
+      : k === 1 ? "Block 11, the pooler and the head train. The backward pass stops at block 11."
+      : `Blocks ${12 - k}–11, the pooler and the head train. The backward pass stops at block ${12 - k}.`;
+    $("fr-status").innerHTML = `${what} ${run ? `Book: F1 <b class="s-pred">${fmt(run.f1, 2)}</b>, eval loss ${fmt(run.loss, 3)}.` : `Not in the book's text; its Figure 11-7 shows the curve nearly flat from about 5 trainable blocks.`}`;
+  }
+  $("fr-pick").addEventListener("click", (event) => { const b = event.target.closest("[data-fr]"); if (b) { frK.set(Number(b.dataset.fr)); frDraw(); } });
+  frDraw();
+
+  /* ── 4. SetFit in three steps ── */
+  const SF = [
+    { t: "Python uses indentation", c: 0 }, { t: "Rust has no garbage collector", c: 0 }, { t: "JavaScript runs in the browser", c: 0 }, { t: "Go compiles to one binary", c: 0 },
+    { t: "My cat sleeps all day", c: 1 }, { t: "Dogs need a daily walk", c: 1 }, { t: "The hamster runs in its wheel", c: 1 }, { t: "Parrots can copy speech", c: 1 },
+  ];
+  const SF_RAW = [[70, 60], [250, 190], [180, 50], [300, 110], [120, 180], [210, 120], [50, 130], [310, 200]];
+  const SF_TUNED = [[80, 70], [110, 105], [70, 120], [120, 60], [270, 170], [300, 195], [255, 205], [295, 150]];
+  const sfSvg = $("sf-svg"), sfLines = [];
+  for (let i = 0; i < 8; i += 1) for (let j = i + 1; j < 8; j += 1) sfLines.push({ i, j, node: svg("line", { class: SF[i].c === SF[j].c ? "sf-pos" : "sf-negl" }, sfSvg) });
+  const sfBoundary = svg("line", { class: "sf-line", x1: 150, y1: 240, x2: 235, y2: 15 }, sfSvg);
+  const sfNew = svg("g", {}, sfSvg);
+  svg("circle", { class: "sf-new", cx: 135, cy: 100, r: 12 }, sfNew); svg("text", { class: "tick", x: 135, y: 105, "text-anchor": "middle" }, sfNew).textContent = "?";
+  const sfDots = SF.map((d, i) => {
+    const g = svg("g", {}, sfSvg);
+    svg("circle", { class: "sf-pt", r: 12, fill: d.c ? "var(--neg)" : "var(--vec2)" }, g);
+    svg("text", { class: "sf-n", "text-anchor": "middle", dy: 4 }, g).textContent = i + 1;
+    return g;
+  });
+  setHtml("sf-list", SF.map((d, i) => `<li><b class="${d.c ? "s-neg" : "s-pos"}">${i + 1}</b> ${esc(d.t)} <span class="muted">· ${d.c ? "pets" : "programming"}</span></li>`).join("")
+    + `<li><b>?</b> Kotlin runs on the JVM <span class="muted">· new, unlabeled</span></li>`);
+  let sfNow = SF_RAW, sfCancel = () => {};
+  function sfPaint() {
+    sfDots.forEach((g, i) => g.setAttribute("transform", `translate(${sfNow[i][0].toFixed(1)} ${sfNow[i][1].toFixed(1)})`));
+    sfLines.forEach((line) => { const a = sfNow[line.i], b = sfNow[line.j]; for (const [name, v] of [["x1", a[0]], ["y1", a[1]], ["x2", b[0]], ["y2", b[1]]]) line.node.setAttribute(name, v.toFixed(1)); });
+  }
+  function sfEnter(step, index) {
+    sfCancel();
+    const start = index === 1 ? SF_RAW : sfNow, end = index === 0 ? SF_RAW : SF_TUNED;
+    sfLines.forEach((line) => { line.node.style.display = index === 2 ? "none" : ""; });
+    sfBoundary.style.display = index === 2 ? "" : "none"; sfNew.style.display = index === 2 ? "" : "none";
+    sfCancel = tween(index === 1 ? 1400 : 500, (t) => { sfNow = start.map((p, i) => [p[0] + (end[i][0] - p[0]) * t, p[1] + (end[i][1] - p[1]) * t]); sfPaint(); }, () => { sfNow = end; sfPaint(); }, { ease: smoothstep });
+  }
+  AiLab.stepper($("sf-stepper"), [
+    { title: "Step 1 · Sample training data: make pairs", html: `You have labels, but contrastive learning wants <b>pairs</b>. SetFit builds them: two sentences of the <b>same class</b> = a <span class="s-pred">positive pair</span> (solid). Two of <b>different classes</b> = a <span class="s-loss">negative pair</span> (dashed). 8 sentences → 12 positive + 16 negative pairs.` },
+    { title: "Step 2 · Fine-tune the embedding model", html: `Contrastive learning (<a href="08-01-creating-text-embedding-models.html#contrastive">08-01</a>) on those pairs: positives pulled together, negatives pushed apart. The pretrained sentence-transformers model now makes embeddings <b>tuned to your classes</b>.`, hold: 3200 },
+    { title: "Step 3 · Train a classifier on the embeddings", html: `Embed all training sentences with the tuned model; fit a small classifier on the vectors (default: logistic regression, the orange line). A new sentence (?) is embedded, lands on one side, gets its label: <b class="s-pos">programming</b>.` },
+  ], sfEnter);
+
+  const snN = slider($("sn-n"), { label: "labeled sentences per class", symbol: "n", min: 2, max: 64, step: 1, value: 16, format: (v) => String(v), onInput: snDraw });
+  function snDraw() {
+    const n = snN.value, pos = n * (n - 1), neg = n * n, top = 64 * 64;
+    setText("sn-p", big(pos)); setText("sn-ng", big(neg));
+    $("sn-bar-p").style.width = pct(pos / top); $("sn-bar-n").style.width = pct(neg / top);
+    setHtml("sn-status", `${n} per class: ${big(n * (n - 1) / 2)} positive pairs in each class. SetFit with <code>num_iterations=20</code> samples 20 × ${2 * n} × 2 = <b>${big(80 * n)}</b> pairs${n === 16 ? " (the book's 1,280)" : ""}.`);
+  }
+  snDraw();
+
+  /* ── 5a. MLM masking: 15% picked, then 80 / 10 / 10 ── */
+  const MK_TOK = ["The", "film", "is", "a", "horrible", "mess", ",", "but", "the", "soundtrack", "is", "un", "##fo", "##rge", "##tta", "##ble", "."];
+  const MK_ID = [1109, 1273, 1110, 170, 9210, 6477, 117, 1133, 1103, 5945, 1110, 8362, 14467, 12272, 5100, 2165, 119];
+  const MK_WORD = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 11, 11, 11, 11, 12], MK_RANDOM = ["river", "seven", "##ing", "Monday", "blue", "walk"];
+  function mkSample(seed, mode) {
+    const r = rng(seed), words = Math.max(...MK_WORD) + 1;
+    const pickWord = Array.from({ length: words }, () => r() < 0.15), pickTok = MK_TOK.map(() => r() < 0.15);
+    return MK_TOK.map((_, i) => {
+      const u = r(), w = r();
+      if (!(mode === "word" ? pickWord[MK_WORD[i]] : pickTok[i])) return null;
+      return u < 0.8 ? { kind: "mask", text: "[MASK]" } : u < 0.9 ? { kind: "rand", text: MK_RANDOM[Math.floor(w * MK_RANDOM.length)] } : { kind: "same", text: MK_TOK[i] };
+    });
+  }
+  /* the first seed whose token-mode draw shows the idea: at least 2 picks, one of them a piece of "unforgettable" */
+  const MK_FIRST = (() => { for (let seed = 1; seed < 500; seed += 1) { const s = mkSample(seed, "token"); if (s.filter(Boolean).length >= 2 && s.some((v, i) => v && i >= 12 && i <= 15) && s.some((v) => v && v.kind === "mask")) return seed; } return 1; })();
+  let mkSeed = MK_FIRST, mkMode = "token";
+  function mkDraw(fresh) {
+    const sample = mkSample(mkSeed, mkMode), picked = sample.filter(Boolean).length, pop = fresh ? " pf-new" : "";
+    const grid = $("mk-grid");
+    grid.style.setProperty("--n", MK_TOK.length);
+    grid.innerHTML = `<div><span class="h">tokens</span>${MK_TOK.map((token) => `<span class="c orig">${esc(token)}</span>`).join("")}</div>
+      <div><span class="h">model sees</span>${MK_TOK.map((token, i) => (sample[i] ? `<span class="c m-${sample[i].kind}${pop}">${esc(sample[i].text)}</span>` : `<span class="c dim">${esc(token)}</span>`)).join("")}</div>
+      <div><span class="h">labels</span>${MK_TOK.map((_, i) => (sample[i] ? `<span class="c lab-on${pop}">${MK_ID[i]}</span>` : `<span class="c dim">-100</span>`)).join("")}</div>`;
+    pressOne($("mk-pick"), "data-mk", mkMode);
+    const kinds = { mask: 0, rand: 0, same: 0 };
+    sample.forEach((v) => { if (v) kinds[v.kind] += 1; });
+    setHtml("mk-status", picked === 0 ? "Nothing picked this time. It is random per token: some sentences get 0 masks, some get 5."
+      : `Picked ${picked} of ${MK_TOK.length} tokens (${fmt(picked / MK_TOK.length * 100, 0)}%): <span class="s-loss">${kinds.mask} × [MASK]</span>, <span class="s-neg">${kinds.rand} × random</span>, <span class="s-pred">${kinds.same} × unchanged</span>. `
+        + (mkMode === "word" ? "Whole words: “unforgettable” is hidden completely or not at all." : "Single pieces: a piece of “unforgettable” can be hidden while its neighbors give it away."));
+  }
+  $("mk-pick").addEventListener("click", (event) => { const b = event.target.closest("[data-mk]"); if (b) { mkMode = b.dataset.mk; if (mkMode === "word") { let s = mkSeed; while (s < mkSeed + 200 && !mkSample(s, "word").some((v, i) => v && i >= 11 && i <= 15)) s += 1; mkSeed = s; } mkDraw(true); } });
+  $("mk-again").addEventListener("click", () => { mkSeed += 1; mkDraw(true); });
+  $("mk-replay").addEventListener("click", () => mkDraw(true));
+  $("mk-reset").addEventListener("click", () => { mkSeed = MK_FIRST; mkMode = "token"; mkDraw(false); });
+  mkDraw(false);
+
+  /* ── 5b. fill-mask before / after (the book's outputs) ── */
+  const FM = {
+    before: { words: ["idea", "dream", "thing", "day", "thought"], color: "var(--neutral)", say: "General English: what Wikipedia and books would say." },
+    after: { words: ["movie", "film", "mess", "comedy", "story"], color: "var(--pred)", say: "Same sentence, same architecture. The weights moved toward movie-review language." },
+  };
+  let fmMode = "before";
+  function fmDraw(mode, fresh) {
+    fmMode = mode;
+    pressOne($("fm-pick"), "data-fm", mode);
+    setHtml("fm-list", FM[mode].words.map((word, i) => `<li class="${fresh ? "pf-new" : ""}" style="--c: ${FM[mode].color}; animation-delay: ${i * 0.12}s">What a horrible <b>${word}</b>!</li>`).join(""));
+    setText("fm-status", FM[mode].say);
+  }
+  $("fm-pick").addEventListener("click", (event) => { const b = event.target.closest("[data-fm]"); if (b) fmDraw(b.dataset.fm, true); });
+  $("fm-replay").addEventListener("click", () => fmDraw(fmMode, true));
+  $("fm-reset").addEventListener("click", () => fmDraw("before", false));
+  fmDraw("before", false);
+
+  /* ── 6a. Aligning word labels with subword tokens ── */
+  const TAGS = ["O", "B-PER", "I-PER", "B-ORG", "I-ORG", "B-LOC", "I-LOC", "B-MISC", "I-MISC"];
+  const tagChip = (id) => (id === -100 ? `<span class="tag t-skip">-100</span>` : `<span class="tag${id ? ` t-${TAGS[id].slice(2)}` : ""}">${TAGS[id]}</span>`);
+  const AL = [
+    { words: ["Dean", "Palmer", "hit", "his", "30th", "homer", "for", "the", "Rangers", "."], tags: [1, 2, 0, 0, 0, 0, 0, 0, 3, 0],
+      tokens: ["[CLS]", "Dean", "Palmer", "hit", "his", "30th", "home", "##r", "for", "the", "Rangers", ".", "[SEP]"], wid: [null, 0, 1, 2, 3, 4, 5, 5, 6, 7, 8, 9, null] },
+    { words: ["My", "name", "is", "Maarten", "."], tags: [0, 0, 0, 1, 0],
+      tokens: ["[CLS]", "My", "name", "is", "Ma", "##arte", "##n", ".", "[SEP]"], wid: [null, 0, 1, 2, 3, 3, 3, 4, null] },
+    { words: ["Maarten", "Grootendorst", "lives", "in", "Tilburg", "."], tags: [1, 2, 0, 0, 5, 0],
+      tokens: ["[CLS]", "Ma", "##arte", "##n", "G", "##root", "##end", "##ors", "##t", "lives", "in", "T", "##il", "##burg", ".", "[SEP]"], wid: [null, 0, 0, 0, 1, 1, 1, 1, 1, 2, 3, 4, 4, 4, 5, null] },
+  ];
+  /* the book's align_labels for one sentence → [{ label, why }] */
+  function alignLabels(ex, rule) {
+    let previous = null;
+    return ex.wid.map((w) => {
+      if (w !== previous) {
+        previous = w;
+        return w === null ? { label: -100, why: "special token (word_id None) → −100: the loss skips it" } : { label: ex.tags[w], why: `first piece of “${ex.words[w]}” → the word's own label` };
+      }
+      if (w === null) return { label: -100, why: "special token → −100" };
+      if (rule === "first") return { label: -100, why: `a later piece of “${ex.words[w]}” → −100 (only the first piece is scored)` };
+      const label = ex.tags[w];
+      return label % 2 === 1 ? { label: label + 1, why: `a later piece of “${ex.words[w]}”: ${TAGS[label]} is odd (a B- tag) → +1 → ${TAGS[label + 1]}` }
+        : { label, why: `a later piece of “${ex.words[w]}” → the same label (${TAGS[label]})` };
+    });
+  }
+  let alEx = 0, alRule = "book", alShown = 0;
+  function alDraw() {
+    const ex = AL[alEx], out = alignLabels(ex, alRule), T = ex.tokens.length, grid = $("al-grid");
+    grid.style.setProperty("--n", T);
+    const first = ex.wid.map((w, i) => w !== null && w !== ex.wid[i - 1]);
+    grid.innerHTML = `<div><span class="h">word</span>${ex.wid.map((w, i) => `<span class="c w${w === null ? " hid" : ""}">${w === null ? "" : first[i] ? esc(ex.words[w]) : "〃"}</span>`).join("")}</div>
+      <div><span class="h">word label</span>${ex.wid.map((w, i) => `<span>${w !== null && first[i] ? tagChip(ex.tags[w]) : ""}</span>`).join("")}</div>
+      <div><span class="h">token</span>${ex.tokens.map((token, i) => `<span class="c${i === alShown - 1 ? " cur" : ""}">${esc(token)}</span>`).join("")}</div>
+      <div><span class="h">word_id</span>${ex.wid.map((w) => `<span class="c">${w === null ? "None" : w}</span>`).join("")}</div>
+      <div><span class="h">labels</span>${out.map((o, i) => `<span class="${i < alShown ? "" : "hid"}" style="text-align: center">${tagChip(o.label)} ${o.label}</span>`).join("")}</div>`;
+    pressOne($("al-pick"), "data-al", String(alEx)); pressOne($("al-rule"), "data-rule", alRule);
+    const status = $("al-status");
+    status.className = `status${alShown >= T ? " good" : ""}`;
+    status.textContent = alShown === 0 ? `${ex.words.length} word labels, ${T} tokens. Press Align.`
+      : alShown >= T ? `Done: [${out.map((o) => o.label).join(", ")}]. One label per token.` : `${ex.tokens[alShown - 1]}: ${out[alShown - 1].why}.`;
+  }
+  const alPlayer = player($("al-run"), "▶ Align", () => { alShown += 1; alDraw(); return alShown < AL[alEx].tokens.length; }, 550);
+  $("al-run").addEventListener("click", () => { if (alPlayer.running) alPlayer.stop(); else { if (alShown >= AL[alEx].tokens.length) alShown = 0; alPlayer.start(); } });
+  $("al-step").addEventListener("click", () => { alPlayer.stop(); alShown = alShown >= AL[alEx].tokens.length ? 0 : alShown + 1; alDraw(); });
+  $("al-replay").addEventListener("click", () => { alPlayer.stop(); alShown = 0; alDraw(); alPlayer.start(); });
+  $("al-reset").addEventListener("click", () => { alPlayer.stop(); alEx = 0; alRule = "book"; alShown = 0; alDraw(); });
+  $("al-pick").addEventListener("click", (event) => { const b = event.target.closest("[data-al]"); if (b) { alPlayer.stop(); alEx = Number(b.dataset.al); alShown = 0; alDraw(); } });
+  $("al-rule").addEventListener("click", (event) => { const b = event.target.closest("[data-rule]"); if (b) { alRule = b.dataset.rule; alDraw(); } });
+  alDraw();
+
+  /* ── 6b. seqeval: entities, not tokens ── */
+  const SQ_WORDS = AL[0].words, SQ_GOLD = ["B-PER", "I-PER", "O", "O", "O", "O", "O", "O", "B-ORG", "O"];
+  const withTags = (changes) => SQ_GOLD.map((tag, i) => (i in changes ? changes[i] : tag));
+  const SQ = {
+    perfect: { pred: SQ_GOLD, say: "Both entities found, borders and types right." },
+    border: { pred: withTags({ 1: "O" }), say: "“Dean” alone is not the entity “Dean Palmer”: 1 false positive AND 1 miss. 9 of 10 tokens are right, but half the entities are wrong." },
+    type: { pred: withTags({ 8: "B-LOC" }), say: "Right span, wrong type (LOC instead of ORG): also a false positive and a miss." },
+    missed: { pred: withTags({ 8: "O" }), say: "Everything it found is right (precision 1), but it found only half (recall 0.5)." },
+    extra: { pred: withTags({ 5: "B-MISC" }), say: "It found both real entities (recall 1) and invented a third (precision 2 / 3)." },
+    allo: { pred: SQ_GOLD.map(() => "O"), say: "70% token accuracy without finding a single entity. This is why NER is scored with entity F1." },
+  };
+  /* BIO tags → entity spans "TYPE:start-end" */
+  function spans(tags) {
+    const out = [];
+    let start = -1, type = "";
+    const close = (end) => { if (start >= 0) out.push({ type, start, end, key: `${type}:${start}-${end}` }); start = -1; };
+    tags.forEach((tag, i) => {
+      if (tag === "O") { close(i - 1); return; }
+      const kind = tag.slice(2);
+      if (tag[0] === "B" || start < 0 || kind !== type) { close(i - 1); start = i; type = kind; }
+    });
+    close(tags.length - 1);
+    return out;
+  }
+  function sqDraw(mode) {
+    pressOne($("sq-pick"), "data-sq", mode);
+    const pred = SQ[mode].pred, gold = spans(SQ_GOLD), found = spans(pred), goldKeys = gold.map((e) => e.key), foundKeys = found.map((e) => e.key);
+    const tp = found.filter((e) => goldKeys.includes(e.key)).length, fp = found.length - tp, fn = gold.length - tp;
+    const P = found.length ? tp / found.length : 0, R = gold.length ? tp / gold.length : 0, F = P + R > 0 ? 2 * P * R / (P + R) : 0, acc = pred.filter((tag, i) => tag === SQ_GOLD[i]).length / pred.length;
+    const chip = (tag) => `<span class="tag${tag === "O" ? "" : ` t-${tag.slice(2)}`}">${tag}</span>`;
+    setHtml("sq-table", `<tr><th></th>${SQ_WORDS.map((word) => `<th>${esc(word)}</th>`).join("")}</tr>
+      <tr><td>gold</td>${SQ_GOLD.map((tag) => `<td>${chip(tag)}</td>`).join("")}</tr>
+      <tr><td>model</td>${pred.map((tag, i) => `<td class="${tag === SQ_GOLD[i] ? "" : "bad"}">${chip(tag)}</td>`).join("")}</tr>`);
+    const show = (e, ok) => `<span class="tag t-${e.type}">${e.type}: ${esc(SQ_WORDS.slice(e.start, e.end + 1).join(" "))}</span><span class="${ok ? "ok" : "no"}">${ok ? "✓" : "✗"}</span>`;
+    setHtml("sq-ents", `<b>gold:</b> ${gold.map((e) => show(e, foundKeys.includes(e.key))).join(" ")} &nbsp; <b>model:</b> ${found.length ? found.map((e) => show(e, goldKeys.includes(e.key))).join(" ") : "none"}
+      &nbsp; <span class="muted">TP ${tp} · FP ${fp} · FN ${fn}</span>`);
+    for (const [id, v] of [["a", acc], ["p", P], ["r", R], ["f", F]]) { setText(`sq-${id}`, fmt(v, 2)); $(`sq-bar-${id}`).style.width = pct(v); }
+    const status = $("sq-status");
+    status.className = `status${F === 1 ? " good" : ""}`; status.textContent = SQ[mode].say;
+  }
+  $("sq-pick").addEventListener("click", (event) => { const b = event.target.closest("[data-sq]"); if (b) sqDraw(b.dataset.sq); });
+  sqDraw("perfect");
+
+  /* ═════════════ Formula explainers ═════════════ */
+  const SY = {
+    L: `<span class="s-loss">L</span>`, sigma: `<span class="s-neutral">Σ</span>`, P: `<span class="s-data">P</span>`, R: `<span class="s-param">R</span>`, F1: `<span class="s-pred">F1</span>`,
+    pc: `<span class="s-pred">p<sub>correct</sub></span>`, z: `<span class="s-pred">z<sub>k</sub></span>`, pk: `<span class="s-pred">p<sub>k</sub></span>`,
+    M: `<span class="s-neutral">M</span>`, x: `<span class="s-data">x<sub>t</sub></span>`, FP: `<span class="s-loss">FP</span>`, FN: `<span class="s-loss">FN</span>`,
+  };
+  const DICT = {
+    sigma: { symbol: SY.sigma, name: "sigma", say: "sum of", key: "sum", means: "Add up what follows, for every item.", example: "<code>sum(...)</code> in Python." },
+    frac: { symbol: frac("▫", "▫"), name: "fraction", say: "… over …", means: "Divide the top by the bottom.", example: "<code>top / bottom</code>" },
+    log: { symbol: "log", name: "natural log", say: "log of", key: "log", means: "log 1 = 0. The log of a small number is very negative.", example: "<code>np.log(0.1)</code> = −2.3" },
+  };
+
+  /* 1 · F1 */
+  const F1_BASE = { tp: 445, fp: 70, fn: 88 };
+  const f1Of = (c) => { const P = c.tp + c.fp ? c.tp / (c.tp + c.fp) : 0, R = c.tp + c.fn ? c.tp / (c.tp + c.fn) : 0; return { P, R, F: P + R ? 2 * P * R / (P + R) : 0, mean: (P + R) / 2 }; };
+  const f1Figure = panelFigure({
+    stages: ["counts", "precision", "recall", "f1"],
+    scenario: (set) => ({ ...F1_BASE, ...(set || {}) }),
+    render(S, k, cls) {
+      const m = f1Of(S), top = Math.max(S.tp, S.fp, S.fn, 1);
+      const count = (label, v, kind, fig) => `<div class="c-${kind}" data-fig="${fig}"><span>${label}</span><div class="track"><i style="width: ${pct(v / top)}"></i></div><b>${big(v)}</b></div>`;
+      const score = (label, v, kind, fig, at) => `<div class="c-${kind}${cls(at)}" data-fig="${fig}"><span>${label}</span><div class="track"><i style="width: ${pct(v)}"></i></div><b>${fmt(v, 3)}</b></div>`;
+      return {
+        html: `<div class="hbars">${count("TP", S.tp, "pred", "tp")}${count("FP", S.fp, "loss", "fp")}${count("FN", S.fn, "loss", "fn")}</div>
+          <div class="hbars" style="margin-top: 14px">${score("precision", m.P, "data", "P", 1)}${score("recall", m.R, "param", "R", 2)}${score("F1", m.F, "pred", "f1", 3)}</div>`,
+        calc: [`positive class: ${big(S.tp)} hits, ${big(S.fp)} false alarms, ${big(S.fn)} misses`, `P = ${big(S.tp)} / (${big(S.tp)} + ${big(S.fp)}) = <b class="s-data">${fmt(m.P, 3)}</b>`,
+          `R = ${big(S.tp)} / (${big(S.tp)} + ${big(S.fn)}) = <b class="s-param">${fmt(m.R, 3)}</b>`, `F1 = 2 · ${fmt(m.P, 3)} · ${fmt(m.R, 3)} / (${fmt(m.P, 3)} + ${fmt(m.R, 3)}) = <b class="s-pred">${fmt(m.F, 3)}</b>`][k],
+      };
+    },
+    values(S, base) {
+      const m = f1Of(S), b = f1Of(base);
+      return { tp: big(S.tp), fp: big(S.fp), fn: big(S.fn), P: m.P, R: m.R, f1: m.F, "f1.before": b.F, mean: m.mean, flagged: big(S.tp + S.fp), real: big(S.tp + S.fn), "#digits": { P: 3, R: 3, f1: 3, "f1.before": 3, mean: 3 } };
+    },
+    results(S, base) { return [{ label: "F1", kind: "pred", digits: 3, value: f1Of(S).F, before: base ? f1Of(base).F : undefined }]; },
+  });
+  AiLab.explain($("f1-formula"), {
+    says: `Precision asks "when I say positive, am I right?". Recall asks "did I find all the positives?". <b>F1 is their harmonic mean: high only if both are high.</b>`,
+    readAloud: [[{ say: "F one", key: "f1" }, "equals two times", { say: "P", key: "P" }, "times", { say: "R", key: "R" }, "over", { say: "P", key: "P" }, "plus", { say: "R", key: "R" }],
+      [{ say: "P", key: "P" }, "equals", { say: "T P", key: "tp" }, "over T P plus", { say: "F P", key: "fp" }], [{ say: "R", key: "R" }, "equals", { say: "T P", key: "tp" }, "over T P plus", { say: "F N", key: "fn" }]],
+    symbols: [
+      { symbol: "TP", name: "true positives", say: "T P", key: "tp", means: "Predicted positive, and it was.", example: "a hit" },
+      { symbol: SY.FP, name: "false positives", say: "F P", key: "fp", means: "Predicted positive, but it was negative.", example: "a false alarm" },
+      { symbol: SY.FN, name: "false negatives", say: "F N", key: "fn", means: "Predicted negative, but it was positive.", example: "a miss" },
+      { symbol: SY.P, name: "precision", say: "P", key: "P", means: "Share of my positive calls that were right.", example: "<code>precision_score</code>" },
+      { symbol: SY.R, name: "recall", say: "R", key: "R", means: "Share of the real positives that I found.", example: "<code>recall_score</code>" },
+      { symbol: SY.F1, name: "F1 score", say: "F one", key: "f1", means: "Harmonic mean of P and R.", example: "<code>evaluate.load(\"f1\")</code>" },
+      DICT.frac,
+    ],
+    symbolsRule: `<b>Reading rule:</b> both small fractions have TP on top. Only the bottom differs: "everything I flagged" (P) or "everything that was there" (R).`,
+    parts: [
+      { key: "f1", fig: "f1", means: "The final score, 0 … 1.", depends: "P and R, equally" },
+      { key: "P", fig: "P", means: "Precision.", depends: "TP and FP" },
+      { key: "R", fig: "R", means: "Recall.", depends: "TP and FN" },
+      { key: "tp", symbol: "TP", fig: "tp", means: "The hits.", depends: "the model and the labels" },
+      { key: "fp", fig: "fp", means: "False alarms. They lower precision.", depends: "how eagerly the model says “positive”" },
+      { key: "fn", fig: "fn", means: "Misses. They lower recall.", depends: "how cautious the model is" },
+    ],
+    buildSteps: [
+      { math: `TP, ${SY.FP}, ${SY.FN}`, caption: "Count three things for the class you care about. (True negatives are not needed.)", step: 0 },
+      { math: `${SY.P} = ${frac("TP", `TP + ${SY.FP}`)}`, caption: "Of everything I flagged, the share that was right.", step: 1, key: "P" },
+      { math: `${SY.R} = ${frac("TP", `TP + ${SY.FN}`)}`, caption: "Of everything that was really there, the share I found.", step: 2, key: "R" },
+      { math: `${frac(`${SY.P} + ${SY.R}`, "2")} &nbsp;?`, caption: "First idea: the plain average. Too kind: “flag everything” has R = 1, P = 0.5 → 0.75." },
+      { math: `${SY.F1} = ${frac(`2 · ${SY.P} · ${SY.R}`, `${SY.P} + ${SY.R}`)}`, caption: "The harmonic mean instead. It is pulled toward the smaller of the two: one bad number drags the score down.", step: 3, key: "f1" },
+    ],
+    figure: f1Figure,
+    steps: [
+      { stage: "counts", title: "Count hits, false alarms, misses", html: `Toy counts for the positive class on the 1,066 test reviews, chosen to give the book's F1: TP {tp}, FP {fp}, FN {fn}.` },
+      { stage: "precision", title: "Precision", html: `The model flagged {flagged} reviews as positive. {tp} were. P = <b class="s-data">{P}</b>.` },
+      { stage: "recall", title: "Recall", html: `{real} reviews really are positive. It found {tp}. R = <b class="s-param">{R}</b>.` },
+      { stage: "f1", title: "Harmonic mean", html: `F1 = <b class="s-pred">{f1}</b>. (The plain average would be {mean}.)` },
+    ],
+    whatIf: [
+      { label: "Say “positive” to everything", set: { tp: 533, fp: 533, fn: 0 }, step: 3, html: `Recall is perfect ({R}), precision is a coin flip ({P}). Plain average {mean}; F1 only <b class="s-pred">{f1}</b>.` },
+      { label: "Very cautious model", set: { tp: 100, fp: 2, fn: 433 }, step: 3, html: `Almost never wrong when it speaks (P = {P}), but it misses most (R = {R}). F1 = <b class="s-pred">{f1}</b>: the low number wins.` },
+      { label: "Head-only run (book: 0.63)", set: { tp: 460, fp: 460, fn: 73 }, step: 3, html: `Toy counts that give the frozen run's score: the model leans toward “positive”. F1 {f1.before} → <b class="s-pred">{f1}</b>.` },
+      { label: "Perfect", set: { tp: 533, fp: 0, fn: 0 }, step: 3, html: `No false alarms, no misses: P = R = F1 = <b class="s-pred">{f1}</b>.` },
+    ],
+    whatIfReset: "Back to the book's 0.85",
+    why: [
+      `<b>Why not accuracy?</b> With unbalanced classes (NER: most tokens are O), "always say the big class" scores high accuracy and finds nothing.`,
+      `<b>Why harmonic?</b> You cannot buy a high F1 by maxing one side. Both have to be good.`,
+      `<b>Per class:</b> each class has its own F1. Libraries then average them (macro, weighted). The book's number is the F1 of class 1 (positive).`,
+    ],
+    again: [
+      { href: "../02-classic-ml/02-06-train-val-test-and-metrics.html", label: "02-06 · Metrics", note: "the confusion matrix behind TP, FP, FN." },
+      { href: "../06-using-llms/06-01-text-classification.html#evaluate", label: "06-01 · Score it", note: "the same task with frozen models." },
+      { href: "#seqeval", label: "Section 6 · seqeval", note: "the same formula, counted over entities." },
+    ],
+  });
+
+  /* 2 · cross-entropy over the classes */
+  AiLab.explain($("ce-formula"), {
+    says: `The head gives one score per class. Softmax turns the scores into probabilities. <b>The loss is −log of the probability on the true class.</b>`,
+    readAloud: [[{ say: "L", key: "L" }, "equals", { say: "minus", key: "neg" }, { say: "log of", key: "log" }, { say: "p correct", key: "pc" }],
+      [{ say: "p k", key: "p" }, "equals e to the", { say: "z k", key: "z" }, "over", { say: "the sum over j of e to the z j", key: "sum" }]],
+    symbols: [
+      { symbol: SY.L, name: "cross-entropy loss", say: "L", key: "L", means: "How wrong the model is on this review.", example: "<code>eval_loss</code> is its average." },
+      { symbol: SY.z, name: "logit", say: "z sub k", key: "z", means: "The head's raw score for class k.", example: "<code>outputs.logits</code>, shape [batch, 2]" },
+      { symbol: SY.pk, name: "probability", say: "p sub k", key: "p", means: "Softmax of the logits. All p add up to 1.", example: "<code>logits.softmax(-1)</code>" },
+      { symbol: SY.pc, name: "p of the true class", say: "p correct", key: "pc", means: "The probability on the label.", example: "<code>p[label]</code>" },
+      { symbol: "e<sup>▫</sup>", name: "exponential", say: "e to the …", means: "Makes any score positive; bigger score, much bigger value.", example: "<code>np.exp(z)</code>" },
+      DICT.log, DICT.sigma,
+    ],
+    symbolsRule: `<b>Reading rule:</b> the second line makes the probabilities, the first line reads one of them: the one the label points at.`,
+    parts: [
+      { key: "L", fig: "loss", means: "The loss of this example.", depends: "only the probability on the true class" },
+      { key: "pc", fig: "correct p", means: "The bar of the ✓ class.", depends: "both logits and the label" },
+      { key: "p", fig: "p", means: "The probabilities of all classes.", depends: "all logits" },
+      { key: "z", fig: "z", means: "The logits.", depends: "the review and all trainable weights" },
+      { key: "sum", fig: "sum", means: "The total that every e^z is divided by.", depends: "all logits" },
+      { key: "log", fig: "loss", means: "Stretches small probabilities into big losses.", depends: "p of the true class" },
+      { key: "neg", symbol: "−", fig: "loss", means: "Flips the sign: loss ≥ 0.", depends: "nothing" },
+    ],
+    buildSteps: [
+      { math: `${SY.z}: &nbsp; z<sub>negative</sub>, z<sub>positive</sub>`, caption: "BERT's [CLS] vector goes through the head: 768 numbers → 2 scores.", step: 0, key: "z" },
+      { math: `${SY.pk} = ${frac(`e<sup>${SY.z}</sup>`, `${SY.sigma}<sub>j</sub> e<sup>z<sub>j</sub></sup>`)}`, caption: `Softmax (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-softmax">01-06</a>): scores → probabilities.`, step: 3, key: "p" },
+      { math: SY.pc, caption: "Look up the probability of the true label. Higher = better.", step: 4, key: "pc" },
+      { math: `${SY.L} = − log ${SY.pc}`, caption: "−log: 0 when p = 1, grows without limit as p → 0.", step: 4, key: "L" },
+      { math: `${frac("1", "n")} ${SY.sigma} − log ${SY.pc}`, caption: "Average over the batch (training) or the whole test set (eval_loss)." },
+    ],
+    figure: { kind: "softmaxFlow", data: () => ({ z: [-0.8, 1.9], labels: ["negative", "positive"], correct: 1 }), zLabel: "z",
+      label: "Two class scores, softmax, minus log of the probability of the true class",
+      results: [{ token: "p.correct", label: "p of the true class", kind: "pred" }, { token: "loss", label: "L", kind: "loss" }] },
+    steps: [
+      { stage: "logits", title: "Two logits", html: `Review: “a charming and funny film”. The head says: negative {z1}, positive {z2}.` },
+      { stage: "exp", title: "e to the power", html: `Both positive now: {e1} and {e2}.` },
+      { stage: "sum", title: "Add up", html: `Total: {total}.` },
+      { stage: "divide", title: "Probabilities", html: `negative {pct1}, positive {pct2}. They add up to 100%.` },
+      { stage: "loss", title: "− log of the true class", html: `The label is “{correct}”. −log({p.correct}) = <b class="s-loss">{loss}</b>.` },
+      { stage: "push", title: "The gradient starts here", html: `p − y per class: lower the wrong logit, raise the right one. This push is what flows back through the head and, if unfrozen, through BERT.` },
+    ],
+    whatIf: [
+      { label: "A fresh head (coin flip)", set: { equal: true }, step: 4, html: `Both classes {pct1}. Loss = ln 2 = <b class="s-loss">{loss}</b>. The frozen run of section 3 ended at 0.682: almost exactly here.` },
+      { label: "The label is “negative”", set: { correct: 0 }, step: 4, html: `Same logits, other label: the true class has only {pct.correct}. Loss = <b class="s-loss">{loss}</b>.` },
+      { label: "Very sure and wrong", set: { z: [-3, 4], correct: 0 }, step: 4, html: `{pct.correct} on the truth. Loss = <b class="s-loss">{loss}</b>. Confident mistakes are punished hardest.` },
+      { label: "Very sure and right", set: { z: [-3, 4] }, step: 4, html: `{pct.correct} on the truth. Loss = <b class="s-loss">{loss}</b>.` },
+    ],
+    whatIfReset: "Back to the review",
+    why: [
+      `<b>Why not train on F1 directly?</b> F1 comes from argmax: it jumps, it has no slope. Cross-entropy is smooth, so gradient descent can follow it. Train on the loss, report the metric.`,
+      `<b>Reading eval_loss:</b> 0.693 = guessing (2 classes). The book's runs: 0.682 (head only) → 0.408 (top 2 blocks) → 0.366 (everything).`,
+    ],
+    again: [
+      { href: "../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-cross-entropy", label: "01-06 · Cross-entropy", note: "built from scratch." },
+      { href: "#mlm", label: "Section 5 · MLM loss", note: "the same loss with 28,996 classes." },
+      { href: "#ner", label: "Section 6 · NER", note: "the same loss with 9 classes, once per token." },
+    ],
+  });
+
+  /* 3 · MLM loss */
+  const ML_TOK = ["The", "[MASK]", "was", "a", "horrible", "[MASK]", "."], ML_TRUE = { 1: "movie", 5: "mess" };
+  const mlFigure = panelFigure({
+    stages: ["text", "picked", "prob", "nlog", "mean"],
+    scenario: (set) => ({ p: (set && set.p) || [0.40, 0.05], all: Boolean(set && set.all) }),
+    render(S, k, cls) {
+      const losses = S.p.map((p) => -Math.log(p)), denominator = S.all ? ML_TOK.length : 2, loss = (losses[0] + losses[1]) / denominator;
+      const scale = Math.max(...losses, 1);
+      return {
+        html: `<div class="toks2" data-fig="x">${ML_TOK.map((token, i) => `<span class="${ML_TRUE[i] ? "mm" : ""}">${esc(token)}${ML_TRUE[i] ? `<small class="s-data${cls(1)}"> = ${ML_TRUE[i]}</small>` : `<small class="muted${cls(1)}"> −100</small>`}</span>`).join("")}</div>
+          <div class="hbars${cls(2)}">${S.p.map((p, j) => `<div class="c-pred" data-fig="p"><span>p(${Object.values(ML_TRUE)[j]})</span><div class="track"><i style="width: ${pct(p)}"></i></div><b>${p < 0.001 ? p.toExponential(1).replace("-", "−") : fmt(p, 2)}</b></div>`).join("")}</div>
+          <div class="hbars${cls(3)}">${losses.map((l, j) => `<div class="c-loss" data-fig="log"><span>−log p</span><div class="track"><i style="width: ${pct(l / scale)}"></i></div><b>${fmt(l, 3)}</b></div>`).join("")}</div>
+          <p class="sum${cls(4)}" data-fig="L M count sum">L = (${fmt(losses[0], 3)} + ${fmt(losses[1], 3)}) / ${denominator} = <b class="s-loss">${fmt(loss, 3)}</b></p>`,
+        calc: ["what the model sees: 7 tokens, 2 of them hidden", "labels: the original token at the 2 picked positions, −100 elsewhere", "the model's probability for each original token (out of 28,996)", "−log of each", `L = <b class="s-loss">${fmt(loss, 3)}</b>`][k],
+      };
+    },
+    values(S, base) {
+      const of = (s) => { const l = s.p.map((p) => -Math.log(p)); return { l, loss: (l[0] + l[1]) / (s.all ? ML_TOK.length : 2) }; };
+      const now = of(S), before = of(base);
+      return { p1: S.p[0] < 0.001 ? S.p[0].toExponential(1).replace("-", "−") : fmt(S.p[0], 2), p2: S.p[1] < 0.001 ? S.p[1].toExponential(1).replace("-", "−") : fmt(S.p[1], 2),
+        l1: now.l[0], l2: now.l[1], loss: now.loss, "loss.before": before.loss, ppl: Math.exp(now.loss), "#digits": { l1: 3, l2: 3, loss: 3, "loss.before": 3, ppl: 1 } };
+    },
+    results(S, base) {
+      const loss = (s) => (-Math.log(s.p[0]) - Math.log(s.p[1])) / (s.all ? ML_TOK.length : 2);
+      return [{ label: "L", kind: "loss", digits: 3, value: loss(S), before: base ? loss(base) : undefined }];
+    },
+  });
+  AiLab.explain($("mlm-formula"), {
+    says: `At every <b>picked</b> position: how much probability did the model give to the original token? Take −log, <b>average over the picked positions only</b>.`,
+    readAloud: [{ say: "L", key: "L" }, "equals minus one over", { say: "the size of M", key: "count" }, "times", { say: "the sum over t in M of", key: "sum" }, { say: "the log of", key: "log" },
+      { say: "p of x t given the masked text", key: "p" }],
+    symbols: [
+      { symbol: SY.L, name: "MLM loss", say: "L", key: "L", means: "Cross-entropy over the vocabulary, at the picked positions.", example: "the <code>eval_loss</code> of the MLM run" },
+      { symbol: SY.M, name: "the picked set", say: "M", key: "M", means: "The positions chosen by the collator (about 15%).", example: "where <code>labels != -100</code>" },
+      { symbol: `|${SY.M}|`, name: "size of M", say: "the size of M", key: "count", means: "How many positions were picked.", example: "<code>(labels != -100).sum()</code>" },
+      { symbol: "t ∈ M", name: "element of", say: "t in M", means: "For every position t that is in the set M.", example: "<code>for t in picked:</code>" },
+      { symbol: SY.x, name: "original token", say: "x sub t", key: "x", means: "The token that was there before masking.", example: "<code>labels[t]</code>" },
+      { symbol: "p(▫ | ▫)", name: "conditional probability", say: "p of … given …", key: "p", means: "Probability of the left thing when the right thing is known.", example: "softmax of the MLM head at position t" },
+      DICT.log, DICT.sigma,
+    ],
+    symbolsRule: `<b>Reading rule:</b> "| masked text" = the model sees the whole sentence with its holes, left <b>and</b> right of position t. That is what "bidirectional" means for BERT.`,
+    parts: [
+      { key: "L", fig: "L", means: "The loss of this sentence.", depends: "the picked positions only" },
+      { key: "M", fig: "M", means: "The picked positions.", depends: "chance (15% per token), new every batch" },
+      { key: "count", fig: "count", means: "Divide by the number of picked positions, not by the sentence length.", depends: "M" },
+      { key: "x", fig: "x", means: "The hidden originals.", depends: "the text" },
+      { key: "p", fig: "p", means: "The model's probability for each original.", depends: "the visible context and the weights" },
+      { key: "log", fig: "log", means: "−log of that probability.", depends: "p" },
+    ],
+    buildSteps: [
+      { math: `The [MASK] was a horrible [MASK] .`, caption: "The collator hides some tokens. The originals become the labels.", step: 1 },
+      { math: `p( ${SY.x} | masked text )`, caption: "At each hole the MLM head gives 28,996 probabilities. Read off the one of the original token.", step: 2, key: "p" },
+      { math: `− log p( ${SY.x} | masked text )`, caption: "Cross-entropy for that position, as in section 2, with the vocabulary as the classes.", step: 3, key: "log" },
+      { math: `${SY.L} = − ${frac("1", `|${SY.M}|`)} ${SY.sigma}<sub>t ∈ ${SY.M}</sub> log p( ${SY.x} | masked text )`, caption: "Average over the picked positions. Label −100 = not in M = skipped.", step: 4, key: "L" },
+    ],
+    figure: mlFigure,
+    steps: [
+      { stage: "text", title: "The masked sentence", html: `7 tokens, 2 holes.` },
+      { stage: "picked", title: "Labels", html: `Position 2 was “movie”, position 6 was “mess”. Every other position: −100.` },
+      { stage: "prob", title: "The model's guesses", html: `p(movie) = {p1}, p(mess) = {p2}. “mess” is harder: many words fit after “horrible”.` },
+      { stage: "nlog", title: "− log", html: `{l1} and {l2}. The unsure guess costs more.` },
+      { stage: "mean", title: "Average over the 2 holes", html: `L = <b class="s-loss">{loss}</b>. e<sup>L</sup> = {ppl}: as unsure as choosing among about that many equally likely tokens.` },
+    ],
+    whatIf: [
+      { label: "After training on movie reviews", set: { p: [0.72, 0.30] }, step: 4, html: `The model now expects film words: p = {p1} and {p2}. L: {loss.before} → <b class="s-loss">{loss}</b>.` },
+      { label: "A model that knows nothing", set: { p: [1 / 28996, 1 / 28996] }, step: 4, html: `Every token equally likely: p = 1 / 28,996. L = ln 28,996 = <b class="s-loss">{loss}</b>. The ceiling for a random model.` },
+      { label: "Bug: divide by all 7 tokens", set: { all: true }, step: 4, html: `Dividing by the sentence length gives {loss} instead of {loss.before}: the loss would shrink just because a sentence is long. That is why −100 positions are excluded from the count.` },
+    ],
+    whatIfReset: "Back to the two holes",
+    why: [
+      `<b>Why only the picked positions?</b> At the others the answer is visible in the input. Predicting what you can see teaches nothing.`,
+      `<b>Why is this "pretraining"?</b> Any raw text gives labels for free. To fill holes well the model must learn grammar, facts and, with your texts, your domain's vocabulary.`,
+    ],
+    again: [
+      { href: "../04-tokens-and-embeddings/04-04-the-llm-landscape.html#families", label: "04-04 · Two families", note: "encoders are pretrained with MLM, decoders with next-token prediction." },
+      { href: "../05-transformers/05-03-generating-text.html", label: "05-03 · Generating text", note: "the same loss, but for the next token only." },
+      { href: "08-01-creating-text-embedding-models.html#tsdae", label: "08-01 · TSDAE", note: "a harder cousin: words deleted, whole sentence rebuilt." },
+    ],
+  });
+</script>
+</body>
+</html>

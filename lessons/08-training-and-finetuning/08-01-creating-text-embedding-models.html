@@ -1,0 +1,1800 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>08-01 · Creating text embedding models</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Pair colors (global variables from style.css): --vec2 (deep teal) = the positive, --neg (amber) = the negative. Anchor = data blue. */
+    .c-pos { --c: var(--vec2); } .s-pos { color: var(--vec2); font-weight: 700; }
+    .c-neg { --c: var(--neg); } .s-neg { color: var(--neg); font-weight: 700; }
+    .c-gold { --c: #e6c35c; }
+    .flow-title { font: 700 12px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text-dim); margin: 10px 0 0; }
+    .stage svg { user-select: none; -webkit-user-select: none; }
+    .mono { font-family: var(--mono); }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    pre .k-data { color: var(--data); } pre .k-param { color: var(--param); } pre .k-pred { color: var(--pred); } pre .k-loss { color: var(--loss); }
+    pre .k-grad { color: var(--grad); } pre .k-dim { color: var(--text-dim); } pre .k-set { color: var(--neutral); font-weight: 700; }
+    .args td:first-child, .args td:nth-child(2) { font: 13px var(--mono); white-space: nowrap; }
+    .args td, .args th { padding: 6px 8px; font-size: 14px; }
+    .ok { color: var(--pred); font-weight: 700; } .no { color: var(--loss); font-weight: 700; }
+    .slip { border-left-color: var(--loss); }
+    .slip > strong:first-child::before { content: "Book slip  "; color: var(--loss); font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+
+    /* generic horizontal bars */
+    .hbars { display: grid; gap: 6px; margin: 8px 0; }
+    .hbars > div { display: grid; grid-template-columns: minmax(6.5em, auto) minmax(0, 1fr) 4.6em; gap: 8px; align-items: center; font: 13px var(--mono); }
+    .hbars .track { height: 14px; border-radius: 7px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .hbars .track i { display: block; height: 100%; width: 0; background: var(--c, var(--pred)); border-radius: 7px; transition: width .35s; }
+    .hbars b { text-align: right; color: var(--c, var(--pred)); }
+    .hbars span { color: var(--c, var(--text)); font-weight: 700; overflow-wrap: anywhere; }
+
+    /* 1. purpose map */
+    .pm-dot { stroke: var(--bg-sunken); stroke-width: 2; }
+    .pm-dot.posv { fill: var(--vec2); } .pm-dot.negv { fill: var(--neg); }
+    .pm-num { font: 700 12px var(--mono); fill: #0d1117; pointer-events: none; }
+    .pm-zone { font: 600 12px var(--sans); fill: var(--text-dim); }
+    .pm-list { list-style: none; margin: 6px 0; padding: 0; font-size: 13.5px; display: grid; gap: 2px 14px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+    .pm-list b { font-family: var(--mono); }
+
+    /* 2. contrastive trainer */
+    .ct-ring { fill: none; stroke: var(--line); stroke-width: 1.5; }
+    .ct-ray { stroke: var(--line); stroke-width: 1; opacity: .5; }
+    .ct-link { stroke-width: 2.5; stroke-linecap: round; opacity: .8; }
+    .ct-a { stroke: var(--bg-sunken); stroke-width: 2; }
+    .ct-p { fill: var(--bg-sunken); stroke-width: 4; }
+    .ct-t { font: 700 11px var(--mono); paint-order: stroke; stroke: var(--bg-sunken); stroke-width: 3px; }
+    .ct-pairs { display: grid; gap: 4px; font-size: 13.5px; margin: 8px 0; }
+    .ct-pairs i { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--k); margin-right: 6px; vertical-align: -1px; }
+
+    /* 3. cross- vs bi-encoder */
+    .enc { border: 2px solid var(--c); border-radius: var(--radius); padding: 12px 14px; background: var(--bg-raised); }
+    .enc h4 { color: var(--c); margin: 0 0 4px; }
+    .enc .flow { justify-content: flex-start; }
+    .enc .box { padding: 6px 9px; font-size: 13.5px; min-width: 0; }
+    .twin { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin: 8px 0; }
+    .twin .box { min-width: 0; }
+    .twin .wide { grid-column: 1 / -1; }
+    .pool { display: grid; gap: 3px; font: 12.5px var(--mono); margin: 8px 0; }
+    .pool > div { display: grid; grid-template-columns: 4.4em repeat(4, minmax(0, 1fr)) 2.2em; gap: 3px; align-items: center; transition: opacity .3s; }
+    .pool .cell { text-align: center; padding: 3px 0; border-radius: 5px; background: color-mix(in srgb, var(--h) calc(var(--a) * 1%), var(--bg-sunken)); border: 1px solid var(--line); }
+    .pool .off { opacity: .22; }
+    .pool .out .cell { border-color: var(--pred); color: var(--pred); font-weight: 700; }
+    .pool .out { margin-top: 6px; }
+    .pool .m { text-align: center; color: var(--neutral); font-weight: 700; }
+
+    /* 4. data shapes */
+    .ds td { font-size: 13.5px; padding: 6px 8px; }
+    .ds td.lab { font: 700 12.5px var(--mono); white-space: nowrap; }
+    .ds tr.gone td { opacity: .25; text-decoration: line-through; }
+
+    /* 5. LR schedule */
+    .lr-line { fill: none; stroke: var(--grad); stroke-width: 3; stroke-linejoin: round; }
+    .lr-warm { fill: color-mix(in srgb, var(--grad) 14%, transparent); }
+
+    /* 6. Spearman */
+    .sp-pt { fill: var(--pred); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .sp-diag { stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 5 5; }
+    .sp-n { font: 700 11px var(--mono); fill: var(--text-dim); }
+    .rk { width: 100%; font: 12.5px var(--mono); margin: 0; }
+    .rk td, .rk th { padding: 3px 5px; text-align: right; border-bottom: 1px solid var(--line); }
+    .rk th { font-size: 11px; }
+    .rk .bar { display: inline-block; height: 9px; border-radius: 4px; background: var(--loss); vertical-align: middle; margin-left: 4px; min-width: 1px; }
+
+    /* 7. MNR matrix */
+    .mn { display: grid; gap: 3px; font: 12.5px var(--mono); margin: 8px 0; grid-template-columns: 2.2em repeat(var(--b), minmax(0, 1fr)); }
+    .mn .h { text-align: center; color: var(--text-dim); font-weight: 700; align-self: center; }
+    .mn .h.a { color: var(--data); } .mn .h.p { color: var(--vec2); }
+    .mn button { padding: 6px 0; font: 700 12.5px var(--mono); border-radius: 6px; min-width: 0; color: var(--text);
+      background: color-mix(in srgb, var(--pred) calc(var(--v) * 60%), var(--bg-sunken)); border: 1.5px solid var(--line); }
+    .mn button.diag { border-color: var(--vec2); border-width: 2.5px; }
+    .mn button.hard { border-color: var(--neg); border-width: 2.5px; }
+    .mn button.sel { box-shadow: 0 0 0 2px var(--text); }
+
+    /* 8. hard negatives */
+    .hn-axis { stroke: var(--line); stroke-width: 2; }
+    .hn-m { stroke: var(--bg-sunken); stroke-width: 2; transition: cx .5s; }
+    .hn-t { font: 700 12px var(--mono); }
+    .hn-text { border-left: 4px solid var(--c); padding: 4px 10px; margin: 6px 0; font-size: 14.5px; background: var(--bg-sunken); border-radius: 0 8px 8px 0; }
+    .hn-text small { display: block; color: var(--c); font: 700 11.5px var(--mono); text-transform: uppercase; letter-spacing: .05em; }
+
+    /* 11. TSDAE */
+    .ts-words { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0; min-height: 30px; }
+    .ts-words span { font: 700 13.5px var(--mono); padding: 3px 8px; border-radius: 6px; background: color-mix(in srgb, var(--data) 18%, transparent); border: 1.5px solid var(--data); transition: opacity .3s; }
+    .ts-words span.del { opacity: .3; text-decoration: line-through; border-style: dashed; }
+    .ts-words.out span { --data: var(--pred); }
+
+    /* scoreboard */
+    .score > div { grid-template-columns: minmax(8.5em, 15em) minmax(0, 1fr) 3em; }
+    .score small { display: block; color: var(--text-dim); font-weight: 400; }
+
+    /* page-local explainer figures (panelFigure) */
+    .pf { font: 13px var(--mono); padding: 4px; }
+    .pf [data-fig] { transition: opacity .15s; }
+    .pf.ex-dim [data-fig]:not(.ex-glow) { opacity: .18; }
+    .pf-off { visibility: hidden; }
+    .pf-new { animation: pop-in .5s cubic-bezier(.2,.9,.3,1.2) both; }
+    .pf .hbars > div { grid-template-columns: 4.2em minmax(0, 1fr) 4.2em; }
+    .pf .mark { position: relative; }
+    .pf .mark u { position: absolute; top: -3px; bottom: -3px; width: 3px; background: var(--data); border-radius: 2px; }
+    .pf .sum { margin: 8px 0 0; padding-top: 6px; border-top: 1px solid var(--line); text-align: right; font-size: 14px; }
+
+    @media (max-width: 640px) {
+      .flow.stack-sm { flex-direction: column; flex-wrap: nowrap; gap: 2px; }
+      .flow.stack-sm .arrow { font-size: 0; line-height: 1; }
+      .flow.stack-sm .arrow::after { content: "↓"; font-size: 20px; }
+      .pm-num { font-size: 15px; } .pm-zone { font-size: 15px; } .ct-t { font-size: 15px; } .sp-n { font-size: 15px; } .hn-t { font-size: 15px; }
+      .ds td { font-size: 12.5px; padding: 5px 4px; }
+      .mn { font-size: 11px; gap: 2px; } .mn button { font-size: 10.5px; padding: 6px 0; }
+      .args td:first-child, .args td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; }
+      .score > div { grid-template-columns: minmax(6.5em, 9em) minmax(0, 1fr) 3em; }
+    }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="08-01-creating-text-embedding-models.html">08-01 Embedding models</a>
+  <a href="08-02-fine-tuning-for-classification.html">08-02 Fine-tune BERT</a>
+  <a href="08-03-fine-tuning-generation-models.html">08-03 Fine-tune LLMs</a>
+  <a href="08-04-preference-tuning-and-evaluation.html">08-04 Preference tuning</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 08 · Lesson 01 · ~60 min · book ch 10</span>
+  <h1>Creating text embedding models</h1>
+  <p class="lede">Until now you <b>used</b> embedding models: for classification, clustering, search, RAG. Now you <b>train</b> one.
+    The whole lesson is one idea: show the model <b>pairs</b>, pull the similar ones together, push the others apart.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">anchor text · embeddings (data)</span>
+    <span class="chip c-pos">positive: should be close</span>
+    <span class="chip c-neg">negative: should be far</span>
+    <span class="chip c-param">model weights</span>
+    <span class="chip c-pred">similarity score (output)</span>
+    <span class="chip c-loss">loss</span>
+    <span class="chip c-grad">η learning rate</span>
+    <span class="chip c-neutral">settings: batch size B, scale, epochs</span>
+  </div>
+
+  <div class="card">
+    <div class="flow stack-sm">
+      <div class="box c-data"><b>1 · pairs</b><small>similar / not similar</small></div><span class="arrow">→</span>
+      <div class="box c-param"><b>2 · bi-encoder</b><small>BERT + pooling</small></div><span class="arrow">→</span>
+      <div class="box c-loss"><b>3 · loss</b><small>softmax · cosine · MNR</small></div><span class="arrow">→</span>
+      <div class="box c-pred"><b>4 · evaluate</b><small>STSB · MTEB</small></div><span class="arrow">→</span>
+      <div class="box c-neutral"><b>5 · less data?</b><small>fine-tune · augment · TSDAE</small></div>
+    </div>
+    <p class="muted small center">Devops view: a training <b>pipeline</b>. The data format decides the loss; the loss decides the model.</p>
+  </div>
+
+  <!-- ─────────────────────────────── 1. Embedding models -->
+  <h2 id="embedding-models">1. What an embedding model is for</h2>
+  <p>An <b>embedding model</b> turns a text (word, sentence, document) into one vector: its <span class="s-data">embedding</span>
+    (<a href="../04-tokens-and-embeddings/04-03-from-bag-of-words-to-contextual-embeddings.html#sentence">04-03</a>).
+    "Accurate" means: texts that are <b>similar</b> get vectors that are <b>close</b>. But similar <b>in what way</b>? You decide that with the training pairs.</p>
+
+  <div class="card">
+    <div class="btn-row pick" id="pm-pick">
+      <button data-pm="raw">before training</button>
+      <button data-pm="topic">trained on topic pairs</button>
+      <button data-pm="sent">trained on sentiment pairs</button>
+    </div>
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="pm-map" viewBox="0 0 360 230" role="img" aria-label="Eight reviews as points. They regroup by topic or by sentiment, depending on the training pairs."></svg></div>
+        <div class="btn-row"><button class="primary" id="pm-replay">↻ Replay</button><button id="pm-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <ol class="pm-list" id="pm-list"></ol>
+        <p class="status" id="pm-status"></p>
+      </div>
+    </div>
+    <p class="muted small">Toy picture in 2-D. Real embeddings have hundreds of dimensions (384, 768 …). <span class="s-pos">teal</span> = positive review, <span class="s-neg">amber</span> = negative review.</p>
+  </div>
+  <div class="callout why">
+    <strong>Same texts, two right answers</strong>
+    For search you want "pizza" near "pizza" (<b>semantic</b> similarity). For a sentiment classifier you want "great" near "great" (<b>sentiment</b> similarity).
+    The model learns whatever your examples call similar. Training = choosing those examples.
+  </div>
+
+  <!-- ─────────────────────────────── 2. Contrastive learning -->
+  <h2 id="contrastive">2. Contrastive learning: pull together, push apart</h2>
+  <p><b>Contrastive learning</b> trains an embedding model with <b>pairs</b>. Three roles:</p>
+  <div class="grid">
+    <div class="card"><h4 class="s-data">Anchor</h4><p class="small">The text you start from. "How do I reset my password?"</p></div>
+    <div class="card"><h4 class="s-pos">Positive</h4><p class="small">A text that should be <b>close</b> to the anchor. "Steps to change a forgotten password."</p></div>
+    <div class="card"><h4 class="s-neg">Negative</h4><p class="small">A text that should be <b>far</b>. "The pizza arrived cold."</p></div>
+  </div>
+
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="ct-svg" viewBox="0 0 360 300" role="img" aria-label="Eight embeddings on a circle. Training pulls each anchor and its positive together and pushes the other pairs away."></svg></div>
+        <p class="stage-caption">Each dot is one embedding. Direction = meaning. ● anchor, ○ its positive. Same color = one pair.</p>
+      </div>
+      <div>
+        <div class="btn-row">
+          <button class="primary" id="ct-run">▶ Train</button><button id="ct-step">Step ▶</button>
+          <button id="ct-replay">↻ Replay</button><button id="ct-reset">↺ Reset</button>
+        </div>
+        <div class="readout"><span>step <b id="ct-n">0</b></span><span>loss <b class="s-loss" id="ct-loss"></b></span></div>
+        <div class="hbars">
+          <div class="c-pos"><span>pairs</span><div class="track"><i id="ct-bar-pos"></i></div><b id="ct-pos"></b></div>
+          <div class="c-neg"><span>non-pairs</span><div class="track"><i id="ct-bar-neg"></i></div><b id="ct-neg"></b></div>
+        </div>
+        <p class="muted small">Bars: average cosine similarity. Pairs should go to 1. Non-pairs should drop.</p>
+        <div class="ct-pairs" id="ct-pairs"></div>
+        <p class="status" id="ct-status"></p>
+      </div>
+    </div>
+    <p class="muted small"><b>What runs here:</b> real gradient descent on 8 angles with the loss of <a href="#mnr">section 7</a> (scale 5, <span class="s-grad">η</span> = 0.15).
+      In a real model the dots are not free: they come out of BERT, and the gradient changes BERT's <span class="s-param">weights</span>.</p>
+  </div>
+  <div class="tryit">
+    <strong>Watch both forces</strong>
+    <ul>
+      <li>Press <b>Train</b>. Each ● moves to its ○ (pull). The four colors spread around the circle (push).</li>
+      <li>Nobody labeled the negatives. For an anchor, <b>the other pairs in the batch</b> are the negatives. That trick has a name: in-batch negatives.</li>
+    </ul>
+  </div>
+
+  <p>"Close" needs a number. It is cosine similarity from <a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>:</p>
+  <div class="formula" id="cos-formula">
+    <span class="eq"><span class="s-pred" data-sym="cos">cos(<span class="s-data" data-sym="u">u</span>, <span class="s-pos" data-sym="v">v</span>)</span> =
+      <span class="frac"><span data-sym="dot"><span class="s-data" data-sym="u">u</span> · <span class="s-pos" data-sym="v">v</span></span><span data-sym="len">‖<span class="s-data">u</span>‖ ‖<span class="s-pos">v</span>‖</span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">u</dt><dd>embedding of the first text (the anchor).</dd>
+    <dt class="s-pos">v</dt><dd>embedding of the second text.</dd>
+    <dt class="s-pred">cos</dt><dd>1 = same direction (same meaning) · 0 = unrelated · −1 = opposite. The length of the vectors is divided away.</dd>
+  </dl>
+
+  <div class="callout why">
+    <strong>Why contrast? "Why P and not Q?"</strong>
+    A reporter asks a robber: "Why did you rob a bank?" He says: "Because that is where the money is." True, and useless. The real question was "why rob <b>instead of obeying the law</b>?"
+    An answer needs the <b>alternative</b>. Same for a model: "what is a dog?" (tail, nose, four legs) also fits a cat.
+    "Why is this a dog <b>and not a cat</b>?" forces it to find the features that matter. A pair with a contrast carries more information than one example alone.
+  </div>
+  <div class="callout book">
+    <strong>You have seen this before</strong>
+    <a href="../04-tokens-and-embeddings/04-02-word-embeddings.html#classifier">word2vec (04-02)</a> is contrastive learning: a word and its neighbor = positive pair, a word and a random word = negative pair.
+    The book calls it one of the first big uses of contrastive learning with neural networks in NLP.
+  </div>
+
+  <!-- ─────────────────────────────── 3. SBERT -->
+  <h2 id="sbert">3. SBERT: the bi-encoder</h2>
+  <p>The best-known framework for this is <code>sentence-transformers</code> (SBERT, 2019). It fixed a cost problem of plain BERT.</p>
+  <div data-anim style="--stagger: .3s">
+  <div class="pair">
+    <div class="enc c-loss">
+      <h4>Before: cross-encoder</h4>
+      <div class="flow">
+        <div class="box c-data a" style="--i:0"><b>[CLS] A [SEP] B [SEP]</b><small>both sentences, one input</small></div><span class="arrow a" style="--i:1">→</span>
+        <div class="box c-param a" style="--i:1"><b>BERT</b></div><span class="arrow a" style="--i:2">→</span>
+        <div class="box c-param a" style="--i:2"><b>classification head</b></div><span class="arrow a" style="--i:3">→</span>
+        <div class="box c-pred a" style="--i:3"><b>0.87</b><small>similarity score</small></div>
+      </div>
+      <p class="small"><span class="ok">+</span> very accurate: every word of A can attend to every word of B.<br>
+        <span class="no">−</span> one model pass <b>per pair</b>. <span class="no">−</span> <b>no embedding</b> comes out, only a score. Nothing to store in an index.</p>
+    </div>
+    <div class="enc c-pred">
+      <h4>SBERT: bi-encoder (Siamese network)</h4>
+      <div class="twin">
+        <div class="box c-data a" style="--i:4"><b>sentence A</b></div><div class="box c-pos a" style="--i:4"><b>sentence B</b></div>
+        <div class="box c-param a" style="--i:5"><b>BERT</b></div><div class="box c-param a" style="--i:5"><b>BERT</b><small>the same weights</small></div>
+        <div class="box c-neutral a" style="--i:6"><b>mean pooling</b></div><div class="box c-neutral a" style="--i:6"><b>mean pooling</b></div>
+        <div class="box c-data a" style="--i:7"><b>u</b><small>embedding</small></div><div class="box c-pos a" style="--i:7"><b>v</b><small>embedding</small></div>
+        <div class="box c-pred wide a" style="--i:8"><b>cos(u, v)</b><small>compare with plain math</small></div>
+      </div>
+      <p class="small"><span class="ok">+</span> one pass <b>per sentence</b>, then cheap cosine. <span class="ok">+</span> embeddings you can store and search.<br>
+        <span class="no">−</span> a bit less accurate than a cross-encoder.</p>
+    </div>
+  </div>
+  <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+  <p><b>Siamese</b> = twins. Two copies of BERT that share every weight. In code it is <b>one</b> model called twice: once for A, once for B.
+    You met the pair in <a href="../06-using-llms/06-05-semantic-search-and-rag.html#reranking">06-05</a>: bi-encoder for retrieval, cross-encoder for reranking.</p>
+
+  <div class="card">
+    <h4>How many model passes to find the most similar pair among <span class="s-neutral">n</span> sentences?</h4>
+    <div class="controls"><div id="pc-n"></div></div>
+    <div class="hbars">
+      <div class="c-loss"><span>cross-encoder</span><div class="track"><i id="pc-bar-x"></i></div><b id="pc-x"></b></div>
+      <div class="c-pred"><span>bi-encoder</span><div class="track"><i id="pc-bar-b"></i></div><b id="pc-b"></b></div>
+    </div>
+    <p class="status" id="pc-status"></p>
+    <p class="muted small">Cross-encoder: every pair once = <span class="mexpr">n · (n − 1) / 2</span> passes. The book's number: n = 10,000 → <b>49,995,000</b> passes.
+      Bi-encoder: n passes, then cosines (plain matrix math). Bars use a log scale. Times are scaled from the SBERT paper's measurement: about 65 hours vs 5 seconds at n = 10,000.</p>
+  </div>
+
+  <h3 id="pooling">Pooling: many token vectors → one sentence vector</h3>
+  <p>BERT returns one vector <b>per token</b>. A sentence embedding must have a <b>fixed size</b>, whatever the sentence length. SBERT drops the classification head and <b>averages</b> the token vectors: <b>mean pooling</b>.</p>
+  <div class="formula" id="pool-formula">
+    <span class="eq"><span class="s-pred" data-sym="e">e</span> = <span class="frac"><span data-sym="top"><span class="big s-neutral" data-sym="sum">Σ</span><sub>t</sub> <span class="s-neutral" data-sym="m">m<sub>t</sub></span> · <span class="s-data" data-sym="h">h<sub>t</sub></span></span><span data-sym="count"><span class="big s-neutral">Σ</span><sub>t</sub> <span class="s-neutral">m<sub>t</sub></span></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">h<sub>t</sub></dt><dd>BERT's output vector for token t (last layer).</dd>
+    <dt class="s-neutral">m<sub>t</sub></dt><dd>the attention mask: 1 for a real token, 0 for <code>[PAD]</code>. Padding must not count.</dd>
+    <dt class="s-pred">e</dt><dd>the sentence embedding: same size as one token vector (768 for BERT base).</dd>
+  </dl>
+  <div class="card">
+    <div class="btn-row pick" id="pl-pick">
+      <button data-pl="mean">mean pooling (SBERT default)</button>
+      <button data-pl="cls">[CLS] pooling</button>
+      <button data-pl="nomask">mean, mask forgotten ✗</button>
+    </div>
+    <div class="pool" id="pl-grid"></div>
+    <p class="status" id="pl-status"></p>
+    <p class="muted small">Toy: 7 tokens × 4 dimensions. Faded rows are not used. In sentence-transformers: <code>models.Pooling(dim, "mean")</code> or <code>"cls"</code> (used in <a href="#tsdae">section 11</a>).</p>
+  </div>
+  <div class="callout warn">
+    <strong>Pooling alone is not enough</strong>
+    Averaging the outputs of an <b>untrained-for-this</b> BERT (or taking its <code>[CLS]</code> vector) gives poor sentence embeddings: worse than averaging static GloVe word vectors (<a href="../04-tokens-and-embeddings/04-02-word-embeddings.html">04-02</a>).
+    BERT must be <b>trained</b> so that the pooled vectors compare well. That training is contrastive.
+  </div>
+  <div class="callout book">
+    <strong>How the first SBERT was trained</strong>
+    Both sentences go through the twin. Then the two embeddings and their difference are glued together: <span class="mexpr">(u, v, |u − v|)</span>, three vectors end to end.
+    A small <b>softmax classifier</b> on top predicts the pair's label. That is the <b>softmax loss</b> of <a href="#train">section 5</a>.
+    To train any bi-encoder you need two things: <b>pairs</b> (section 4) and a <b>loss</b> that says what "similar" means (section 7).
+  </div>
+
+  <!-- ─────────────────────────────── 4. Data -->
+  <h2 id="data">4. Where the pairs come from: NLI data</h2>
+  <p><b>Natural language inference (NLI)</b>: given a <b>premise</b>, does a <b>hypothesis</b> follow?</p>
+  <div class="table-scroll"><table>
+    <tr><th>Premise</th><th>Hypothesis</th><th>Label</th><th>For us</th></tr>
+    <tr><td>He is in the cinema watching Coco</td><td>In the movie theater he is watching the Disney movie Coco</td><td><b class="s-pos">entailment</b> (0)</td><td>a <span class="s-pos">positive</span> pair</td></tr>
+    <tr><td>He is in the cinema watching Coco</td><td>He is watching Frozen at home</td><td><b class="s-neg">contradiction</b> (2)</td><td>a <span class="s-neg">negative</span> pair</td></tr>
+    <tr><td>A man plays guitar on a stage</td><td>The man is famous</td><td><b>neutral</b> (1)</td><td>neither follows nor contradicts</td></tr>
+  </table></div>
+  <p>Entailment and contradiction say <b>how similar</b> two sentences are. So an NLI dataset is a ready-made source of contrastive examples.</p>
+  <ul>
+    <li><b>GLUE</b> (General Language Understanding Evaluation): a benchmark of 9 language tasks.</li>
+    <li><b>MNLI</b> (Multi-Genre NLI), one GLUE task: <b>392,702</b> labeled sentence pairs.</li>
+    <li>The book uses the first <b>50,000</b>, so training takes minutes, not hours. Caveat: small data = unstable training. More (good) data is better.</li>
+  </ul>
+<pre><code><span class="k-dim">from</span> datasets <span class="k-dim">import</span> load_dataset
+
+<span class="k-dim"># 0 = entailment, 1 = neutral, 2 = contradiction</span>
+train_dataset = load_dataset(
+    <span class="k-data">"glue"</span>, <span class="k-data">"mnli"</span>, split=<span class="k-data">"train"</span>
+).select(range(<span class="k-set">50_000</span>))
+train_dataset = train_dataset.remove_columns(<span class="k-data">"idx"</span>)
+
+train_dataset[2]
+<span class="k-dim"># {'premise': 'One of our number will carry out your instructions minutely.',
+#  'hypothesis': 'A member of my team will execute your orders with immense precision.',
+#  'label': 0}        ← entailment: near-identical meaning</span></code></pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>Call</th><th>Value</th><th>What it does</th></tr>
+    <tr><td>load_dataset</td><td>"glue", "mnli"</td><td>Download dataset <code>glue</code>, configuration <code>mnli</code>, from the Hugging Face Hub (cached after the first time).</td></tr>
+    <tr><td>split</td><td>"train"</td><td>Only the training split. Without it you get a <code>DatasetDict</code> with all splits.</td></tr>
+    <tr><td>.select(range(n))</td><td>50_000</td><td>Keep rows 0 … 49,999. <code>50_000</code> is just 50000 (Python allows <code>_</code> in numbers).</td></tr>
+    <tr><td>.remove_columns</td><td>"idx"</td><td>Drop the row-number column. The trainer treats <b>every column as an input</b> (or as the label), so extras must go.</td></tr>
+  </table></div>
+  <p class="small muted">The book's listing then prints <code>dataset[2]</code>; the variable is <code>train_dataset</code>.</p>
+
+  <h3 id="shapes">One dataset, three shapes</h3>
+  <p>Each loss wants its own columns. Same MNLI rows, three formats:</p>
+  <div class="card">
+    <div class="btn-row pick" id="ds-pick">
+      <button data-ds="softmax">softmax loss · 3 classes</button>
+      <button data-ds="cosine">cosine loss · score 0–1</button>
+      <button data-ds="mnr">MNR loss · triplets</button>
+    </div>
+    <div class="table-scroll"><table class="ds" id="ds-table"></table></div>
+    <p class="status" id="ds-status"></p>
+  </div>
+
+  <!-- ─────────────────────────────── 5. Train -->
+  <h2 id="train">5. Train it with sentence-transformers</h2>
+  <p>The book trains an embedding model <b>from a plain BERT</b>. Five objects: model, loss, evaluator, arguments, trainer.</p>
+  <p>First the loop these five objects run: <b>one training step</b>, then the evaluation, then why the book's first loss disappoints and what replaces it. Step through it.</p>
+  <div class="card">
+    <div id="tr-scene"></div>
+    <p class="muted small">Batch size, row counts and the two Pearson scores are the book's (0.59 and 0.80 as the book's text prints them; see the <a href="#scoreboard">scoreboard</a>). Computed here: steps per epoch = rows ÷ 32, rounded up;
+      the classifier head = 3 × 768 inputs × 3 labels + 3 biases. <b>Negatives</b> = wrong candidates per anchor; <b>Pearson</b> = on STSB. The MNR steps use the triplets of <a href="#mnr">section 7</a>.</p>
+  </div>
+<pre><code><span class="k-dim">from</span> sentence_transformers <span class="k-dim">import</span> SentenceTransformer, losses
+<span class="k-dim">from</span> sentence_transformers.evaluation <span class="k-dim">import</span> EmbeddingSimilarityEvaluator
+<span class="k-dim">from</span> sentence_transformers.training_args <span class="k-dim">import</span> SentenceTransformerTrainingArguments
+<span class="k-dim">from</span> sentence_transformers.trainer <span class="k-dim">import</span> SentenceTransformerTrainer
+
+<span class="k-dim"># 1 · model: a plain BERT. sentence-transformers adds mean pooling by itself.</span>
+<span class="k-param">embedding_model</span> = SentenceTransformer(<span class="k-data">'bert-base-uncased'</span>)
+
+<span class="k-dim"># 2 · loss: softmax loss needs the embedding size and the number of labels</span>
+<span class="k-loss">train_loss</span> = losses.SoftmaxLoss(
+    model=<span class="k-param">embedding_model</span>,
+    sentence_embedding_dimension=<span class="k-param">embedding_model</span>.get_sentence_embedding_dimension(),
+    num_labels=<span class="k-set">3</span>
+)
+
+<span class="k-dim"># 3 · evaluator: STSB, human scores divided by 5 → 0 … 1</span>
+val_sts = load_dataset(<span class="k-data">"glue"</span>, <span class="k-data">"stsb"</span>, split=<span class="k-data">"validation"</span>)
+<span class="k-pred">evaluator</span> = EmbeddingSimilarityEvaluator(
+    sentences1=val_sts[<span class="k-data">"sentence1"</span>],
+    sentences2=val_sts[<span class="k-data">"sentence2"</span>],
+    scores=[score/5 <span class="k-dim">for</span> score <span class="k-dim">in</span> val_sts[<span class="k-data">"label"</span>]],
+    main_similarity=<span class="k-data">"cosine"</span>,
+)
+
+<span class="k-dim"># 4 · training arguments</span>
+args = SentenceTransformerTrainingArguments(
+    output_dir=<span class="k-data">"base_embedding_model"</span>,
+    num_train_epochs=<span class="k-set">1</span>,
+    per_device_train_batch_size=<span class="k-set">32</span>,
+    per_device_eval_batch_size=<span class="k-set">32</span>,
+    warmup_steps=<span class="k-set">100</span>,
+    fp16=<span class="k-set">True</span>,
+    eval_steps=<span class="k-set">100</span>,
+    logging_steps=<span class="k-set">100</span>,
+)
+
+<span class="k-dim"># 5 · trainer</span>
+trainer = SentenceTransformerTrainer(
+    model=<span class="k-param">embedding_model</span>, args=args, train_dataset=train_dataset,
+    loss=<span class="k-loss">train_loss</span>, evaluator=<span class="k-pred">evaluator</span>
+)
+trainer.train()
+
+<span class="k-pred">evaluator</span>(<span class="k-param">embedding_model</span>)      <span class="k-dim"># {'pearson_cosine': 0.598…, 'spearman_cosine': 0.603…, …}</span></code></pre>
+
+  <div class="table-scroll"><table class="args">
+    <tr><th>Piece</th><th>Argument</th><th>Meaning</th></tr>
+    <tr><td>SentenceTransformer</td><td>'bert-base-uncased'</td><td>The word-level model underneath. Not an embedding model yet, so the library wraps it: <code>Transformer</code> module + <code>Pooling</code> (mean). Often better: <code>microsoft/mpnet-base</code>.</td></tr>
+    <tr><td>SoftmaxLoss</td><td>model</td><td>The loss owns a reference to the model: it runs the encoder on both text columns itself.</td></tr>
+    <tr><td></td><td>sentence_embedding_dimension</td><td>Size of u and v (768). The classifier's input is (u, v, |u − v|) = 3 × 768 numbers.</td></tr>
+    <tr><td></td><td>num_labels=3</td><td>Outputs of the classifier: entailment, neutral, contradiction.</td></tr>
+    <tr><td>EmbeddingSimilarityEvaluator</td><td>sentences1, sentences2</td><td>Two lists of the same length: pair i = (sentences1[i], sentences2[i]).</td></tr>
+    <tr><td></td><td>scores</td><td>The human score of each pair, scaled to 0 … 1.</td></tr>
+    <tr><td></td><td>main_similarity="cosine"</td><td>Which similarity gives the main score (used to pick the best checkpoint).</td></tr>
+    <tr><td>…TrainingArguments</td><td>output_dir</td><td>Folder for checkpoints.</td></tr>
+    <tr><td></td><td>num_train_epochs=1</td><td>Passes over the training data. 1 is fast; more is usually better.</td></tr>
+    <tr><td></td><td>per_device_train_batch_size=32</td><td>Rows per training step, per GPU. Bigger = faster, more VRAM. (For MNR loss it also means more negatives.)</td></tr>
+    <tr><td></td><td>per_device_eval_batch_size=32</td><td>Rows per step during evaluation.</td></tr>
+    <tr><td></td><td>warmup_steps=100</td><td>The first 100 steps raise <span class="s-grad">η</span> from 0 to its full value (picture below).</td></tr>
+    <tr><td></td><td>fp16=True</td><td>Mixed precision: compute with 16-bit floats instead of 32-bit. Less VRAM, often faster. Needs a GPU.</td></tr>
+    <tr><td></td><td>eval_steps=100</td><td>Evaluate every 100 steps. Only active together with <code>eval_strategy="steps"</code> (default: <code>"no"</code>).</td></tr>
+    <tr><td></td><td>logging_steps=100</td><td>Print the training loss every 100 steps.</td></tr>
+    <tr><td>…Trainer</td><td>model, args, train_dataset, loss, evaluator</td><td>Ties it together. <code>trainer.train()</code> runs the loop of <a href="../03-neural-networks/03-05-training-loop-in-pytorch.html">03-05</a> for you.</td></tr>
+    <tr><td>evaluator(model)</td><td></td><td>Embeds both sentence lists, computes similarities, returns a dict of correlations (<a href="#evaluate">section 6</a>).</td></tr>
+  </table></div>
+
+  <div class="card">
+    <h4>Warmup: the learning rate <span class="s-grad">η</span> over one epoch</h4>
+    <div class="controls"><div id="lr-w"></div></div>
+    <div class="stage"><svg id="lr-svg" viewBox="0 0 560 220" role="img" aria-label="Learning rate per training step: a linear ramp up during warmup, then a linear decay to zero."></svg></div>
+    <p class="status" id="lr-status"></p>
+    <p class="muted small">50,000 rows ÷ 32 per batch = <b>1,563 steps</b>. The book sets no learning rate, so the default applies: peak 5e-5, linear decay.
+      Why warm up: the first gradients of a fresh loss head are large and noisy; small first steps keep the pretrained weights from being wrecked.</p>
+  </div>
+  <div class="callout book">
+    <strong>Book notes</strong>
+    <b>All layers train.</b> By default every BERT layer is trainable in sentence-transformers. You can freeze layers, but unfrozen usually scores better (<a href="08-02-fine-tuning-for-classification.html#freezing">08-02</a> measures this).<br>
+    <b>Restart between runs.</b> Each example of the chapter loads a new model. Restart the notebook (or <code>del model; gc.collect(); torch.cuda.empty_cache()</code>) to free VRAM.
+  </div>
+  <div class="callout slip">
+    <strong>Four things to read carefully</strong>
+    <b>1.</b> The book describes <code>per_device_train_batch_size</code> with the words "during evaluation". It is the <b>training</b> batch size.<br>
+    <b>2.</b> <code>eval_steps=100</code> does nothing with default settings; the score you see comes from calling <code>evaluator(embedding_model)</code> at the end.<br>
+    <b>3.</b> Newer sentence-transformers versions name the first SoftmaxLoss size argument <code>embedding_dimension</code> and the model method <code>get_embedding_dimension()</code>. The old names are the book's.<br>
+    <b>4.</b> Version note (checked in this course's venv, sentence-transformers 6.3): the book's imports <code>sentence_transformers.losses</code>, <code>.datasets</code> and <code>.training_args</code> (also <code>.trainer</code>, <code>.evaluation</code>) still work but print a deprecation warning.
+    The new path is <code>sentence_transformers.sentence_transformer.*</code>, e.g. <code>from sentence_transformers.sentence_transformer import losses</code>. (<code>sentence_transformers.models</code> became <code>sentence_transformers.sentence_transformer.modules</code>.)
+  </div>
+
+  <!-- ─────────────────────────────── 6. Evaluate -->
+  <h2 id="evaluate">6. Evaluate: does the model agree with humans?</h2>
+  <p><b>STSB</b> (Semantic Textual Similarity Benchmark): sentence pairs that people scored for similarity. The model scores the same pairs with cosine. Good model = <b>the two lists agree</b>.</p>
+  <div class="card">
+    <div class="btn-row pick" id="sp-pick">
+      <button data-sp="good">a good model</button>
+      <button data-sp="squeezed">right order, wrong scale</button>
+      <button data-sp="outlier">one bad miss</button>
+      <button data-sp="random">random</button>
+      <button data-sp="reversed">reversed</button>
+    </div>
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="sp-svg" viewBox="0 0 400 300" role="img" aria-label="Scatter plot: human similarity score against the model's cosine similarity for 8 sentence pairs."></svg></div>
+      </div>
+      <div>
+        <div class="hbars">
+          <div class="c-pred"><span>Pearson</span><div class="track"><i id="sp-bar-p"></i></div><b id="sp-p"></b></div>
+          <div class="c-pred"><span>Spearman</span><div class="track"><i id="sp-bar-s"></i></div><b id="sp-s"></b></div>
+        </div>
+        <p class="status" id="sp-status"></p>
+        <p class="small"><b>Pearson</b>: do the points lie on a <b>straight line</b>? It is the cosine similarity of the two score lists after subtracting each list's mean.<br>
+          <b>Spearman</b>: is the <b>order</b> the same? It only looks at ranks. Search only needs the order, so Spearman is the usual headline number for STS.</p>
+      </div>
+    </div>
+  </div>
+  <div class="formula" id="sp-formula">
+    <span class="eq"><span class="s-pred" data-sym="rho">ρ</span> = 1 − <span class="frac"><span data-sym="top">6 · <span class="big s-neutral" data-sym="sum">Σ</span> <span class="s-loss" data-sym="d">d<sub>i</sub></span><sup>2</sup></span><span data-sym="norm"><span class="s-neutral" data-sym="n">n</span> · (<span class="s-neutral">n</span><sup>2</sup> − 1)</span></span></span>
+    <span class="eq"><span class="s-loss" data-sym="d">d<sub>i</sub></span> = <span class="s-data" data-sym="rg">rank(human<sub>i</sub>)</span> − <span class="s-pred" data-sym="rm">rank(model<sub>i</sub>)</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">ρ</dt><dd>Spearman's rank correlation. 1 = same order · 0 = no relation · −1 = reversed order.</dd>
+    <dt class="s-loss">d<sub>i</sub></dt><dd>how many places pair i moved between the two rankings.</dd>
+    <dt class="s-neutral">n</dt><dd>number of pairs (1,500 in the STSB validation set; 8 here).</dd>
+  </dl>
+
+  <p>The evaluator returns <b>ten</b> numbers:</p>
+<pre><code>{'pearson_cosine': 0.598,    'spearman_cosine': 0.603,
+ 'pearson_manhattan': 0.610, 'spearman_manhattan': 0.618,
+ 'pearson_euclidean': 0.608, 'spearman_euclidean': 0.616,
+ 'pearson_dot': 0.384,       'spearman_dot': 0.370,
+ 'pearson_max': 0.610,       'spearman_max': 0.618}</code></pre>
+  <div class="table-scroll"><table>
+    <tr><th>Key part</th><th>Meaning</th></tr>
+    <tr><td><code>pearson_</code> / <code>spearman_</code></td><td>which correlation between human scores and model scores</td></tr>
+    <tr><td><code>cosine</code></td><td>model score = cosine similarity of the two embeddings</td></tr>
+    <tr><td><code>manhattan</code> / <code>euclidean</code></td><td>model score = <b>minus</b> the L1 / L2 distance (closer = more similar)</td></tr>
+    <tr><td><code>dot</code></td><td>model score = dot product (length counts too; often worse when the model was not trained for it)</td></tr>
+    <tr><td><code>max</code></td><td>the best of the four</td></tr>
+  </table></div>
+  <div class="callout slip">
+    <strong>Ranges</strong>
+    The book watches <code>pearson_cosine</code> and calls it "a value between 0 and 1". A correlation runs from <b>−1 to 1</b>; a useful model is above 0. It also says STSB scores run "between 1 and 5"; the scale is <b>0 to 5</b>, which is why dividing by 5 gives 0 … 1.
+    The softmax-loss model scores <b>0.59</b>. That is the baseline for the rest of the lesson.
+  </div>
+
+  <h3 id="mteb">In depth: MTEB</h3>
+  <p>One STS score is not the whole story. The <b>Massive Text Embedding Benchmark (MTEB)</b> unifies many tests: <b>8 task types, 58 datasets, 112 languages</b>, with a public leaderboard.</p>
+  <div class="table-scroll"><table>
+    <tr><th>Task type</th><th>The embeddings must …</th></tr>
+    <tr><td>Classification</td><td>feed a simple classifier (frozen embeddings + logistic regression, as in <a href="../06-using-llms/06-01-text-classification.html#embeddings">06-01</a>)</td></tr>
+    <tr><td>Clustering</td><td>group by topic (<a href="../06-using-llms/06-02-clustering-and-topic-modeling.html">06-02</a>)</td></tr>
+    <tr><td>Retrieval</td><td>find the right documents for a query (<a href="../06-using-llms/06-05-semantic-search-and-rag.html#dense">06-05</a>)</td></tr>
+    <tr><td>Reranking</td><td>order a shortlist of candidates</td></tr>
+    <tr><td>STS</td><td>match human similarity scores (this section)</td></tr>
+    <tr><td>Pair classification</td><td>decide yes / no for a pair (duplicate? paraphrase?)</td></tr>
+    <tr><td>Bitext mining</td><td>find the translation of a sentence in another language</td></tr>
+    <tr><td>Summarization</td><td>score a summary against reference summaries</td></tr>
+  </table></div>
+<pre><code><span class="k-dim">from</span> mteb <span class="k-dim">import</span> MTEB
+
+evaluation = MTEB(tasks=[<span class="k-data">"Banking77Classification"</span>])   <span class="k-dim"># choose task(s) by name</span>
+results = evaluation.run(<span class="k-param">model</span>)                         <span class="k-dim"># model = your SentenceTransformer</span>
+<span class="k-dim"># {'Banking77Classification': {'mteb_version': '1.1.2', 'dataset_revision': '0fd18e25…',
+#   'test': {'accuracy': 0.4926, 'f1': 0.4908, 'accuracy_stderr': 0.0102, 'f1_stderr': 0.0103,
+#            'main_score': 0.4926, 'evaluation_time': 31.83}}}</span></code></pre>
+  <ul>
+    <li><code>Banking77Classification</code>: bank customer messages, 77 intents. Accuracy 0.49 for the softmax-loss model.</li>
+    <li><code>_stderr</code>: the test is repeated on several samples; this is the spread.</li>
+    <li><code>evaluation_time</code> (seconds) is saved too. For search you need models that are accurate <b>and fast</b>.</li>
+    <li>All of MTEB takes a couple of hours on a GPU. The chapter keeps using STSB.</li>
+  </ul>
+  <p class="small muted">Newer <code>mteb</code> versions prefer <code>mteb.get_tasks(tasks=[…])</code> + <code>mteb.evaluate(model, tasks)</code>; the idea is the same. Choosing a model with the leaderboard: <a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#choose">04-04</a>.</p>
+
+  <!-- ─────────────────────────────── 7. Losses -->
+  <h2 id="losses">7. Loss functions: what "similar" means</h2>
+  <p>Softmax loss was only the history lesson. It is <b>not advised</b>. Two losses do most of the work today.</p>
+  <div class="grid">
+    <div class="card"><h4>Softmax loss</h4><p class="small">Input: pair + class (0 / 1 / 2). Trains a classifier on (u, v, |u − v|). The embeddings improve only as a side effect.<br><b>Book: 0.59</b></p></div>
+    <div class="card"><h4>Cosine similarity loss</h4><p class="small">Input: pair + score 0 … 1. Makes cos(u, v) equal the score. Simple; fits STS-style data.<br><b>Book: 0.72</b></p></div>
+    <div class="card"><h4>Multiple negatives ranking (MNR)</h4><p class="small">Input: (anchor, positive) or (anchor, positive, negative). Ranks the right partner above everyone else in the batch.<br><b>Book: 0.80</b></p></div>
+  </div>
+
+  <h3 id="cosine-loss">Cosine similarity loss</h3>
+  <div class="formula" id="cl-formula">
+    <span class="eq"><span class="s-loss" data-sym="L">L</span> = <span class="frac"><span>1</span><span class="s-neutral" data-sym="n">n</span></span> <span class="big s-neutral" data-sym="sum">Σ</span><sub>i</sub>
+      <span data-sym="miss">( <span class="s-pred" data-sym="cos">cos(u<sub>i</sub>, v<sub>i</sub>)</span> − <span class="s-data" data-sym="y">y<sub>i</sub></span> )</span><sup data-sym="sq">2</sup></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">cos(u<sub>i</sub>, v<sub>i</sub>)</dt><dd>the model's similarity for pair i.</dd>
+    <dt class="s-data">y<sub>i</sub></dt><dd>the label: how similar the pair should be, 0 … 1.</dd>
+    <dt class="s-loss">L</dt><dd>mean squared error (<a href="../02-classic-ml/02-02-loss-functions.html">02-02</a>) between the two.</dd>
+  </dl>
+  <p>MNLI has classes, not scores. The book converts: entailment → 1, neutral and contradiction → 0.</p>
+<pre><code><span class="k-dim">from</span> datasets <span class="k-dim">import</span> Dataset, load_dataset
+
+train_dataset = load_dataset(<span class="k-data">"glue"</span>, <span class="k-data">"mnli"</span>, split=<span class="k-data">"train"</span>).select(range(<span class="k-set">50_000</span>))
+train_dataset = train_dataset.remove_columns(<span class="k-data">"idx"</span>)
+
+mapping = {2: 0, 1: 0, 0: 1}                 <span class="k-dim"># (neutral / contradiction) = 0, entailment = 1</span>
+train_dataset = Dataset.from_dict({
+    <span class="k-data">"sentence1"</span>: train_dataset[<span class="k-data">"premise"</span>],
+    <span class="k-data">"sentence2"</span>: train_dataset[<span class="k-data">"hypothesis"</span>],
+    <span class="k-data">"label"</span>: [float(mapping[label]) <span class="k-dim">for</span> label <span class="k-dim">in</span> train_dataset[<span class="k-data">"label"</span>]]
+})
+
+<span class="k-param">embedding_model</span> = SentenceTransformer(<span class="k-data">"bert-base-uncased"</span>)
+<span class="k-loss">train_loss</span> = losses.CosineSimilarityLoss(model=<span class="k-param">embedding_model</span>)
+<span class="k-dim"># evaluator, args (output_dir="cosineloss_embedding_model"), trainer: exactly as in section 5</span></code></pre>
+  <ul>
+    <li><code>Dataset.from_dict({column: list})</code> builds a dataset from Python lists. Column <b>names</b> are free; the <b>order</b> matters: two text columns, then <code>label</code>.</li>
+    <li>The label must be a <code>float</code>: a float label means "a score", an int label means "a class".</li>
+    <li>Result: <code>pearson_cosine</code> <b>0.72</b> (softmax loss: 0.59). Same model, same data, only the loss changed.</li>
+  </ul>
+
+  <h3 id="mnr">Multiple negatives ranking (MNR) loss</h3>
+  <p>Also called <b>InfoNCE</b> or <b>NT-Xent</b>. It needs only <b>positive pairs</b>: question / answer, title / abstract, image / caption (<a href="../07-multimodal/07-01-vision-transformers-and-clip.html">CLIP</a> uses the same idea).
+    The negatives are free: for anchor i, <b>every other positive in the batch</b> is a negative. These are <b>in-batch negatives</b>.</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="mn" id="mn-grid"></div>
+        <p class="stage-caption">Row = one <span class="s-data">anchor</span>. Column = one <span class="s-pos">positive</span>. Cell = their cosine. The diagonal holds the true pairs. Tap a row.</p>
+        <div class="controls"><div id="mn-b"></div><div id="mn-q"></div></div>
+        <div class="btn-row">
+          <button class="primary" id="mn-run">▶ Train</button><button id="mn-hard" aria-pressed="false">+ hard negative in row 1</button><button id="mn-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <h4 id="mn-title"></h4>
+        <div class="hbars" id="mn-bars"></div>
+        <div class="readout"><span>this row <b class="s-loss" id="mn-li"></b></span><span>batch loss <b class="s-loss" id="mn-l"></b></span><span>guessing <b id="mn-guess"></b></span></div>
+        <p class="status" id="mn-status"></p>
+      </div>
+    </div>
+  </div>
+  <p>Each row is a <b>classification</b>: "which of the B candidates is my partner?" Softmax + cross-entropy from <a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-cross-entropy">01-06</a>, with cosines as logits:</p>
+  <div class="formula wrap" id="mnr-formula">
+    <span class="eq"><span class="s-loss" data-sym="L">L</span> = − <span class="frac"><span>1</span><span class="s-neutral" data-sym="B">B</span></span> <span class="big s-neutral" data-sym="sum">Σ</span><sub>i</sub>
+      <span data-sym="log">log</span> <span class="frac"><span data-sym="top">e<sup><span class="s-neutral" data-sym="s">s</span> · <span class="s-pred" data-sym="cos">cos(<span class="s-data">a<sub>i</sub></span>, <span class="s-pos">p<sub>i</sub></span>)</span></sup></span><span data-sym="bottom"><span class="big s-neutral">Σ</span><sub>j</sub> e<sup><span class="s-neutral">s</span> · <span class="s-pred">cos(<span class="s-data">a<sub>i</sub></span>, <span class="s-pos">p<sub>j</sub></span>)</span></sup></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">a<sub>i</sub></dt><dd>embedding of anchor i.</dd>
+    <dt class="s-pos">p<sub>j</sub></dt><dd>embedding of positive j. j = i is the true partner; every other j is an in-batch negative.</dd>
+    <dt class="s-neutral">s</dt><dd>scale, 20 by default. Cosines live in −1 … 1; multiplying by 20 makes the softmax decisive. (Same as dividing by a temperature <span class="mexpr">τ = 0.05</span>.)</dd>
+    <dt class="s-neutral">B</dt><dd>batch size. Each anchor has B − 1 negatives.</dd>
+    <dt class="s-loss">L</dt><dd>average of −log(probability given to the true partner).</dd>
+  </dl>
+  <div class="tryit">
+    <strong>Play with the matrix</strong>
+    <ul>
+      <li>Drag <b>training progress</b>: the diagonal turns green, the rest fades, the loss falls from about <span class="mexpr">ln B</span> (pure guessing) toward 0.</li>
+      <li>Raise <b>B</b>: more columns = more wrong candidates = a harder task. That is why <b>bigger batches work better</b> with MNR (the book's tip; try 32 → 64 → 128 if VRAM allows).</li>
+      <li>Add the <b>hard negative</b> at full progress: one near-miss keeps the loss alive. Section 8.</li>
+    </ul>
+  </div>
+  <p>The book builds <b>triplets</b>: keep only entailment rows (50,000 → <b>16,875</b>), then add a random other hypothesis as an extra negative.</p>
+<pre><code><span class="k-dim">import</span> random
+<span class="k-dim">from</span> tqdm <span class="k-dim">import</span> tqdm
+<span class="k-dim">from</span> datasets <span class="k-dim">import</span> Dataset, load_dataset
+
+mnli = load_dataset(<span class="k-data">"glue"</span>, <span class="k-data">"mnli"</span>, split=<span class="k-data">"train"</span>).select(range(<span class="k-set">50_000</span>))
+mnli = mnli.remove_columns(<span class="k-data">"idx"</span>)
+mnli = mnli.filter(<span class="k-dim">lambda</span> x: True <span class="k-dim">if</span> x[<span class="k-data">"label"</span>] == 0 <span class="k-dim">else</span> False)   <span class="k-dim"># entailment only</span>
+
+<span class="k-dim"># anchor = premise, positive = hypothesis, negative = a random other hypothesis</span>
+train_dataset = {<span class="k-data">"anchor"</span>: [], <span class="k-data">"positive"</span>: [], <span class="k-data">"negative"</span>: []}
+soft_negatives = mnli[<span class="k-data">"hypothesis"</span>]
+random.shuffle(soft_negatives)
+<span class="k-dim">for</span> row, soft_negative <span class="k-dim">in</span> tqdm(zip(mnli, soft_negatives)):
+    train_dataset[<span class="k-data">"anchor"</span>].append(row[<span class="k-data">"premise"</span>])
+    train_dataset[<span class="k-data">"positive"</span>].append(row[<span class="k-data">"hypothesis"</span>])
+    train_dataset[<span class="k-data">"negative"</span>].append(soft_negative)
+train_dataset = Dataset.from_dict(train_dataset)
+
+<span class="k-param">embedding_model</span> = SentenceTransformer(<span class="k-data">'bert-base-uncased'</span>)
+<span class="k-loss">train_loss</span> = losses.MultipleNegativesRankingLoss(model=<span class="k-param">embedding_model</span>)
+<span class="k-dim"># evaluator, args (output_dir="mnrloss_embedding_model"), trainer: as in section 5</span></code></pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>Piece</th><th>Argument</th><th>Meaning</th></tr>
+    <tr><td>.filter(fn)</td><td>label == 0</td><td>Keep only rows where the function returns True.</td></tr>
+    <tr><td>random.shuffle</td><td>soft_negatives</td><td>Shuffle the hypotheses, so row i gets some other row's hypothesis. "Soft" = random, probably unrelated = an <b>easy</b> negative.</td></tr>
+    <tr><td>tqdm(…)</td><td></td><td>Only a progress bar.</td></tr>
+    <tr><td>columns</td><td>anchor, positive, negative</td><td>Order matters: column 1 = anchor, 2 = positive, 3+ = extra negatives. With a third column, each anchor has B − 1 in-batch negatives <b>plus</b> B explicit ones.</td></tr>
+    <tr><td>MultipleNegativesRankingLoss</td><td>model</td><td>Needed. The rest are defaults:</td></tr>
+    <tr><td></td><td>scale=20.0</td><td>The <span class="s-neutral">s</span> of the formula.</td></tr>
+    <tr><td></td><td>similarity_fct=cos_sim</td><td>The similarity. Swap in <code>util.dot_score</code> for dot-product models.</td></tr>
+  </table></div>
+  <p>Result: <code>pearson_cosine</code> <b>0.80</b>, the best of the three losses, with a third of the rows.</p>
+  <div class="callout slip">
+    <strong>One sentence in the book</strong>
+    It compares MNR (0.80) with "softmax loss (0.72)". 0.72 was the <b>cosine</b> loss; softmax loss scored 0.59.
+  </div>
+  <div class="callout book">
+    <strong>More losses exist</strong>
+    sentence-transformers ships dozens. Example from the book: <code>MarginMSE</code> works well for training or fine-tuning a <b>cross-encoder</b>. Pick the loss by the shape of your data: scores → cosine loss; pairs or triplets → MNR.
+  </div>
+
+  <!-- ─────────────────────────────── 8. Hard negatives -->
+  <h2 id="hard-negatives">8. Hard negatives: make the task difficult</h2>
+  <p>Random in-batch negatives are usually <b>unrelated</b> to the anchor. Telling them apart is too easy, so the model learns little. Better: negatives that look right and are wrong.</p>
+  <div class="card">
+    <div class="hn-text c-data"><small>anchor (question)</small>How many people live in Amsterdam?</div>
+    <div class="hn-text c-pos"><small>positive (answer)</small>Almost a million people live in Amsterdam.</div>
+    <div class="btn-row pick" id="hn-pick" style="--pick: var(--neg)">
+      <button data-hn="easy">easy negative</button><button data-hn="semi">semi-hard negative</button><button data-hn="hard">hard negative</button>
+    </div>
+    <div class="hn-text c-neg"><small id="hn-kind"></small><span id="hn-text"></span></div>
+    <div class="stage"><svg id="hn-svg" viewBox="0 0 560 96" role="img" aria-label="A line from cosine 0 to 1 with the positive and the chosen negative on it."></svg></div>
+    <div class="readout"><span>p(true answer) <b class="s-pred" id="hn-p"></b></span><span>loss <b class="s-loss" id="hn-loss"></b></span></div>
+    <p class="status" id="hn-status"></p>
+    <div class="btn-row"><button id="hn-replay">↻ Replay</button><button id="hn-reset">↺ Reset</button></div>
+    <p class="muted small">Toy cosines for illustration. Loss = the MNR formula with these two candidates and scale 20.</p>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>Kind</th><th>What it is</th><th>How to get it</th></tr>
+    <tr><td><b>Easy</b></td><td>unrelated to question and answer</td><td>random sampling (what section 7 did)</td></tr>
+    <tr><td><b>Semi-hard</b></td><td>same topic, but not an answer</td><td>embed everything with a pretrained model, take the most similar texts by cosine. Finds <b>similar sentences</b>, not answer candidates.</td></tr>
+    <tr><td><b>Hard</b></td><td>very close to the question, still the wrong answer</td><td>label by hand (starting from semi-hard candidates), or let a generative model judge or write them</td></tr>
+  </table></div>
+  <div class="callout warn">
+    <strong>Going deeper: mining, and the false-negative trap</strong>
+    sentence-transformers has a helper, <code>util.mine_hard_negatives(dataset, model, …)</code>: it embeds your corpus, finds the top-k most similar texts per anchor and adds them as negatives (that is the semi-hard recipe).
+    Danger: a mined "negative" may really be a <b>correct</b> answer. Then you train the model to push a right answer away. Skip the very top hits or check them (by hand, with a cross-encoder or an LLM).
+  </div>
+
+  <!-- ─────────────────────────────── 9. Fine-tune -->
+  <h2 id="finetune">9. Fine-tune an existing embedding model</h2>
+  <p>Training from plain BERT is costly. Almost every sentence-transformers model can be the <b>starting point</b> instead. Change one line:</p>
+<pre><code><span class="k-dim"># before: SentenceTransformer('bert-base-uncased')</span>
+<span class="k-param">embedding_model</span> = SentenceTransformer(<span class="k-data">'sentence-transformers/all-MiniLM-L6-v2'</span>)
+<span class="k-loss">train_loss</span> = losses.MultipleNegativesRankingLoss(model=<span class="k-param">embedding_model</span>)
+<span class="k-dim"># args: output_dir="finetuned_embedding_model"; everything else as before</span></code></pre>
+  <ul>
+    <li><code>all-MiniLM-L6-v2</code>: small (6 layers, 384 dimensions), fast, good across many tasks. The model of the Module 06 labs.</li>
+    <li>Result: <b>0.85</b>, the highest score of the chapter.</li>
+    <li>Caveat (book): this model was <b>already trained on all of MNLI</b>. The example shows <b>how</b> to fine-tune on your own data, not a real gain.</li>
+    <li>The hard part is the <b>data</b>: large and high quality. Positive pairs are easy to find; good hard negatives are not.</li>
+  </ul>
+  <div class="callout slip">
+    <strong>The data in this listing</strong>
+    The text says "the same data as in the MNR example", but the listing reloads the <b>raw</b> MNLI rows (premise, hypothesis, label). MNR loss ignores the label and treats <b>every</b> premise–hypothesis row as a positive pair, contradictions included.
+    To follow the text, build the anchor / positive / negative triplets of section 7 first.
+  </div>
+  <div class="callout book">
+    <strong>Tip: adapt the base model first</strong>
+    Your texts are far from Wikipedia (medical, legal, company jargon)? Continue pretraining BERT on your own texts with <b>masked language modeling</b>, then train the embedding model on top of that BERT. This is <b>domain adaptation</b>; the how-to is in <a href="08-02-fine-tuning-for-classification.html#mlm">08-02</a>.
+  </div>
+
+  <!-- ─────────────────────────────── 10. Augmented SBERT -->
+  <h2 id="augmented">10. Augmented SBERT: few labels, more data</h2>
+  <p>Embedding models are trained on <b>huge</b> pair sets (often over a billion). You have a few thousand labeled pairs. Idea: let the slow, accurate <b>cross-encoder label more data</b> for the fast bi-encoder.</p>
+  <div class="card">
+    <div class="flow dimmable stack-sm" id="as-flow">
+      <div class="box c-gold" data-as="0 3"><b>gold</b><small>10,000 pairs · human labels</small></div><span class="arrow" data-as="0">→</span>
+      <div class="box c-param" data-as="0 2"><b>cross-encoder</b><small>BERT, fine-tuned</small></div><span class="arrow" data-as="2">→</span>
+      <div class="box c-neutral" data-as="1 2 3"><b>silver</b><small>40,000 pairs · machine labels</small></div><span class="arrow" data-as="3">→</span>
+      <div class="box c-pred" data-as="3"><b>bi-encoder</b><small>trained on gold + silver</small></div>
+    </div>
+    <div id="as-stepper"></div>
+  </div>
+  <p><b>Gold</b> = small, labeled by people, the ground truth. <b>Silver</b> = labeled by a model, so not guaranteed true.</p>
+<pre><code><span class="k-dim">import</span> numpy <span class="k-dim">as</span> np, pandas <span class="k-dim">as</span> pd
+<span class="k-dim">from</span> sentence_transformers <span class="k-dim">import</span> InputExample
+<span class="k-dim">from</span> sentence_transformers.datasets <span class="k-dim">import</span> NoDuplicatesDataLoader
+<span class="k-dim">from</span> sentence_transformers.cross_encoder <span class="k-dim">import</span> CrossEncoder
+
+<span class="k-dim"># gold: 10,000 labeled pairs</span>
+dataset = load_dataset(<span class="k-data">"glue"</span>, <span class="k-data">"mnli"</span>, split=<span class="k-data">"train"</span>).select(range(<span class="k-set">10_000</span>))
+mapping = {2: 0, 1: 0, 0: 1}
+gold_examples = [
+    InputExample(texts=[row[<span class="k-data">"premise"</span>], row[<span class="k-data">"hypothesis"</span>]], label=mapping[row[<span class="k-data">"label"</span>]])
+    <span class="k-dim">for</span> row <span class="k-dim">in</span> tqdm(dataset)
+]
+gold_dataloader = NoDuplicatesDataLoader(gold_examples, batch_size=<span class="k-set">32</span>)
+gold = pd.DataFrame({<span class="k-data">"sentence1"</span>: dataset[<span class="k-data">"premise"</span>], <span class="k-data">"sentence2"</span>: dataset[<span class="k-data">"hypothesis"</span>],
+                     <span class="k-data">"label"</span>: [mapping[label] <span class="k-dim">for</span> label <span class="k-dim">in</span> dataset[<span class="k-data">"label"</span>]]})
+
+<span class="k-dim"># step 1 · train a cross-encoder on gold</span>
+<span class="k-param">cross_encoder</span> = CrossEncoder(<span class="k-data">"bert-base-uncased"</span>, num_labels=<span class="k-set">2</span>)
+<span class="k-param">cross_encoder</span>.fit(train_dataloader=gold_dataloader, epochs=<span class="k-set">1</span>,
+                  show_progress_bar=True, warmup_steps=<span class="k-set">100</span>, use_amp=False)
+
+<span class="k-dim"># step 2 · new pairs (here: the next 40,000 rows, labels thrown away)</span>
+silver = load_dataset(<span class="k-data">"glue"</span>, <span class="k-data">"mnli"</span>, split=<span class="k-data">"train"</span>).select(range(<span class="k-set">10_000</span>, <span class="k-set">50_000</span>))
+pairs = list(zip(silver[<span class="k-data">"premise"</span>], silver[<span class="k-data">"hypothesis"</span>]))
+
+<span class="k-dim"># step 3 · the cross-encoder labels them</span>
+output = <span class="k-param">cross_encoder</span>.predict(pairs, apply_softmax=True, show_progress_bar=True)
+silver = pd.DataFrame({<span class="k-data">"sentence1"</span>: silver[<span class="k-data">"premise"</span>], <span class="k-data">"sentence2"</span>: silver[<span class="k-data">"hypothesis"</span>],
+                       <span class="k-data">"label"</span>: np.argmax(output, axis=1)})
+
+<span class="k-dim"># step 4 · gold + silver → train the bi-encoder with cosine loss (section 7)</span>
+data = pd.concat([gold, silver], ignore_index=True, axis=0)
+data = data.drop_duplicates(subset=[<span class="k-data">"sentence1"</span>, <span class="k-data">"sentence2"</span>], keep=<span class="k-data">"first"</span>)
+train_dataset = Dataset.from_pandas(data, preserve_index=False)
+<span class="k-param">embedding_model</span> = SentenceTransformer(<span class="k-data">"bert-base-uncased"</span>)
+<span class="k-loss">train_loss</span> = losses.CosineSimilarityLoss(model=<span class="k-param">embedding_model</span>)   <span class="k-dim"># output_dir="augmented_embedding_model"</span></code></pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>Piece</th><th>Argument</th><th>Meaning</th></tr>
+    <tr><td>InputExample</td><td>texts=[a, b], label</td><td>The older sentence-transformers row format: a list of texts + one label. <code>CrossEncoder.fit</code> wants it.</td></tr>
+    <tr><td>NoDuplicatesDataLoader</td><td>examples, batch_size=32</td><td>Makes batches in which no sentence appears twice.</td></tr>
+    <tr><td>CrossEncoder</td><td>"bert-base-uncased", num_labels=2</td><td>BERT + a classification head with 2 outputs (not similar / similar). Both sentences go in together.</td></tr>
+    <tr><td>.fit</td><td>train_dataloader, epochs=1</td><td>The older training call (newer versions also offer a <code>CrossEncoderTrainer</code>).</td></tr>
+    <tr><td></td><td>warmup_steps=100</td><td>As in section 5.</td></tr>
+    <tr><td></td><td>use_amp=False</td><td>AMP = automatic mixed precision (the fp16 of section 5). Off here.</td></tr>
+    <tr><td>.predict</td><td>pairs</td><td>A list of (text, text) tuples. One model pass per pair: the slow part.</td></tr>
+    <tr><td></td><td>apply_softmax=True</td><td>Turn the 2 logits into 2 probabilities. <code>np.argmax(output, axis=1)</code> then picks the class: 0 or 1.</td></tr>
+    <tr><td>pd.concat</td><td>ignore_index=True, axis=0</td><td>Stack gold on top of silver; renumber the rows.</td></tr>
+    <tr><td>.drop_duplicates</td><td>subset=[…], keep="first"</td><td>The same pair twice? Keep the first (gold comes first, so gold wins).</td></tr>
+    <tr><td>Dataset.from_pandas</td><td>preserve_index=False</td><td>DataFrame → dataset, without the index as an extra column (it would be seen as an input).</td></tr>
+  </table></div>
+  <p>Result: <b>0.71</b> with 10,000 human labels. Cosine loss with all 50,000 human labels scored 0.72. <b>20% of the labeling work, almost the same score.</b></p>
+  <ul>
+    <li><b>Test the silver:</b> also train on gold only. The gap to gold + silver = what the silver data adds.</li>
+    <li><b>No unlabeled pairs?</b> Recombine: premise of one gold row + hypothesis of another. Quick, but nearly all such pairs are dissimilar.</li>
+    <li><b>Better:</b> embed all sentences with a pretrained model and, per sentence, pair it with its <b>top-k</b> nearest sentences (semantic search). You get pairs that are likely similar. Still an approximation, much better than random.</li>
+  </ul>
+  <div class="callout slip">
+    <strong>A number in the book</strong>
+    "the remaining 400,000 sentence pairs (from our original dataset of 50,000)": it is <b>40,000</b> (rows 10,000 … 49,999).
+  </div>
+
+  <!-- ─────────────────────────────── 11. TSDAE -->
+  <h2 id="tsdae">11. No labels at all: TSDAE</h2>
+  <p><b>Unsupervised</b> training needs only raw sentences. Four known methods:</p>
+  <div class="table-scroll"><table>
+    <tr><th>Method</th><th>Idea in one line</th></tr>
+    <tr><td><b>SimCSE</b></td><td>Encode the <b>same</b> sentence twice with different dropout noise = a positive pair. Other sentences in the batch = negatives.</td></tr>
+    <tr><td><b>Contrastive Tension (CT)</b></td><td>Two copies of the model; identical sentences should score high, different sentences low.</td></tr>
+    <tr><td><b>TSDAE</b></td><td>Damage a sentence, squeeze it into one vector, rebuild the original from that vector. (The book's pick.)</td></tr>
+    <tr><td><b>GPL</b> (Generative Pseudo-Labeling)</td><td>A generator writes queries for your documents, a cross-encoder scores them: synthetic training data for retrieval.</td></tr>
+  </table></div>
+  <p><b>TSDAE</b> = Transformer-based Sequential Denoising Auto-Encoder. The sentence embedding is a <b>bottleneck</b>: the decoder sees nothing else. The better the embedding, the better the rebuild.</p>
+  <div class="card">
+    <div class="btn-row">
+      <button class="primary" id="ts-run">▶ Run</button><button id="ts-noise">🎲 New noise</button><button id="ts-book">book's example</button><button id="ts-reset">↺ Reset</button>
+    </div>
+    <p class="flow-title small muted">original sentence → delete about 60% of the words</p>
+    <div class="ts-words" id="ts-in"></div>
+    <div data-anim id="ts-flow" style="--stagger: .45s">
+      <div class="flow stack-sm">
+        <div class="box c-data a" style="--i:0"><b>damaged sentence</b><small id="ts-dmg"></small></div><span class="arrow a" style="--i:1">→</span>
+        <div class="box c-param a" style="--i:1"><b>encoder</b><small>BERT + [CLS] pooling</small></div><span class="arrow a" style="--i:2">→</span>
+        <div class="box c-data a" style="--i:2"><b>1 vector</b><small>the sentence embedding</small></div><span class="arrow a" style="--i:3">→</span>
+        <div class="box c-param a" style="--i:3"><b>decoder</b><small>only for training</small></div><span class="arrow a" style="--i:4">→</span>
+        <div class="box c-pred a" style="--i:4"><b>rebuilt sentence</b><small>compared with the original</small></div>
+      </div>
+      <div class="ts-words out a" style="--i:5" id="ts-out"></div>
+    </div>
+    <p class="status" id="ts-status"></p>
+  </div>
+  <ul>
+    <li>Like masked language modeling (<a href="08-02-fine-tuning-for-classification.html#mlm">08-02</a>), but harder: words are <b>removed</b>, not masked. The model does not know where the holes are, and it must rebuild the <b>whole</b> sentence.</li>
+    <li>After training you keep the <b>encoder</b>. The decoder was only the examiner.</li>
+  </ul>
+<pre><code><span class="k-dim">import</span> nltk
+nltk.download(<span class="k-data">"punkt"</span>)                       <span class="k-dim"># a word tokenizer: the noise function splits sentences into words with it</span>
+
+<span class="k-dim">from</span> sentence_transformers <span class="k-dim">import</span> models, losses, SentenceTransformer
+<span class="k-dim">from</span> sentence_transformers.datasets <span class="k-dim">import</span> DenoisingAutoEncoderDataset
+
+<span class="k-dim"># raw sentences, labels dropped</span>
+mnli = load_dataset(<span class="k-data">"glue"</span>, <span class="k-data">"mnli"</span>, split=<span class="k-data">"train"</span>).select(range(<span class="k-set">25_000</span>))
+flat_sentences = mnli[<span class="k-data">"premise"</span>] + mnli[<span class="k-data">"hypothesis"</span>]
+
+damaged_data = DenoisingAutoEncoderDataset(list(set(flat_sentences)))   <span class="k-dim"># adds the noise</span>
+train_dataset = {<span class="k-data">"damaged_sentence"</span>: [], <span class="k-data">"original_sentence"</span>: []}
+<span class="k-dim">for</span> data <span class="k-dim">in</span> tqdm(damaged_data):
+    train_dataset[<span class="k-data">"damaged_sentence"</span>].append(data.texts[0])
+    train_dataset[<span class="k-data">"original_sentence"</span>].append(data.texts[1])
+train_dataset = Dataset.from_dict(train_dataset)
+<span class="k-dim"># train_dataset[0] → {'damaged_sentence': 'Grim jaws are.',
+#                      'original_sentence': 'Grim faces and hardened jaws are not people-friendly.'}</span>
+
+<span class="k-dim"># build the model by hand, to choose [CLS] pooling</span>
+word_embedding_model = models.Transformer(<span class="k-data">"bert-base-uncased"</span>)
+pooling_model = models.Pooling(word_embedding_model.get_word_embedding_dimension(), <span class="k-data">"cls"</span>)
+<span class="k-param">embedding_model</span> = SentenceTransformer(modules=[word_embedding_model, pooling_model])
+
+<span class="k-loss">train_loss</span> = losses.DenoisingAutoEncoderLoss(<span class="k-param">embedding_model</span>, tie_encoder_decoder=True)
+<span class="k-loss">train_loss</span>.decoder = <span class="k-loss">train_loss</span>.decoder.to(<span class="k-data">"cuda"</span>)
+<span class="k-dim"># args: output_dir="tsdae_embedding_model", batch sizes 16 (not 32); the rest as in section 5</span></code></pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>Piece</th><th>Argument</th><th>Meaning</th></tr>
+    <tr><td>list(set(…))</td><td>flat_sentences</td><td>25,000 premises + 25,000 hypotheses, duplicates removed: about 50,000 sentences.</td></tr>
+    <tr><td>DenoisingAutoEncoderDataset</td><td>sentences</td><td>Item i = <code>texts[0]</code> damaged, <code>texts[1]</code> original. Default noise: delete each word with probability 0.6 (<code>del_ratio=0.6</code>), new noise every time an item is read.</td></tr>
+    <tr><td>models.Transformer</td><td>"bert-base-uncased"</td><td>The encoder module (token vectors out).</td></tr>
+    <tr><td>models.Pooling</td><td>dim, "cls"</td><td>Take the <code>[CLS]</code> vector instead of the mean. The TSDAE paper found it works better: the mean throws away <b>word order</b>.</td></tr>
+    <tr><td>SentenceTransformer</td><td>modules=[…]</td><td>Chain the modules yourself. (Passing a name, as in section 5, builds Transformer + mean pooling for you.)</td></tr>
+    <tr><td>DenoisingAutoEncoderLoss</td><td>tie_encoder_decoder=True</td><td>The decoder <b>shares the encoder's weights</b> instead of having its own: an update to one is an update to the other. Half the memory, and the decoder starts pretrained.
+      <br><span class="muted small">The book describes only part of this: "instead of having separate weights for the encoder's embedding layer and the decoder's output layer, they share the same weights". The library (checked in 6.3) ties <b>every</b> matching encoder weight to the decoder, not just that pair.</span></td></tr>
+    <tr><td>.decoder.to("cuda")</td><td></td><td>The loss creates the decoder; move it to the GPU yourself.</td></tr>
+    <tr><td>batch size</td><td>16</td><td>Encoder + decoder in memory at once → halve the batch.</td></tr>
+  </table></div>
+  <p>Result: <b>0.70</b>, without a single label. Close to cosine loss with 50,000 labels (0.72).</p>
+
+  <h3 id="domain-adaptation">TSDAE for domain adaptation</h3>
+  <p>Unsupervised models lose to supervised ones, and labels for <b>your</b> domain are rare. <b>Domain adaptation</b> combines both: update an embedding model for a target domain whose words and topics the source data did not contain.</p>
+  <div class="card" data-anim style="--stagger: .4s">
+    <p class="flow-title small muted">Adaptive pretraining</p>
+    <div class="flow stack-sm">
+      <div class="box c-data a" style="--i:0"><b>target-domain texts</b><small>no labels (your documents)</small></div><span class="arrow a" style="--i:1">→</span>
+      <div class="box c-param a" style="--i:1"><b>1 · pretrain, unsupervised</b><small>TSDAE or MLM</small></div><span class="arrow a" style="--i:2">→</span>
+      <div class="box c-param a" style="--i:2"><b>2 · fine-tune, supervised</b><small>labeled pairs, in or out of the domain</small></div><span class="arrow a" style="--i:3">→</span>
+      <div class="box c-pred a" style="--i:3"><b>domain embedding model</b></div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+  <p>Labeled pairs from the target domain are best. General pairs (like MNLI) also work, because step 1 already taught the model the domain's language. Step 2 can be plain supervised training (section 9) or Augmented SBERT (section 10).</p>
+
+  <!-- ─────────────────────────────── Scoreboard -->
+  <h2 id="scoreboard">12. The chapter's scoreboard</h2>
+  <div class="card" data-anim style="--stagger: .25s">
+    <div class="hbars score">
+      <div class="a" style="--i:0"><span>Softmax loss<small>BERT · 50,000 labeled</small></span><div class="track"><i style="width:59.8%"></i></div><b>0.60</b></div>
+      <div class="a" style="--i:1"><span>Cosine loss<small>BERT · 50,000 labeled</small></span><div class="track"><i style="width:72.2%"></i></div><b>0.72</b></div>
+      <div class="a" style="--i:2"><span>MNR loss<small>BERT · 16,875 triplets</small></span><div class="track"><i style="width:80.9%"></i></div><b>0.81</b></div>
+      <div class="a" style="--i:3"><span>Fine-tuned MiniLM<small>pretrained embedder · MNR</small></span><div class="track"><i style="width:85.1%"></i></div><b>0.85</b></div>
+      <div class="a c-gold" style="--i:4"><span>Augmented SBERT<small>10,000 gold + 40,000 silver</small></span><div class="track"><i style="width:71.0%"></i></div><b>0.71</b></div>
+      <div class="a c-neutral" style="--i:5"><span>TSDAE<small>BERT · 0 labels</small></span><div class="track"><i style="width:69.9%"></i></div><b>0.70</b></div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+    <p class="muted small"><code>pearson_cosine</code> on the STSB validation set, the book's runs (1 epoch each). Your numbers will differ a little: random seeds, library versions. The book's text gives 0.59 and 0.80 for 0.598 and 0.809 (cut off, not rounded; the bars show 0.60 and 0.81). The other four are rounded normally: 0.72, 0.85, 0.71, 0.70.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Substitutions in this lesson</strong>
+    The book shows contrastive learning with static figures; here a small simulator (8 points on a circle) runs the real MNR loss in your browser.
+    The pooling, matrix, hard-negative and Spearman widgets use toy numbers, labeled as such. All code listings, model names, hyperparameters and scores are the book's.
+    The lab trains a tiny PyTorch encoder on synthetic pairs instead of BERT on MNLI (no downloads); the book's training code is in the lab as an optional, switched-off part.
+    <a href="https://github.com/HandsOnLLM/Hands-On-Large-Language-Models">Chapter notebooks</a>
+    <br><b>Sources the book cites:</b>
+    SBERT: Reimers &amp; Gurevych, <i>"Sentence-BERT: Sentence embeddings using Siamese BERT-networks"</i> (2019) ·
+    GloVe: Pennington, Socher &amp; Manning (2014) ·
+    MTEB: Muennighoff et al., <i>"MTEB: Massive Text Embedding Benchmark"</i> (2022) ·
+    MNR loss: Henderson et al., <i>"Efficient natural language response suggestion for Smart Reply"</i> (2017) ·
+    InfoNCE: van den Oord, Li &amp; Vinyals, <i>"Representation learning with contrastive predictive coding"</i> (2018) ·
+    NT-Xent: Chen et al., <i>"A simple framework for contrastive learning of visual representations"</i> (SimCLR, 2020) ·
+    Augmented SBERT: Thakur et al. (2020) ·
+    SimCSE: Gao, Yao &amp; Chen (2021) ·
+    Contrastive Tension: Carlsson et al. (2021) ·
+    TSDAE: Wang, Reimers &amp; Gurevych (2021) ·
+    GPL: Wang et al., <i>"Generative Pseudo Labeling"</i> (2021) ·
+    contrastive explanation ("why P and not Q?"): Garfinkel, <i>Forms of Explanation</i> (1982); Miller (2021).
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>An <b>embedding model</b> maps text to a vector. What counts as "similar" (meaning, sentiment …) is set by the training pairs.</li>
+      <li><b>Contrastive learning</b>: anchor + positive pulled together, negatives pushed apart. Contrast ("why P and not Q?") carries the information.</li>
+      <li><b>SBERT</b> = bi-encoder: one BERT, called per sentence, + pooling → embeddings compared by cosine. A <b>cross-encoder</b> reads both sentences together: more accurate, n(n−1)/2 passes, no embeddings.</li>
+      <li><b>Data</b>: NLI pairs (MNLI, 50,000 rows). Entailment = positive, contradiction = negative. Each loss wants its own columns.</li>
+      <li><b>Code</b>: <code>SentenceTransformer</code> → <code>losses.…</code> → <code>EmbeddingSimilarityEvaluator</code> → <code>SentenceTransformerTrainingArguments</code> → <code>SentenceTransformerTrainer.train()</code>.</li>
+      <li><b>Evaluate</b>: STSB with Pearson / Spearman between human scores and cosines; <b>MTEB</b> for the broad view (8 task types, 58 datasets, 112 languages).</li>
+      <li><b>Losses</b>: softmax 0.59 &lt; cosine 0.72 &lt; <b>MNR 0.80</b>. MNR = softmax over in-batch similarities; bigger batch and <b>hard negatives</b> make it stronger.</li>
+      <li><b>Less data</b>: fine-tune a pretrained embedder (0.85) · <b>Augmented SBERT</b> (cross-encoder labels silver data, 0.71) · <b>TSDAE</b> (no labels, 0.70) · adaptive pretraining for a new domain.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/08-01_creating_text_embedding_models.py</code></strong>
+    You code cosine and the similarity matrix, MNR loss (NumPy), the cosine-similarity loss, mean pooling with a mask, the NLI → pairs / triplets conversion, ranks, Spearman and Pearson, and the TSDAE noise function.
+    Then you train a tiny PyTorch encoder with your MNR loss on synthetic pairs and watch the cosine gap and Spearman rise. No model is downloaded. The book's real training run is included, switched off.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="../07-multimodal/07-02-multimodal-llms.html"><small>◀ Previous</small>07-02 · Multimodal LLMs</a>
+    <a class="next" href="08-02-fine-tuning-for-classification.html"><small>Next ▶</small>08-02 · Fine-tune BERT</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  AiLab.wireAnimations();
+  const { $, setText, setHtml, fmt, num, clamp, svg, esc, slider, player, pressOne, plot, rng, tween, smoothstep, replay } = AiLab;
+  const big = (n) => Math.round(n).toLocaleString("en-US");
+  const pct = (v) => `${(clamp(v, 0, 1) * 100).toFixed(1)}%`;
+  const mean = (list) => list.reduce((s, v) => s + v, 0) / list.length;
+  const frac = (top, bottom) => `<span class="frac"><span>${top}</span><span>${bottom}</span></span>`;
+
+  /* Page-local explainer figure: an HTML picture with ordered stages.
+     def = { stages: ["a", "b", …], scenario(set) → S, render(S, k, cls) → { html, calc, item }, values(S, base) → tokens, results(S, base) }
+     cls(n) → the class for a part that appears at stage n: hidden before, pops in when it is new. */
+  function panelFigure(def) {
+    return (stageEl, f, ui) => {
+      let set = null, k = 0, glow = [], timer = 0, pending = null;
+      const S = () => def.scenario(set);
+      function draw(fresh) {
+        const cls = (n) => (k < n ? " pf-off" : fresh && k === n ? " pf-new" : "");
+        const out = def.render(S(), k, cls);
+        stageEl.innerHTML = `<div class="pf${glow.length ? " ex-dim" : ""}">${out.html}</div>`;
+        stageEl.querySelectorAll("[data-fig]").forEach((node) => node.classList.toggle("ex-glow", node.dataset.fig.split(" ").some((name) => glow.includes(name))));
+        ui.calc.innerHTML = out.calc || ""; ui.item.innerHTML = out.item || "";
+      }
+      const finish = (value) => { clearTimeout(timer); if (pending) { const resolve = pending; pending = null; resolve(value); } };
+      draw(false);
+      return {
+        go(step, animate) {
+          finish(false); k = Math.max(0, def.stages.indexOf(step.stage)); draw(Boolean(animate));
+          return animate ? new Promise((resolve) => { pending = resolve; timer = setTimeout(() => finish(true), 900); }) : Promise.resolve(true);
+        },
+        stop() { finish(false); }, refresh() { draw(false); },
+        highlight(layers) { glow = layers; draw(false); },
+        apply(change) { set = change || null; draw(false); },
+        values() { return def.values(S(), def.scenario(null)); },
+        results() { return def.results ? def.results(S(), set ? def.scenario(null) : null) : []; },
+      };
+    };
+  }
+
+  /* ── 1. What "similar" means: the same 8 reviews, three layouts ── */
+  const PM = [
+    { t: "The pizza was delicious", topic: "🍕", s: 1 }, { t: "Best pizza in town", topic: "🍕", s: 1 },
+    { t: "The pizza arrived cold", topic: "🍕", s: 0 }, { t: "Soggy, tasteless pizza", topic: "🍕", s: 0 },
+    { t: "This phone is fantastic", topic: "📱", s: 1 }, { t: "I love the phone's camera", topic: "📱", s: 1 },
+    { t: "The phone broke in a week", topic: "📱", s: 0 }, { t: "Terrible phone battery", topic: "📱", s: 0 },
+  ];
+  const PM_POS = {
+    raw: [[60, 62], [250, 182], [150, 44], [300, 72], [100, 172], [200, 112], [40, 122], [320, 152]],
+    topic: [[62, 78], [112, 112], [58, 150], [118, 180], [246, 70], [300, 104], [240, 148], [296, 184]],
+    sent: [[70, 52], [136, 78], [78, 162], [142, 190], [226, 48], [292, 76], [220, 166], [288, 192]],
+  };
+  const PM_DECO = {
+    raw: { line: null, labels: ["", ""], status: "Before training: no useful order. Pick what the model should learn." },
+    topic: { line: [180, 24, 180, 214], labels: [[62, 22, "pizza"], [258, 22, "phone"]], status: "Pairs said “same topic = similar”. Left: pizza. Right: phone. Good for search." },
+    sent: { line: [14, 118, 346, 118], labels: [[14, 18, "positive"], [14, 222, "negative"]], status: "Pairs said “same sentiment = similar”. Top: positive. Bottom: negative. Good for a sentiment classifier." },
+  };
+  const pmSvg = $("pm-map"), pmLine = svg("line", { class: "sp-diag" }, pmSvg);
+  const pmLabels = [svg("text", { class: "pm-zone" }, pmSvg), svg("text", { class: "pm-zone" }, pmSvg)];
+  const pmDots = PM.map((d, i) => {
+    const g = svg("g", {}, pmSvg);
+    svg("circle", { class: `pm-dot ${d.s ? "posv" : "negv"}`, r: 13 }, g);
+    svg("text", { class: "pm-num", "text-anchor": "middle", dy: 4 }, g).textContent = i + 1;
+    return g;
+  });
+  setHtml("pm-list", PM.map((d, i) => `<li><b class="${d.s ? "s-pos" : "s-neg"}">${i + 1}</b> ${d.topic} ${esc(d.t)}</li>`).join(""));
+  let pmMode = "raw", pmNow = PM_POS.raw, pmCancel = () => {};
+  const pmPaint = () => pmDots.forEach((g, i) => g.setAttribute("transform", `translate(${pmNow[i][0].toFixed(1)} ${pmNow[i][1].toFixed(1)})`));
+  function pmGo(mode, fromRaw) {
+    pmCancel(); pmMode = mode;
+    pressOne($("pm-pick"), "data-pm", mode);
+    const deco = PM_DECO[mode], start = fromRaw ? PM_POS.raw : pmNow, end = PM_POS[mode];
+    pmLine.style.display = deco.line ? "" : "none";
+    if (deco.line) ["x1", "y1", "x2", "y2"].forEach((name, k) => pmLine.setAttribute(name, deco.line[k]));
+    pmLabels.forEach((node, k) => { const l = deco.labels[k]; node.textContent = l ? l[2] : ""; if (l) { node.setAttribute("x", l[0]); node.setAttribute("y", l[1]); } });
+    setText("pm-status", deco.status);
+    pmCancel = tween(900, (t) => { pmNow = start.map((p, i) => [p[0] + (end[i][0] - p[0]) * t, p[1] + (end[i][1] - p[1]) * t]); pmPaint(); }, () => {}, { ease: smoothstep });
+  }
+  $("pm-pick").addEventListener("click", (event) => { const b = event.target.closest("[data-pm]"); if (b) pmGo(b.dataset.pm); });
+  $("pm-replay").addEventListener("click", () => pmGo(pmMode === "raw" ? "topic" : pmMode, true));
+  $("pm-reset").addEventListener("click", () => pmGo("raw"));
+  pmGo("raw");
+
+  /* ── 2. Contrastive training on a circle: real gradient descent on 8 angles with the MNR loss ── */
+  const CT_TEXT = [["How do I reset my password?", "Steps to change a forgotten password"], ["The pod keeps crashing", "Container restarts in a loop"],
+    ["Best pizza in town", "The pizza was delicious"], ["Flight delayed by two hours", "My plane left late"]];
+  const CT_COL = ["var(--tk0)", "var(--tk1)", "var(--tk2)", "var(--tk3)"], CT_SCALE = 5, CT_LR = 0.15, CT_MAX = 160;
+  const CT = { a: [], p: [], n: 0 };
+  function ctInit() { const r = rng(74); CT.a = CT_COL.map(() => r() * 2 * Math.PI); CT.p = CT_COL.map(() => r() * 2 * Math.PI); CT.n = 0; }
+  function ctMeasure() {
+    const B = CT.a.length, S = CT.a.map((a) => CT.p.map((p) => Math.cos(a - p)));
+    let loss = 0, pos = 0, neg = 0;
+    const P = S.map((row, i) => {
+      const top = Math.max(...row), e = row.map((v) => Math.exp(CT_SCALE * (v - top))), total = e.reduce((s, v) => s + v, 0), probs = e.map((v) => v / total);
+      loss -= Math.log(probs[i]) / B;
+      return probs;
+    });
+    S.forEach((row, i) => row.forEach((v, j) => { if (i === j) pos += v / B; else neg += v / (B * (B - 1)); }));
+    return { P, loss, pos, neg };
+  }
+  function ctStep() {
+    const { P } = ctMeasure(), B = CT.a.length, ga = CT.a.map(() => 0), gp = CT.p.map(() => 0);
+    for (let i = 0; i < B; i += 1) for (let j = 0; j < B; j += 1) {
+      const g = CT_SCALE * (P[i][j] - (i === j ? 1 : 0)) / B, s = Math.sin(CT.a[i] - CT.p[j]);
+      ga[i] -= g * s; gp[j] += g * s;                 // d cos(a − p) / da = −sin(a − p),   / dp = +sin(a − p)
+    }
+    CT.a = CT.a.map((v, i) => v - CT_LR * ga[i]); CT.p = CT.p.map((v, i) => v - CT_LR * gp[i]); CT.n += 1;
+  }
+  const ctSvg = $("ct-svg"), CTC = { x: 180, y: 150, r: 108 };
+  svg("circle", { class: "ct-ring", cx: CTC.x, cy: CTC.y, r: CTC.r }, ctSvg);
+  const ctAt = (angle, r) => [CTC.x + r * Math.cos(angle), CTC.y - r * Math.sin(angle)];
+  const ctParts = CT_COL.map((color, i) => ({
+    link: svg("line", { class: "ct-link", stroke: color }, ctSvg),
+    p: svg("circle", { class: "ct-p", r: 9, stroke: color }, ctSvg), a: svg("circle", { class: "ct-a", r: 7, fill: color }, ctSvg),
+    ta: svg("text", { class: "ct-t", "text-anchor": "middle", fill: color }, ctSvg), tp: svg("text", { class: "ct-t", "text-anchor": "middle", fill: color }, ctSvg),
+  }));
+  setHtml("ct-pairs", CT_TEXT.map((pair, i) => `<div><i style="--k: ${CT_COL[i]}"></i>${esc(pair[0])} <span class="muted">↔</span> ${esc(pair[1])}</div>`).join(""));
+  function ctPaint() {
+    ctParts.forEach((part, i) => {
+      const [ax, ay] = ctAt(CT.a[i], CTC.r), [px, py] = ctAt(CT.p[i], CTC.r), [tax, tay] = ctAt(CT.a[i], CTC.r + 22), [tpx, tpy] = ctAt(CT.p[i], CTC.r - 24);
+      for (const [name, v] of [["x1", ax], ["y1", ay], ["x2", px], ["y2", py]]) part.link.setAttribute(name, v.toFixed(1));
+      part.a.setAttribute("cx", ax.toFixed(1)); part.a.setAttribute("cy", ay.toFixed(1));
+      part.p.setAttribute("cx", px.toFixed(1)); part.p.setAttribute("cy", py.toFixed(1));
+      part.ta.setAttribute("x", tax.toFixed(1)); part.ta.setAttribute("y", (tay + 4).toFixed(1)); part.ta.textContent = `a${i + 1}`;
+      part.tp.setAttribute("x", tpx.toFixed(1)); part.tp.setAttribute("y", (tpy + 4).toFixed(1)); part.tp.textContent = `p${i + 1}`;
+    });
+    const m = ctMeasure();
+    setText("ct-n", CT.n); setText("ct-loss", fmt(m.loss, 3)); setText("ct-pos", fmt(m.pos, 2)); setText("ct-neg", fmt(m.neg, 2));
+    $("ct-bar-pos").style.width = pct((m.pos + 1) / 2); $("ct-bar-neg").style.width = pct((m.neg + 1) / 2);
+    const status = $("ct-status");
+    status.className = `status${m.pos > 0.97 ? " good" : ""}`;
+    status.textContent = CT.n === 0 ? `Untrained: random directions. Guessing would give loss ln 4 = ${fmt(Math.log(4), 3)}.`
+      : m.pos > 0.97 ? "Pairs sit together, the four meanings point four different ways." : "Pull (pairs) and push (non-pairs) at the same time …";
+  }
+  const ctPlayer = player($("ct-run"), "▶ Train", () => { ctStep(); ctPaint(); return CT.n < CT_MAX; }, 60);
+  $("ct-run").addEventListener("click", () => { if (ctPlayer.running) ctPlayer.stop(); else { if (CT.n >= CT_MAX) ctInit(); ctPlayer.start(); } });
+  $("ct-step").addEventListener("click", () => { ctPlayer.stop(); ctStep(); ctPaint(); });
+  $("ct-replay").addEventListener("click", () => { ctPlayer.stop(); ctInit(); ctPaint(); ctPlayer.start(); });
+  $("ct-reset").addEventListener("click", () => { ctPlayer.stop(); ctInit(); ctPaint(); });
+  ctInit(); ctPaint();
+
+  /* ── 3a. How many model passes? ── */
+  const PC_N = [10, 100, 1000, 10000, 100000];
+  const about = (s) => (s < 1 ? "" : "about ");      /* "under 1 second" needs no "about" */
+  const dur = (s) => (s < 1 ? "under 1 second" : s < 90 ? `${Math.round(s)} seconds` : s < 5400 ? `${Math.round(s / 60)} minutes` : s < 172800 ? `${Math.round(s / 3600)} hours` : `${big(s / 86400)} days`);
+  const pcN = slider($("pc-n"), { label: "sentences", symbol: "n", min: 0, max: 4, step: 1, value: 3, format: (v) => big(PC_N[v]), onInput: pcDraw });
+  function pcDraw() {
+    const n = PC_N[pcN.value], cross = n * (n - 1) / 2, top = Math.log10(5e9);
+    setText("pc-x", big(cross)); setText("pc-b", big(n));
+    $("pc-bar-x").style.width = pct(Math.log10(cross) / top); $("pc-bar-b").style.width = pct(Math.log10(n) / top);
+    setHtml("pc-status", `Cross-encoder: ${about(cross / 213.65)}<span class="no">${dur(cross / 213.65)}</span>. Bi-encoder: ${about(n / 2000)}<span class="ok">${dur(n / 2000)}</span>. Factor ${big(cross / n)}×.`);
+  }
+  pcDraw();
+
+  /* ── 3b. Pooling ── */
+  const PL_TOK = ["[CLS]", "the", "cat", "sat", "[SEP]", "[PAD]", "[PAD]"], PL_MASK = [1, 1, 1, 1, 1, 0, 0];
+  const PL_H = [[0.2, -0.4, 0.6, 0.1], [0.9, 0.1, -0.2, 0.4], [0.7, 0.8, 0.3, -0.5], [0.4, 0.6, -0.1, 0.2], [0.3, -0.1, 0.4, 0.3], [-0.8, 0.9, 0.7, -0.6], [-0.6, 0.7, 0.9, -0.8]];
+  const PL_SAY = {
+    mean: "Average of the 5 real tokens. The two [PAD] rows are masked out (m = 0).",
+    cls: "Only the first row. BERT learns to gather the sentence into [CLS]; position information survives.",
+    nomask: "Wrong: all 7 rows averaged. The padding leaks in, so the same sentence gets another vector in a longer batch.",
+  };
+  let plMode = "mean";
+  function plDraw() {
+    const used = PL_TOK.map((_, t) => (plMode === "cls" ? t === 0 : plMode === "nomask" ? true : PL_MASK[t] === 1));
+    const count = used.filter(Boolean).length, out = [0, 1, 2, 3].map((d) => PL_H.reduce((s, row, t) => s + (used[t] ? row[d] : 0), 0) / count);
+    const cell = (v) => `<span class="cell" style="--h: var(--${v < 0 ? "neg" : "data"}); --a: ${Math.round(Math.abs(v) * 70)}">${fmt(v, 2)}</span>`;
+    setHtml("pl-grid", PL_TOK.map((token, t) => `<div class="${used[t] ? "" : "off"}"><span>${esc(token)}</span>${PL_H[t].map(cell).join("")}<span class="m">${PL_MASK[t]}</span></div>`).join("")
+      + `<div class="out"><span class="s-pred">e</span>${out.map(cell).join("")}<span></span></div>`);
+    const status = $("pl-status");
+    status.className = `status${plMode === "nomask" ? " bad" : ""}`; status.textContent = PL_SAY[plMode];
+    pressOne($("pl-pick"), "data-pl", plMode);
+  }
+  $("pl-pick").addEventListener("click", (event) => { const b = event.target.closest("[data-pl]"); if (b) { plMode = b.dataset.pl; plDraw(); } });
+  plDraw();
+
+  /* ── 4. One dataset, three shapes ── */
+  const NLI = [
+    ["He is in the cinema watching Coco", "In the movie theater he is watching the Disney movie Coco", 0],
+    ["He is in the cinema watching Coco", "He is watching Frozen at home", 2],
+    ["One of our number will carry out your instructions minutely.", "A member of my team will execute your orders with immense precision.", 0],
+    ["A man plays guitar on a stage", "The man is famous", 1],
+    ["A man plays guitar on a stage", "A person is making music", 0],
+  ];
+  const NLI_NAME = ["entailment", "neutral", "contradiction"];
+  const DS_SAY = {
+    softmax: "50,000 rows · columns: premise, hypothesis, label (a class: 0, 1 or 2). The loss trains a 3-way classifier.",
+    cosine: "50,000 rows · columns: sentence1, sentence2, label (a score: 1.0 for entailment, 0.0 for the rest). mapping = {2: 0, 1: 0, 0: 1}",
+    mnr: "16,875 rows · only entailment rows survive. negative = the hypothesis of another row (random): an easy negative.",
+  };
+  function dsDraw(mode) {
+    pressOne($("ds-pick"), "data-ds", mode);
+    const head = { softmax: ["premise", "hypothesis", "label"], cosine: ["sentence1", "sentence2", "label"], mnr: ["anchor", "positive", "negative"] }[mode];
+    const kept = NLI.filter((row) => row[2] === 0);
+    const body = NLI.map((row) => {
+      if (mode === "softmax") return `<tr><td>${esc(row[0])}</td><td>${esc(row[1])}</td><td class="lab">${row[2]} <span class="muted">${NLI_NAME[row[2]]}</span></td></tr>`;
+      if (mode === "cosine") return `<tr><td>${esc(row[0])}</td><td>${esc(row[1])}</td><td class="lab ${row[2] === 0 ? "s-pos" : "s-neg"}">${row[2] === 0 ? "1.0" : "0.0"}</td></tr>`;
+      if (row[2] !== 0) return `<tr class="gone"><td>${esc(row[0])}</td><td>${esc(row[1])}</td><td class="lab">dropped: ${NLI_NAME[row[2]]}</td></tr>`;
+      const other = kept[(kept.indexOf(row) + 1) % kept.length];
+      return `<tr><td class="s-data">${esc(row[0])}</td><td class="s-pos">${esc(row[1])}</td><td class="s-neg">${esc(other[1])}</td></tr>`;
+    }).join("");
+    setHtml("ds-table", `<tr>${head.map((name) => `<th>${name}</th>`).join("")}</tr>${body}`);
+    setText("ds-status", DS_SAY[mode]);
+  }
+  $("ds-pick").addEventListener("click", (event) => { const b = event.target.closest("[data-ds]"); if (b) dsDraw(b.dataset.ds); });
+  dsDraw("softmax");
+
+  /* ── 5. One training step: a stepped system scene (AiLab.scene). The book's two runs: softmax loss, then MNR loss. ── */
+  {
+    const B = 32, ROWS = 50000, TRIPLETS = 16875, DIM = 768, LABELS = 3, WARM = 100, STS = 1500;
+    const steps = (rows) => Math.ceil(rows / B), HEAD_IN = 3 * DIM, HEAD = HEAD_IN * LABELS + LABELS;
+    const SOFT = 0.59, MNR = 0.80;                                   /* pearson_cosine, as the book's text prints them */
+    const numbers = (texts, neg, rows, pearson, bad) => ({ rows: B, texts, neg, steps: steps(rows), pearson: bad ? { value: pearson, tone: "loss" } : pearson });
+    const BACK_SOFT = ["-h-l", "-e-h", "-p-e", "-enc-p"], BACK_MNR = ["-e-l", "-p-e", "-enc-p"], FWD = ["b-enc", "enc-p", "p-e"];
+    const soft = { nodes: { head: { hidden: false } }, wires: { "e-l": { hidden: true } } };
+    const st = (extra) => ({ ...extra, nodes: { ...soft.nodes, ...(extra.nodes || {}) }, wires: { ...soft.wires, ...(extra.wires || {}) } });
+
+    AiLab.scene($("tr-scene"), {
+      id: "bi-train", label: "One training step of a bi-encoder: batch, shared BERT, mean pooling, embeddings, loss, gradient back; then the evaluator",
+      size: { w: 620, h: 400 }, narrow: "column",
+      nodes: [
+        { id: "batch", x: 56, y: 140, kind: "data", icon: "doc", label: "Batch", sub: "32 rows" },
+        { id: "enc", x: 166, y: 140, kind: "param", icon: "model", label: "BERT", sub: "🔥 one model", badgeAt: [0, -52] },
+        { id: "pool", x: 276, y: 140, kind: "neutral", icon: "table", shape: "flat", label: "Mean pooling", sub: "tokens → 1 vector" },
+        { id: "emb", x: 386, y: 140, kind: "data", icon: "bolt", label: "Embeddings", sub: "u, v · 768 each", labelAt: "above", badgeAt: [0, -84], narrow: { labelAt: "right" } },
+        { id: "head", x: 478, y: 300, kind: "param", icon: "knobs", label: "Classifier", sub: "🔥 2,304 → 3", badgeAt: [88, -6], narrow: {} },
+        { id: "loss", x: 556, y: 140, kind: "loss", icon: "target", label: "Loss", sub: "softmax loss", badgeAt: [0, -52] },
+        { id: "eval", x: 290, y: 300, kind: "pred", icon: "search", label: "Evaluator", sub: "STSB", badgeAt: [-96, -6] },
+      ],
+      wires: [
+        { id: "b-enc", from: "batch", to: "enc", labelOffset: [0, -16] },
+        { id: "enc-p", from: "enc", to: "pool" },
+        { id: "p-e", from: "pool", to: "emb" },
+        { id: "e-h", from: "emb", to: "head", labelAt: 0.55, labelOffset: [40, -4] },
+        { id: "h-l", from: "head", to: "loss", labelAt: 0.45, labelOffset: [48, 6] },
+        { id: "e-l", from: "emb", to: "loss", labelOffset: [0, -16] },
+        { id: "e-ev", from: "emb", to: "eval", labelAt: 0.55, labelOffset: [-44, -4] },
+      ],
+      packets: {
+        txt: { kind: "data", label: "texts · embeddings" },
+        sc: { kind: "pred", label: "scores (logits, cosines)" },
+        grad: { kind: "grad", label: "gradient → update" },
+      },
+      legend: [{ kind: "param", label: "trained 🔥" }, { kind: "neutral", label: "no weights" }],
+      metrics: [
+        { id: "rows", label: "Batch rows" },
+        { id: "texts", label: "Texts in" },
+        { id: "neg", label: "Negatives" },
+        { id: "steps", label: "Epoch steps", format: (v) => big(v) },
+        { id: "pearson", label: "Pearson", kind: "pred", digits: 2 },
+      ],
+      state: { nodes: { head: { hidden: true }, eval: { hidden: true } }, wires: {} },
+      steps: [
+        { name: "Batch", title: "A batch of 32 rows",
+          body: [`${B} of the ${big(ROWS)} NLI rows: premise, hypothesis, label (0, 1 or 2).`, `One epoch = ${big(ROWS)} ÷ ${B} = <b>${big(steps(ROWS))} steps</b> like this one.`],
+          metrics: numbers("–", "–", ROWS, "–"),
+          state: st({ focus: ["batch"], flows: [{ wire: "b-enc", packet: "txt", count: 3, period: 2.2 }] }) },
+        { name: "Encode", title: "One BERT, called per text column",
+          body: [`The premises go through BERT, then the hypotheses go through <b>the same weights</b>: 2 × ${B} = ${2 * B} texts.`, "Siamese = one model, called twice. Out: one vector per token."],
+          changes: [["+", `${2 * B} texts encoded`]],
+          metrics: numbers(2 * B, "–", ROWS, "–"),
+          state: st({ focus: ["batch", "enc"], nodes: { enc: { badge: `2 × ${B} texts`, badgeTone: "data" } }, wires: { "b-enc": { label: "2 columns" } },
+            flows: [{ wire: "b-enc", packet: "txt", count: 4, period: 1.8 }, { wire: "enc-p", packet: "txt", count: 4, period: 1.8, phase: 0.5 }] }) },
+        { name: "Pool", title: "Mean pooling: one vector per text",
+          body: [`The token vectors of each text are averaged (<a href="#pooling">section 3</a>): <b>u</b> for the premise, <b>v</b> for the hypothesis, ${DIM} numbers each.`, "Pooling has no weights. Nothing to train here."],
+          changes: [["+", `u and v: ${B} × ${DIM} each`]],
+          metrics: numbers(2 * B, "–", ROWS, "–"),
+          state: st({ focus: ["enc", "pool", "emb"], nodes: { emb: { badge: `${B} × ${DIM}, twice`, badgeTone: "data" } }, flows: [{ path: ["enc-p", "p-e"], packet: "txt", count: 4, period: 2.2 }] }) },
+        { name: "Loss", title: "Softmax loss: a classifier on top",
+          body: [`<code>SoftmaxLoss</code> adds a small head. Its input is (u, v, |u − v|) = ${big(HEAD_IN)} numbers; its output is ${LABELS} logits.`, "Cross-entropy against the NLI label gives one number for the batch."],
+          changes: [["+", `classifier head: ${big(HEAD)} weights`], ["+", "one loss value"]],
+          metrics: numbers(2 * B, "–", ROWS, "–"),
+          state: st({ focus: ["emb", "head", "loss"], wires: { "e-h": { label: `${big(HEAD_IN)} numbers` }, "h-l": { label: `${LABELS} logits` } },
+            flows: [{ wire: "e-h", packet: "txt", count: 3, period: 1.8 }, { wire: "h-l", packet: "sc", count: 2, period: 1.8, phase: 0.5 }] }) },
+        { name: "Backward", title: "Backward: every BERT weight moves",
+          body: ["The gradient runs back through the head and the pooling into <b>all</b> BERT layers (sentence-transformers freezes nothing by default).", `One update per batch. The first ${WARM} of the ${big(steps(ROWS))} steps warm <span class="s-grad">η</span> up.`],
+          changes: [["~", "BERT and the head updated"]],
+          metrics: numbers(2 * B, "–", ROWS, "–"),
+          state: st({ cycle: 7, nodes: { enc: { badge: "updated", badgeTone: "grad" } },
+            flows: [{ path: FWD, packet: "txt", once: true, count: 3, period: 2 }, { path: ["e-h", "h-l"], packet: "sc", once: true, delay: 1.8, count: 2, period: 1.2 },
+              { path: BACK_SOFT, packet: "grad", once: true, delay: 3.2, count: 4, period: 2.6 }] }) },
+        { name: "Evaluate", title: "Evaluate: cosine against human scores",
+          body: [`After training, the evaluator embeds the ${big(STS)} STSB validation pairs and takes cos(u, v) for each (<a href="#evaluate">section 6</a>).`, `How well do the cosines follow the human scores? Pearson = <b>${fmt(SOFT, 2)}</b>.`],
+          changes: [["+", "the evaluator"], ["+", `Pearson ${fmt(SOFT, 2)}`]],
+          metrics: numbers(2 * B, "–", ROWS, SOFT),
+          state: st({ focus: ["enc", "pool", "emb", "eval"], nodes: { eval: { hidden: false, badge: `Pearson ${fmt(SOFT, 2)}`, badgeTone: "pred" } }, wires: { "e-ev": { label: "cos(u, v)" } },
+            flows: [{ path: ["enc-p", "p-e"], packet: "txt", count: 3, period: 2.2 }, { wire: "e-ev", packet: "sc", count: 3, period: 1.8 }] }) },
+        { name: "Mismatch", tag: "problem", title: "Break it: the loss never saw a cosine",
+          body: ["Training went through the <b>classifier</b>. Evaluation and search use <b>cos(u, v)</b>, which no loss ever looked at.", `The head's ${big(HEAD)} weights are thrown away after training. The embeddings improved only as a side effect.`],
+          changes: [["!", "trained path ≠ used path"], ["~", `Pearson only ${fmt(SOFT, 2)}`]],
+          metrics: numbers(2 * B, "–", ROWS, SOFT, true),
+          state: st({ nodes: { head: { hidden: false, tone: "loss", badge: "thrown away", badgeTone: "loss" }, eval: { hidden: false, badge: `Pearson ${fmt(SOFT, 2)}`, badgeTone: "loss" } },
+            wires: { "e-h": { label: "trained", tone: "loss" }, "e-ev": { label: "used" } },
+            flows: [{ path: ["e-h", "h-l"], packet: "txt", count: 3, period: 2.4 }, { wire: "e-ev", packet: "sc", count: 3, period: 1.8 }] }) },
+        { name: "MNR", tag: "fix", title: "Fix: MNR loss ranks cosines directly",
+          body: [`<code>MultipleNegativesRankingLoss</code>: no head. Each anchor must find its partner among the batch's ${2 * B} candidates by cosine: <b>${2 * B - 1} negatives</b> for free (<a href="#mnr">section 7</a>).`, `${big(TRIPLETS)} triplets, ${big(steps(TRIPLETS))} steps: Pearson <b>${fmt(MNR, 2)}</b>.`],
+          tip: "The loss now trains exactly the number you use later: the cosine.",
+          changes: [["-", "the classifier head"], ["~", `Texts in ${2 * B} → ${3 * B} (3 columns)`], ["~", `Steps ${big(steps(ROWS))} → ${big(steps(TRIPLETS))}`], ["~", `Pearson ${fmt(SOFT, 2)} → ${fmt(MNR, 2)}`]],
+          metrics: numbers(3 * B, 2 * B - 1, TRIPLETS, MNR),
+          state: { cycle: 7, nodes: { eval: { hidden: false, badge: `Pearson ${fmt(MNR, 2)}`, badgeTone: "pred" }, loss: { sub: "MNR loss", badge: `${B} × ${2 * B} cosines`, badgeTone: "pred" }, enc: { badge: `3 × ${B} texts`, badgeTone: "data" } },
+            wires: { "e-l": { label: "cosines" } },
+            flows: [{ path: FWD, packet: "txt", once: true, count: 4, period: 2 }, { wire: "e-l", packet: "sc", once: true, delay: 1.8, count: 4, period: 1.2 },
+              { path: BACK_MNR, packet: "grad", once: true, delay: 3.2, count: 4, period: 2.4 }, { wire: "e-ev", packet: "sc", count: 2, period: 2.4 }] } },
+        { name: "Recap", tag: "idea", title: "Train the path you will use",
+          body: ["<b>One step</b>: batch → the same BERT per column → pooling → loss → gradient into every BERT weight.", "<b>The loss decides what \"similar\" means.</b> A loss on cosines gives good cosines.", `Bigger batch = more in-batch negatives = a harder, better task.`],
+          metrics: numbers(3 * B, 2 * B - 1, TRIPLETS, MNR),
+          state: { nodes: { eval: { hidden: false }, loss: { sub: "MNR loss" } },
+            flows: [{ path: FWD, packet: "txt", count: 4, period: 3 }, { wire: "e-l", packet: "sc", count: 2, period: 1.6 }, { path: BACK_MNR, packet: "grad", count: 3, period: 3.4, phase: 0.5 }] } },
+      ],
+    });
+  }
+
+  /* ── 5. Warmup + linear decay ── */
+  const LR_TOTAL = 1563;
+  const lrPlot = plot($("lr-svg"), { xMin: 0, xMax: LR_TOTAL, yMin: 0, yMax: 5.6, xTicks: [0, 500, 1000, { at: 1563, label: "1,563" }], yTicks: [0, 2.5, 5], xLabel: "training step", yLabel: "η  (× 1e-5)" });
+  const lrArea = svg("polygon", { class: "lr-warm" }, lrPlot.layer), lrLine = svg("polyline", { class: "lr-line" }, lrPlot.layer);
+  const lrW = slider($("lr-w"), { label: "warmup_steps", min: 0, max: 500, step: 50, value: 100, format: (v) => String(v), onInput: lrDraw });
+  function lrDraw() {
+    const w = lrW.value, X = lrPlot.x, Y = lrPlot.y;
+    lrLine.setAttribute("points", `${X(0)},${Y(w ? 0 : 5)} ${X(w)},${Y(5)} ${X(LR_TOTAL)},${Y(0)}`);
+    lrArea.setAttribute("points", `${X(0)},${Y(0)} ${X(w)},${Y(5)} ${X(w)},${Y(0)}`);
+    setHtml("lr-status", w ? `Steps 0 – ${w}: <span class="s-grad">η</span> climbs from 0 to 5e-5 (${fmt(w / LR_TOTAL * 100, 0)}% of the epoch). Then it falls in a straight line to 0.`
+      : `No warmup: the very first step already uses the full <span class="s-grad">η</span> = 5e-5.`);
+  }
+  lrDraw();
+
+  /* ── 6. Pearson and Spearman ── */
+  const SP_GOLD = [5.0, 4.2, 3.8, 3.0, 2.4, 1.6, 0.8, 0.0];
+  const SP_MODEL = {
+    good: [0.93, 0.88, 0.71, 0.74, 0.52, 0.41, 0.30, 0.12],
+    squeezed: [0.99, 0.985, 0.98, 0.97, 0.95, 0.90, 0.80, 0.40],
+    outlier: [0.93, 0.88, 0.71, 0.74, 0.52, 0.41, 0.30, 0.97],
+    random: [0.60, 0.20, 0.90, 0.40, 0.30, 0.80, 0.10, 0.70],
+    reversed: [0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80],
+  };
+  const SP_SAY = {
+    good: "Two neighbors swapped (pairs 3 and 4). Both correlations stay high.",
+    squeezed: "Every pair is in the right order, so Spearman = 1. But the cosines are squeezed near 1: not a straight line, so Pearson is lower.",
+    outlier: "The model calls the least similar pair almost identical. One big rank jump (7 places) costs a lot.",
+    random: "No relation between human and model: both near 0.",
+    reversed: "Exactly the wrong order: −1. (A model that is this wrong is useful again: flip the sign.)",
+  };
+  /* rank 1 = the highest value; ties share the average rank */
+  function ranks(list) {
+    const order = list.map((v, i) => [v, i]).sort((x, y) => y[0] - x[0]), out = list.map(() => 0);
+    for (let i = 0; i < order.length;) {
+      let j = i;
+      while (j + 1 < order.length && order[j + 1][0] === order[i][0]) j += 1;
+      for (let k = i; k <= j; k += 1) out[order[k][1]] = (i + j) / 2 + 1;
+      i = j + 1;
+    }
+    return out;
+  }
+  function pearson(x, y) {
+    const mx = mean(x), my = mean(y);
+    let top = 0, sx = 0, sy = 0;
+    x.forEach((v, i) => { top += (v - mx) * (y[i] - my); sx += (v - mx) ** 2; sy += (y[i] - my) ** 2; });
+    return sx > 0 && sy > 0 ? top / Math.sqrt(sx * sy) : 0;
+  }
+  const spearman = (x, y) => pearson(ranks(x), ranks(y));
+  let spMode = "good", spEx = null;
+  const spPlot = plot($("sp-svg"), { xMin: 0, xMax: 5, yMin: 0, yMax: 1.05, xTicks: [0, 1, 2, 3, 4, 5], yTicks: [0, 0.5, 1], xLabel: "human score (0 – 5)", yLabel: "model: cos(u, v)" });
+  svg("line", { class: "sp-diag", x1: spPlot.x(0), y1: spPlot.y(0), x2: spPlot.x(5), y2: spPlot.y(1) }, spPlot.layer);
+  const spDots = SP_GOLD.map((g, i) => ({ c: svg("circle", { class: "sp-pt", r: 7 }, spPlot.layer), t: svg("text", { class: "sp-n", "text-anchor": "middle" }, spPlot.layer) }));
+  let spNow = SP_MODEL.good, spCancel = () => {};
+  function spPaint() {
+    spDots.forEach((dot, i) => {
+      const x = spPlot.x(SP_GOLD[i]), y = spPlot.y(spNow[i]);
+      dot.c.setAttribute("cx", x.toFixed(1)); dot.c.setAttribute("cy", y.toFixed(1));
+      dot.t.setAttribute("x", x.toFixed(1)); dot.t.setAttribute("y", (y - 11).toFixed(1)); dot.t.textContent = i + 1;
+    });
+  }
+  function spGo(mode) {
+    spCancel(); spMode = mode;
+    pressOne($("sp-pick"), "data-sp", mode);
+    const start = spNow, end = SP_MODEL[mode], p = pearson(SP_GOLD, end), s = spearman(SP_GOLD, end);
+    spCancel = tween(600, (t) => { spNow = start.map((v, i) => v + (end[i] - v) * t); spPaint(); }, () => { spNow = end; spPaint(); }, { ease: smoothstep });
+    setText("sp-p", fmt(p, 3)); setText("sp-s", fmt(s, 3));
+    $("sp-bar-p").style.width = pct(Math.max(0, p)); $("sp-bar-s").style.width = pct(Math.max(0, s));
+    setText("sp-status", SP_SAY[mode]);
+    if (spEx) spEx.refresh();
+  }
+  $("sp-pick").addEventListener("click", (event) => { const b = event.target.closest("[data-sp]"); if (b) spGo(b.dataset.sp); });
+  spGo("good");
+
+  /* ── 7. The MNR similarity matrix ── */
+  const MN_NOISE = (() => { const r = rng(5); return Array.from({ length: 8 }, () => Array.from({ length: 8 }, () => r())); })();
+  const MN_SCALE = 20, MN = { sel: 0, hard: false };
+  const mnB = slider($("mn-b"), { label: "batch size", symbol: "B", min: 2, max: 8, step: 1, value: 4, format: (v) => String(v), onInput: () => { MN.sel = Math.min(MN.sel, mnB.value - 1); mnDraw(); } });
+  const mnQ = slider($("mn-q"), { label: "training progress", min: 0, max: 1, step: 0.05, value: 0, format: (v) => `${Math.round(v * 100)}%`, onInput: mnDraw });
+  function mnSims() {
+    const B = mnB.value, q = mnQ.value;
+    const S = Array.from({ length: B }, (_, i) => Array.from({ length: B }, (_, j) => {
+      const noise = MN_NOISE[i][j];
+      return i === j ? (0.3 + 0.06 * noise) * (1 - q) + 0.9 * q : (0.3 + 0.06 * noise) * (1 - q) + (0.05 + 0.15 * noise) * q;
+    }));
+    if (MN.hard) S[0][1] = Math.max(0, S[0][0] - 0.04);
+    return S;
+  }
+  const mnRow = (row, i) => {
+    const top = Math.max(...row), e = row.map((v) => Math.exp(MN_SCALE * (v - top))), total = e.reduce((s, v) => s + v, 0), p = e.map((v) => v / total);
+    return { p, loss: -Math.log(Math.max(p[i], 1e-12)) };
+  };
+  function mnDraw() {
+    const S = mnSims(), B = S.length, rows = S.map(mnRow), loss = mean(rows.map((r) => r.loss)), sel = clamp(MN.sel, 0, B - 1);
+    const grid = $("mn-grid");
+    grid.style.setProperty("--b", B);
+    grid.innerHTML = `<span></span>${S[0].map((_, j) => `<span class="h p">p${j + 1}</span>`).join("")}` + S.map((row, i) =>
+      `<span class="h a">a${i + 1}</span>${row.map((v, j) => `<button type="button" data-r="${i}" class="${i === j ? "diag" : MN.hard && i === 0 && j === 1 ? "hard" : ""}${i === sel ? " sel" : ""}" style="--v: ${clamp(v, 0, 1).toFixed(3)}" aria-label="cosine of anchor ${i + 1} and positive ${j + 1}">${fmt(v, 2)}</button>`).join("")}`).join("");
+    setHtml("mn-title", `Anchor <span class="s-data">a${sel + 1}</span>: who is my partner?`);
+    setHtml("mn-bars", rows[sel].p.map((p, j) => `<div class="${j === sel ? "c-pos" : "c-neg"}"><span>p${j + 1}${j === sel ? " ✓" : ""}</span><div class="track"><i style="width: ${pct(p)}"></i></div><b>${fmt(p * 100, 1)}%</b></div>`).join(""));
+    setText("mn-li", fmt(rows[sel].loss, 3)); setText("mn-l", fmt(loss, 3)); setText("mn-guess", `ln ${B} = ${fmt(Math.log(B), 3)}`);
+    const status = $("mn-status");
+    status.className = `status${loss < 0.05 ? " good" : ""}`;
+    status.textContent = MN.hard && mnQ.value > 0.5 ? `Row 1 has a near-miss (p2). The softmax cannot decide, so row 1 still has loss ${fmt(rows[0].loss, 2)}: something left to learn.`
+      : loss < 0.05 ? "Every anchor gives almost 100% to its own partner. Nothing left to learn from these easy negatives."
+      : mnQ.value === 0 ? "Untrained: the diagonal is no greener than the rest. The loss is near guessing." : "The diagonal rises, the other cells fade.";
+    $("mn-hard").setAttribute("aria-pressed", MN.hard);
+  }
+  $("mn-grid").addEventListener("click", (event) => { const b = event.target.closest("[data-r]"); if (b) { MN.sel = Number(b.dataset.r); mnDraw(); } });
+  const mnPlayer = player($("mn-run"), "▶ Train", () => { mnQ.set(Math.min(1, mnQ.value + 0.05)); mnDraw(); return mnQ.value < 1; }, 140);
+  $("mn-run").addEventListener("click", () => { if (mnPlayer.running) mnPlayer.stop(); else { if (mnQ.value >= 1) mnQ.set(0); mnPlayer.start(); } });
+  $("mn-hard").addEventListener("click", () => { MN.hard = !MN.hard; if (MN.hard) MN.sel = 0; mnDraw(); });
+  $("mn-reset").addEventListener("click", () => { mnPlayer.stop(); mnB.reset(); mnQ.reset(); MN.sel = 0; MN.hard = false; mnDraw(); });
+  mnDraw();
+
+  /* ── 8. Easy / semi-hard / hard negatives ── */
+  const HN_POS = 0.82, HN = {
+    easy: { kind: "easy negative · unrelated", text: "The pizza was cold when it arrived.", cos: 0.05, say: "Far away already. The loss is practically 0: the model learns nothing from this row." },
+    semi: { kind: "semi-hard negative · same topic, not an answer", text: "Amsterdam has more bicycles than people.", cos: 0.55, say: "Same city, other fact. A small loss: a small lesson." },
+    hard: { kind: "hard negative · looks like the answer, is wrong", text: "More than a million people live in Utrecht, which is more than Amsterdam.", cos: 0.78, say: "Almost as close as the true answer. Big loss: the model must learn the fine difference (Amsterdam vs Utrecht)." },
+  };
+  const hnSvg = $("hn-svg"), hnX = (v) => 40 + v * 480;
+  svg("line", { class: "hn-axis", x1: hnX(0), x2: hnX(1), y1: 52, y2: 52 }, hnSvg);
+  [0, 0.5, 1].forEach((v) => { svg("line", { class: "hn-axis", x1: hnX(v), x2: hnX(v), y1: 46, y2: 58 }, hnSvg); svg("text", { class: "tick", x: hnX(v), y: 90, "text-anchor": "middle" }, hnSvg).textContent = `cos ${v}`; });
+  svg("circle", { class: "hn-m", cx: hnX(HN_POS), cy: 52, r: 9, fill: "var(--vec2)" }, hnSvg);
+  svg("text", { class: "hn-t", x: hnX(HN_POS), y: 32, "text-anchor": "middle", fill: "var(--vec2)" }, hnSvg).textContent = `answer ${HN_POS}`;
+  const hnDot = svg("circle", { class: "hn-m", cy: 52, r: 9, fill: "var(--neg)" }, hnSvg), hnLab = svg("text", { class: "hn-t", y: 76, "text-anchor": "middle", fill: "var(--neg)" }, hnSvg);
+  let hnMode = "easy", hnCancel = () => {}, hnAt = 0.05;
+  function hnPaint(v) { hnDot.setAttribute("cx", hnX(v).toFixed(1)); hnLab.setAttribute("x", clamp(hnX(v), 70, 440).toFixed(1)); hnLab.textContent = `negative ${fmt(v, 2)}`; }
+  function hnGo(mode, fromZero) {
+    hnCancel(); hnMode = mode;
+    pressOne($("hn-pick"), "data-hn", mode);
+    const item = HN[mode], start = fromZero ? 0 : hnAt, gap = MN_SCALE * (HN_POS - item.cos), p = 1 / (1 + Math.exp(-gap)), loss = Math.log(1 + Math.exp(-gap));
+    setText("hn-kind", item.kind); setText("hn-text", item.text);
+    setText("hn-p", `${fmt(p * 100, p > 0.9995 ? 4 : 1)}%`); setText("hn-loss", loss < 0.001 ? loss.toExponential(1).replace("-", "−") : fmt(loss, 3));
+    setText("hn-status", item.say);
+    hnCancel = tween(600, (t) => { hnAt = start + (item.cos - start) * t; hnPaint(hnAt); }, () => { hnAt = item.cos; hnPaint(hnAt); }, { ease: smoothstep });
+  }
+  $("hn-pick").addEventListener("click", (event) => { const b = event.target.closest("[data-hn]"); if (b) hnGo(b.dataset.hn); });
+  $("hn-replay").addEventListener("click", () => hnGo(hnMode, true));
+  $("hn-reset").addEventListener("click", () => hnGo("easy"));
+  hnGo("easy");
+
+  /* ── 10. Augmented SBERT ── */
+  const asParts = [...$("as-flow").querySelectorAll("[data-as]")];
+  AiLab.stepper($("as-stepper"), [
+    { title: "Step 1 · Fine-tune a cross-encoder on the gold data", html: "10,000 pairs with human labels (similar / not). The cross-encoder reads both sentences together, so it learns well from little data." },
+    { title: "Step 2 · Create new sentence pairs", html: "Pairs <b>without</b> labels. Here: the other 40,000 MNLI rows with their labels thrown away. In real life: recombined sentences, or top-k neighbors from semantic search." },
+    { title: "Step 3 · The cross-encoder labels them → silver data", html: "One slow pass per pair, done once, offline. The predictions become labels. Not guaranteed true: silver, not gold." },
+    { title: "Step 4 · Train the bi-encoder on gold + silver", html: "50,000 labeled pairs, of which you labeled 10,000. The fast bi-encoder learns from the slow cross-encoder: a form of <b>distillation</b>. Book: 0.71 vs 0.72 with all human labels." },
+  ], (step, index) => asParts.forEach((node) => node.classList.toggle("on", node.dataset.as.split(" ").includes(String(index)))));
+
+  /* ── 11. TSDAE noise ── */
+  const TS_WORDS = ["Grim", "faces", "and", "hardened", "jaws", "are", "not", "people-friendly."], TS_BOOK = [1, 0, 0, 0, 1, 1, 0, 0];
+  let tsKeep = TS_BOOK.slice(), tsSeed = 1, tsIsBook = true;
+  function tsDraw(run) {
+    setHtml("ts-in", TS_WORDS.map((word, i) => `<span class="${tsKeep[i] ? "" : "del"}">${esc(word)}</span>`).join(""));
+    const left = TS_WORDS.filter((_, i) => tsKeep[i]), damaged = tsIsBook ? "Grim jaws are." : left.join(" ");
+    setText("ts-dmg", `“${damaged}”`);
+    setHtml("ts-out", TS_WORDS.map((word) => `<span>${esc(word)}</span>`).join(""));
+    setText("ts-status", `${TS_WORDS.length - left.length} of ${TS_WORDS.length} words deleted. From one vector, the decoder must write all ${TS_WORDS.length} words back. Loss: cross-entropy on every word of the original.`);
+    if (run) replay($("ts-flow"));
+  }
+  $("ts-run").addEventListener("click", () => tsDraw(true));
+  $("ts-noise").addEventListener("click", () => {
+    const r = rng(100 + tsSeed); tsSeed += 1;
+    tsKeep = TS_WORDS.map(() => (r() < 0.6 ? 0 : 1));
+    if (!tsKeep.includes(1)) tsKeep[Math.floor(r() * TS_WORDS.length)] = 1;
+    tsIsBook = false; tsDraw(true);
+  });
+  $("ts-book").addEventListener("click", () => { tsKeep = TS_BOOK.slice(); tsIsBook = true; tsDraw(true); });
+  $("ts-reset").addEventListener("click", () => { tsKeep = TS_BOOK.slice(); tsIsBook = true; tsSeed = 1; tsDraw(false); });
+  tsDraw(false);
+
+  /* ═════════════ Formula explainers ═════════════ */
+  const SY = {
+    u: `<span class="s-data">u</span>`, v: `<span class="s-pos">v</span>`, cos: `<span class="s-pred">cos</span>`, L: `<span class="s-loss">L</span>`,
+    sigma: `<span class="s-neutral">Σ</span>`, n: `<span class="s-neutral">n</span>`, B: `<span class="s-neutral">B</span>`, s: `<span class="s-neutral">s</span>`,
+    a: `<span class="s-data">a<sub>i</sub></span>`, p: `<span class="s-pos">p<sub>j</sub></span>`, pi: `<span class="s-pos">p<sub>i</sub></span>`, y: `<span class="s-data">y<sub>i</sub></span>`,
+    rho: `<span class="s-pred">ρ</span>`, d: `<span class="s-loss">d<sub>i</sub></span>`, m: `<span class="s-neutral">m<sub>t</sub></span>`, h: `<span class="s-data">h<sub>t</sub></span>`, e: `<span class="s-pred">e</span>`,
+  };
+  const DICT = {
+    sigma: { symbol: SY.sigma, name: "sigma", say: "sum of", key: "sum", means: "Add up what follows, for every item.", example: "<code>sum(...)</code> in Python, <code>SUM()</code> in SQL." },
+    frac: { symbol: frac("▫", "▫"), name: "fraction", say: "… over …", means: "Divide the top by the bottom.", example: "<code>top / bottom</code>" },
+    sub: { symbol: "▫<sub>i</sub>", name: "subscript", say: "… sub i", means: "Which one: item number i. Not a power, not a product.", example: "An array index: <code>x[i]</code>." },
+  };
+
+  /* 1 · cosine similarity */
+  AiLab.explain($("cos-formula"), {
+    says: `Multiply the two embeddings slot by slot and add up; then <b>divide both lengths away</b>. What is left is the angle between them: one score from −1 to 1.`,
+    readAloud: [{ say: "cos of u and v", key: "cos" }, "equals", { say: "u dot v", key: "dot" }, "over", { say: "the norm of u times the norm of v", key: "len" }],
+    symbols: [
+      { symbol: SY.cos, name: "cosine similarity", say: "cos (“koz”)", key: "cos", means: "How much two vectors point the same way.", example: "<code>util.cos_sim(u, v)</code> in sentence-transformers." },
+      { symbol: `${SY.u} ${SY.v}`, name: "two embeddings", say: "u, v", key: "u", means: "Two lists of numbers of the same length (384, 768 …).", example: "<code>model.encode(text)</code>" },
+      { symbol: "·", name: "dot product", say: "dot", key: "dot", means: "Multiply slot by slot, add everything up. One number.", example: "<code>u @ v</code> in NumPy." },
+      { symbol: "‖ ▫ ‖", name: "norm", say: "the norm (length) of …", key: "len", means: "The length of a vector: √(sum of squares).", example: "<code>np.linalg.norm(u)</code>" },
+      DICT.frac,
+    ],
+    symbolsRule: `<b>Reading rule:</b> top = "how much do they agree, lengths included"; bottom = "the lengths". Top ÷ bottom = agreement with the lengths removed.`,
+    parts: [
+      { key: "cos", fig: "shadow result", means: "The similarity score.", depends: "only the angle between u and v" },
+      { key: "dot", fig: "a b", means: "The raw dot product.", depends: "the angle <b>and</b> both lengths" },
+      { key: "len", fig: "circle", means: "Both lengths multiplied. Dividing by them removes what they added.", depends: "only the two lengths" },
+      { key: "u", fig: "a", means: "The anchor's embedding.", depends: "the text and the model's weights" },
+      { key: "v", fig: "b", means: "The other text's embedding.", depends: "the text and the same weights" },
+    ],
+    buildSteps: [
+      { math: `${SY.u} · ${SY.v}`, caption: "Start with the dot product: big when the vectors point the same way. But also big when they are simply long.", step: 0, key: "dot" },
+      { math: `${frac(`${SY.u} · ${SY.v}`, `‖${SY.u}‖ ‖${SY.v}‖`)}`, caption: "Divide by both lengths. A long text no longer wins for being long.", step: 1, key: "len" },
+      { math: `${SY.cos}(${SY.u}, ${SY.v}) = ${frac(SY.u, `‖${SY.u}‖`)} · ${frac(SY.v, `‖${SY.v}‖`)}`, caption: "Same thing: make each vector length 1 first, then take the dot product. Embedding models often output length-1 vectors, so cos = dot.", step: 2, key: "cos" },
+    ],
+    figure: { kind: "arrows", op: "cos", data: () => ({ a: [3, 1], b: [2, 2] }), aLabel: "u", bLabel: "v", aKind: "data", bKind: "vec2",
+      label: "Cosine similarity: both arrows shrunk to length 1, then the shadow of one on the other", results: [{ token: "cos", label: "cos(u, v)" }, { token: "dot", label: "u · v", kind: "neutral" }] },
+    steps: [
+      { stage: "vectors", title: "Two embeddings (2-D toy)", html: `‖u‖ = {la}, ‖v‖ = {lb}, angle {deg}°. Dot product: {dot}.` },
+      { stage: "unit", title: "Divide the lengths away", html: `{dot} ÷ ({la} × {lb}) = <b class="s-pred">{cos}</b>. Both arrows land on the circle of length 1.` },
+      { stage: "shadow", title: "The shadow is the score", html: `The shadow of one unit arrow on the other: <b class="s-pred">{cos}</b> = cos {deg}°.` },
+    ],
+    whatIf: [
+      { label: "Positive pair after training", set: { angle: 8 }, step: 2, html: `The model moved v next to u: angle {deg}°, cos = <b class="s-pred">{cos}</b>. That is "pull together".` },
+      { label: "Negative after training", set: { angle: 95 }, step: 2, html: `Pushed apart: angle {deg}°, cos = <b class="s-pred">{cos}</b>, about 0 = unrelated.` },
+      { label: "A much longer text", set: { lengthB: 5.5 }, step: 2, html: `‖v‖ = {lb}. The dot product jumps ({dot.before} → {dot}); the cosine stays <b class="s-pred">{cos}</b>.` },
+      { label: "Opposite direction", set: { angle: 180 }, step: 2, html: `cos = <b class="s-pred">{cos}</b>, the lowest possible score.` },
+    ],
+    whatIfReset: "Back to the start",
+    why: [
+      `<b>Why not the plain dot product?</b> It mixes "same meaning" with "long vector". The book's dot-product scores are the worst column for exactly this reason.`,
+      `<b>Why a fixed range?</b> −1 … 1 for any two texts. A loss can then say "this pair should score 1, that one 0".`,
+    ],
+    again: [
+      { href: "../01-math-toolkit/01-02-dot-product.html", label: "01-02 · Dot product", note: "where the formula was built from scratch." },
+      { href: "../06-using-llms/06-05-semantic-search-and-rag.html#dense", label: "06-05 · Dense retrieval", note: "ranks documents by this score." },
+      { href: "#mnr", label: "Section 7 · MNR loss", note: "uses these cosines as logits." },
+    ],
+  });
+
+  /* 2 · mean pooling: one dimension, masked average */
+  AiLab.explain($("pool-formula"), {
+    says: `The sentence embedding is the <b>average of the token vectors</b>, counting only real tokens (mask = 1), never the padding.`,
+    readAloud: [{ say: "e", key: "e" }, "equals", { say: "the sum over tokens t of", key: "sum" }, { say: "m t", key: "m" }, "times", { say: "h t", key: "h" }, "over", { say: "the sum of the m t", key: "count" }],
+    symbols: [
+      { symbol: SY.e, name: "sentence embedding", say: "e", key: "e", means: "One vector for the whole sentence.", example: "<code>model.encode(sentence)</code>" },
+      { symbol: SY.h, name: "token vector", say: "h sub t", key: "h", means: "BERT's last-layer output for token t.", example: "<code>last_hidden_state[0, t]</code>" },
+      { symbol: SY.m, name: "attention mask", say: "m sub t", key: "m", means: "1 = real token, 0 = padding.", example: "<code>attention_mask</code> from the tokenizer." },
+      DICT.sigma, DICT.frac,
+    ],
+    symbolsRule: `<b>Reading rule:</b> the same sum runs once per dimension. The picture shows dimension 1 of the widget below; the other dimensions work the same way.`,
+    parts: [
+      { key: "e", fig: "post result", means: "The pooled value (here: dimension 1 of e).", depends: "the real tokens' vectors" },
+      { key: "top", fig: "prod sum", means: "Each token vector times its mask, added up. Padding × 0 = gone.", depends: "the token vectors and the mask" },
+      { key: "count", fig: "a post", means: "How many real tokens there are.", depends: "only the mask" },
+      { key: "m", fig: "a", means: "The mask row.", depends: "the sentence length vs the batch's longest sentence" },
+      { key: "h", fig: "b", means: "One dimension of every token vector.", depends: "the text and BERT's weights" },
+    ],
+    buildSteps: [
+      { math: `${SY.sigma}<sub>t</sub> ${SY.h}`, caption: "Add up all token vectors. Problem 1: longer sentences give bigger sums.", step: 0 },
+      { math: `${frac(`${SY.sigma}<sub>t</sub> ${SY.h}`, "T")}`, caption: "Divide by the number of tokens T: an average. Problem 2: in a batch, short sentences are padded, and [PAD] vectors are garbage." },
+      { math: `${SY.sigma}<sub>t</sub> ${SY.m} · ${SY.h}`, caption: "Multiply each vector by its mask first. Padding contributes 0.", step: 2, key: "top" },
+      { math: `${SY.e} = ${frac(`${SY.sigma}<sub>t</sub> ${SY.m} · ${SY.h}`, `${SY.sigma}<sub>t</sub> ${SY.m}`)}`, caption: "Divide by the number of real tokens (the sum of the mask). Done: a true average.", step: 3, key: "e" },
+    ],
+    figure: { kind: "dotSum", data: () => ({ a: PL_MASK, b: PL_H.map((row) => row[0]) }), aLabel: "m", bLabel: "h", aKind: "neutral", bKind: "data", names: PL_TOK,
+      resultLabel: "e₁", resultKind: "pred", label: "Mean pooling for one dimension: mask times value, added up, divided by the number of real tokens",
+      post: { label: "÷ (number of real tokens)", fn: (total, row) => total / Math.max(1, row.a.reduce((s, v) => s + v, 0)) } },
+    steps: [
+      { stage: "pairs", title: "7 tokens: a mask and a value each", html: `Row m: 1 for the 5 real tokens, 0 for the 2 [PAD]. Row h: dimension 1 of each token vector.` },
+      { stage: "multiply", title: "Mask × value", html: `Real tokens keep their value. The [PAD] values ({b6}, {b7}) are multiplied by 0 and vanish.` },
+      { stage: "sum", title: "Add up", html: `Σ = {sum}. Only real tokens are in it.` },
+      { stage: "post", title: "Divide by the count", html: `{sum} ÷ 5 real tokens = <b class="s-pred">{result}</b>. That is the first number of the sentence embedding.` },
+    ],
+    whatIf: [
+      { label: "Forget the mask", set: { fn: (row) => ({ a: [1, 1, 1, 1, 1, 1, 1] }) }, step: 3, html: `All 7 rows count: {result.before} → <b class="s-pred">{result}</b>. The padding changed the embedding. The same sentence would get a different vector in a different batch.` },
+      { label: "[CLS] pooling", set: { fn: (row) => ({ a: [1, 0, 0, 0, 0, 0, 0] }) }, step: 3, html: `Only the first token counts: e₁ = <b class="s-pred">{result}</b> = h of [CLS]. Used by TSDAE (section 11).` },
+      { label: "Other garbage in the padding", set: { fn: (row) => ({ b: row.b.map((v, i) => (i >= 5 ? 5 : v)) }) }, step: 3, html: `The [PAD] values are now 5 and 5. With the mask the result does not move: <b class="s-pred">{result}</b>.` },
+    ],
+    whatIfReset: "Back to mean pooling",
+    why: [
+      `<b>Why average?</b> Any sentence length → the same output size. A vector database needs fixed-size rows.`,
+      `<b>Why the mask?</b> Padding exists only to make a batch rectangular. It must never change the answer.`,
+    ],
+    again: [
+      { href: "../04-tokens-and-embeddings/04-03-from-bag-of-words-to-contextual-embeddings.html#sentence", label: "04-03 · One vector for a whole sentence", note: "the first look at pooling." },
+      { href: "08-02-fine-tuning-for-classification.html#trainer", label: "08-02 · Padding in a batch", note: "<code>DataCollatorWithPadding</code> creates the mask." },
+    ],
+  });
+
+  /* 3 · Spearman */
+  const spFigure = panelFigure({
+    stages: ["scores", "ranks", "diff", "square", "sum", "rho"],
+    scenario: (set) => ({ model: SP_MODEL[(set && set.scn) || spMode] }),
+    render(S, k, cls) {
+      const rg = ranks(SP_GOLD), rm = ranks(S.model), d = rg.map((v, i) => v - rm[i]), n = d.length, sum = d.reduce((s, v) => s + v * v, 0), rho = 1 - 6 * sum / (n * (n * n - 1));
+      const rows = SP_GOLD.map((g, i) => `<tr><td>${i + 1}</td><td>${fmt(g, 1)}</td><td>${fmt(S.model[i], 2)}</td>
+        <td data-fig="rg" class="s-data${cls(1)}">${num(rg[i], 1)}</td><td data-fig="rm" class="s-pred${cls(1)}">${num(rm[i], 1)}</td>
+        <td data-fig="d" class="s-loss${cls(2)}">${num(d[i], 1)}</td><td data-fig="d" class="${cls(3).trim()}" style="text-align: left">${num(d[i] * d[i], 2)}<i class="bar" style="width: ${Math.min(50, d[i] * d[i])}px"></i></td></tr>`).join("");
+      return {
+        html: `<table class="rk"><tr><th>pair</th><th>human</th><th>model</th><th>rank h</th><th>rank m</th><th>d</th><th style="text-align: left">d²</th></tr>${rows}</table>
+          <p class="sum${cls(4)}" data-fig="top sum">Σ d² = <b class="s-loss">${num(sum, 2)}</b></p>
+          <p class="sum${cls(5)}" data-fig="rho norm" style="border: 0">ρ = 1 − 6 · ${num(sum, 2)} / (${n} · ${n * n - 1}) = <b class="s-pred">${fmt(rho, 3)}</b></p>`,
+        calc: k < 1 ? "8 sentence pairs: human score (0 – 5) and the model's cosine" : k < 2 ? "rank 1 = the most similar pair in that column" : k < 4 ? "d = rank h − rank m" : `ρ = <b class="s-pred">${fmt(rho, 3)}</b>`,
+      };
+    },
+    values(S, base) {
+      const of = (model) => { const rg = ranks(SP_GOLD), rm = ranks(model), d = rg.map((v, i) => v - rm[i]), n = d.length, sum = d.reduce((s, v) => s + v * v, 0); let bigI = 0;
+        d.forEach((v, i) => { if (Math.abs(v) > Math.abs(d[bigI])) bigI = i; });
+        return { sum, rho: 1 - 6 * sum / (n * (n * n - 1)), bigI, bigD: Math.abs(d[bigI]), n }; };
+      const now = of(S.model), before = of(base.model);
+      return { n: String(now.n), sum: now.sum, six: 6 * now.sum, norm: String(now.n * (now.n * now.n - 1)), rho: now.rho, "rho.before": before.rho, pearson: pearson(SP_GOLD, S.model),
+        big: String(now.bigI + 1), "big.d": String(now.bigD), "#digits": { rho: 3, "rho.before": 3, pearson: 3, sum: 1, six: 1 } };
+    },
+    results(S, base) {
+      const rho = (model) => spearman(SP_GOLD, model);
+      return [{ label: "ρ", kind: "pred", digits: 3, value: rho(S.model), before: base ? rho(base.model) : undefined }];
+    },
+  });
+  spEx = AiLab.explain($("sp-formula"), {
+    says: `Rank the pairs by the human score and by the model score. <b>The more the two rankings disagree, the lower ρ.</b>`,
+    readAloud: [[{ say: "rho", key: "rho" }, "equals one minus", { say: "six times the sum of the d i squared", key: "top" }, "over", { say: "n times (n squared minus one)", key: "norm" }],
+      [{ say: "d i", key: "d" }, "equals", { say: "the rank of human score i", key: "rg" }, "minus", { say: "the rank of model score i", key: "rm" }]],
+    symbols: [
+      { symbol: SY.rho, name: "rho", say: "rho (“row”)", key: "rho", means: "Spearman's rank correlation, −1 … 1.", example: "<code>scipy.stats.spearmanr(x, y)</code>" },
+      { symbol: "rank(▫)", name: "rank", say: "the rank of …", key: "rg", means: "Position in the sorted list. 1 = highest.", example: "SQL: <code>RANK() OVER (ORDER BY score DESC)</code>" },
+      { symbol: SY.d, name: "rank difference", say: "d sub i", key: "d", means: "How many places pair i moved.", example: "human rank 3, model rank 4 → d = −1" },
+      { symbol: "▫<sup>2</sup>", name: "squared", say: "… squared", means: "Times itself. Removes the sign, punishes big jumps.", example: "d = 7 → 49" },
+      DICT.sigma,
+      { symbol: SY.n, name: "n", say: "n", key: "n", means: "The number of pairs.", example: "8 here; 1,500 in STSB validation." },
+    ],
+    symbolsRule: `<b>Reading rule:</b> the fraction is "how much disagreement there is" ÷ "half the most there could be". 0 → ρ = 1. The maximum (reversed order) → ρ = −1.`,
+    parts: [
+      { key: "rho", fig: "rho", means: "The final score.", depends: "only the two orderings, not the raw values" },
+      { key: "rg", fig: "rg", means: "Rank of the human score.", depends: "the human labels" },
+      { key: "rm", fig: "rm", means: "Rank of the model's cosine.", depends: "the model" },
+      { key: "d", fig: "d", means: "The difference of the two ranks, per pair.", depends: "both rankings" },
+      { key: "top", fig: "top", means: "6 × the total squared disagreement.", depends: "every d" },
+      { key: "norm", fig: "norm", means: "A constant that scales the result into −1 … 1.", depends: "only n" },
+    ],
+    buildSteps: [
+      { math: `human: 5.0, 4.2 … &nbsp; model: 0.93, 0.88 …`, caption: "Two lists of scores on different scales (0 – 5 vs −1 – 1). Comparing the raw numbers is unfair.", step: 0 },
+      { math: `rank(human<sub>i</sub>), &nbsp; rank(model<sub>i</sub>)`, caption: "Replace every score by its position in the sorted list. Scales are gone; only the order is left.", step: 1, key: "rg" },
+      { math: `${SY.d} = rank(human<sub>i</sub>) − rank(model<sub>i</sub>)`, caption: "Per pair: how far apart are the two positions?", step: 2, key: "d" },
+      { math: `${SY.sigma} ${SY.d}<sup>2</sup>`, caption: "Square (no minus signs, big jumps count more) and add up: the total disagreement.", step: 4, key: "top" },
+      { math: `${SY.rho} = 1 − ${frac(`6 · ${SY.sigma} ${SY.d}<sup>2</sup>`, `${SY.n} · (${SY.n}<sup>2</sup> − 1)`)}`, caption: "Scale it: for a fully reversed order the fraction is exactly 2, so ρ = −1. For the same order it is 0, so ρ = 1.", step: 5, key: "rho" },
+    ],
+    figure: spFigure,
+    steps: [
+      { stage: "scores", title: "Two score lists", html: `The scenario picked in the card above. {n} pairs.` },
+      { stage: "ranks", title: "Scores → ranks", html: `Each column sorted on its own: the highest value gets rank 1.` },
+      { stage: "diff", title: "d = rank h − rank m", html: `Biggest jump: pair {big} moved {big.d} place(s).` },
+      { stage: "square", title: "Square each d", html: `Signs disappear. A jump of 2 costs 4; a jump of 7 costs 49.` },
+      { stage: "sum", title: "Add them up", html: `Σ d² = <b class="s-loss">{sum}</b>.` },
+      { stage: "rho", title: "Scale into −1 … 1", html: `1 − {six} / {norm} = <b class="s-pred">{rho}</b>. (Pearson on the raw values: {pearson}.)` },
+    ],
+    whatIf: [
+      { label: "Right order, wrong scale", set: { scn: "squeezed" }, step: 5, html: `Every d is 0 → ρ = <b class="s-pred">{rho}</b>. Pearson is only {pearson}: it also wants a straight line.` },
+      { label: "One bad miss", set: { scn: "outlier" }, step: 5, html: `Pair {big} jumps {big.d} places. ρ: {rho.before} → <b class="s-pred">{rho}</b>.` },
+      { label: "Random", set: { scn: "random" }, step: 5, html: `ρ = <b class="s-pred">{rho}</b>: near 0, no agreement.` },
+      { label: "Reversed", set: { scn: "reversed" }, step: 5, html: `Σ d² is at its maximum ({sum}). ρ = <b class="s-pred">{rho}</b>.` },
+    ],
+    whatIfReset: "Back to the card's scenario",
+    why: [
+      `<b>Why ranks?</b> Search and "most similar" only use the <b>order</b> of the scores. A model whose cosines all sit between 0.6 and 0.9 can still rank perfectly.`,
+      `<b>Why 6 and n(n² − 1)?</b> They come out when you compute Pearson on the ranks 1 … n. Spearman <b>is</b> Pearson of the ranks.`,
+      `<b>Ties:</b> the short formula assumes no two scores are equal. With ties, give tied items their average rank and use Pearson on the ranks (the lab does this).`,
+    ],
+    again: [
+      { href: "../06-using-llms/06-05-semantic-search-and-rag.html#evaluation", label: "06-05 · Evaluating search", note: "nDCG and MAP also judge an ordering." },
+      { href: "#scoreboard", label: "Section 12 · Scoreboard", note: "every score of the chapter is such a correlation." },
+    ],
+  });
+
+  /* 4 · cosine similarity loss */
+  const CL = { cos: [0.85, 0.30, 0.55, 0.40], y: [1, 0, 0, 1], name: ["entail.", "contra.", "neutral", "entail."] };
+  const clFigure = panelFigure({
+    stages: ["cos", "label", "miss", "square", "mean"],
+    scenario: (set) => ({ cos: (set && set.cos) || CL.cos, y: CL.y }),
+    render(S, k, cls) {
+      const miss = S.cos.map((c, i) => c - S.y[i]), sq = miss.map((m) => m * m), loss = mean(sq);
+      return {
+        html: `<div class="hbars">${S.cos.map((c, i) => `<div class="c-pred"><span>${i + 1} ${CL.name[i]}</span>
+            <div class="track mark" style="overflow: visible" data-fig="cos"><i style="width: ${pct(c)}"></i><u data-fig="y" class="${cls(1).trim()}" style="left: calc(${pct(S.y[i])} - 1.5px)"></u></div>
+            <b data-fig="${k >= 2 ? "miss sq" : "cos"}" class="${k >= 2 ? "s-loss" : ""}">${k >= 3 ? fmt(sq[i], 3) : k >= 2 ? fmt(miss[i], 2) : fmt(c, 2)}</b></div>`).join("")}</div>
+          <p class="sum${cls(4)}" data-fig="L sum n">L = (${sq.map((v) => fmt(v, 3)).join(" + ")}) / 4 = <b class="s-loss">${fmt(loss, 3)}</b></p>`,
+        calc: ["green bar = the model's cos(u, v) for each pair", "blue tick = the label y (1 or 0)", "right column: miss = cos − y", "right column: miss²", `L = <b class="s-loss">${fmt(loss, 3)}</b>`][k],
+      };
+    },
+    values(S, base) {
+      const of = (cos) => { const sq = cos.map((c, i) => (c - S.y[i]) ** 2); let bigI = 0; sq.forEach((v, i) => { if (v > sq[bigI]) bigI = i; }); return { loss: mean(sq), bigI, big: sq[bigI] }; };
+      const now = of(S.cos), before = of(base.cos), out = { loss: now.loss, "loss.before": before.loss, big: String(now.bigI + 1), "big.sq": now.big, "#digits": { loss: 3, "loss.before": 3, "big.sq": 3 } };
+      S.cos.forEach((c, i) => { out[`c${i + 1}`] = c; out[`y${i + 1}`] = String(S.y[i]); out[`m${i + 1}`] = c - S.y[i]; });
+      return out;
+    },
+    results(S, base) {
+      const loss = (cos) => mean(cos.map((c, i) => (c - S.y[i]) ** 2));
+      return [{ label: "L", kind: "loss", digits: 3, value: loss(S.cos), before: base ? loss(base.cos) : undefined }];
+    },
+  });
+  AiLab.explain($("cl-formula"), {
+    says: `For every pair: how far is the model's cosine from the label? <b>Square the miss, average over the batch.</b> It is MSE with cosine as the prediction.`,
+    readAloud: [{ say: "L", key: "L" }, "equals one over", { say: "n", key: "n" }, "times", { say: "the sum over i of", key: "sum" }, { say: "cos of u i and v i", key: "cos" }, "minus", { say: "y i", key: "y" }, { say: "all squared", key: "sq" }],
+    symbols: [
+      { symbol: SY.L, name: "loss", say: "L", key: "L", means: "One number: how wrong the batch is. Lower is better.", example: "<code>losses.CosineSimilarityLoss</code>" },
+      { symbol: `${SY.cos}(u<sub>i</sub>, v<sub>i</sub>)`, name: "the model's score", say: "cos of u i and v i", key: "cos", means: "Cosine of the two embeddings of pair i.", example: "the prediction" },
+      { symbol: SY.y, name: "label", say: "y sub i", key: "y", means: "The wanted similarity, 0 … 1.", example: "entailment → 1.0, else 0.0" },
+      { symbol: "(▫)<sup>2</sup>", name: "squared", say: "… squared", key: "sq", means: "Miss × miss: always positive, big misses hurt more.", example: "0.6² = 0.36" },
+      DICT.sigma, DICT.sub,
+    ],
+    parts: [
+      { key: "L", fig: "L", means: "The loss of the batch.", depends: "every pair's miss" },
+      { key: "cos", fig: "cos", means: "The green bar.", depends: "the two texts and the model's weights" },
+      { key: "y", fig: "y", means: "The blue tick.", depends: "your labels" },
+      { key: "miss", fig: "miss", means: "cos − y: the distance from bar end to tick.", depends: "model and label" },
+      { key: "sq", symbol: "(…)<sup>2</sup>", fig: "sq", means: "The miss squared.", depends: "the miss" },
+      { key: "n", fig: "n", means: "Pairs in the batch (32 in the book; 4 here).", depends: "the batch size" },
+    ],
+    buildSteps: [
+      { math: `${SY.cos}(u<sub>i</sub>, v<sub>i</sub>)`, caption: "The model embeds both sentences of pair i and compares them.", step: 0, key: "cos" },
+      { math: `${SY.cos}(u<sub>i</sub>, v<sub>i</sub>) − ${SY.y}`, caption: "Compare with the label. 0 = perfect.", step: 2, key: "miss" },
+      { math: `( ${SY.cos}(u<sub>i</sub>, v<sub>i</sub>) − ${SY.y} )<sup>2</sup>`, caption: "Square: too high and too low both count, big misses count most.", step: 3, key: "sq" },
+      { math: `${SY.L} = ${frac("1", SY.n)} ${SY.sigma}<sub>i</sub> ( ${SY.cos}(u<sub>i</sub>, v<sub>i</sub>) − ${SY.y} )<sup>2</sup>`, caption: "Average over the batch. Gradient descent then moves BERT's weights to shrink it.", step: 4, key: "L" },
+    ],
+    figure: clFigure,
+    steps: [
+      { stage: "cos", title: "The model's cosines", html: `Four toy pairs: {c1}, {c2}, {c3}, {c4}.` },
+      { stage: "label", title: "The labels", html: `Entailment pairs (1 and 4) should be at 1. The others at 0.` },
+      { stage: "miss", title: "Miss = cos − y", html: `{m1}, {m2}, {m3}, {m4}. Negative = too low, positive = too high.` },
+      { stage: "square", title: "Square it", html: `The biggest: pair {big} with {big.sq}.` },
+      { stage: "mean", title: "Average", html: `L = <b class="s-loss">{loss}</b>.` },
+    ],
+    whatIf: [
+      { label: "After training", set: { cos: [0.95, 0.05, 0.10, 0.92] }, step: 4, html: `Bars sit on their ticks. L: {loss.before} → <b class="s-loss">{loss}</b>.` },
+      { label: "Untrained: everything 0.5", set: { cos: [0.5, 0.5, 0.5, 0.5] }, step: 4, html: `Every miss is ±0.5 → every square 0.25 → L = <b class="s-loss">{loss}</b>.` },
+      { label: "A neutral pair that IS related", set: { cos: [0.85, 0.30, 0.90, 0.40] }, step: 4, html: `Pair 3 ("plays guitar" / "is famous"?) is scored {c3}, but its label says 0. Loss {loss}: the model is punished for a sensible answer. The 0 / 1 mapping of MNLI is rough.` },
+    ],
+    whatIfReset: "Back to the four pairs",
+    why: [
+      `<b>Why this loss?</b> It trains exactly what you use later: the cosine. Softmax loss trains a classifier head that is thrown away afterwards.`,
+      `<b>Its limit:</b> it needs a similarity <b>number</b> for every pair, and it pushes "not similar" pairs toward cosine 0 even when they are somewhat related.`,
+    ],
+    again: [
+      { href: "../02-classic-ml/02-02-loss-functions.html", label: "02-02 · Loss functions", note: "MSE, the same shape with ŷ instead of cos." },
+      { href: "#augmented", label: "Section 10 · Augmented SBERT", note: "trains its bi-encoder with this loss." },
+    ],
+  });
+
+  /* 5 · MNR loss: one row of the matrix = one softmax */
+  AiLab.explain($("mnr-formula"), {
+    says: `For each anchor: turn its cosines to all B candidates into probabilities, then take <b>−log of the probability on its true partner</b>. Average over the batch.`,
+    readAloud: [{ say: "L", key: "L" }, "equals minus one over", { say: "B", key: "B" }, "times", { say: "the sum over i of", key: "sum" }, { say: "the log of", key: "log" },
+      { say: "e to the s times cos of a i and p i", key: "top" }, "over", { say: "the sum over j of e to the s times cos of a i and p j", key: "bottom" }],
+    symbols: [
+      { symbol: SY.L, name: "MNR loss", say: "L", key: "L", means: "Also: InfoNCE, NT-Xent.", example: "<code>losses.MultipleNegativesRankingLoss</code>" },
+      { symbol: SY.a, name: "anchor i", say: "a sub i", means: "Embedding of anchor i.", example: "row i of the matrix" },
+      { symbol: SY.p, name: "positive j", say: "p sub j", means: "Embedding of positive j. j = i: the partner. j ≠ i: an in-batch negative.", example: "column j of the matrix" },
+      { symbol: SY.s, name: "scale", say: "s", key: "s", means: "A fixed multiplier, 20.", example: "× 20 = ÷ temperature 0.05" },
+      { symbol: "e<sup>▫</sup>", name: "exponential", say: "e to the …", means: "Makes every score positive and stretches the gaps.", example: "<code>np.exp(x)</code>" },
+      { symbol: "log", name: "natural log", say: "log of", key: "log", means: "log 1 = 0; log of a small number is very negative.", example: "<code>np.log(p)</code>" },
+      DICT.sigma,
+      { symbol: SY.B, name: "batch size", say: "B", key: "B", means: "Rows per step.", example: "32 in the book" },
+    ],
+    symbolsRule: `<b>Reading rule:</b> the big fraction is a softmax: "my partner's share of the total". It is a probability, so its log is ≤ 0, and the minus in front makes the loss ≥ 0.`,
+    parts: [
+      { key: "L", fig: "loss", means: "The loss (the picture shows one anchor's part).", depends: "all B × B cosines" },
+      { key: "top", fig: "correct exp", means: "The partner's score, scaled and exponentiated.", depends: "cos(a<sub>i</sub>, p<sub>i</sub>)" },
+      { key: "bottom", fig: "sum", means: "The same for all B candidates, added up.", depends: "the whole row of the matrix" },
+      { key: "cos", fig: "z", means: "The cosines of this row: the logits.", depends: "the model's weights" },
+      { key: "s", fig: "temp", means: "× 20 (shown as ÷ T with T = 0.05).", depends: "a setting" },
+      { key: "log", fig: "loss", means: "−log of the partner's probability.", depends: "only that one probability" },
+      { key: "B", symbol: SY.B, fig: "names", means: "Number of candidates per anchor.", depends: "the batch size" },
+    ],
+    buildSteps: [
+      { math: `${SY.cos}(${SY.a}, p<sub>1</sub>), … , ${SY.cos}(${SY.a}, p<sub>B</sub>)`, caption: "Anchor i compared with every positive in the batch: one row of the matrix.", step: 0, key: "cos" },
+      { math: `${SY.s} · ${SY.cos}(${SY.a}, ${SY.p})`, caption: "Cosines only span −1 … 1. Multiply by 20 so the best one can really win.", step: 1, key: "s" },
+      { math: `${frac(`e<sup>${SY.s} · cos(${SY.a}, ${SY.pi})</sup>`, `${SY.sigma}<sub>j</sub> e<sup>${SY.s} · cos(${SY.a}, ${SY.p})</sup>`)}`, caption: `Softmax (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-softmax">01-06</a>): the probability that candidate i is the partner.`, step: 4 },
+      { math: `− log ( … )`, caption: "Cross-entropy: 0 when the partner has 100%, large when it has little.", step: 5, key: "log" },
+      { math: `${SY.L} = − ${frac("1", SY.B)} ${SY.sigma}<sub>i</sub> log ( … )`, caption: "Average over all B anchors of the batch.", key: "L" },
+    ],
+    figure: { kind: "softmaxFlow", data: () => ({ z: [0.80, 0.31, 0.12, 0.45], labels: ["p1", "p2", "p3", "p4"], T: 0.05, correct: 0 }), zLabel: "cos",
+      label: "One anchor: cosines to four candidates, divided by 0.05, softmax, minus log of the true partner's probability",
+      results: [{ token: "p.correct", label: "p(partner)", kind: "pred" }, { token: "loss", label: "loss of this anchor", kind: "loss" }] },
+    steps: [
+      { stage: "logits", title: "Anchor a₁ and four candidates", html: `Cosines: {z1} (p1, the true partner), {z2}, {z3}, {z4}. A batch of 4.` },
+      { stage: "temper", title: "× 20 (÷ 0.05)", html: `Scaled scores: {s1}, {s2}, {s3}, {s4}. The gap between the top two is now {gap}.` },
+      { stage: "exp", title: "e to the power", html: `All positive now. The partner's value towers over the rest.` },
+      { stage: "sum", title: "Add them up", html: `The bottom of the fraction: {total}.` },
+      { stage: "divide", title: "Shares = probabilities", html: `p1 gets {pct1}. The rest: {pct2}, {pct3}, {pct4}.` },
+      { stage: "loss", title: "− log of the partner's share", html: `−log({p.correct}) = <b class="s-loss">{loss}</b>.` },
+      { stage: "push", title: "The push on each cosine", html: `p − y per candidate: negative for the partner (raise its cosine), positive for the others (lower them). Pull and push from one formula.` },
+    ],
+    whatIf: [
+      { label: "A hard negative", set: { raise: { i: 3, by: 0.31 } }, step: 5, html: `p4 now has cosine {z4}, almost the partner's {z1}. The partner's share falls to {pct.correct}; loss {loss.before} → <b class="s-loss">{loss}</b>.` },
+      { label: "No scale (s = 1)", set: { T: 1 }, step: 5, html: `Without × 20 the four shares are nearly equal ({pct1} for the partner). Loss <b class="s-loss">{loss}</b> even though the ranking is right: the signal is blurred.` },
+      { label: "Untrained (all equal)", set: { equal: true }, step: 5, html: `Every candidate gets {pct1}. Loss = ln 4 = <b class="s-loss">{loss}</b>: the "guessing" line of the widget.` },
+      { label: "Wrong candidate on top", set: { z: [0.31, 0.80, 0.12, 0.45] }, step: 5, html: `The model prefers p2 ({pct2}). The partner has {pct.correct}. Loss = <b class="s-loss">{loss}</b>: a strong correction.` },
+    ],
+    whatIfReset: "Back to the first row",
+    why: [
+      `<b>Why softmax?</b> "Find your partner among B" is a classification with B classes. Cross-entropy is the standard loss for that.`,
+      `<b>Why do bigger batches help?</b> More candidates = more negatives = a harder question per step.`,
+      `<b>Why no labeled negatives?</b> In a random batch, another pair's positive is almost never a match for your anchor. Free negatives.`,
+    ],
+    again: [
+      { href: "../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-cross-entropy", label: "01-06 · Cross-entropy", note: "the same loss with words instead of sentences." },
+      { href: "../04-tokens-and-embeddings/04-02-word-embeddings.html#classifier", label: "04-02 · word2vec", note: "the first contrastive loss of the course." },
+      { href: "08-02-fine-tuning-for-classification.html#setfit", label: "08-02 · SetFit", note: "contrastive fine-tuning from a handful of labels." },
+    ],
+  });
+</script>
+</body>
+</html>

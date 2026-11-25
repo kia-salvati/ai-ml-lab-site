@@ -1,0 +1,1390 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>02-04 · Logistic regression: yes/no with probabilities</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    .pt-yes { fill: var(--data); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .pt-no { fill: var(--bg-sunken); stroke: var(--data); stroke-width: 2.5; }
+    .pt-wrong { fill: none; stroke: var(--loss); stroke-width: 2.5; }
+    .curve-pred { stroke: var(--pred); stroke-width: 3; fill: none; stroke-linecap: round; }
+    .bad-zone { fill: var(--loss); opacity: .13; }
+    .zone-label { fill: var(--loss); font: 600 12.5px var(--sans); }
+    .guide { stroke: var(--text-dim); stroke-width: 1.2; stroke-dasharray: 4 4; }
+    .guide-label { font: 600 12.5px var(--sans); fill: var(--text-dim); }
+    .probe { stroke: var(--data); stroke-width: 1.5; stroke-dasharray: 3 4; }
+    .probe-dot { fill: var(--pred); stroke: #0d1117; stroke-width: 2; }
+    .boundary { stroke: var(--param); stroke-width: 3.5; stroke-linecap: round; }
+    .boundary.thresh { stroke: var(--text); stroke-dasharray: 9 6; stroke-width: 3; }
+    .w-arrow { stroke: var(--param); stroke-width: 3; fill: none; }
+    .handle { fill: var(--param); stroke: #0d1117; stroke-width: 2; cursor: grab; touch-action: none; }
+    .handle:active { cursor: grabbing; }
+    .side-label { font: 700 13px var(--sans); fill: var(--text); opacity: .85; }
+    .loss-line { fill: none; stroke: var(--loss); stroke-width: 2.5; stroke-linejoin: round; }
+    .loss-line.off { opacity: .25; }
+    .loss-dot { fill: var(--loss); stroke: #0d1117; stroke-width: 2; }
+    .goal { font: 600 13.5px var(--sans); } .goal.done { color: var(--pred); }
+
+    /* Confusion counts */
+    .confusion { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px; font-size: 13px; margin: 10px 0; align-items: stretch; }
+    .confusion .head { color: var(--text-dim); font-size: 12px; align-self: center; text-align: center; }
+    .confusion .side { text-align: right; }
+    .confusion .cell { border: 1.5px solid var(--line); border-radius: 8px; padding: 6px 8px; text-align: center; background: var(--bg-sunken); }
+    .confusion .cell b { display: block; font: 700 20px var(--mono); }
+    .confusion .cell small { color: var(--text-dim); font-size: 11.5px; }
+    .confusion .cell.err { border-color: var(--loss); } .confusion .cell.err b { color: var(--loss); }
+
+    /* Odds bars */
+    .odds { display: grid; grid-template-columns: 8.5em 1fr 3.5em; gap: 6px 10px; align-items: center; font: 13.5px var(--mono); margin: 10px 0; }
+    .odds .bar { height: 16px; border-radius: 8px; background: var(--pred); min-width: 3px; transition: width .2s; }
+    .odds .num { text-align: right; color: var(--pred); font-weight: 700; }
+    @media (max-width: 640px) { .zone-label, .guide-label, .side-label { font-size: 16px; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="02-01-linear-regression.html">02-01 Linear regression</a>
+  <a href="02-02-loss-functions.html">02-02 Loss functions</a>
+  <a href="02-03-gradient-descent-deep-dive.html">02-03 Gradient descent</a>
+  <a href="02-04-logistic-regression.html">02-04 Logistic regression</a>
+  <a href="02-05-overfitting-and-regularization.html">02-05 Overfitting</a>
+  <a href="02-06-train-val-test-and-metrics.html">02-06 Train/val/test</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 02 · Lesson 04 · ~45 min</span>
+  <h1>Logistic regression: yes/no with probabilities</h1>
+  <p class="lede">Spam or not. Fraud or not. Pass or fail. The answer is a <b>class</b>, not a number.
+    Take the line you already know, bend it with a sigmoid, and you get a probability. That is logistic regression.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data x · true label y (● yes, ○ no)</span>
+    <span class="chip c-param">parameters w, b · the boundary they draw</span>
+    <span class="chip c-pred">prediction p</span>
+    <span class="chip c-loss">error / loss · wrong calls</span>
+    <span class="chip c-grad">gradient / update</span>
+    <span class="chip c-neutral">logit z · threshold</span>
+  </div>
+
+  <div class="callout">
+    <strong>Regression vs classification</strong>
+    <b>Regression</b> predicts a number (a price). <b>Classification</b> predicts a class (yes / no).
+    The name is confusing: logistic <i>regression</i> is a <b>classifier</b>. It regresses a probability, then you cut it into yes / no.
+  </div>
+
+  <!-- ─────────────────────────────── 1. Why a line fails -->
+  <h2>1. Why a straight line fails</h2>
+  <p>14 students. <span class="s-data">x</span> = hours studied. <span class="s-data">y</span> = 1 if they passed (<span class="s-data">●</span>), 0 if not (<span class="s-data">○</span>).
+    First try: fit the usual line through the 0s and 1s and read it as "chance to pass".</p>
+  <div class="card">
+    <div class="stage"><svg id="fail-svg" viewBox="0 0 640 330" role="img" aria-label="A straight line fitted to yes/no labels leaves the range 0 to 1"></svg>
+      <p class="stage-caption"><span class="s-pred">━</span> the fitted model · <span class="s-loss">▒</span> impossible probabilities ·
+        <span class="s-neutral">┆</span> where the model says 50%</p></div>
+    <div class="btn-row pick">
+      <button id="fail-line" aria-pressed="true">straight line</button>
+      <button id="fail-curve" aria-pressed="false">S-curve (logistic)</button>
+      <button id="fail-add">＋ Add 3 keen students (14–16 h)</button>
+      <button id="fail-reset">↺ Reset</button>
+    </div>
+    <div class="readout">
+      <span>at 0 h: <b class="s-pred" id="fail-p0"></b></span>
+      <span>at 12 h: <b class="s-pred" id="fail-p12"></b></span>
+      <span>50% line at <b id="fail-mid"></b></span>
+      <span>wrong calls <b class="s-loss" id="fail-wrong"></b></span>
+    </div>
+    <p class="status" id="fail-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>Break the line twice</strong>
+    <ol>
+      <li>Read the line at 0 h and at 12 h. A chance below 0% and above 100% means nothing.</li>
+      <li>Press <b>Add 3 keen students</b>. They passed, the old model was right about them. Still the line tilts to reach them, the 50% point moves right,
+        and one more student who passed is now called "fail".</li>
+      <li>Switch to the <b>S-curve</b> and repeat. It stays between 0 and 1, and the keen students hardly move it.</li>
+    </ol>
+  </div>
+  <div class="callout why">
+    <strong>Two bugs, one cause</strong>
+    A line never flattens. It must keep rising, so it leaves 0..1, and far-away points (already correct!) still drag it.
+    We need a curve that <b>saturates</b>: flat near 0, flat near 1, steep only where the answer is unsure.
+  </div>
+
+  <!-- ─────────────────────────────── 2. The model -->
+  <h2>2. The model: a line, then a squash</h2>
+  <p>Keep the line, but call its output a <span class="s-neutral">logit z</span> (a raw score, any number).
+    Then squash it with the <b>sigmoid</b> from <a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">lesson 01-06</a>.</p>
+  <div class="flow">
+    <div class="box c-data"><b>x</b><small>hours studied</small></div><span class="arrow">→</span>
+    <div class="box c-neutral"><b>z = w·x + b</b><small>logit: any number</small></div><span class="arrow">→</span>
+    <div class="box c-pred"><b>p = σ(z)</b><small>probability 0..1</small></div>
+  </div>
+  <div class="formula" id="model-formula">
+    <span class="eq"><span class="s-pred" data-sym="p">p</span> = <span class="s-pred" data-sym="sigma">σ</span>( <span data-sym="z"><span class="s-param" data-sym="w">w</span> · <span class="s-data" data-sym="x">x</span> + <span class="s-param" data-sym="b">b</span></span> )</span>
+    <span class="eq"><span class="s-pred" data-sym="sigma">σ</span>(<span class="s-neutral" data-sym="z">z</span>) = <span class="frac" data-sym="squash"><span>1</span><span>1 + <span data-sym="exp"><i>e</i><sup>−<span class="s-neutral">z</span></sup></span></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">x</dt><dd>the input (hours studied)</dd>
+    <dt class="s-param">w</dt><dd><b>weight</b>. How strongly x pushes towards "yes". Bigger = steeper S. Negative = more x means <i>less</i> likely.</dd>
+    <dt class="s-param">b</dt><dd><b>bias</b>. Shifts the S left or right.</dd>
+    <dt class="s-neutral">z</dt><dd>the <b>logit</b>. z = 0 → 50%. z = +2 → 88%. z = −2 → 12%.</dd>
+    <dt class="s-pred">σ</dt><dd>sigmoid. Squashes any number into 0..1.</dd>
+    <dt class="s-pred">p</dt><dd>the model's probability that <span class="s-data">y</span> = 1 ("yes"). P(no) = 1 − p.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="one-svg" viewBox="0 0 560 360" role="img" aria-label="Sigmoid curve fitted to pass/fail data"></svg></div>
+      <div>
+        <div id="one-w"></div>
+        <div id="one-b" style="margin-top:8px"></div>
+        <div id="one-x" style="margin-top:8px"></div>
+        <div class="formula sm">
+          <span class="live"><span class="eq"><span class="s-neutral">z</span> = <span class="s-param" id="one-fw"></span> · <span class="s-data" id="one-fx"></span> + <span class="s-param" id="one-fb"></span> = <b class="s-neutral" id="one-fz"></b></span><br>
+            <span class="eq"><span class="s-pred">p</span> = <span class="s-pred">σ</span>(<span class="s-neutral" id="one-fz2"></span>) = <b class="s-pred" id="one-fp"></b></span></span>
+        </div>
+        <div class="readout small"><span>50% at x = −b / w = <b id="one-mid"></b></span></div>
+        <div class="readout"><span>loss <b class="s-loss" id="one-loss"></b></span></div>
+        <p class="goal" id="one-goal"></p>
+        <div class="btn-row">
+          <button class="primary" id="one-fit">▶ Show the best fit</button>
+          <button id="one-reset">↺ Reset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Learn the two knobs</strong>
+    <ol>
+      <li>Drag <span class="s-param">w</span> up. The S gets <b>steeper</b>: the model is more sure on both sides.</li>
+      <li>Drag <span class="s-param">b</span>. The S <b>slides</b> sideways. The 50% point sits at <span class="mexpr">x = −b / w</span>, where z = 0.</li>
+      <li>Set <span class="s-param">w</span> negative. The S flips: more hours, less chance.</li>
+      <li>Try to reach the goal by hand. The <span class="s-loss">loss</span> is explained in Section 5.</li>
+    </ol>
+  </div>
+
+  <!-- ─────────────────────────────── 3. Two features -->
+  <h2>3. Two features: the decision boundary</h2>
+  <p>Now 26 students and two inputs: <span class="s-data">x₁</span> = hours studied, <span class="s-data">x₂</span> = hours slept.
+    Both are <b>roughly centered</b>: 0 is close to the class average. One weight per input (a dot product, lesson 01-02):</p>
+  <div class="formula" id="logit2-formula">
+    <span class="eq"><span class="s-neutral" data-sym="z">z</span> = <span data-sym="t1"><span class="s-param" data-sym="w">w₁</span><span class="s-data" data-sym="x">x₁</span></span> + <span data-sym="t2"><span class="s-param" data-sym="w">w₂</span><span class="s-data" data-sym="x">x₂</span></span> + <span class="s-param" data-sym="b">b</span>
+      = <span data-sym="dot"><span class="s-param" data-sym="w"><b>w</b></span> · <span class="s-data" data-sym="x"><b>x</b></span></span> + <span class="s-param" data-sym="b">b</span></span>
+    <span class="eq"><span class="s-pred" data-sym="p">p</span> = <span class="s-pred" data-sym="sigma">σ</span>(<span class="s-neutral" data-sym="z">z</span>)</span>
+  </div>
+  <p>Where is the model exactly unsure? Where <span class="s-pred">p</span> = 0.5, so <span class="s-neutral">z</span> = 0:</p>
+  <div class="formula sm">
+    <span class="s-param"><b>w</b></span> · <span class="s-data"><b>x</b></span> + <span class="s-param">b</span> = 0
+    &nbsp; ← the <b>decision boundary</b>. In 2-D it is a straight line.
+  </div>
+
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="two-svg" viewBox="0 0 560 456" role="img" aria-label="Two classes of points, a draggable decision boundary and a probability heatmap"></svg>
+        <p class="stage-caption">Drag the <span class="s-param">●</span> on the line to move it. Drag the <span class="s-param">●</span> arrow tip to turn it.
+          <span class="s-pred">Green</span> = high <span class="s-pred">p</span>. <span class="s-loss">○</span> red ring = wrong call.</p></div>
+      <div>
+        <div id="two-w1"></div>
+        <div id="two-w2" style="margin-top:8px"></div>
+        <div id="two-b" style="margin-top:8px"></div>
+        <div class="readout">
+          <span>correct <b id="two-acc"></b></span>
+          <span>loss <b class="s-loss" id="two-loss"></b></span>
+        </div>
+        <div class="btn-row">
+          <button id="two-steep">×2 all knobs</button>
+          <button id="two-flat">÷2 all knobs</button>
+          <button id="two-reset">↺ Reset</button>
+        </div>
+        <p class="status muted" id="two-status"></p>
+      </div>
+    </div>
+  </div>
+  <dl class="legend">
+    <dt class="s-param">━</dt><dd>the boundary <span class="mexpr">w·x + b = 0</span>. On it, p = 0.5.</dd>
+    <dt class="s-param">→</dt><dd>the weight vector <span class="s-param"><b>w</b></span> = [w₁, w₂]. Always <b>perpendicular</b> to the boundary. It points to the "yes" side.</dd>
+    <dt>| <span class="s-param"><b>w</b></span> |</dt><dd>its length = how fast p changes as you walk away from the line. Long arrow = sharp edge = very sure.</dd>
+    <dt class="s-param">b</dt><dd>slides the line along the arrow. Here: the logit of a student at x = [0, 0].</dd>
+  </dl>
+  <div class="tryit">
+    <strong>Separate the classes by hand</strong>
+    <ol>
+      <li>Drag the arrow tip in a circle. The line turns with it, always at 90°.</li>
+      <li>Find a line with 24 of 26 correct. By hand you can reach <b>25 of 26</b>; one student is unreachable. Real data overlaps.</li>
+      <li>The trained model settles for 24: it minimizes the <span class="s-loss">loss</span>, not the wrong-call count
+        (see <a href="02-02-loss-functions.html">02-02</a>, "Loss ≠ metric").</li>
+      <li>Start from your good line and press <b>×2 all knobs</b> a few times. The line does not move at all, but the green edge gets razor sharp.
+        Watch the <span class="s-loss">loss</span>: if your line is flatter than the best, ×2 first helps, then hurts. Being very sure about the wrong ones is punished hard.</li>
+    </ol>
+  </div>
+  <div class="callout">
+    <strong>"Linear classifier"</strong>
+    The boundary is always straight: a line in 2-D, a plane in 3-D, a hyperplane beyond. If the classes need a curved border,
+    logistic regression cannot do it alone. Stacking such units with non-linear steps between them fixes that. That is a neural network (Module 03).
+  </div>
+
+  <!-- ─────────────────────────────── 4. Threshold -->
+  <h2>4. From probability to decision: the threshold</h2>
+  <p>The model outputs <span class="s-pred">p</span>. <b>You</b> turn it into yes / no with a threshold <span class="s-neutral">t</span>: say "yes" when <span class="mexpr"><span class="s-pred">p</span> ≥ <span class="s-neutral">t</span></span>.
+    The default is 0.5. It is a business choice, not a law.</p>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="thr-svg" viewBox="0 0 560 456" role="img" aria-label="Moving the decision threshold on the trained classifier"></svg>
+        <p class="stage-caption">The trained model is frozen. <span class="s-neutral">┅</span> white dashes = your threshold. <span class="s-param">━</span> = p 0.5.</p></div>
+      <div>
+        <div id="thr-t"></div>
+        <div class="confusion">
+          <span></span><span class="head">model says <b>no</b></span><span class="head">model says <b>yes</b></span>
+          <span class="head side">really <b class="s-data">○ no</b></span>
+          <div class="cell"><b id="thr-tn"></b><small>correctly ignored</small></div>
+          <div class="cell err"><b id="thr-fp"></b><small>false alarm</small></div>
+          <span class="head side">really <b class="s-data">● yes</b></span>
+          <div class="cell err"><b id="thr-fn"></b><small>missed</small></div>
+          <div class="cell"><b id="thr-tp"></b><small>caught</small></div>
+        </div>
+        <p class="muted small">Rows = the truth, columns = the model's call, "no" first. Same layout as scikit-learn and lesson 02-06.</p>
+        <div class="readout small"><span>correct <b id="thr-acc"></b></span></div>
+        <div class="btn-row"><button id="thr-reset">↺ Reset</button></div>
+        <p class="status muted" id="thr-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Trade one error for the other</strong>
+    <ol>
+      <li>Lower <span class="s-neutral">t</span> to 0.15. The line moves into the "no" side: <b>false alarms</b> go from 1 to 7. One "yes" sits so deep in the "no" area that it is still missed.</li>
+      <li>Raise it to 0.85. No false alarms at all, but 3 real "yes" are <b>missed</b>.</li>
+      <li>The knobs never changed. Only the cut did. The line always stays parallel to the boundary.</li>
+    </ol>
+  </div>
+  <div class="callout why">
+    <strong>DevOps twin: an alert threshold</strong>
+    Page at 60% disk or at 95%? A low threshold wakes you for nothing. A high one sleeps through the outage.
+    Cancer screening wants a low <span class="s-neutral">t</span> (never miss). A spam filter wants a high one (never eat a real mail).
+    Lesson 02-06 gives these trade-offs names: <b>precision</b> and <b>recall</b>.
+  </div>
+
+  <!-- ─────────────────────────────── 5. Loss -->
+  <h2>5. The loss: binary cross-entropy</h2>
+  <p>From 01-06: loss = −log of the probability given to the <b>correct</b> answer.
+    If the truth is "yes" that probability is <span class="s-pred">p</span>. If the truth is "no" it is 1 − <span class="s-pred">p</span>. One formula covers both:</p>
+  <div class="formula" id="bce-formula">
+    <span class="s-loss" data-sym="L">L</span> = <span data-sym="minus">−</span> [ <span class="eq" style="margin:0" data-sym="yes"><span class="s-data" data-sym="y">y</span> · <span data-sym="log">log</span> <span class="s-pred" data-sym="p">p</span></span>
+    <span class="eq" style="margin:0">+ <span data-sym="no">( 1 − <span class="s-data" data-sym="y">y</span> ) · <span data-sym="log">log</span> ( 1 − <span class="s-pred" data-sym="p">p</span> )</span></span> ]
+  </div>
+  <dl class="legend">
+    <dt class="s-data">y</dt><dd>the true label: 1 or 0. It works as a <b>switch</b>.</dd>
+    <dt><span class="s-data">y</span> · log <span class="s-pred">p</span></dt><dd>alive only when y = 1. Then L = −log p.</dd>
+    <dt>(1 − <span class="s-data">y</span>) · log(1 − <span class="s-pred">p</span>)</dt><dd>alive only when y = 0. Then L = −log(1 − p).</dd>
+    <dt>−</dt><dd>log of 0..1 is negative. The minus makes the loss positive.</dd>
+    <dt class="s-loss">L</dt><dd><b>binary cross-entropy</b> (BCE, "log loss") for one sample. For a dataset: the average over all samples.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="bce-svg" viewBox="0 0 560 340" role="img" aria-label="Binary cross-entropy as a function of the predicted probability"></svg></div>
+      <div>
+        <div class="btn-row pick"><span class="muted small">Truth:</span>
+          <button id="bce-y1" aria-pressed="true">y = 1 (yes)</button>
+          <button id="bce-y0" aria-pressed="false">y = 0 (no)</button>
+        </div>
+        <div id="bce-p"></div>
+        <div class="formula sm">
+          <span class="live"><span class="eq"><span class="s-loss">L</span> = −[ <span class="s-data" id="bce-fy"></span> · log <span class="s-pred" id="bce-fp"></span></span>
+            <span class="eq cont">+ <span class="s-data" id="bce-fy0"></span> · log <span class="s-pred" id="bce-fq"></span> ]</span><br>
+            <span class="eq cont">= <b class="s-loss" id="bce-loss"></b></span></span>
+        </div>
+        <p class="muted small" id="bce-text"></p>
+        <div class="btn-row"><button id="bce-reset">↺ Reset</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Confidently wrong is expensive</strong>
+    <ol>
+      <li>Truth = yes. Slide <span class="s-pred">p</span> to 0.99: loss ≈ 0.01. Slide to 0.01: loss ≈ 4.6. Towards 0 it grows without limit.</li>
+      <li>Switch the truth to <b>no</b>. The curve mirrors. Now p = 0.99 is the expensive one.</li>
+      <li>p = 0.5 costs 0.69 (= log 2) either way. That is the price of "no idea".</li>
+    </ol>
+  </div>
+
+  <h3>The gradient: the same shape as linear regression</h3>
+  <p>Chain rule (01-05) through the pipeline <span class="mexpr"><span class="s-param">w</span> → <span class="s-neutral">z</span> → <span class="s-pred">p</span> → <span class="s-loss">L</span></span>:</p>
+  <div class="formula sm" id="grad-formula">
+    <span class="eq"><span class="frac s-grad" data-sym="dw"><span>∂<span class="s-loss">L</span></span><span>∂<span class="s-param">w</span></span></span> =
+      <span class="frac s-grad" data-sym="dz"><span>∂<span class="s-loss">L</span></span><span>∂<span class="s-neutral">z</span></span></span> ·
+      <span class="frac s-grad" data-sym="zw"><span>∂<span class="s-neutral">z</span></span><span>∂<span class="s-param">w</span></span></span></span>
+    <span class="eq cont">= <span data-sym="dz">( <span class="s-pred">p</span> − <span class="s-data">y</span> )</span> · <span class="s-data" data-sym="zw">x</span></span>
+  </div>
+  <dl class="legend">
+    <dt><span class="s-grad">∂L/∂z</span> = <span class="s-pred">p</span> − <span class="s-data">y</span></dt><dd>sigmoid + cross-entropy collapse to "what I said minus what was true". Derived in 01-06, Section 7.</dd>
+    <dt><span class="s-grad">∂z/∂w</span> = <span class="s-data">x</span></dt><dd>z = w·x + b is a line in w. Its slope is x. (For b the slope is 1.)</dd>
+  </dl>
+  <p>Averaged over all <i>n</i> samples:</p>
+  <div class="formula sm" id="gradavg-formula">
+    <span class="eq"><span class="frac s-grad" data-sym="dw"><span>∂<span class="s-loss">L</span></span><span>∂<span class="s-param">w</span></span></span> =
+      <span class="frac s-neutral" data-sym="mean"><span>1</span><span><i>n</i></span></span><span class="big s-neutral" data-sym="sum">Σ</span>
+      <span data-sym="err">( <span class="s-pred">p<sub>i</sub></span> − <span class="s-data">y<sub>i</sub></span> )</span> · <span class="s-data" data-sym="x">x<sub>i</sub></span></span>
+    <span class="eq"><span class="frac s-grad" data-sym="db"><span>∂<span class="s-loss">L</span></span><span>∂<span class="s-param">b</span></span></span> =
+      <span class="frac s-neutral" data-sym="mean"><span>1</span><span><i>n</i></span></span><span class="big s-neutral" data-sym="sum">Σ</span>
+      <span data-sym="err">( <span class="s-pred">p<sub>i</sub></span> − <span class="s-data">y<sub>i</sub></span> )</span></span>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>Linear regression (00-02, 02-01)</th><th>Logistic regression</th></tr>
+    <tr><td>model</td><td><span class="mexpr"><span class="s-pred">ŷ</span> = <span class="s-param">w</span>·<span class="s-data">x</span> + <span class="s-param">b</span></span></td>
+      <td><span class="mexpr"><span class="s-pred">p</span> = <span class="s-pred">σ</span>( <span class="s-param">w</span>·<span class="s-data">x</span> + <span class="s-param">b</span> )</span></td></tr>
+    <tr><td>loss</td><td>mean squared error</td><td>binary cross-entropy</td></tr>
+    <tr><td>gradient for <span class="s-param">w</span></td>
+      <td><span class="mexpr"><span class="s-neutral">(2/n) Σ</span> ( <span class="s-pred">ŷ</span> − <span class="s-data">y</span> ) · <span class="s-data">x</span></span></td>
+      <td><span class="mexpr"><span class="s-neutral">(1/n) Σ</span> ( <span class="s-pred">p</span> − <span class="s-data">y</span> ) · <span class="s-data">x</span></span></td></tr>
+    <tr><td>in words</td><td colspan="2"><b>( prediction − truth ) × input</b>, averaged. The constant 2 just hides inside <span class="s-grad">η</span>.</td></tr>
+  </table></div>
+  <div class="callout math">
+    <strong>Same shape, on purpose</strong>
+    Each loss is matched to its output: MSE with a plain line, cross-entropy with a sigmoid. With the right pair the messy parts cancel
+    and the gradient is just the error times the input. Too high a prediction on a big input → that weight goes down. The training loop from 00-02 works unchanged.
+    <span class="muted">(Why not MSE with a sigmoid? Its gradient vanishes when the model is confidently wrong: 01-06, Section 6.)</span>
+  </div>
+
+  <h3>Train it live</h3>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="tr-svg" viewBox="0 0 560 456" role="img" aria-label="The decision boundary moving while gradient descent trains the classifier"></svg></div>
+      <div>
+        <div class="stage"><svg id="tr-loss" viewBox="0 0 360 200" role="img" aria-label="Loss per training step"></svg></div>
+        <div class="readout small">
+          <span>step <b id="tr-step">0</b></span>
+          <span>loss <b class="s-loss" id="tr-l"></b></span>
+          <span>correct <b id="tr-acc"></b></span>
+        </div>
+        <div class="table-scroll"><table class="nums">
+          <tr><th></th><th class="r s-param">w₁</th><th class="r s-param">w₂</th><th class="r s-param">b</th></tr>
+          <tr><td>knob</td><td class="r s-param" id="tr-w1"></td><td class="r s-param" id="tr-w2"></td><td class="r s-param" id="tr-b"></td></tr>
+          <tr><td>gradient</td><td class="r s-grad" id="tr-g1"></td><td class="r s-grad" id="tr-g2"></td><td class="r s-grad" id="tr-gb"></td></tr>
+        </table></div>
+        <div id="tr-eta"></div>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="tr-run">▶ Train</button>
+      <button id="tr-one">Step ×1</button>
+      <button id="tr-reset">↺ Reset</button>
+      <button id="tr-random">🎲 Random start</button>
+    </div>
+    <p class="status muted" id="tr-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>Watch the boundary swing into place</strong>
+    <ol>
+      <li>Press <b>Step ×1</b> a few times. Every wrong-side student pulls with force <span class="mexpr">(p − y) · x</span>. The line starts to turn.</li>
+      <li>Press <b>Train</b>. First the line <b>rotates</b> to the right angle (fast). Then the green edge slowly <b>sharpens</b> as the weights grow.</li>
+      <li><b>Random start</b> a few times. Different start, same final line. This loss is one bowl (convex): no local minima, no saddles.</li>
+    </ol>
+  </div>
+  <p class="muted small">If the classes could be split perfectly, the weights would grow forever: a sharper edge always lowers the loss a bit more.
+    Overlap stops that here. The general cure is regularization (lesson 02-05).</p>
+
+  <!-- ─────────────────────────────── 6. Log-odds -->
+  <h2>6. What a weight means: log-odds</h2>
+  <p>Undo the sigmoid and the model is a plain line again, but in a different unit:</p>
+  <div class="formula" id="odds-formula">
+    <span data-sym="log">log</span> <span class="frac" data-sym="odds"><span class="s-pred">p</span><span>1 − <span class="s-pred">p</span></span></span> =
+    <span data-sym="line"><span class="s-param" data-sym="w">w</span> · <span class="s-data" data-sym="x">x</span> + <span class="s-param" data-sym="b">b</span></span> = <span class="s-neutral" data-sym="z">z</span>
+  </div>
+  <dl class="legend">
+    <dt><span class="s-pred">p</span> / (1 − <span class="s-pred">p</span>)</dt><dd>the <b>odds</b>. p = 0.8 → odds 4 ("4 to 1"). p = 0.5 → odds 1.</dd>
+    <dt>log odds</dt><dd>the <b>log-odds</b>. That is what the logit <span class="s-neutral">z</span> really is. Hence the name.</dd>
+    <dt class="s-param">w</dt><dd>+1 on <span class="s-data">x</span> adds <span class="s-param">w</span> to the log-odds = <b>multiplies the odds by <i>e</i><sup>w</sup></b>.</dd>
+  </dl>
+  <div class="card">
+    <div class="controls"><div id="odds-w"></div><div id="odds-p"></div></div>
+    <div class="odds">
+      <span>p now</span><div><div class="bar" id="odds-bar0"></div></div><span class="num" id="odds-n0"></span>
+      <span>after +1 on x</span><div><div class="bar" id="odds-bar1"></div></div><span class="num" id="odds-n1"></span>
+    </div>
+    <div class="formula sm">
+      <span class="live"><span class="eq">odds <span id="odds-o0"></span></span>
+        <span class="eq cont">× <i>e</i><sup class="s-param" id="odds-fw"></sup> (= <b class="s-param" id="odds-mult"></b>)</span>
+        <span class="eq cont">= odds <span id="odds-o1"></span></span>
+        <span class="eq cont">→ <span class="s-pred">p</span> = <b class="s-pred" id="odds-p1"></b></span></span>
+    </div>
+    <div class="btn-row"><button id="odds-reset">↺ Reset</button></div>
+    <p class="muted small" id="odds-text"></p>
+  </div>
+  <div class="callout why">
+    <strong>Why people still love this model</strong>
+    You can <b>read</b> it. "Each extra hour of study multiplies the odds of passing by 3." Banks and hospitals need that sentence.
+    A weight near 0 = that input does not matter. No deep network gives you this for free.
+  </div>
+
+  <!-- ─────────────────────────────── 7. Multiclass -->
+  <h2>7. More than two classes: softmax</h2>
+  <p>Cat, dog or bird? Give every class its <b>own</b> weight row and bias. That makes one logit per class. Then use softmax (01-06) instead of the sigmoid.</p>
+  <div class="flow" data-anim>
+    <div class="box c-data a" style="--i:0"><b>x</b><small>features</small></div><span class="arrow">→</span>
+    <div class="box c-param a" style="--i:1"><b>W x + b</b><small>one row of W<br>per class</small></div><span class="arrow">→</span>
+    <div class="box c-neutral a" style="--i:2"><b>logits z</b><small>one score<br>per class</small></div><span class="arrow">→</span>
+    <div class="box c-pred a" style="--i:3"><b>softmax</b><small>probabilities<br>sum = 1</small></div>
+    <button data-replay>↻ Replay</button>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>Binary (this lesson)</th><th>Multiclass ("softmax regression")</th></tr>
+    <tr><td>knobs</td><td>vector <span class="s-param"><b>w</b></span>, number <span class="s-param">b</span></td><td>matrix <span class="s-param">W</span> (classes × features), vector <span class="s-param"><b>b</b></span></td></tr>
+    <tr><td>squash</td><td>sigmoid</td><td>softmax</td></tr>
+    <tr><td>loss</td><td>binary cross-entropy</td><td>cross-entropy: −log <span class="s-pred">p</span><sub class="s-data">correct</sub></td></tr>
+    <tr><td>gradient on the logits</td><td><span class="s-pred">p</span> − <span class="s-data">y</span></td><td><span class="s-pred"><b>p</b></span> − <span class="s-data"><b>y</b></span> (y one-hot)</td></tr>
+  </table></div>
+  <p class="muted small">Sigmoid is softmax with two classes where the "no" logit is fixed at 0 (01-06, Section 7). So this lesson is the K = 2 case.
+    And the last layer of an LLM is exactly this: softmax regression over ~100 000 tokens, on top of features the network learned itself.</p>
+
+  <div class="callout book">
+    <strong>Hands-On LLMs, Chapter 4 (Text Classification)</strong>
+    The book classifies movie reviews as positive or negative without training any LLM. A frozen embedding model turns each review into a vector
+    (the <span class="s-data">features x</span>). Then a <b>logistic regression</b> is trained on top of those vectors: exactly this lesson, with hundreds of inputs instead of 2.
+    Cheap, fast, and a strong baseline. You will run it in Module 04.
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>A straight line is the wrong tool for yes/no: it leaves 0..1 and far-away points drag it.</li>
+      <li>Logistic regression: <span class="mexpr"><span class="s-pred">p</span> = <span class="s-pred">σ</span>( <span class="s-param">w</span>·<span class="s-data">x</span> + <span class="s-param">b</span> )</span>. A line makes the <span class="s-neutral">logit</span>, the sigmoid makes the probability.</li>
+      <li>The <b>decision boundary</b> is where <span class="mexpr">w·x + b = 0</span>. Always straight. <span class="s-param"><b>w</b></span> is perpendicular to it; its length sets the sharpness.</li>
+      <li>The <b>threshold</b> turns p into yes/no. Moving it trades missed cases for false alarms (02-06).</li>
+      <li>Loss: <b>binary cross-entropy</b>, <span class="mexpr">−[ <span class="s-data">y</span> log <span class="s-pred">p</span> + (1 − <span class="s-data">y</span>) log(1 − <span class="s-pred">p</span>) ]</span>. Confidently wrong costs the most.</li>
+      <li>Gradient: <span class="mexpr">( <span class="s-pred">p</span> − <span class="s-data">y</span> ) · <span class="s-data">x</span></span>. Same shape as linear regression. Same training loop.</li>
+      <li>A weight is a change in <b>log-odds</b>: +1 on x multiplies the odds by <i>e</i><sup>w</sup>.</li>
+      <li>More classes: one weight row per class + softmax. That is also the last layer of every LLM.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/02-04_logistic_regression.py</code></strong><br>
+    You code the sigmoid, binary cross-entropy and its gradient, check it by nudging, then train on these same 26 students.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="02-03-gradient-descent-deep-dive.html"><small>◀ Previous</small>02-03 · Gradient descent, deep dive</a>
+    <a class="next" href="02-05-overfitting-and-regularization.html"><small>Next ▶</small>02-05 · Overfitting and regularization</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  AiLab.wireAnimations();
+  const { $, setText, clamp, math, fmt, svg } = AiLab;
+  const { sigmoid } = math;
+  AiLab.arrowhead();
+  const logit = (p) => Math.log(p / (1 - p));
+  const percent = (p) => `${fmt(p * 100, 0)}%`;
+  const press = (id, on) => $(id).setAttribute("aria-pressed", on);
+  /* Live numbers for the formula explainers (end of this script). A widget's render() calls follow(name, numbers, the explainers it feeds). */
+  const LIVE = {}, EX = {};
+  const follow = (name, numbers, ...explainers) => { LIVE[name] = numbers; for (const key of explainers) if (EX[key]) EX[key].refresh(); };
+
+  /* ── The model. rows: [{ x: [..features], y: 0 | 1 }], w: [..weights], b: number ── */
+  const zOf = (row, w, b) => row.x.reduce((sum, value, j) => sum + w[j] * value, b);
+  const pOf = (row, w, b) => sigmoid(zOf(row, w, b));
+  /* Binary cross-entropy, averaged. p is clipped so log(0) can never happen. */
+  function bce(rows, w, b) {
+    let total = 0;
+    for (const row of rows) {
+      const p = clamp(pOf(row, w, b), 1e-12, 1 - 1e-12);
+      total += -(row.y * Math.log(p) + (1 - row.y) * Math.log(1 - p));
+    }
+    return total / rows.length;
+  }
+  /* Gradient: (1/n) Σ (p − y)·x for each weight, (1/n) Σ (p − y) for b. */
+  function gradient(rows, w, b) {
+    const dw = w.map(() => 0);
+    let db = 0;
+    for (const row of rows) {
+      const error = pOf(row, w, b) - row.y;
+      row.x.forEach((value, j) => { dw[j] += error * value; });
+      db += error;
+    }
+    return { dw: dw.map((value) => value / rows.length), db: db / rows.length };
+  }
+  const countCorrect = (rows, w, b, cut = 0) => rows.filter((row) => (zOf(row, w, b) >= cut) === (row.y === 1)).length;
+  /* Best fit by plain gradient descent on centered inputs (centering makes it converge fast). */
+  function fit(rows, steps = 6000, rate = 0.5) {
+    const dims = rows[0].x.length;
+    const mean = Array.from({ length: dims }, (_, j) => rows.reduce((sum, row) => sum + row.x[j], 0) / rows.length);
+    const centered = rows.map((row) => ({ x: row.x.map((value, j) => value - mean[j]), y: row.y }));
+    let w = mean.map(() => 0), b = 0;
+    for (let i = 0; i < steps; i += 1) {
+      const g = gradient(centered, w, b);
+      w = w.map((value, j) => value - rate * g.dw[j]); b -= rate * g.db;
+    }
+    return { w, b: b - w.reduce((sum, value, j) => sum + value * mean[j], 0) };
+  }
+
+  /* ── Data ── */
+  const HOURS = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 8];
+  const PASSED = [0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1];
+  const CLASS_1D = HOURS.map((hours, i) => ({ x: [hours], y: PASSED[i] }));
+  const KEEN = [14, 15, 16].map((hours) => ({ x: [hours], y: 1 }));
+  /* 26 students: [hours studied − 5, hours slept − 6, passed]. Roughly centered (means 0.48 and 0.17). */
+  const STUDENTS = [[1.5, 1.5, 1], [1, 1.5, 1], [2.5, 1.5, 1], [-1.5, 2.5, 1], [-2, -3, 0], [-3, 0, 0], [3, -1, 1], [-1, -1.5, 1], [0, 2, 1],
+    [0.5, -1, 0], [3.5, -1, 1], [-2.5, 2, 0], [-1.5, 1.5, 0], [-3.5, 1.5, 0], [-4, 1.5, 0], [3, 2, 1], [0.5, -2.5, 0], [-2, 1.5, 0],
+    [2.5, 1, 1], [4, -1, 1], [2.5, 2.5, 1], [-1, -2.5, 0], [2, -2.5, 0], [2.5, -1.5, 0], [1.5, -1.5, 0], [4, 1, 1]]
+    .map(([x1, x2, y]) => ({ x: [x1, x2], y }));
+  const BEST_2D = fit(STUDENTS);
+
+  /* ── 1. Why a line fails ── */
+  {
+    const p = AiLab.plot($("fail-svg"), { xMin: 0, xMax: 17, yMin: -0.6, yMax: 1.7, xTicks: [0, 2, 4, 6, 8, 10, 12, 14, 16], yTicks: [0, 0.5, 1],
+      xLabel: "x = hours studied", yLabel: "model output" });
+    svg("rect", { class: "bad-zone", x: p.x(0), width: p.x(17) - p.x(0), y: p.y(1.7), height: p.y(1) - p.y(1.7) }, p.layer);
+    svg("rect", { class: "bad-zone", x: p.x(0), width: p.x(17) - p.x(0), y: p.y(0), height: p.y(-0.6) - p.y(0) }, p.layer);
+    svg("text", { class: "zone-label", x: p.x(0.3), y: p.y(1.45) }, p.layer).textContent = "above 100%: impossible";
+    svg("text", { class: "zone-label", x: p.x(16.7), y: p.y(-0.42), "text-anchor": "end" }, p.layer).textContent = "below 0%: impossible";
+    const mid = svg("line", { class: "guide", y1: p.y(-0.6), y2: p.y(1.7) }, p.layer);
+    const curve = svg("polyline", { class: "curve-pred" }, p.layer);
+    const dots = svg("g", {}, p.layer), rings = svg("g", {}, p.layer);
+    const status = $("fail-status");
+    let useCurve = false, keen = false;
+    function render() {
+      const rows = keen ? [...CLASS_1D, ...KEEN] : CLASS_1D;
+      let predict, middle;
+      if (useCurve) {
+        const model = fit(rows, 20000);
+        predict = (x) => sigmoid(model.w[0] * x + model.b); middle = -model.b / model.w[0];
+      } else {
+        const line = math.bestFit(rows.map((row) => ({ x: row.x[0], y: row.y })));
+        predict = (x) => line.w * x + line.b; middle = (0.5 - line.b) / line.w;
+      }
+      const points = [];
+      for (let x = 0; x <= 17.001; x += 0.1) points.push(`${p.x(x)},${p.y(predict(x))}`);
+      curve.setAttribute("points", points.join(" "));
+      mid.setAttribute("x1", p.x(middle)); mid.setAttribute("x2", p.x(middle));
+      dots.innerHTML = ""; rings.innerHTML = "";
+      let wrong = 0;
+      for (const row of rows) {
+        svg("circle", { class: row.y ? "pt-yes" : "pt-no", cx: p.x(row.x[0]), cy: p.y(row.y), r: 6.5 }, dots);
+        if ((predict(row.x[0]) >= 0.5) !== (row.y === 1)) { wrong += 1; svg("circle", { class: "pt-wrong", cx: p.x(row.x[0]), cy: p.y(row.y), r: 11 }, rings); }
+      }
+      const p0 = predict(0), p12 = predict(12);
+      setText("fail-p0", percent(p0)); setText("fail-p12", percent(p12));
+      setText("fail-mid", `${fmt(middle, 1)} h`); setText("fail-wrong", `${wrong} of ${rows.length}`);
+      press("fail-line", !useCurve); press("fail-curve", useCurve);
+      $("fail-add").textContent = keen ? "− Remove the 3 keen students" : "＋ Add 3 keen students (14–16 h)";
+      status.className = "status " + (useCurve ? "good" : "bad");
+      status.textContent = useCurve
+        ? `S-curve: always between 0% and 100%.${keen ? " The keen students sit on the flat part, so they barely pull." : ""}`
+        : keen ? `The line tilted to reach the keen students. The 50% point moved to ${fmt(middle, 1)} h, so ${wrong} students are called wrong now. And at 16 h it says ${percent(predict(16))}.`
+        : `Straight line: ${percent(p0)} at 0 h and ${percent(p12)} at 12 h are not probabilities.`;
+    }
+    $("fail-line").addEventListener("click", () => { useCurve = false; render(); });
+    $("fail-curve").addEventListener("click", () => { useCurve = true; render(); });
+    $("fail-add").addEventListener("click", () => { keen = !keen; render(); });
+    $("fail-reset").addEventListener("click", () => { useCurve = false; keen = false; render(); });
+    render();
+  }
+
+  /* ── 2. One input: w and b shape the S ── */
+  {
+    const best = fit(CLASS_1D, 20000), bestLoss = bce(CLASS_1D, best.w, best.b), goal = Math.ceil((bestLoss + 0.02) * 20) / 20;
+    const p = AiLab.plot($("one-svg"), { xMin: 0, xMax: 10, yMin: -0.12, yMax: 1.12, xTicks: [0, 2, 4, 6, 8, 10], yTicks: [0, 0.5, 1],
+      xLabel: "x = hours studied", yLabel: "p = chance to pass" });
+    svg("line", { class: "guide", x1: p.x(0), x2: p.x(10), y1: p.y(0.5), y2: p.y(0.5) }, p.layer);
+    const mid = svg("line", { class: "guide", y1: p.y(-0.12), y2: p.y(1.12) }, p.layer);
+    const midLabel = svg("text", { class: "guide-label", y: p.y(1.04) }, p.layer);
+    const curve = svg("polyline", { class: "curve-pred" }, p.layer);
+    CLASS_1D.forEach((row) => svg("circle", { class: row.y ? "pt-yes" : "pt-no", cx: p.x(row.x[0]), cy: p.y(row.y), r: 6.5 }, p.layer));
+    const probe = svg("line", { class: "probe" }, p.layer);
+    const probeDot = svg("circle", { class: "probe-dot", r: 7 }, p.layer);
+    let tween = null;
+    function render() {
+      const w = wSlider.value, b = bSlider.value, x = xSlider.value, z = w * x + b, prob = sigmoid(z);
+      const points = [];
+      for (let t = 0; t <= 10.001; t += 0.05) points.push(`${p.x(t)},${p.y(sigmoid(w * t + b))}`);
+      curve.setAttribute("points", points.join(" "));
+      const middle = Math.abs(w) > 1e-9 ? -b / w : NaN, visible = middle >= 0 && middle <= 10;
+      mid.style.display = midLabel.style.display = visible ? "" : "none";
+      if (visible) {
+        mid.setAttribute("x1", p.x(middle)); mid.setAttribute("x2", p.x(middle));
+        midLabel.setAttribute("x", p.x(middle) + (middle > 7.5 ? -6 : 6)); midLabel.setAttribute("text-anchor", middle > 7.5 ? "end" : "start");
+        midLabel.textContent = "p = 0.5 here";
+      }
+      probe.setAttribute("x1", p.x(x)); probe.setAttribute("x2", p.x(x)); probe.setAttribute("y1", p.y(0)); probe.setAttribute("y2", p.y(prob));
+      probeDot.setAttribute("cx", p.x(x)); probeDot.setAttribute("cy", p.y(prob));
+      setText("one-fw", fmt(w)); setText("one-fx", fmt(x, 1)); setText("one-fb", b < 0 ? `(${fmt(b, 1)})` : fmt(b, 1));
+      setText("one-fz", fmt(z)); setText("one-fz2", fmt(z)); setText("one-fp", fmt(prob));
+      setText("one-mid", visible ? `${fmt(middle, 1)} h` : Number.isFinite(middle) ? `${fmt(middle, 1)} h (off the chart)` : "nowhere (w = 0: flat line)");
+      const lossNow = bce(CLASS_1D, [w], b), done = lossNow < goal;
+      setText("one-loss", fmt(lossNow, 3));
+      $("one-goal").classList.toggle("done", done);
+      $("one-goal").textContent = done ? `✓ Under ${fmt(goal)}. Best possible: ${fmt(bestLoss, 3)}. Never 0, because the classes overlap.` : `Goal: get the loss under ${fmt(goal)}.`;
+      follow("one", { w, b, x }, "model", "grad");
+    }
+    const wSlider = AiLab.slider($("one-w"), { symbol: "w", label: "weight (steepness)", kind: "param", min: -2, max: 4, step: 0.05, value: 0.5, onInput: render });
+    const bSlider = AiLab.slider($("one-b"), { symbol: "b", label: "bias (shift)", kind: "param", min: -16, max: 4, step: 0.1, value: -1, format: (v) => fmt(v, 1), onInput: render });
+    const xSlider = AiLab.slider($("one-x"), { symbol: "x", label: "one student's hours", kind: "data", min: 0, max: 10, step: 0.5, value: 6, format: (v) => fmt(v, 1), onInput: render });
+    function stopTween() { cancelAnimationFrame(tween); tween = null; }
+    $("one-fit").addEventListener("click", () => {
+      stopTween();
+      const from = { w: wSlider.value, b: bSlider.value }, started = performance.now();
+      const frame = (now) => {
+        const t = Math.min(1, (now - started) / 900), ease = t * t * (3 - 2 * t);
+        wSlider.set(from.w + (best.w[0] - from.w) * ease); bSlider.set(from.b + (best.b - from.b) * ease);
+        render();
+        tween = t < 1 ? requestAnimationFrame(frame) : null;
+      };
+      tween = requestAnimationFrame(frame);
+    });
+    $("one-reset").addEventListener("click", () => { stopTween(); wSlider.reset(); bSlider.reset(); xSlider.reset(); render(); });
+    render();
+  }
+
+  /* ── The 2-D picture (used three times): heatmap of p, points, boundary line, w arrow ── */
+  const WIN = { xMin: -5, xMax: 5, yMin: -4, yMax: 4 };
+  const PAD_2D = { left: 46, right: 14, top: 16, bottom: 40 };
+  function createClassPicture(svgNode, { arrow = true, handles = false } = {}) {
+    const p = AiLab.plot(svgNode, { ...WIN, xTicks: [-4, -2, 0, 2, 4], yTicks: [-2, 0, 2],
+      xLabel: "x₁ = hours studied (vs average)", yLabel: "x₂ = hours slept (vs average)", pad: PAD_2D });
+    const COLS = 50, ROWS = 40;
+    const canvas = document.createElement("canvas");
+    canvas.width = COLS; canvas.height = ROWS;
+    const ctx = canvas.getContext("2d"), pixels = ctx.createImageData(COLS, ROWS);
+    const image = svg("image", { x: p.x(WIN.xMin), y: p.y(WIN.yMax), width: p.x(WIN.xMax) - p.x(WIN.xMin), height: p.y(WIN.yMin) - p.y(WIN.yMax), preserveAspectRatio: "none" }, p.layer);
+    const yesLabel = svg("text", { class: "side-label", "text-anchor": "middle" }, p.layer);
+    const cutLine = svg("line", { class: "boundary thresh" }, p.layer);
+    const line = svg("line", { class: "boundary" }, p.layer);
+    const arrowNode = svg("path", { class: "w-arrow", "marker-end": "url(#arrowhead)" }, p.layer);
+    const rings = STUDENTS.map((row) => svg("circle", { class: "pt-wrong", cx: p.x(row.x[0]), cy: p.y(row.x[1]), r: 11 }, p.layer));
+    STUDENTS.forEach((row) => svg("circle", { class: row.y ? "pt-yes" : "pt-no", cx: p.x(row.x[0]), cy: p.y(row.x[1]), r: 6.5 }, p.layer));
+    const anchorHandle = handles ? svg("circle", { class: "handle", r: 10, "data-handle": "anchor" }, p.layer) : null;
+    const tipHandle = handles ? svg("circle", { class: "handle", r: 9, "data-handle": "tip" }, p.layer) : null;
+    const LOW = [12, 18, 28], HIGH = [38, 122, 62];
+    /* Place a <line> on  w·x + b = level  (hidden when w is ~0: then there is no line). */
+    function placeLine(node, w, b, level) {
+      const size = w[0] * w[0] + w[1] * w[1];
+      if (size < 1e-8) { node.style.display = "none"; return null; }
+      node.style.display = "";
+      const foot = [w[0] * (level - b) / size, w[1] * (level - b) / size], length = Math.sqrt(size), dir = [-w[1] / length, w[0] / length];
+      node.setAttribute("x1", p.x(foot[0] - 30 * dir[0])); node.setAttribute("y1", p.y(foot[1] - 30 * dir[1]));
+      node.setAttribute("x2", p.x(foot[0] + 30 * dir[0])); node.setAttribute("y2", p.y(foot[1] + 30 * dir[1]));
+      return foot;
+    }
+    /* update(w, b, { threshold, anchor }) redraws everything and returns the counts. */
+    function update(w, b, { threshold = 0.5, anchor = null } = {}) {
+      for (let row = 0; row < ROWS; row += 1) for (let col = 0; col < COLS; col += 1) {
+        const x1 = WIN.xMin + (col + 0.5) / COLS * (WIN.xMax - WIN.xMin), x2 = WIN.yMax - (row + 0.5) / ROWS * (WIN.yMax - WIN.yMin);
+        const prob = sigmoid(w[0] * x1 + w[1] * x2 + b), k = (row * COLS + col) * 4;
+        for (let ch = 0; ch < 3; ch += 1) pixels.data[k + ch] = LOW[ch] + (HIGH[ch] - LOW[ch]) * prob;
+        pixels.data[k + 3] = 255;
+      }
+      ctx.putImageData(pixels, 0, 0);
+      image.setAttribute("href", canvas.toDataURL());
+      const cut = logit(threshold);
+      const foot = placeLine(line, w, b, 0);
+      if (Math.abs(threshold - 0.5) > 1e-9) placeLine(cutLine, w, b, cut); else cutLine.style.display = "none";
+      const base = anchor || foot;
+      const showArrow = arrow && base !== null;
+      arrowNode.style.display = showArrow ? "" : "none";
+      if (showArrow) arrowNode.setAttribute("d", `M${p.x(base[0])},${p.y(base[1])} L${p.x(base[0] + w[0])},${p.y(base[1] + w[1])}`);
+      if (handles) {
+        const at = base || [0, 0];
+        anchorHandle.setAttribute("cx", p.x(at[0])); anchorHandle.setAttribute("cy", p.y(at[1]));
+        tipHandle.setAttribute("cx", p.x(at[0] + w[0])); tipHandle.setAttribute("cy", p.y(at[1] + w[1]));
+      }
+      const length = Math.hypot(w[0], w[1]);
+      yesLabel.style.display = length > 1e-4 ? "" : "none";
+      if (length > 1e-4) {   // label the "yes" side: 2.6 units from the center of the picture, along w
+        const center = foot ? [clamp(foot[0], -2.5, 2.5), clamp(foot[1], -2, 2)] : [0, 0];
+        yesLabel.setAttribute("x", p.x(clamp(center[0] + 2.6 * w[0] / length, -4.2, 4.2)));
+        yesLabel.setAttribute("y", p.y(clamp(center[1] + 2.6 * w[1] / length, -3.6, 3.6)));
+        yesLabel.textContent = "“yes” side";
+      }
+      const counts = { tp: 0, fp: 0, fn: 0, tn: 0 };
+      STUDENTS.forEach((row, i) => {
+        const saysYes = zOf(row, w, b) >= cut, key = row.y ? (saysYes ? "tp" : "fn") : (saysYes ? "fp" : "tn");
+        counts[key] += 1;
+        rings[i].style.display = key === "fp" || key === "fn" ? "" : "none";
+      });
+      return counts;
+    }
+    const toData = (event) => AiLab.pointerToData(svgNode, p, event);
+    return { update, toData, anchorHandle, tipHandle };
+  }
+
+  /* ── 3. Drag the boundary ── */
+  {
+    const START = { w: [0.5, -1.5], b: -1, anchor: [-1.2, -1.07] };
+    const node = $("two-svg"), picture = createClassPicture(node, { handles: true });
+    const status = $("two-status"), bestLoss = bce(STUDENTS, BEST_2D.w, BEST_2D.b);
+    const LIMIT = { w: 6, b: 12 };
+    let w, b, anchor;
+    /* Keep the anchor on the line: project it onto w·x + b = 0. */
+    function snapAnchor() {
+      const size = w[0] * w[0] + w[1] * w[1];
+      if (size < 1e-8) return;
+      const off = (w[0] * anchor[0] + w[1] * anchor[1] + b) / size;
+      anchor = [clamp(anchor[0] - off * w[0], WIN.xMin, WIN.xMax), clamp(anchor[1] - off * w[1], WIN.yMin, WIN.yMax)];
+    }
+    function render() {
+      const counts = picture.update(w, b, { anchor });
+      const right = counts.tp + counts.tn, lossNow = bce(STUDENTS, w, b);
+      w1.set(w[0]); w2.set(w[1]); bias.set(b);
+      setText("two-acc", `${right} of ${STUDENTS.length}`); setText("two-loss", fmt(lossNow, 3));
+      status.className = "status " + (right >= 24 ? "good" : "muted");
+      status.textContent = Math.hypot(w[0], w[1]) < 1e-4 ? "w = [0, 0]: no line at all. Every student gets the same p = σ(b)."
+        : right >= 25 ? `25 of 26. The best a straight line can do here. Loss now ${fmt(lossNow, 3)}; the trained model gets ${fmt(bestLoss, 3)} with only 24.`
+        : right === 24 ? `24 of 26. Good. The trained model stops here too (best loss ${fmt(bestLoss, 3)}). By hand, 25 is possible.`
+        : `${STUDENTS.length - right} students are on the wrong side. Turn and slide the line.`;
+      follow("two", { w: [...w], b }, "logit2");
+    }
+    function fromSliders() { w = [w1.value, w2.value]; b = bias.value; snapAnchor(); render(); }
+    const w1 = AiLab.slider($("two-w1"), { symbol: "w₁", label: "weight of studying", kind: "param", min: -LIMIT.w, max: LIMIT.w, step: 0.05, value: START.w[0], onInput: fromSliders });
+    const w2 = AiLab.slider($("two-w2"), { symbol: "w₂", label: "weight of sleeping", kind: "param", min: -LIMIT.w, max: LIMIT.w, step: 0.05, value: START.w[1], onInput: fromSliders });
+    const bias = AiLab.slider($("two-b"), { symbol: "b", label: "bias", kind: "param", min: -LIMIT.b, max: LIMIT.b, step: 0.05, value: START.b, onInput: fromSliders });
+    let dragging = null;
+    function drag(event) {
+      const at = picture.toData(event);
+      if (dragging === "anchor") { anchor = at; b = clamp(-(w[0] * at[0] + w[1] * at[1]), -LIMIT.b, LIMIT.b); snapAnchor(); }
+      else {
+        const next = [clamp(at[0] - anchor[0], -LIMIT.w, LIMIT.w), clamp(at[1] - anchor[1], -LIMIT.w, LIMIT.w)];
+        if (Math.hypot(next[0], next[1]) < 0.15) return;          // keep a visible arrow
+        w = next; b = clamp(-(w[0] * anchor[0] + w[1] * anchor[1]), -LIMIT.b, LIMIT.b);
+      }
+      render();
+    }
+    node.addEventListener("pointerdown", (event) => {
+      const kind = event.target.getAttribute && event.target.getAttribute("data-handle");
+      if (!kind) return;
+      dragging = kind;
+      try { event.target.setPointerCapture(event.pointerId); } catch (error) { /* synthetic events have no capture */ }
+      event.preventDefault();
+    });
+    node.addEventListener("pointermove", (event) => { if (dragging) drag(event); });
+    ["pointerup", "pointercancel"].forEach((name) => node.addEventListener(name, () => { dragging = null; }));
+    function scale(factor) {
+      const next = [w[0] * factor, w[1] * factor, b * factor];
+      if (Math.abs(next[0]) > LIMIT.w || Math.abs(next[1]) > LIMIT.w || Math.abs(next[2]) > LIMIT.b) { status.className = "status slow"; status.textContent = "That is the end of the sliders."; return; }
+      w = [next[0], next[1]]; b = next[2]; render();
+    }
+    $("two-steep").addEventListener("click", () => scale(2));
+    $("two-flat").addEventListener("click", () => scale(0.5));
+    function reset() { w = [...START.w]; b = START.b; anchor = [...START.anchor]; snapAnchor(); render(); }
+    $("two-reset").addEventListener("click", reset);
+    reset();
+  }
+
+  /* ── 4. Threshold ── */
+  {
+    const picture = createClassPicture($("thr-svg"), { arrow: false });
+    const status = $("thr-status");
+    function render() {
+      const t = slider.value, counts = picture.update(BEST_2D.w, BEST_2D.b, { threshold: t });
+      for (const key of ["tn", "fp", "fn", "tp"]) setText(`thr-${key}`, counts[key]);   // grid order: actual no / yes × says no / yes
+      const alarms = `${counts.fp} false alarm${counts.fp === 1 ? "" : "s"}`;
+      setText("thr-acc", `${counts.tp + counts.tn} of ${STUDENTS.length}`);
+      status.className = "status muted";
+      status.textContent = t < 0.5 ? `"Yes" already at ${percent(t)}. ${counts.fn} missed, ${alarms}: fewer misses, more alarms.`
+        : t > 0.5 ? `"Yes" only from ${percent(t)}. ${alarms}, ${counts.fn} missed: fewer alarms, more misses.`
+        : `The default: "yes" from 50%. ${counts.fn} missed, ${alarms}.`;
+    }
+    const slider = AiLab.slider($("thr-t"), { symbol: "t", label: "threshold: say yes when p ≥ t", kind: "neutral", min: 0.05, max: 0.95, step: 0.05, value: 0.5, onInput: render });
+    $("thr-reset").addEventListener("click", () => { slider.reset(); render(); });
+    render();
+  }
+
+  /* ── 5a. Binary cross-entropy for one sample ── */
+  {
+    const p = AiLab.plot($("bce-svg"), { xMin: 0, xMax: 1, yMin: 0, yMax: 5, xTicks: [0, 0.25, 0.5, 0.75, 1], yTicks: [0, 1, 2, 3, 4, 5],
+      xLabel: "p = predicted probability of “yes”", yLabel: "loss" });
+    const curves = [0, 1].map((y) => {
+      const points = [];
+      for (let q = 0.005; q <= 0.9951; q += 0.005) points.push(`${p.x(q)},${p.y(-Math.log(y ? q : 1 - q))}`);
+      return svg("polyline", { class: "loss-line", points: points.join(" ") }, p.layer);
+    });
+    const labels = [svg("text", { class: "guide-label", x: p.x(0.97), y: p.y(4.5), "text-anchor": "end" }, p.layer),
+      svg("text", { class: "guide-label", x: p.x(0.03), y: p.y(4.5) }, p.layer)];
+    labels[0].textContent = "truth = no: −log(1 − p)"; labels[1].textContent = "truth = yes: −log p";
+    const drop = svg("line", { class: "guide" }, p.layer);
+    const dot = svg("circle", { class: "loss-dot", r: 7 }, p.layer);
+    let y = 1;
+    function render() {
+      const q = slider.value, lossNow = -Math.log(y ? q : 1 - q);
+      curves.forEach((curve, i) => curve.classList.toggle("off", i !== y));
+      labels.forEach((label, i) => { label.style.opacity = i === y ? 1 : 0.35; });
+      dot.setAttribute("cx", p.x(q)); dot.setAttribute("cy", p.y(Math.min(lossNow, 5)));
+      drop.setAttribute("x1", p.x(q)); drop.setAttribute("x2", p.x(q)); drop.setAttribute("y1", p.y(0)); drop.setAttribute("y2", p.y(Math.min(lossNow, 5)));
+      setText("bce-fy", y); setText("bce-fy0", 1 - y); setText("bce-fp", fmt(q)); setText("bce-fq", fmt(1 - q)); setText("bce-loss", fmt(lossNow, 3));
+      press("bce-y1", y === 1); press("bce-y0", y === 0);
+      const right = y ? q : 1 - q;
+      setText("bce-text", `The ${y ? "second" : "first"} term is switched off (× 0). The model gave the true answer ${percent(right)}. `
+        + (right > 0.9 ? "Sure and right: almost free." : right < 0.1 ? "Sure and wrong: very expensive." : right < 0.5 ? "Leaning the wrong way." : "Leaning the right way."));
+      follow("bce", { y, p: q }, "bce");
+    }
+    const slider = AiLab.slider($("bce-p"), { symbol: "p", label: "model says: chance of yes", kind: "pred", min: 0.01, max: 0.99, step: 0.01, value: 0.8, onInput: render });
+    $("bce-y1").addEventListener("click", () => { y = 1; render(); });
+    $("bce-y0").addEventListener("click", () => { y = 0; render(); });
+    $("bce-reset").addEventListener("click", () => { y = 1; slider.reset(); render(); });
+    render();
+  }
+
+  /* ── 5b. Train with gradient descent ── */
+  {
+    const MAX_STEPS = 300, START = { w: [-0.8, 0.6], b: 1.2 };
+    const picture = createClassPicture($("tr-svg"));
+    const plot = AiLab.plot($("tr-loss"), { xMin: 0, xMax: MAX_STEPS, yMin: 0, yMax: 2, xTicks: [0, 100, 200, 300], yTicks: [0, 1, 2],
+      xLabel: "step", yLabel: "loss", pad: { left: 40, right: 24, top: 10, bottom: 38 } });
+    const bestLoss = bce(STUDENTS, BEST_2D.w, BEST_2D.b);
+    svg("line", { class: "guide", x1: plot.x(0), x2: plot.x(MAX_STEPS), y1: plot.y(bestLoss), y2: plot.y(bestLoss) }, plot.layer);
+    const curve = svg("polyline", { class: "loss-line" }, plot.layer);
+    const status = $("tr-status"), runButton = $("tr-run");
+    let start = START, w, b, history, timer = null, seed = 3;
+    const done = () => history.length - 1 >= MAX_STEPS || Math.hypot(...gradient(STUDENTS, w, b).dw, gradient(STUDENTS, w, b).db) < 0.004;
+    function render() {
+      const counts = picture.update(w, b), g = gradient(STUDENTS, w, b);
+      curve.setAttribute("points", history.map((value, i) => `${plot.x(i)},${plot.y(Math.min(value, 2))}`).join(" "));
+      setText("tr-step", history.length - 1); setText("tr-l", fmt(history.at(-1), 3)); setText("tr-acc", `${counts.tp + counts.tn} of ${STUDENTS.length}`);
+      setText("tr-w1", fmt(w[0])); setText("tr-w2", fmt(w[1])); setText("tr-b", fmt(b));
+      setText("tr-g1", fmt(g.dw[0], 3)); setText("tr-g2", fmt(g.dw[1], 3)); setText("tr-gb", fmt(g.db, 3));
+      follow("train", { w: [...w], b }, "gradavg");
+    }
+    function stepOnce() {
+      if (done()) return false;
+      const g = gradient(STUDENTS, w, b), rate = eta.value;
+      w = w.map((value, j) => value - rate * g.dw[j]); b -= rate * g.db;        // the same update rule as always
+      history.push(bce(STUDENTS, w, b));
+      render();
+      const finished = done();
+      status.className = "status " + (finished ? "good" : "muted");
+      status.textContent = finished
+        ? `Done after ${history.length - 1} steps. Loss ${fmt(history.at(-1), 3)}, best possible ${fmt(bestLoss, 3)}. Gradient ≈ 0: the pulls of all students cancel.`
+        : `w ← w − η · gradient. Each knob moved against its gradient.`;
+      return !finished;
+    }
+    function stop() { clearTimeout(timer); timer = null; runButton.textContent = "▶ Train"; }
+    function loop() { if (!stepOnce()) { stop(); return; } timer = setTimeout(loop, history.length < 12 ? 260 : 40); }
+    function reset() {
+      stop();
+      w = [...start.w]; b = start.b; history = [bce(STUDENTS, w, b)];
+      render();
+      status.className = "status muted";
+      status.textContent = "A bad start: the “yes” side points the wrong way.";
+    }
+    const eta = AiLab.slider($("tr-eta"), { symbol: "η", label: "learning rate", kind: "grad", min: 0.05, max: 1, step: 0.05, value: 0.3, onInput: () => {} });
+    runButton.addEventListener("click", () => { if (timer !== null) { stop(); return; } if (done()) reset(); runButton.textContent = "❚❚ Pause"; loop(); });
+    $("tr-one").addEventListener("click", () => { stop(); stepOnce(); });
+    $("tr-reset").addEventListener("click", () => { start = START; eta.reset(); reset(); });
+    $("tr-random").addEventListener("click", () => {
+      seed = (seed * 16807) % 2147483647;
+      const angle = seed / 2147483647 * 2 * Math.PI, length = 0.6 + (seed % 100) / 100;
+      start = { w: [Math.cos(angle) * length, Math.sin(angle) * length], b: ((seed % 7) - 3) * 0.5 };
+      reset();
+    });
+    reset();
+  }
+
+  /* ── 6. Odds ── */
+  {
+    function render() {
+      const w = wSlider.value, p0 = pSlider.value, odds0 = p0 / (1 - p0), mult = Math.exp(w), odds1 = odds0 * mult, p1 = odds1 / (1 + odds1);
+      $("odds-bar0").style.width = `${p0 * 100}%`; $("odds-bar1").style.width = `${p1 * 100}%`;
+      setText("odds-n0", percent(p0)); setText("odds-n1", percent(p1));
+      setText("odds-o0", fmt(odds0)); setText("odds-fw", fmt(w, 1)); setText("odds-mult", fmt(mult)); setText("odds-o1", fmt(odds1)); setText("odds-p1", fmt(p1));
+      setText("odds-text", w === 0 ? "w = 0: this input changes nothing."
+        : `Same weight, different effect on p: from ${percent(p0)} it moves ${fmt(Math.abs(p1 - p0) * 100, 0)} points. Near 0% or 100% the S is flat, so p hardly moves. The odds always change by ×${fmt(mult)}.`);
+      follow("odds", { w, p: p0 }, "odds");
+    }
+    const wSlider = AiLab.slider($("odds-w"), { symbol: "w", label: "weight of this input", kind: "param", min: -2, max: 2, step: 0.1, value: 1.1, format: (v) => fmt(v, 1), onInput: render });
+    const pSlider = AiLab.slider($("odds-p"), { symbol: "p", label: "probability before", kind: "pred", min: 0.02, max: 0.98, step: 0.02, value: 0.5, onInput: render });
+    $("odds-reset").addEventListener("click", () => { wSlider.reset(); pSlider.reset(); render(); });
+    render();
+  }
+  /* ── Formula explainers ("👁 See it" under a formula). Data only: the spec format is in the assets/lab.js header.
+   *    They read the widgets' live numbers from LIVE (filled by follow() in each render function above). ── */
+  {
+    const frac = (a, b, cls = "s-grad") => `<span class="frac ${cls}"><span>${a}</span><span>${b}</span></span>`;
+    const SYM = {
+      p: `<span class="s-pred">p</span>`, y: `<span class="s-data">y</span>`, x: `<span class="s-data">x</span>`, w: `<span class="s-param">w</span>`, b: `<span class="s-param">b</span>`,
+      z: `<span class="s-neutral">z</span>`, L: `<span class="s-loss">L</span>`, sig: `<span class="s-pred">σ</span>`, yhat: `<span class="s-pred">ŷ</span>`,
+    };
+    SYM.line = `${SYM.w} · ${SYM.x} + ${SYM.b}`;
+    SYM.exp = (power) => `<i>e</i><sup>${power}</sup>`;
+    SYM.dLdw = frac(`∂${SYM.L}`, `∂${SYM.w}`);
+    SYM.dLdb = frac(`∂${SYM.L}`, `∂${SYM.b}`);
+    SYM.dLdz = frac(`∂${SYM.L}`, `∂${SYM.z}`);
+    SYM.dzdw = frac(`∂${SYM.z}`, `∂${SYM.w}`);
+    SYM.odds = frac(SYM.p, `1 − ${SYM.p}`, "");
+    SYM.err = `( ${SYM.p} − ${SYM.y} )`;
+    const DICT = {   // symbol dictionary entries shared by several explainers
+      p: { symbol: SYM.p, name: "probability", say: "p", key: "p", means: "The model's chance that the answer is “yes” (y = 1). Between 0 and 1.", example: "A health check that answers “87% sure”, not just up / down." },
+      y: { symbol: SYM.y, name: "label", say: "y", key: "y", means: "The true answer from the data: 1 = yes, 0 = no.", example: "A boolean column in a table." },
+      x: { symbol: SYM.x, name: "input", say: "x", key: "x", means: "The feature of one sample. Here: hours studied.", example: "One column of one request row." },
+      w: { symbol: SYM.w, name: "weight", say: "w", key: "w", means: "A knob. How strongly x pushes towards “yes”.", example: "A value in a config file that training tunes." },
+      b: { symbol: SYM.b, name: "bias", say: "b", key: "b", means: "A knob. The score when x = 0. It slides the curve.", example: "A default offset in a config." },
+      z: { symbol: SYM.z, name: "logit", say: "z", key: "z", means: "The raw score from the line. Any number. 0 = undecided.", example: "A health score before you map it to green / red." },
+      sigma: { symbol: SYM.sig, name: "sigmoid", say: "sigmoid (or “sigma”)", key: "sigma", means: "A function. It squashes any number into 0..1.", example: "Like <code>clamp()</code>, but smooth: no hard edges." },
+      log: { symbol: "log", name: "natural logarithm", say: "log", key: "log", means: "Undoes <i>e</i> to the power: log(<i>e</i><sup>z</sup>) = z. log 1 = 0. Below 1 it is negative.", example: "<code>Math.log()</code>. It turns “× 10” steps into “+” steps, like a log-scale chart." },
+      L: { symbol: SYM.L, name: "loss", say: "L", key: "L", means: "One number for “how wrong”. Lower is better.", example: "The error metric that training pushes down." },
+      partial: { symbol: `<span class="s-grad">∂</span>`, name: "partial", say: "partial (or “del”)", means: "A tiny nudge to one thing while the rest stays frozen.", example: `Change one config value per deploy (<a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">01-05</a>).` },
+      dLdw: { symbol: SYM.dLdw, name: "partial derivative for w", say: "partial L over partial w", key: "dw", means: "How fast the loss changes when only w gets a tiny nudge.", example: "“Loss per unit of w.” Like $ per km." },
+    };
+    const softplus = (t) => (t > 30 ? t : Math.log1p(Math.exp(t)));   // log(1 + e^t), safe for a big t
+    const N = STUDENTS.length, N_YES = STUDENTS.filter((row) => row.y === 1).length, N_NO = N - N_YES;
+
+    /* 1. The model: a line, then the sigmoid. The S-curve of the "learn the two knobs" widget. */
+    const modelAt = ({ w, b, x }) => ({ x, h: 1, w, b, z: w * x + b, pct: 100 * sigmoid(w * x + b) });
+    EX.model = AiLab.explain($("model-formula"), {
+      says: `Make a score with a line. Then squash the score into 0..1. <b>The result is a probability.</b>`,
+      readAloud: [
+        [{ say: "p", key: "p" }, "equals", { say: "sigmoid of", key: "sigma" }, { say: "w times x plus b", key: "z" }],
+        [{ say: "sigmoid of z", key: "sigma" }, "equals", { say: "one over, one plus", key: "squash" }, { say: "e to the minus z", key: "exp" }],
+      ],
+      symbols: [
+        DICT.p, DICT.sigma, DICT.w, DICT.x, DICT.b, DICT.z,
+        { symbol: `<i>e</i>`, name: "Euler's number", say: "e", key: "exp", means: "A fixed number, about 2.718. <i>e</i> to any power is positive.", example: `<code>Math.exp()</code>. Met in <a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>.` },
+        { symbol: frac("1", "…", ""), name: "fraction", say: "one over …", key: "squash", means: "1 divided by the bottom. The bottom is always above 1, so the result is below 1.", example: "A share: 1 part out of (1 + something)." },
+      ],
+      symbolsRule: `<b>The rule:</b> read from the inside out. First the line makes ${SYM.z}. Then ${SYM.sig} turns ${SYM.z} into ${SYM.p}.`,
+      parts: [
+        { key: "z", fig: "x", means: `The logit: the score of this student. Any number.`, depends: "w, b and this student's x" },
+        { key: "exp", fig: "curve", means: `Positive for every z. Big z → almost 0. Very negative z → huge.`, depends: "only z" },
+        { key: "squash", fig: "curve", means: `1 over (1 + that). Tiny bottom part → near 1. Huge bottom part → near 0.`, depends: "only z" },
+        { key: "sigma", fig: "curve", means: `The whole squash: the S-shape.`, depends: "nothing. It is a fixed function" },
+        { key: "p", fig: "point y", means: `The height of the S above this x: the chance of “yes”.`, depends: "w, b and x" },
+        { key: "w", fig: "tangent", means: `Steepness of the S. Negative flips it.`, depends: "training" },
+        { key: "b", fig: "curve", means: `Slides the S left or right.`, depends: "training" },
+      ],
+      buildSteps: [
+        { math: `${SYM.yhat} = ${SYM.line}`, caption: `<a href="02-01-linear-regression.html">02-01</a>: a line turns an input into a number. Any number: also 7 or −3.` },
+        { math: `${SYM.z} = ${SYM.line}`, caption: "Keep the line. Only rename its output: z, the logit. A raw score, not yet a probability.", step: 1, key: "z" },
+        { math: `[ ${SYM.z}, 0 ] &nbsp;→&nbsp; softmax`,
+          caption: `<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>: softmax turns scores into shares. Two choices: “yes” scores z, “no” scores 0.` },
+        { math: `${SYM.p} = ${frac(SYM.exp(SYM.z), `${SYM.exp(SYM.z)} + ${SYM.exp("0")}`, "")}`, caption: "The share of “yes”: its e-to-the-score over the sum of both." },
+        { math: `= ${frac("1", `1 + ${SYM.exp(`−${SYM.z}`)}`, "")} = ${SYM.sig}(${SYM.z})`, caption: "Divide top and bottom by e to the z. Same number, shorter. This is the sigmoid.", step: 2, key: "squash" },
+        { math: `${SYM.p} = ${SYM.sig}( ${SYM.line} )`, caption: "Plug the line in. That is the whole model.", step: 2, key: "p" },
+      ],
+      figure: { kind: "curve", label: "The S-curve of the model, the point of one student, and the slope there",
+        fns: [{ key: "p", f: (t, d) => sigmoid(d.w * t + d.b), df: (t, d) => d.w * sigmoid(d.w * t + d.b) * sigmoid(-(d.w * t + d.b)), label: "p = σ(w·x + b)", kind: "pred" }],
+        data: () => modelAt(LIVE.one), hName: "more hours",
+        plot: { xMin: 0, xMax: 11, yMin: -0.12, yMax: 1.12, xTicks: [0, 2, 4, 6, 8, 10], yTicks: [0, 0.5, 1], xLabel: "x = hours studied", yLabel: "p = chance to pass" },
+        results: [{ token: "y", label: "p", kind: "pred" }, { token: "tangent", label: "slope of p", kind: "grad" }] },
+      steps: [
+        { stage: "curve", title: "The S-curve right now", html: `${SYM.w} = {w}, ${SYM.b} = {b|1}. The same curve as in the widget below. Drag a slider there and this picture follows.` },
+        { stage: "point", title: `First the line: ${SYM.z} = {z}`,
+          html: `One student studied ${SYM.x} = {x|1} hours. The score: {w|s} × {x|1} + {b|s} = <b class="s-neutral">{z}</b>. Above 0 leans “yes”. Below 0 leans “no”.` },
+        { stage: "point", title: `Then the squash: ${SYM.p} = {y}`,
+          html: `1 ÷ (1 + ${SYM.exp("−z")}) with z = {z} gives <b class="s-pred">{y}</b>. That is the height of the dot. The model says: {pct|0}% chance to pass.` },
+        { stage: "triangle", title: "One more hour", html: `From {x|1} to {x2|1} hours, p goes from {y} to {y2}. A change of {rise|+}.` },
+        { stage: "tangent", title: "How steep is the S here?",
+          html: `The slope at this point: <b class="s-grad">{tangent}</b> per hour (= w · p · (1 − p)). Steep where p is near 0.5. Flat near 0 and 1: there the model is sure, and one more hour changes little.` },
+      ],
+      whatIf: [
+        { label: "On the fence (z = 0)", set: { fn: (d) => modelAt({ w: d.w, b: -d.w * d.x, x: d.x }) }, step: 2,
+          html: `Slide the S until this student's score is {z}. ${SYM.exp("0")} = 1, so p = 1 ÷ (1 + 1) = <b class="s-pred">{y}</b>. A score of 0 always means 50 / 50.` },
+        { label: "A high score (z = +6)", set: { fn: (d) => modelAt({ w: d.w, b: 6 - d.w * d.x, x: d.x }) }, step: 4,
+          html: `p = <b class="s-pred">{y|3}</b>. Almost 1, never exactly 1. And the curve is flat here: slope {tangent|3}. This is called saturation.` },
+        { label: "All knobs × 3", set: { fn: (d) => modelAt({ w: d.w * 3, b: d.b * 3, x: d.x }) }, step: 4,
+          html: `The score is 3× as far from 0: {z}. p: {y.before} → <b class="s-pred">{y}</b>. The 50% point stays where it was. The S gets sharper: the model is more sure on both sides.` },
+        { label: "Flip the signs of w and b", set: { fn: (d) => modelAt({ w: -d.w, b: -d.b, x: d.x }) }, step: 2,
+          html: `The score flips its sign: {z}. p: {y.before} → <b class="s-pred">{y}</b>. The two add up to 1, because σ(−z) = 1 − σ(z). “Yes” and “no” swap.` },
+      ],
+      whatIfReset: "Back to the sliders",
+      why: [
+        `<b>Why squash at all?</b> A probability must stay between 0 and 1. A line does not (Section 1).`,
+        `<b>Why this squash?</b> It is softmax for two choices. And paired with cross-entropy, its gradient becomes the simple ( p − y ) · x (Section 5).`,
+        `<b>Why keep the line inside?</b> The weights stay readable (Section 6), and the loss stays one bowl: training always finds the best knobs.`,
+      ],
+      again: [
+        { href: "../03-neural-networks/03-01-the-neuron.html", label: "03-01 · The neuron", note: "the same recipe: a weighted sum, then a squash." },
+        { href: "../03-neural-networks/03-02-activation-functions.html", label: "03-02 · Activation functions", note: "the sigmoid next to tanh, ReLU and GELU, and what flat ends do to deep networks." },
+        { href: "../06-using-llms/06-01-text-classification.html", label: "06-01 · Text classification", note: "this exact model, on top of text embeddings." },
+      ],
+    });
+
+    /* 2. Two features: z = w·x + b for one student, then p. The knobs of the "drag the boundary" widget. */
+    const STUDENT = STUDENTS[0], OTHER = STUDENTS[4];   // one who passed, one who failed
+    EX.logit2 = AiLab.explain($("logit2-formula"), {
+      says: `One weight per input. Multiply pair by pair, add up, add ${SYM.b}. <b>That one number ${SYM.z} decides the probability.</b>`,
+      readAloud: [
+        [{ say: "z", key: "z" }, "equals", { say: "w one times x one", key: "t1" }, "plus", { say: "w two times x two", key: "t2" }, "plus", { say: "b", key: "b" },
+          "which is", { say: "w dot x", key: "dot" }, "plus b"],
+        [{ say: "p", key: "p" }, "equals", { say: "sigmoid of", key: "sigma" }, { say: "z", key: "z" }],
+      ],
+      symbols: [
+        { symbol: `<span class="s-data">x₁ x₂</span>`, name: "the inputs", say: "x one, x two", key: "x", means: "Two features of one student: hours studied and hours slept, each vs the class average.", example: "Two columns of one row." },
+        { symbol: `<span class="s-param">w₁ w₂</span>`, name: "the weights", say: "w one, w two", key: "w", means: "One knob per input. Sign = pushes towards yes or no. Size = how much it counts.", example: "Per-signal weights in a scoring rule." },
+        { symbol: `<span class="s-param"><b>w</b></span> <span class="s-data"><b>x</b></span>`, name: "bold letters", say: "vector w, vector x", means: "Bold = a whole list of numbers (a vector).",
+          example: `An array. See <a href="../01-math-toolkit/01-01-vectors.html">01-01</a>.` },
+        { symbol: "·", name: "dot product", say: "dot", key: "dot", means: "Multiply pair by pair, then add everything up. One number comes out.", example: "<code>sum(w[i] * x[i])</code>. Like <code>SUM(a * b)</code> in SQL." },
+        { ...DICT.b, means: "A knob. The score of a student at x = [0, 0]. It slides the boundary." }, DICT.z, DICT.sigma, DICT.p,
+      ],
+      symbolsRule: `<b>The rule:</b> small numbers below a letter (x₁, x₂) just count the slots. w₁ always goes with x₁.`,
+      parts: [
+        { key: "t1", fig: "prod", means: "What studying adds to the score.", depends: "w₁ and this student's x₁" },
+        { key: "t2", fig: "prod", means: "What sleeping adds to the score.", depends: "w₂ and this student's x₂" },
+        { key: "dot", fig: "sum", means: "Both terms added up, written short.", depends: "all weights and all inputs" },
+        { key: "b", fig: "bias", means: "A fixed head start (or handicap), the same for every student.", depends: "training" },
+        { key: "z", fig: "sum bias", means: "The score. Its sign says which side of the boundary this student is on.", depends: "w, b and x" },
+        { key: "p", fig: "post result", means: "The score squashed into a probability.", depends: "only z" },
+        { key: "w", fig: "a", means: "The weight vector. It points to the “yes” side.", depends: "training" },
+        { key: "x", fig: "b", means: "One student's inputs.", depends: "the data" },
+      ],
+      buildSteps: [
+        { math: `${SYM.z} = ${SYM.line}`, caption: "Section 2: one input, one weight." },
+        { math: `<span class="s-param">w₁</span><span class="s-data">x₁</span> + <span class="s-param">w₂</span><span class="s-data">x₂</span>`, caption: "Two inputs: each one gets its own weight. Multiply in pairs.", step: 1, key: "t1" },
+        { math: `= <span class="s-param"><b>w</b></span> · <span class="s-data"><b>x</b></span>`,
+          caption: `Pair by pair, then add: a dot product (<a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>). It works the same for 2 inputs or 2000.`, step: 2, key: "dot" },
+        { math: `${SYM.z} = <span class="s-param"><b>w</b></span> · <span class="s-data"><b>x</b></span> + ${SYM.b}`, caption: "Add the bias. This is the logit.", step: 3, key: "z" },
+        { math: `${SYM.p} = ${SYM.sig}(${SYM.z})`, caption: "The same squash as before.", step: 4, key: "p" },
+        { math: `<span class="s-param"><b>w</b></span> · <span class="s-data"><b>x</b></span> + ${SYM.b} = 0`, caption: "Where is p exactly 0.5? Where z = 0. In 2-D all those points form one straight line: the decision boundary." },
+      ],
+      figure: { kind: "dotSum", label: "Weights times inputs, added up, plus the bias, then the sigmoid",
+        data: () => ({ a: LIVE.two.w, b: STUDENT.x, bias: LIVE.two.b }), aLabel: "w", bLabel: "x", aKind: "param", bKind: "data", names: ["hours studied", "hours slept"],
+        resultLabel: "p", resultKind: "pred", biasLabel: "b", post: { label: "σ", fn: (total) => sigmoid(total) } },
+      steps: [
+        { stage: "pairs", title: "One student, two inputs",
+          html: `This student studied {b1} h more than average and slept {b2} h more. They passed. The knobs are the sliders of the widget below: w₁ = {a1}, w₂ = {a2}, ${SYM.b} = {bias}.` },
+        { stage: "multiply", title: "Each input times its own weight", html: `{a1|s} × {b1|s} = {p1}. {a2|s} × {b2|s} = {p2}. A bar above the line pushes towards “yes”. A bar below pushes towards “no”.` },
+        { stage: "sum", title: `Add them: <b>w</b> · <b>x</b> = {sum}`, html: `{p1} + {p2|s} = <b>{sum}</b>. One number for all the evidence.` },
+        { stage: "bias", title: `Add ${SYM.b}: ${SYM.z} = {total}`, html: `{sum} + {bias|s} = <b class="s-neutral">{total}</b>. Above 0: on the “yes” side of the line. Below 0: on the “no” side. Exactly 0: on the line.` },
+        { stage: "post", title: `Squash: ${SYM.p} = {result}`, html: `σ({total}) = <b class="s-pred">{result}</b>. This student passed, so a good model gives them a p near 1.` },
+      ],
+      whatIf: [
+        { label: "Put this student on the line", set: { fn: (row) => ({ bias: -(row.a[0] * row.b[0] + row.a[1] * row.b[1]) }) }, step: 4,
+          html: `Slide the line (only ${SYM.b} changes: {bias}) until z = {total}. Then p = <b class="s-pred">{result}</b>. Every point with z = 0 sits on the decision boundary.` },
+        { label: "×2 all knobs", set: { fn: (row) => ({ a: row.a.map((value) => value * 2), bias: row.bias * 2 }) }, step: 4,
+          html: `z doubles: {total}. The line w · x + b = 0 does not move. But p goes {result.before} → <b class="s-pred">{result}</b>: further from 0.5. Longer w = sharper edge.` },
+        { label: "Sleep does not count (w₂ = 0)", set: { zeroA: 1 }, step: 3,
+          html: `The second bar is gone: {p2}. Only studying moves the score now: z = {total}. The boundary no longer depends on sleep, so it stands upright.` },
+        { label: "Another student", set: { b: OTHER.x }, step: 4,
+          html: `x = [ {b1}, {b2} ]: studied and slept less than average. They failed. z = {total}, p = <b class="s-pred">{result}</b>. A good model gives them a p near 0.` },
+      ],
+      whatIfReset: "Back to the sliders",
+      why: [
+        `<b>Why a dot product?</b> It boils all the evidence down to one number. Each weight says how much its input counts, and in which direction.`,
+        `<b>Why is the boundary straight?</b> z changes at a steady rate as you walk. So z = 0 happens along a line (a plane in 3-D), never along a curve.`,
+        `<b>Why ${SYM.b}?</b> Without it the boundary would have to pass through x = [0, 0].`,
+      ],
+      again: [
+        { href: "../03-neural-networks/03-01-the-neuron.html", label: "03-01 · The neuron", note: "w · x + b, then a squash: this formula is one neuron." },
+        { href: "../03-neural-networks/03-03-layers-and-forward-pass.html", label: "03-03 · Layers and the forward pass", note: "many of these at once: W x + b." },
+        { href: "../06-using-llms/06-01-text-classification.html", label: "06-01 · Text classification", note: "the same sum over hundreds of embedding numbers." },
+      ],
+    });
+
+    /* 3. Binary cross-entropy for one sample. The truth and the p slider of the BCE widget. */
+    const bceAt = (y, p) => ({ y, p, ny: 1 - y, q: 1 - p });
+    EX.bce = AiLab.explain($("bce-formula"), {
+      says: `Look at the probability the model gave to the <b>true</b> answer. Take its log, flip the sign. <b>Sure and right ≈ 0. Sure and wrong = huge.</b>`,
+      readAloud: [{ say: "L", key: "L" }, "equals", { say: "minus", key: "minus" }, "the sum of", { say: "y times log p", key: "yes" }, "and",
+        { say: "one minus y, times log of one minus p", key: "no" }],
+      symbols: [
+        DICT.L, DICT.y, DICT.p,
+        { symbol: `1 − ${SYM.p}`, name: "the “no” probability", say: "one minus p", key: "no", means: "The chance the model gives to “no”. Yes and no add up to 1.", example: "Error rate = 1 − success rate." },
+        { symbol: `1 − ${SYM.y}`, name: "the opposite switch", say: "one minus y", key: "no", means: "1 when the truth is “no”, 0 when it is “yes”.", example: "<code>!flag</code>, written with numbers." },
+        DICT.log,
+        { symbol: "[ ]", name: "brackets", say: "the sum of …", means: "Group the two terms, so the minus in front applies to both.", example: "Parentheses in code." },
+      ],
+      symbolsRule: `<b>The rule:</b> ${SYM.y} is 1 or 0. Multiplying by it is an on / off switch, so only <b>one</b> of the two terms is ever alive.`,
+      parts: [
+        { key: "y", fig: "yes no", means: "The switch. It picks which term counts.", depends: "the data (the true label)" },
+        { key: "p", fig: "p", means: "The model's chance of “yes”.", depends: "the knobs w, b and the input x" },
+        { key: "log", fig: "logp logq", means: "Turns a probability into a score: 0 for 100%, very negative near 0%.", depends: "only the probability" },
+        { key: "yes", fig: "yes", means: "Alive when y = 1: the log of the chance given to “yes”.", depends: "y and p" },
+        { key: "no", fig: "no", means: "Alive when y = 0: the log of the chance given to “no”.", depends: "y and p" },
+        { key: "minus", fig: "L", means: "Logs of probabilities are negative. The minus makes the loss positive.", depends: "nothing" },
+        { key: "L", fig: "L", means: "The loss of this one sample.", depends: "how much chance the true answer got" },
+      ],
+      buildSteps: [
+        { math: `${SYM.L} = −log ${SYM.p}<sub class="s-data">correct</sub>`,
+          caption: `<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>: cross-entropy = minus the log of the probability given to the correct answer.` },
+        { math: `${SYM.y} = 1 &nbsp;⟹&nbsp; ${SYM.L} = −log ${SYM.p}`, caption: "Truth “yes”: the correct answer got p.", step: 2, key: "yes" },
+        { math: `${SYM.y} = 0 &nbsp;⟹&nbsp; ${SYM.L} = −log ( 1 − ${SYM.p} )`, caption: "Truth “no”: the correct answer got the rest, 1 − p.", step: 3, key: "no" },
+        { math: `${SYM.y} · ( … ) + ( 1 − ${SYM.y} ) · ( … )`, caption: "Two cases in one line: multiply each case by a switch. Like <code>flag * a + (1 - flag) * b</code>: an if / else without a branch." },
+        { math: `${SYM.L} = − [ ${SYM.y} · log ${SYM.p} + ( 1 − ${SYM.y} ) · log ( 1 − ${SYM.p} ) ]`, caption: "Put the two logs in. Done.", step: 4, key: "L" },
+        { math: `${frac("1", "<i>n</i>", "s-neutral")} <span class="big s-neutral">Σ</span> ${SYM.L}<sub>i</sub>`, caption: "A whole dataset: the average over all samples. That is the “loss” number in every widget of this page." },
+      ],
+      figure: { kind: "ladder", label: "Binary cross-entropy, one row per piece", digits: 2, data: () => bceAt(LIVE.bce.y, LIVE.bce.p),
+        rows: [
+          { key: "p", label: "p", kind: "pred", calc: (d) => d.p, full: () => 1 },
+          { key: "logp", label: "log p", kind: "neutral", unit: "log", digits: 3, calc: (d) => Math.log(d.p), how: (d, v, t) => `log ${t(d.p, 2)}` },
+          { key: "yes", label: "y · log p", kind: "loss", unit: "log", digits: 3, calc: (d, v) => d.y * v.logp, how: (d, v, t) => `${t(d.y, 0)} × ${t(v.logp)}` },
+          { key: "logq", label: "log(1 − p)", kind: "neutral", unit: "log", digits: 3, calc: (d) => Math.log(d.q), how: (d, v, t) => `log ${t(d.q, 2)}` },
+          { key: "no", label: "(1−y)·log(1−p)", kind: "loss", unit: "log", digits: 3, calc: (d, v) => d.ny * v.logq, how: (d, v, t) => `${t(d.ny, 0)} × ${t(v.logq)}` },
+          { key: "L", label: "L", kind: "loss", unit: "log", digits: 3, total: true, calc: (d, v) => -(v.yes + v.no), how: (d, v, t) => `−( ${t(v.yes)} + ${t(v.no)} )` },
+        ],
+        results: [{ token: "L", label: "L", kind: "loss", digits: 3 }] },
+      steps: [
+        { stage: "p", title: "The truth and the answer",
+          html: `The widget below: the truth is ${SYM.y} = {y|0}. The model says ${SYM.p} = {p} for “yes”. So “no” gets the rest: 1 − p = {q}.` },
+        { stage: "logp", title: `log ${SYM.p} = {logp}`, html: `The log of a number between 0 and 1 is negative. Near 1 it is near 0. Near 0 it is very negative. log {p} = <b>{logp}</b>.` },
+        { stage: "yes", title: "The “yes” term", html: `${SYM.y} × log p = {y|0} × {logp|s} = <b>{yes}</b>. The switch decides: × 1 keeps the term, × 0 deletes it.` },
+        { stage: "no", title: "The “no” term",
+          html: `log ( 1 − p ) = log {q} = {logq}. Its switch is 1 − y: {ny|0} × {logq|s} = <b>{no}</b>. Exactly one of the two terms is alive.` },
+        { stage: "L", title: `Flip the sign: ${SYM.L} = {L}`,
+          html: `−( {yes} + {no|s} ) = <b class="s-loss">{L}</b>. The same number as in the widget below. It is −log of the chance the true answer got.` },
+      ],
+      whatIf: [
+        { label: "Sure and right", set: { fn: (d) => bceAt(d.y, d.y ? 0.99 : 0.01) }, step: 4,
+          html: `p = {p}: the true answer gets 99%. ${SYM.L} = <b class="s-loss">{L}</b>. Almost free. (Before: {L.before}.)` },
+        { label: "Sure and wrong", set: { fn: (d) => bceAt(d.y, d.y ? 0.01 : 0.99) }, step: 4,
+          html: `p = {p}: the true answer gets only 1%. ${SYM.L} = <b class="s-loss">{L}</b>. Sure and wrong is the most expensive mistake. Towards 0% the loss grows without limit.` },
+        { label: "No idea (p = 0.5)", set: { fn: (d) => bceAt(d.y, 0.5) }, step: 4,
+          html: `Both logs are log 0.5 = {logp}. So ${SYM.L} = <b class="s-loss">{L}</b> (= log 2), whatever the truth is. The price of a coin flip.` },
+        { label: "Flip the truth", set: { fn: (d) => bceAt(1 - d.y, d.p) }, step: 4,
+          html: `The same answer p = {p}, the other truth: y = {y|0}. The switches swap, so now the other term is alive. ${SYM.L}: {L.before} → <b class="s-loss">{L}</b>.` },
+      ],
+      whatIfReset: "Back to the widget",
+      why: [
+        `<b>Why a log?</b> Giving the truth 1% must hurt far more than giving it 10%. The log does that. It also turns “multiply the chances of all samples” into a plain sum.`,
+        `<b>Why the switch form?</b> One formula, no if / else. It runs on whole arrays at once.`,
+        `<b>Why not squared error?</b> With a sigmoid its gradient fades when the model is sure and wrong. This loss gives the clean ( p − y ) instead (next formula).`,
+      ],
+      again: [
+        { href: "../03-neural-networks/03-05-training-loop-in-pytorch.html", label: "03-05 · Training loop in PyTorch", note: "the loss line of every training loop." },
+        { href: "../05-transformers/05-03-generating-text.html", label: "05-03 · Generating text", note: "the same idea over ~100 000 tokens: −log of the chance of the true next token." },
+        { href: "../06-using-llms/06-01-text-classification.html", label: "06-01 · Text classification", note: "the loss that trains the classifier head." },
+      ],
+    });
+
+    /* 4. The gradient for one sample: two links, w → z → L. Knobs and x of the Section 2 widget; the student passed (y = 1). */
+    const chainAt = ({ w, b, x }, y = 1) => ({ x: w, dx: 0.01, links: [
+      { label: "z = w·x + b", f: (value) => value * x + b, df: () => x, out: "z" },
+      { label: "L = loss of σ(z)", f: (z) => softplus(z) - y * z, df: (z) => sigmoid(z) - y, out: "L" }] });
+    EX.grad = AiLab.explain($("grad-formula"), {
+      says: `How much does the loss change when ${SYM.w} gets a nudge? <b>The error ( p − y ), times the input x.</b>`,
+      readAloud: [
+        [{ say: "partial L over partial w", key: "dw" }, "equals", { say: "partial L over partial z", key: "dz" }, "times", { say: "partial z over partial w", key: "zw" }],
+        ["which equals", { say: "p minus y", key: "dz" }, "times", { say: "x", key: "zw" }],
+      ],
+      symbols: [
+        DICT.partial, DICT.dLdw,
+        { symbol: SYM.dLdz, name: "slope of the loss in z", say: "partial L over partial z", key: "dz", means: "How fast the loss changes when the score z moves.", example: "“Loss per unit of score.”" },
+        { symbol: SYM.dzdw, name: "slope of z in w", say: "partial z over partial w", key: "zw", means: "How fast the score moves when w moves.", example: "“Score per unit of w.”" },
+        { symbol: `${SYM.p}−${SYM.y}`, name: "the error", say: "p minus y", key: "dz", means: "What the model said minus what was true. Between −1 and +1.", example: "Predicted minus actual, like a forecast error." },
+        { ...DICT.x, key: "zw" },
+      ],
+      symbolsRule: `<b>Memory trick:</b> the two “∂${SYM.z}” look as if they cancel: ${SYM.dLdz} · ${SYM.dzdw} = ${SYM.dLdw}. That is how you check a chain is linked up right.`,
+      parts: [
+        { key: "dw", fig: "product result", means: "The slope of the whole pipeline: nudge w, how far does L move?", depends: "this sample (x, y) and the current knobs" },
+        { key: "dz", fig: "s2", means: "The second link. It collapses to the error p − y.", depends: "how wrong the model is on this sample" },
+        { key: "zw", fig: "s1", means: "The first link. z = w·x + b is a line in w, and its slope is x.", depends: "only this sample's input" },
+      ],
+      buildSteps: [
+        { math: `${SYM.w} → ${SYM.z} → ${SYM.p} → ${SYM.L}`, caption: "The pipeline: w makes the score, the score makes p, p makes the loss.", step: 0 },
+        { math: `${SYM.dLdw} = ${SYM.dLdz} · ${SYM.dzdw}`,
+          caption: `The chain rule (<a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">01-05</a>): slopes along a pipeline multiply.`, step: 4, key: "dw" },
+        { math: `${SYM.dzdw} = ${SYM.x}`, caption: `z = w·x + b is a straight line in w. The slope of a line is the number in front (<a href="../01-math-toolkit/01-04-derivatives.html">01-04</a>).`, step: 2, key: "zw" },
+        { math: `${SYM.dLdz} = ${frac(`∂${SYM.L}`, `∂${SYM.p}`)} · ${frac(`∂${SYM.p}`, `∂${SYM.z}`)}`, caption: "The second link is two small steps itself: the loss, then the sigmoid." },
+        { math: `= ${frac(`${SYM.p} − ${SYM.y}`, `${SYM.p} ( 1 − ${SYM.p} )`, "")} · ${SYM.p} ( 1 − ${SYM.p} ) = ${SYM.p} − ${SYM.y}`,
+          caption: `The messy parts cancel. Derived in <a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>, Section 7.`, step: 3, key: "dz" },
+        { math: `${SYM.dLdw} = ${SYM.err} · ${SYM.x} &nbsp;&nbsp; ${SYM.dLdb} = ${SYM.err} · 1`, caption: "Multiply the two links. For b the first link is 1 instead of x.", step: 4, key: "dw" },
+      ],
+      figure: { kind: "chain", label: "A nudge to w travels through two links to the loss", data: () => chainAt(LIVE.one), xName: "w", xKind: "param", yKind: "loss", resultLabel: "∂L/∂w" },
+      steps: [
+        { stage: "forward", title: "Forward: w → z → L",
+          html: `The widget of Section 2: ${SYM.w} = {v0}, and a student with ${SYM.x} = {s1}. Say this student passed (${SYM.y} = 1). Score ${SYM.z} = {v1}. Loss ${SYM.L} = {v2|3}.` },
+        { stage: "nudge", title: `Nudge ${SYM.w} a little`, html: `Add {dx} to w. How far does the loss move? Follow the nudge through both links.` },
+        { stage: "hop1", title: `Link 1: ${SYM.dzdw} = x = {s1}`,
+          html: `z = w·x + b is a line in w. Its slope is x. So z moves by {d0} × {s1|s} = <b>{d1}</b>. A big input makes its weight matter more.` },
+        { stage: "hops", title: `Link 2: ${SYM.dLdz} = p − y = {s2}`,
+          html: `Sigmoid and cross-entropy together have a very simple slope: what the model said minus the truth. Here <b>{s2}</b>. So L moves by {d1} × {s2|s} = <b>{d2}</b>.` },
+        { stage: "product", title: `Multiply: ${SYM.dLdw} = {total}`,
+          html: `{s1} × {s2|s} = <b class="s-grad">{total}</b>. That is ( p − y ) · x. Truly measured with the nudge of {dx}: {measured}. Minus = raising w lowers the loss. Plus = raising it raises the loss.` },
+      ],
+      whatIf: [
+        { label: "This student failed (y = 0)", set: { fn: () => chainAt(LIVE.one, 0) }, step: 4,
+          html: `Now the truth is 0, so p − y is p itself: {s2}. The pull turns around: ∂L/∂w goes {total.before} → <b class="s-grad">{total}</b>.` },
+        { label: "The model is right and sure", set: { fn: () => chainAt({ ...LIVE.one, b: 6 - LIVE.one.w * LIVE.one.x }) }, step: 4,
+          html: `z = {v1}: the model is sure this student passed, and it is true. p − y = {s2|3}. Almost no error, so almost no gradient: <b class="s-grad">{total|3}</b>. Samples the model gets right hardly pull.` },
+        { label: "The model is wrong and sure", set: { fn: () => chainAt({ ...LIVE.one, b: -6 - LIVE.one.w * LIVE.one.x }) }, step: 4,
+          html: `z = {v1}: the model is sure this student failed. p − y = {s2|3}: almost −1, the strongest error there is. ∂L/∂w = <b class="s-grad">{total}</b>. The signal does not fade when the model is sure and wrong.` },
+        { label: "A student with x = 0", set: { fn: () => chainAt({ ...LIVE.one, x: 0 }) }, step: 4,
+          html: `Link 1 is {s1}: w has no say in this student's score. So ∂L/∂w = <b class="s-grad">{total}</b>, however wrong the model is (p − y = {s2}). Only b can fix this one.` },
+      ],
+      whatIfReset: "Back to the sliders",
+      why: [
+        `<b>Why so simple?</b> The loss was picked to match the sigmoid. Their messy slopes cancel and only the error is left.`,
+        `<b>Why “· x”?</b> A weight acts only through its input. Big input → a big share of the blame. Zero input → none.`,
+        `<b>Why it matters:</b> it has the same shape as in linear regression. So the same training loop works, unchanged.`,
+      ],
+      again: [
+        { href: "../03-neural-networks/03-04-backpropagation.html", label: "03-04 · Backpropagation", note: "the same chain, through many layers. It starts with this p − y at the output." },
+        { href: "../03-neural-networks/03-02-activation-functions.html", label: "03-02 · Activation functions", note: "the slope p ( 1 − p ) that cancelled here does not cancel inside a deep network." },
+        { href: "../03-neural-networks/03-05-training-loop-in-pytorch.html", label: "03-05 · Training loop in PyTorch", note: "<code>loss.backward()</code> computes this for every weight." },
+      ],
+    });
+
+    /* 5. The gradient averaged over all students. The knobs of the "train it live" widget; its gradient row shows the same numbers. */
+    function pullsAt(w, b) {
+      const sums = { sumYes: 0, sumNo: 0, sumB: 0, count: N, w1: w[0], b };
+      for (const row of STUDENTS) {
+        const error = pOf(row, w, b) - row.y;
+        sums[row.y ? "sumYes" : "sumNo"] += error * row.x[0];
+        sums.sumB += error;
+      }
+      return sums;
+    }
+    EX.gradavg = AiLab.explain($("gradavg-formula"), {
+      says: `Every sample pulls on the knob with its own ( p − y ) · x. <b>The gradient is the average pull.</b>`,
+      readAloud: [
+        [{ say: "partial L over partial w", key: "dw" }, "equals", { say: "one over n, times", key: "mean" }, { say: "the sum over all samples of", key: "sum" }, { say: "p i minus y i", key: "err" }, "times",
+          { say: "x i", key: "x" }],
+        [{ say: "partial L over partial b", key: "db" }, "equals", { say: "one over n, times", key: "mean" }, { say: "the sum of", key: "sum" }, { say: "p i minus y i", key: "err" }],
+      ],
+      symbols: [
+        { symbol: `<span class="s-neutral">Σ</span>`, name: "sigma", say: "sum of", key: "sum", means: "Add up the thing behind it, once for every sample.", example: "<code>SUM()</code> in SQL, or a for-loop with <code>+=</code>." },
+        { symbol: `<sub>i</sub>`, name: "index", say: "“sub i”", means: "The number of the sample: i = 1, 2, … n.", example: "The loop variable. The row id." },
+        { symbol: frac("1", "<i>n</i>", "s-neutral"), name: "one over n", say: "one over n", key: "mean", means: "Divide by the number of samples. Sum → average.", example: "<code>AVG()</code> = <code>SUM() / COUNT()</code>. Here n = 26." },
+        { symbol: `<span class="s-pred">p<sub>i</sub></span>−<span class="s-data">y<sub>i</sub></span>`, name: "error of sample i", say: "p i minus y i", key: "err", means: "What the model said for this sample minus its true label.", example: "Predicted minus actual, per row." },
+        { symbol: `<span class="s-data">x<sub>i</sub></span>`, name: "input of sample i", say: "x i", key: "x", means: "This sample's input for the weight in question.", example: "One cell: row i, the weight's column." },
+        DICT.dLdw,
+        { symbol: SYM.dLdb, name: "partial derivative for b", say: "partial L over partial b", key: "db", means: "The same question for the bias.", example: "“Loss per unit of b.”" },
+      ],
+      symbolsRule: `<b>The rule:</b> ${frac("1", "<i>n</i>", "s-neutral")} Σ … reads “the average of …”. For w₁ use x₁ of every student, for w₂ use x₂.`,
+      parts: [
+        { key: "err", fig: "yes no sb", means: "The error of one sample. Its sign says which way that sample pulls.", depends: "the knobs and that sample" },
+        { key: "x", fig: "yes no", means: "How much this weight had to do with that sample's score.", depends: "the data" },
+        { key: "sum", fig: "sum sb", means: "All the pulls added up. Opposite pulls cancel.", depends: "every sample" },
+        { key: "mean", fig: "dw db", means: "Sum → average. So the size does not grow with the size of the dataset.", depends: "n" },
+        { key: "dw", fig: "dw", means: "The gradient for a weight.", depends: "all samples and the current knobs" },
+        { key: "db", fig: "db", means: "The gradient for the bias: the average error.", depends: "all samples and the current knobs" },
+      ],
+      buildSteps: [
+        { math: `${SYM.err} · ${SYM.x}`, caption: "The formula above: the pull of one sample on w." },
+        { math: `${SYM.L} = ${frac("1", "<i>n</i>", "s-neutral")} <span class="big s-neutral">Σ</span> ${SYM.L}<sub>i</sub>`, caption: "The loss of a dataset is the average loss of its samples." },
+        { math: `${SYM.dLdw} = ${frac("1", "<i>n</i>", "s-neutral")} <span class="big s-neutral">Σ</span> ${frac(`∂${SYM.L}<sub>i</sub>`, `∂${SYM.w}`)}`,
+          caption: `The slope of a sum is the sum of the slopes (<a href="../01-math-toolkit/01-04-derivatives.html">01-04</a>). So: average the pulls.`, step: 2, key: "sum" },
+        { math: `= ${frac("1", "<i>n</i>", "s-neutral")} <span class="big s-neutral">Σ</span> ( <span class="s-pred">p<sub>i</sub></span> − <span class="s-data">y<sub>i</sub></span> ) · <span class="s-data">x<sub>i</sub></span>`,
+          caption: "Put the one-sample formula in.", step: 3, key: "dw" },
+        { math: `${SYM.dLdb} = ${frac("1", "<i>n</i>", "s-neutral")} <span class="big s-neutral">Σ</span> ( <span class="s-pred">p<sub>i</sub></span> − <span class="s-data">y<sub>i</sub></span> )`,
+          caption: "For b the last link is 1, not x. So: the plain average error.", step: 4, key: "db" },
+        { math: `${frac("2", "<i>n</i>", "s-neutral")} <span class="big s-neutral">Σ</span> ( <span class="s-pred">ŷ<sub>i</sub></span> − <span class="s-data">y<sub>i</sub></span> ) · <span class="s-data">x<sub>i</sub></span>`,
+          caption: `Compare: linear regression (<a href="../00-big-picture/00-02-how-a-machine-learns.html">00-02</a>, <a href="02-01-linear-regression.html">02-01</a>). The same shape: prediction minus truth, times input, averaged.` },
+      ],
+      figure: { kind: "ladder", label: "The pulls of all students on w1 and on b, added up and averaged", digits: 3, data: () => pullsAt(LIVE.train.w, LIVE.train.b),
+        rows: [
+          { key: "yes", label: "passed: Σ", kind: "grad", unit: "sum", calc: (d) => d.sumYes, how: () => `the ${N_YES} who passed: Σ ( p − 1 ) · x₁` },
+          { key: "no", label: "failed: Σ", kind: "grad", unit: "sum", calc: (d) => d.sumNo, how: () => `the ${N_NO} who failed: Σ ( p − 0 ) · x₁` },
+          { key: "sum", label: `Σ all ${N}`, kind: "grad", unit: "sum", calc: (d, v) => v.yes + v.no, how: (d, v, t) => `${t(v.yes)} + ${t(v.no)}` },
+          { key: "dw", label: "∂L/∂w₁", kind: "grad", unit: "mean", total: true, calc: (d, v) => v.sum / d.count, how: (d, v, t) => `${t(v.sum)} ÷ ${N}` },
+          { key: "sb", label: "Σ ( p − y )", kind: "grad", calc: (d) => d.sumB, how: () => `all ${N} errors added up, without “· x”` },
+          { key: "db", label: "∂L/∂b", kind: "grad", unit: "mean", total: true, calc: (d, v) => v.sb / d.count, how: (d, v, t) => `${t(v.sb)} ÷ ${N}` },
+        ],
+        results: [{ token: "dw", label: "∂L/∂w₁", kind: "grad", digits: 3 }, { token: "db", label: "∂L/∂b", kind: "grad", digits: 3 }] },
+      steps: [
+        { stage: "yes", title: `The ${N_YES} students who passed`,
+          html: `For each of them y = 1, so p − y is negative: the model said less than 100%. Times x₁ (hours studied vs average), added up: <b class="s-grad">{yes}</b>. The knobs are those of “Train it live” below: w₁ = {w1|2}, b = {b|2}.` },
+        { stage: "no", title: `The ${N_NO} students who failed`, html: `For each of them y = 0, so p − y = p: positive. Times x₁, added up: <b class="s-grad">{no}</b>.` },
+        { stage: "sum", title: "Σ: all the pulls together",
+          html: `{yes} + {no|s} = <b class="s-grad">{sum}</b>. Students on the right side of the line pull weakly (p − y near 0). Students on the wrong side pull hard.` },
+        { stage: "dw", title: `÷ n: ${SYM.dLdw} = {dw}`,
+          html: `{sum} ÷ {count|0} = <b class="s-grad">{dw}</b>. The same number as in the gradient row of the table below. The update moves w₁ the other way: w₁ ← w₁ − η · {dw|s}.` },
+        { stage: "db", title: `The same for ${SYM.b}, without “· x”`,
+          html: `Σ ( p − y ) = {sb}. ÷ {count|0} = <b class="s-grad">{db}</b>. This is the average error. Plus = the model says “yes” too often overall, so b goes down.` },
+      ],
+      whatIf: [
+        { label: "At the trained model", set: { fn: () => pullsAt(BEST_2D.w, BEST_2D.b) }, step: 3,
+          html: `Both groups still pull: {yes} and {no|+}. But the pulls cancel: Σ = {sum}, so ∂L/∂w₁ = <b class="s-grad">{dw}</b>. A gradient of 0 does not mean “no errors”. It means the pulls are in balance.` },
+        { label: "All knobs at 0", set: { fn: () => pullsAt([0, 0], 0) }, step: 3,
+          html: `Every p is 0.5, so every student pulls with ±0.5 · x₁. Both groups pull the same way: {yes} and {no}. ∂L/∂w₁ = <b class="s-grad">{dw}</b>. Minus → the first step raises w₁: more study, more “yes”.` },
+        { label: "Knobs × 3 (too sure)", set: { fn: () => pullsAt(LIVE.train.w.map((value) => value * 3), LIVE.train.b * 3) }, step: 3,
+          html: `The same line, a sharper edge. Students on the right side now pull even less. Students on the wrong side pull with almost their full x₁. ∂L/∂w₁: {dw.before} → <b class="s-grad">{dw}</b>.` },
+      ],
+      whatIfReset: "Back to the training widget",
+      why: [
+        `<b>Why an average, not a sum?</b> So the step size does not depend on how many samples you have. 26 or 26 million: the same learning rate works.`,
+        `<b>Why do wrong samples dominate?</b> Their error p − y is big. Right and sure samples have an error near 0. Training spends its effort where the model is wrong.`,
+        `<b>Why does it stop?</b> Not when every sample is right. It stops when the pulls cancel.`,
+      ],
+      again: [
+        { href: "02-05-overfitting-and-regularization.html", label: "02-05 · Overfitting and regularization", note: "one more pull is added to this sum: the penalty that keeps weights small." },
+        { href: "../03-neural-networks/03-04-backpropagation.html", label: "03-04 · Backpropagation", note: "the same average, for every weight of a network." },
+        { href: "../03-neural-networks/03-05-training-loop-in-pytorch.html", label: "03-05 · Training loop in PyTorch", note: "there the average runs over one mini-batch at a time." },
+      ],
+    });
+
+    /* 6. Log-odds. The w and p sliders of the odds widget. */
+    const oddsAt = (w, p) => ({ w, p, q: 1 - p, mult: Math.exp(w), pct: 100 * p, rest: 100 * (1 - p) });
+    EX.odds = AiLab.explain($("odds-formula"), {
+      says: `Undo the sigmoid and you get the line back. <b>The line does not compute a probability. It computes the log of the odds.</b>`,
+      readAloud: [{ say: "log of", key: "log" }, { say: "p over one minus p", key: "odds" }, "equals", { say: "w times x plus b", key: "line" }, "equals", { say: "z", key: "z" }],
+      symbols: [
+        DICT.p,
+        { symbol: `1 − ${SYM.p}`, name: "the “no” probability", say: "one minus p", means: "The chance of “no”.", example: "Error rate = 1 − success rate." },
+        { symbol: SYM.odds, name: "the odds", say: "p over one minus p", key: "odds", means: "“Yes” per “no”. p = 0.8 → 0.8 ÷ 0.2 = 4: four passes for every fail.", example: "A ratio like hits : misses of a cache. 4 : 1 = 80% hit rate." },
+        DICT.log, DICT.w, DICT.x, DICT.b,
+        { ...DICT.z, name: "logit = log-odds", means: "The raw score of the line. Now you know its unit: log-odds." },
+      ],
+      symbolsRule: `<b>The rule:</b> “+” on the log-odds = “×” on the odds. Adding ${SYM.w} to ${SYM.z} multiplies the odds by ${SYM.exp(SYM.w)}.`,
+      parts: [
+        { key: "odds", fig: "odds", means: "How many times more likely “yes” is than “no”. From 0 to ∞. 1 = even.", depends: "only p" },
+        { key: "log", fig: "z", means: "Stretches the odds onto the whole number line: even → 0, unlikely → negative.", depends: "only the odds" },
+        { key: "line", fig: "z z1", means: "The plain line from Section 2.", depends: "w, b and x" },
+        { key: "w", fig: "z1", means: "What +1 on x adds to the log-odds.", depends: "training" },
+        { key: "z", fig: "z", means: "The logit. The same number, seen from both sides.", depends: "w, b and x" },
+      ],
+      buildSteps: [
+        { math: `${SYM.p} = ${frac("1", `1 + ${SYM.exp(`−${SYM.z}`)}`, "")}`, caption: "Section 2: the sigmoid." },
+        { math: `1 − ${SYM.p} = ${frac(SYM.exp(`−${SYM.z}`), `1 + ${SYM.exp(`−${SYM.z}`)}`, "")}`, caption: "The “no” share: the rest of the fraction." },
+        { math: `${SYM.odds} = ${frac("1", SYM.exp(`−${SYM.z}`), "")} = ${SYM.exp(SYM.z)}`, caption: "Divide one by the other. The bottoms cancel. The odds are simply e to the z.", step: 1, key: "odds" },
+        { math: `log ${SYM.odds} = ${SYM.z}`,
+          caption: `Take the log of both sides. Log undoes “e to the” (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>).`, step: 2, key: "log" },
+        { math: `= ${SYM.line}`, caption: "And z is the line. So the model is linear after all: in log-odds.", step: 2, key: "line" },
+        { math: `${SYM.x} + 1 &nbsp;⟹&nbsp; ${SYM.z} + ${SYM.w} &nbsp;⟹&nbsp; odds × ${SYM.exp(SYM.w)}`, caption: "One more unit of x adds w to z. Adding inside “e to the” is multiplying outside.", step: 4, key: "w" },
+      ],
+      figure: { kind: "ladder", label: "From a probability to odds to log-odds, one step of w, and back", digits: 2, data: () => oddsAt(LIVE.odds.w, LIVE.odds.p),
+        rows: [
+          { key: "p0", label: "p now", kind: "pred", unit: "p", calc: (d) => d.p, full: () => 1 },
+          { key: "odds", label: "odds", kind: "pred", unit: "odds", calc: (d) => d.p / d.q, how: (d, v, t) => `${t(d.p)} ÷ ${t(d.q)}` },
+          { key: "z", label: "log-odds z", kind: "neutral", unit: "z", calc: (d, v) => Math.log(v.odds), how: (d, v, t) => `log ${t(v.odds)}` },
+          { key: "z1", label: "z after +1 x", kind: "neutral", unit: "z", calc: (d, v) => v.z + d.w, how: (d, v, t) => `${t(v.z)} + w = ${t(v.z)} + ${t(d.w)}` },
+          { key: "odds1", label: "odds after", kind: "pred", unit: "odds", calc: (d, v) => Math.exp(v.z1), how: (d, v, t) => `e to the ${t(v.z1)}` },
+          { key: "p1", label: "p after", kind: "pred", unit: "p", total: true, calc: (d, v) => v.odds1 / (1 + v.odds1), how: (d, v, t) => `${t(v.odds1)} ÷ ( 1 + ${t(v.odds1)} )` },
+        ],
+        results: [{ token: "odds1", label: "odds after", kind: "pred" }, { token: "p1", label: "p after", kind: "pred" }] },
+      steps: [
+        { stage: "p0", title: "Start with a probability", html: `The widget below: ${SYM.p} = {p0}. Out of 100 such students, {pct|0} pass and {rest|0} fail.` },
+        { stage: "odds", title: "Odds: yes per no", html: `{p0} ÷ {q} = <b>{odds}</b>. Odds of 1 = even. Odds of 4 = “4 to 1”. Odds below 1 = “no” is more likely.` },
+        { stage: "z", title: `Take the log: ${SYM.z} = {z}`, html: `log {odds} = <b class="s-neutral">{z}</b>. This is the logit: exactly what w · x + b computes. Even odds → 0.` },
+        { stage: "z1", title: `One more unit of ${SYM.x}: ${SYM.z} + ${SYM.w}`,
+          html: `The line adds ${SYM.w} = {w|1} for every +1 on x: {z} + {w|s} = <b class="s-neutral">{z1}</b>. In log-odds a weight always has the same, plain effect.` },
+        { stage: "odds1", title: `Undo the log: odds × ${SYM.exp("w")}`,
+          html: `${SYM.exp("{z1}")} = <b>{odds1}</b>. That is the old odds times ${SYM.exp("w")}: {odds} × {mult} = {odds1}. Adding in log space = multiplying the odds.` },
+        { stage: "p1", title: `Back to a probability: {p1}`, html: `{odds1} ÷ ( 1 + {odds1} ) = <b class="s-pred">{p1}</b>. It was {p0}. The same numbers as in the widget below.` },
+      ],
+      whatIf: [
+        { label: "Start almost sure (p = 0.98)", set: { fn: (d) => oddsAt(d.w, 0.98) }, step: 5,
+          html: `The same factor on the odds, × {mult}: {odds} → {odds1}. But p only goes {p0} → <b class="s-pred">{p1|3}</b>. Near 0% and 100% the same weight moves p far less than near 50%.` },
+        { label: "A negative weight (w = −1.1)", set: { fn: (d) => oddsAt(-1.1, d.p) }, step: 5,
+          html: `${SYM.exp("−1.1")} = {mult}: a factor below 1. The odds shrink: {odds} → {odds1}. p: {p0} → <b class="s-pred">{p1}</b>. Negative weight = more x, less likely.` },
+        { label: "w = 0", set: { fn: (d) => oddsAt(0, d.p) }, step: 5,
+          html: `${SYM.exp("0")} = {mult|0}. The odds × 1: nothing changes. p stays <b class="s-pred">{p1}</b>. A weight of 0 = this input does not matter.` },
+        { label: "+2 on x", set: { fn: (d) => oddsAt(2 * d.w, d.p) }, step: 5,
+          html: `z gets w twice. The odds get × ${SYM.exp("w")} twice: × {mult} in total. Odds: {odds} → {odds1}. p: {p0} → <b class="s-pred">{p1}</b>.` },
+      ],
+      whatIfReset: "Back to the sliders",
+      why: [
+        `<b>Why odds, not p?</b> p is stuck between 0 and 1, so “add w” cannot work on p itself. Log-odds run from −∞ to +∞, just like a line.`,
+        `<b>Why is that useful?</b> A weight becomes one sentence: “+1 on x multiplies the odds by ${SYM.exp("w")}”. True at every starting point.`,
+        `<b>Why the name “logit”?</b> Logit = log-odds. Every raw score before a sigmoid or a softmax is one, also inside an LLM.`,
+      ],
+      again: [
+        { href: "02-06-train-val-test-and-metrics.html", label: "02-06 · Train / val / test and metrics", note: "a threshold on p is a threshold on z. Moving it trades precision for recall." },
+        { href: "../05-transformers/05-03-generating-text.html", label: "05-03 · Generating text", note: "an LLM outputs one logit per token. Temperature divides them before the softmax." },
+        { href: "../06-using-llms/06-01-text-classification.html", label: "06-01 · Text classification", note: "reading the weights of a classifier on embeddings." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

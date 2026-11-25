@@ -1,0 +1,1281 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>04-03 · From bag-of-words to contextual embeddings</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local extra colors (same hex and meaning as 01-02 and 04-02): the second text / vector of a pair, and "negative" */
+    :root { --vec2: #39c5cf; --neg: #d29922; }
+    .c-vec2 { --c: var(--vec2); } .s-vec2 { color: var(--vec2); font-weight: 700; }
+    .c-neg { --c: var(--neg); } .s-neg { color: var(--neg); font-weight: 700; }
+    .stage svg { user-select: none; -webkit-user-select: none; }
+    .calc { font: 14.5px/1.9 var(--mono); color: var(--text-dim); margin: 8px 0; overflow-wrap: anywhere; }
+    .calc b { font-size: 1.1rem; }
+    pre .k-data { color: var(--data); } pre .k-param { color: var(--param); } pre .k-pred { color: var(--pred); } pre .k-dim { color: var(--text-dim); }
+    /* Token chips (.toks .tok .tok-id, --tk0 … --tk5) are shared: TOKEN CHIPS in assets/style.css, AiLab.chip in assets/lab.js */
+    .toks.roomy { gap: 8px; margin: 8px 0; }
+    .tok.role-a { box-shadow: 0 0 0 2.5px var(--data); }
+    .tok.role-b { box-shadow: 0 0 0 2.5px var(--vec2); }
+    .tok.role-out { box-shadow: 0 0 0 2.5px var(--pred); }
+
+    /* vector cells */
+    .cells { display: inline-flex; gap: 4px; flex-wrap: wrap; vertical-align: middle; }
+    .cells i { font: 700 13.5px var(--mono); font-style: normal; min-width: 3.3em; padding: 4px 3px; text-align: center; border-radius: 6px;
+      color: var(--c, var(--data)); border: 1.5px solid var(--c, var(--data)); background: color-mix(in srgb, var(--c, var(--data)) 13%, transparent);
+      transition: box-shadow .2s, opacity .2s; }
+    .cells i.lit { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--data)) 40%, transparent); }
+    .cells i.empty { opacity: .3; }
+
+    /* 1. bag-of-words */
+    .textin { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 10px; align-items: center; margin: 8px 0; }
+    .textin label { font: 700 14px var(--mono); color: var(--c); }
+    .textin input { width: 100%; min-width: 0; font: 600 15px var(--mono); color: var(--text); background: var(--bg-sunken);
+      border: 1.5px solid var(--c); border-radius: 8px; padding: 8px 10px; }
+    .bow { width: auto; margin: 8px auto; font: 700 14px var(--mono); border-collapse: separate; border-spacing: 4px; }
+    .bow th, .bow td { text-align: center; padding: 5px 6px; border: 0; vertical-align: middle; }
+    .bow th { text-transform: none; letter-spacing: 0; font: 600 12.5px var(--mono); }
+    .bow th.row { text-align: right; color: var(--c); font-weight: 700; white-space: nowrap; }
+    .bow td { min-width: 2.6em; border-radius: 6px; color: var(--c); border: 1.5px solid var(--c); background: color-mix(in srgb, var(--c) 13%, transparent); }
+    .bow td.zero { opacity: .35; }
+
+    /* 2. tf-idf bars and 4. score bars */
+    .wbars { display: grid; gap: 5px; margin: 10px 0; }
+    .wbars > div { display: grid; grid-template-columns: var(--name, 5.5em) minmax(0, 1fr) 3.6em; gap: 8px; align-items: center; font: 13.5px var(--mono); }
+    .wbars .track { height: 12px; border-radius: 6px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .wbars .track i { display: block; height: 100%; background: var(--c, var(--data)); border-radius: 6px; transition: width .15s; }
+    .wbars b { text-align: right; color: var(--c, var(--data)); }
+    .wbars .note { color: var(--text-dim); }
+    .docs { display: grid; gap: 4px; margin: 8px 0; font: 14px var(--mono); }
+    .docs button { text-align: left; font: 600 13.5px var(--mono); }
+    .docs.static > div { padding: 4px 8px; color: var(--text-dim); }
+
+    /* 3. context mixing */
+    .wpt circle { fill: var(--neutral); stroke: var(--bg-sunken); stroke-width: 2; }
+    .wpt text { fill: var(--text); font: 600 14px var(--sans); paint-order: stroke; stroke: var(--bg-sunken); stroke-width: 4px; }
+    .wpt.small text { fill: var(--text-dim); font-size: 12px; }
+    .link { stroke-linecap: round; fill: none; opacity: .55; }
+    .static-dot { fill: none; stroke: var(--text); stroke-width: 2; stroke-dasharray: 4 4; }
+    .same { display: grid; gap: 6px; margin: 10px 0; }
+    .same > div { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+    /* 4. pooling */
+    .pool { display: grid; gap: 5px; margin: 8px 0; justify-content: center; }
+    .pool > div { display: grid; grid-template-columns: 5.6em auto; gap: 10px; align-items: center; }
+    .pool > div > span:first-child { text-align: right; font: 600 12.5px var(--mono); color: var(--text-dim); }
+    .pool hr { width: 100%; border: 0; border-top: 2px solid var(--line); margin: 2px 0; }
+    .scores { width: 100%; font: 13.5px var(--mono); }
+    .scores td, .scores th { padding: 6px 6px; vertical-align: middle; }
+    .scores .bar { display: inline-block; height: 10px; border-radius: 5px; background: var(--c); vertical-align: middle; min-width: 2px; }
+    .scores tr.best td:first-child { color: var(--text); font-weight: 700; }
+    .scores td:first-child { color: var(--text-dim); }
+
+    /* 5. encoder / decoder */
+    .arch { border: 2px solid var(--line); border-radius: var(--radius); padding: 12px 14px; background: var(--bg-raised); }
+    .arch h4 { margin-bottom: 0; }
+    .arch .kind { font: 600 12px var(--mono); color: var(--text-dim); text-transform: uppercase; letter-spacing: .06em; }
+    .arch .blocks { display: grid; gap: 4px; margin: 10px 0; }
+    .arch .blocks span { display: block; text-align: center; font: 600 12.5px var(--mono); padding: 5px; border-radius: 7px; border: 1.5px dashed var(--neutral);
+      color: var(--text-dim); background: color-mix(in srgb, var(--neutral) 9%, transparent); }
+    .arch .io { font: 12px var(--mono); color: var(--text-dim); margin: 6px 0 2px; }
+    .arch .toks { min-height: 30px; }
+
+    @media (max-width: 640px) {
+      .cells i { font-size: 12px; min-width: 2.9em; }
+      .bow { font-size: 12.5px; border-spacing: 2px; } .bow td { min-width: 2.2em; padding: 4px 3px; } .bow th { font-size: 11.5px; padding: 4px 2px; }
+      .wpt text { font-size: 19px; } .wpt.small text { font-size: 16px; }
+      .pool > div { grid-template-columns: 4.4em auto; gap: 6px; }
+      /* phones: the pipeline boxes stack, arrows point down (no dangling → at a line end) */
+      .flow.stack-sm { flex-direction: column; flex-wrap: nowrap; gap: 2px; }
+      .flow.stack-sm .arrow { font-size: 0; line-height: 1; }
+      .flow.stack-sm .arrow::after { content: "↓"; font-size: 20px; }
+    }
+
+    /* Added: shape reader, uses of contextual vectors */
+    .shp2 { display: grid; gap: 8px; justify-items: center; padding: 10px 4px; }
+    .shp2-row { display: flex; gap: 8px; padding: 6px 8px; border: 2px solid transparent; border-radius: 10px; justify-content: center; max-width: 100%; }
+    .shp2-tok { display: grid; gap: 4px; justify-items: center; }
+    .shp2-tok i { display: block; width: 26px; height: 54px; border-radius: 5px; border: 1.5px solid var(--pred); background: repeating-linear-gradient(to bottom, color-mix(in srgb, var(--pred) 55%, transparent) 0 4px, transparent 4px 7px); }
+    .shp2-tok small { font: 11px var(--mono); color: var(--text-dim); }
+    .shp2-shape { font: 700 18px var(--mono); } .shp2-shape b { padding: 0 3px; border-radius: 4px; }
+    .hi-0 .shp2-row, .hi-batch .shp2-row { border-color: var(--neutral); } .hi-0 .d0, .hi-batch .d0 { background: var(--neutral); color: #0d1117; }
+    .hi-1 .shp2-tok .tok { outline: 2px solid var(--data); outline-offset: 2px; } .hi-1 .d1, .hi-batch .d1 { background: var(--data); color: #0d1117; }
+    .hi-2 .shp2-tok i { box-shadow: 0 0 0 3px color-mix(in srgb, var(--pred) 40%, transparent); } .hi-2 .d2 { background: var(--pred); color: #0d1117; }
+    .use-ner { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; padding: 12px 0; }
+    .use-ner > div { display: grid; gap: 5px; justify-items: center; }
+    .use-vec { display: block; width: 22px; height: 30px; border-radius: 4px; border: 1.5px solid var(--line); opacity: .25; transition: opacity .3s, border-color .3s, background .3s; }
+    .use-vec.static { opacity: 1; border-color: var(--data); background: color-mix(in srgb, var(--data) 30%, transparent); }
+    .use-vec.ctx { opacity: 1; border-color: var(--pred); background: repeating-linear-gradient(to bottom, color-mix(in srgb, var(--pred) 55%, transparent) 0 4px, transparent 4px 7px); }
+    .use-lab { font: 700 12px var(--mono); color: var(--pred); min-height: 16px; } .use-lab.o { color: var(--text-dim); }
+    .use-sum { display: grid; gap: 6px; padding: 10px 0; }
+    .use-sum > div { display: grid; grid-template-columns: minmax(0, 1fr) 22px 150px; gap: 10px; align-items: center; padding: 4px 8px; border-radius: 8px; border: 1.5px solid transparent; transition: opacity .3s, border-color .3s; }
+    .use-sum > div.keep { border-color: var(--pred); } .use-sum > div.drop { opacity: .35; }
+    .use-sum .use-vec { height: 22px; }
+    .use-score { display: grid; grid-template-columns: minmax(0, 1fr) 2.6em; gap: 6px; align-items: center; font: 700 12.5px var(--mono); min-height: 14px; }
+    .use-score .track { height: 10px; border-radius: 5px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; } .use-score .track i { display: block; height: 100%; background: var(--pred); }
+    .use-img .off { opacity: .2; } .use-img .box, .use-img .arrow { transition: opacity .3s; }
+    @media (max-width: 640px) { .shp2-row { gap: 3px; padding: 6px 3px; } .shp2-tok .tok { font-size: 10.5px; padding: 2px 3px; } .use-sum > div { grid-template-columns: minmax(0, 1fr) 18px 84px; gap: 6px; font-size: 14px; } .shp2-tok i { width: 20px; height: 40px; } }
+
+    /* Formula explainers: page-local figures (stageFig) */
+    .xf { display: grid; gap: 6px; padding: 8px 6px; font: 13px var(--mono); }
+    .xf [data-fig] { transition: opacity .15s; }
+    .xf.ex-dim [data-fig]:not(.ex-glow) { opacity: .22; }
+    .xf-row { display: grid; grid-template-columns: var(--name, 7.5em) minmax(0, 1fr) var(--numw, 9em); gap: 8px; align-items: center; }
+    .xf-row .name { color: var(--text-dim); overflow-wrap: anywhere; } .xf-row > b { color: var(--c, var(--text)); font-weight: 700; overflow-wrap: anywhere; }
+    .xf-row .track { height: 12px; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+    .xf-row .track i { display: block; height: 100%; background: var(--c, var(--data)); border-radius: 6px; transform-origin: left center; }
+    .xf-row.win > b, .xf-row.win .name { color: var(--pred); } .xf-row.cut { opacity: .45; }
+    .xf-grow .track i { animation: xf-grow .6s ease-out both; }
+    @keyframes xf-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+    .xf-line { min-height: 20px; color: var(--text-dim); overflow-wrap: anywhere; } .xf-line b { color: var(--text); }
+    .xf-h { font: 700 12px var(--mono); color: var(--text-dim); text-transform: uppercase; letter-spacing: .05em; }
+    .xf .toks { flex-wrap: wrap; }
+    .xf .tok.hit { outline: 2px solid var(--pred); outline-offset: 1px; }
+    @media (max-width: 640px) { .xf { font-size: 12px; } .xf-row { grid-template-columns: var(--name-sm, 5.2em) minmax(0, 1fr) var(--numw-sm, 6.6em); gap: 5px; } }
+    /* 4. the encode scene: its detail box (code) */
+    .stcode { color: var(--text); } .stcode .cm { color: var(--text-dim); }   /* .bad: shared (style.css, SCENE) */
+    /* 1. whitespace split · 4. levels of embeddings */
+    .wsplit { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.3fr); gap: 8px 10px; align-items: center; font: 14px var(--mono); margin: 6px 0; }
+    .wsplit .raw { overflow-wrap: anywhere; } .wsplit .arrow { color: var(--text-dim); font-size: 12.5px; white-space: nowrap; }
+    .levels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 8px 0; }
+    .levels .box { text-align: left; } .levels .box small { display: block; margin-top: 4px; } .levels .box small b { display: inline; font-size: inherit; }
+    @media (max-width: 640px) { .wsplit { grid-template-columns: minmax(0, 1fr); gap: 3px; margin-bottom: 12px; } .levels { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="04-01-tokenization.html">04-01 Tokens</a>
+  <a href="04-02-word-embeddings.html">04-02 Word vectors</a>
+  <a href="04-03-from-bag-of-words-to-contextual-embeddings.html">04-03 Contextual</a>
+  <a href="04-04-the-llm-landscape.html">04-04 Landscape</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 04 · Lesson 03 · ~40 min</span>
+  <h1>From bag-of-words to contextual embeddings</h1>
+  <p class="lede">Three ways to turn text into vectors, in the order history found them: <b>count</b> the words, give each word <b>one learned vector</b>,
+    then let each vector <b>change with its sentence</b>. Each step fixes a flaw of the one before. The last step is what an LLM does.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">text, counts, vectors (data) · sentence A</span>
+    <span class="chip c-vec2">sentence B · the second vector of a pair</span>
+    <span class="chip c-param">learned weights (the model)</span>
+    <span class="chip c-pred">similarity score · output</span>
+    <span class="chip c-neg">low / negative score</span>
+    <span class="chip c-neutral">settings (α, IDF strength) and computed mixing weights</span>
+    <span class="chip c-loss">error: text cut off, vectors that do not match (section 4)</span>
+    <span class="chip">token chips <span class="toks"><span class="tok">6</span><span class="tok">co</span><span class="tok">lo</span><span class="tok">rs</span><span class="tok">in</span><span class="tok">turn</span></span> as in 04-01</span>
+  </div>
+
+  <!-- ─────────────────────────────── 1. Bag-of-words -->
+  <h2 id="bow">1. Bag-of-words: just count</h2>
+  <p>The oldest trick. Split the text into words. Collect every unique word into a <b>vocabulary</b>. A text becomes a vector of <b>counts</b>: one slot per vocabulary word.</p>
+  <div class="card">
+    <div class="textin">
+      <label class="c-data" for="bw-a">A</label><input class="c-data" id="bw-a" type="text" autocomplete="off" spellcheck="false" aria-label="Sentence A">
+      <label class="c-vec2" for="bw-b">B</label><input class="c-vec2" id="bw-b" type="text" autocomplete="off" spellcheck="false" aria-label="Sentence B">
+    </div>
+    <div class="btn-row pick" id="bw-pick">
+      <span class="muted small">Try:</span>
+      <button data-bw="0">who bit whom?</button>
+      <button data-bw="1">two different texts</button>
+      <button data-bw="2">same meaning, other words</button>
+      <button id="bw-reset">↺ Reset</button>
+    </div>
+    <p class="muted small" style="margin:2px 0">Vocabulary = every unique word of A and B, in order of first appearance. Or type your own text.</p>
+    <div class="table-scroll"><table class="bow" id="bw-table"></table></div>
+    <p class="calc" id="bw-calc"></p>
+    <p class="status" id="bw-status"></p>
+  </div>
+  <div class="card" id="whitespace">
+    <div class="sub-h">Step 1 in detail: "split into words" = split on whitespace</div>
+    <p class="small">The simplest tokenizer: cut at every space. Each piece is one token. In Python: <code>text.split()</code>. It is the most common way to do this first step, and it has a weak spot.</p>
+    <div class="wsplit">
+      <span class="raw s-data">the dog bites the man</span><span class="arrow">split on " " →</span>
+      <span class="toks"><span class="tok">the</span><span class="tok">dog</span><span class="tok">bites</span><span class="tok">the</span><span class="tok">man</span></span>
+      <span class="raw s-data">狗咬了那个人</span><span class="arrow">split on " " →</span>
+      <span class="toks"><span class="tok unk">狗咬了那个人</span></span>
+    </div>
+    <p class="small muted" style="margin-bottom:0"><b>The book's caveat:</b> some languages, like <b>Mandarin</b>, put no whitespace around words. The whole sentence stays one "word", and the vocabulary fills with whole sentences.
+      (The Chinese line is the same sentence, added here as the example.) Subword tokenizers fix this by learning the pieces from data: <a href="04-01-tokenization.html">04-01</a>. The widget above also lowercases and drops punctuation.</p>
+  </div>
+  <div class="grid">
+    <div class="card"><h4>Flaw 1: word order is gone</h4>
+      "the dog bites the man" and "the man bites the dog" give the <b>same vector</b>. The text went into a bag and was shaken. Who did what to whom is lost.</div>
+    <div class="card"><h4>Flaw 2: no meaning</h4>
+      "puppy" and "dog" are different slots, as unrelated as "puppy" and "server". It is one-hot vectors added up (04-02, section 2). Two texts with the same meaning and no shared word score 0.</div>
+    <div class="card"><h4>Flaw 3: huge and mostly zeros</h4>
+      One slot per vocabulary word: 50,000 slots, a handful non-zero. A <b>sparse</b> vector.</div>
+  </div>
+  <div class="callout why">
+    <strong>Still useful</strong>
+    Counting is fast, needs no training and is easy to explain. Backend view: it is <code>GROUP BY word, COUNT(*)</code> per document, the core of classic keyword search.
+    The book calls anything that turns text into vectors a <b>representation model</b>. Bag-of-words is the first one, and it comes back in ch 5 next to modern models.
+  </div>
+
+  <!-- ─────────────────────────────── 2. TF-IDF -->
+  <h2 id="tfidf">2. TF-IDF: not every word counts the same</h2>
+  <p>Raw counts are ruled by "the" and "is". Fix: turn each count <b>down</b> when the word appears in almost every document.</p>
+  <div class="formula" id="tfidf-formula">
+    <span class="eq"><span data-sym="w">tf-idf(<span class="s-data">t</span>, <span class="s-data">d</span>)</span> = <span data-sym="tf"><span class="s-data">tf</span>(t, d)</span></span>
+    <span class="eq cont">&nbsp;× <span data-sym="ln">ln</span> <span class="frac"><span class="s-neutral" data-sym="N">N</span><span data-sym="df"><span class="s-data">df</span>(t)</span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">tf(t, d)</dt><dd><b>term frequency</b>: how often word t appears in document d. The bag-of-words count.</dd>
+    <dt class="s-data">df(t)</dt><dd><b>document frequency</b>: in how many documents word t appears at all.</dd>
+    <dt class="s-neutral">N</dt><dd>the number of documents.</dd>
+    <dt>ln(N / df)</dt><dd><b>inverse document frequency (IDF)</b>. In every document → ln(1) = <b>0</b>. In one document only → the biggest value.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <p class="muted small" style="margin-bottom:2px">Four documents. Pick one.</p>
+        <div class="docs pick" id="tf-docs"></div>
+        <div class="controls"><div id="tf-strength"></div></div>
+        <p class="status" id="tf-status"></p>
+        <div class="btn-row"><button class="primary" id="tf-play">▶ Slide 0 → 1</button><button id="tf-reset">↺ Reset</button></div>
+      </div>
+      <div>
+        <h4>Weight of each word in this document</h4>
+        <div class="wbars" id="tf-bars"></div>
+        <p class="muted small" id="tf-note"></p>
+      </div>
+    </div>
+  </div>
+  <div class="callout why">
+    <strong>Ops view: signal versus noise</strong>
+    A log line that shows up in every request tells you nothing. The line that shows up in one failing pod is the signal. IDF is that instinct as a formula.
+    (scikit-learn uses a smoothed variant, <code>ln((1+N)/(1+df)) + 1</code>, so no weight is exactly 0. Same idea.)
+    TF-IDF is still a bag: order and meaning are still lost.
+  </div>
+
+  <!-- ─────────────────────────────── 3. Static → contextual -->
+  <h2 id="contextual">3. One word, one vector? The "bank" problem</h2>
+  <p>word2vec (04-02) fixed meaning: similar words get close vectors. But the table has <b>one row per word</b>. The lookup never looks at the sentence.
+    Such embeddings are called <b>static</b>.</p>
+  <div class="card">
+    <div class="same">
+      <div><span class="toks" id="st-s1"></span></div>
+      <div><span class="muted small">static vector of "bank":</span> <span id="st-v1"></span></div>
+      <div><span class="toks" id="st-s2"></span></div>
+      <div><span class="muted small">static vector of "bank":</span> <span id="st-v2"></span></div>
+    </div>
+    <p class="status bad">Same token ID → same row → the same vector. River side or money house? The vector cannot say. It sits halfway between both meanings.</p>
+  </div>
+
+  <p>The fix: start from the static vector, then <b>mix in the neighbors</b>. Now the same token gets a different vector in each sentence: a <b>contextualized embedding</b>.</p>
+  <div class="card" data-anim style="--stagger: .4s">
+    <div class="flow stack-sm">
+      <div class="box c-data a" style="--i:0"><b>token IDs</b><small>04-01</small></div>
+      <span class="arrow a" style="--i:1">→</span>
+      <div class="box c-data a" style="--i:1"><b>static embeddings</b><small>table lookup, 04-02<br>one vector per token</small></div>
+      <span class="arrow a" style="--i:2">→</span>
+      <div class="box c-param a" style="--i:2"><b>language model</b><small>layers that mix<br>the vectors (Module 05)</small></div>
+      <span class="arrow a" style="--i:3">→</span>
+      <div class="box c-pred a" style="--i:3"><b>contextual embeddings</b><small>still one vector per token,<br>now aware of the sentence</small></div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+
+  <h3>A toy version of the mixing</h3>
+  <div class="formula" id="mix-formula">
+    <span class="eq"><span data-sym="c"><span class="s-pred">c</span><sub>bank</sub></span> = (1 − <span class="s-neutral" data-sym="alpha">α</span>) <span data-sym="x"><span class="s-data">x</span><sub>bank</sub></span></span>
+    <span class="eq cont">&nbsp;+ <span class="s-neutral" data-sym="alpha">α</span> <span data-sym="ctx"><span class="big s-neutral">Σ</span><sub class="s-neutral">j</sub> <span class="s-neutral">w<sub>j</sub></span> <span class="s-data">x<sub>j</sub></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt><span class="s-data">x</span><sub>bank</sub></dt><dd>the static vector of "bank": the row from the table. The same in every sentence.</dd>
+    <dt class="s-data">x<sub>j</sub></dt><dd>the static vectors of the <b>other</b> words in this sentence.</dd>
+    <dt class="s-neutral">w<sub>j</sub></dt><dd>how much neighbor j counts. The weights add up to 1, so the sum is a <b>weighted average</b>.</dd>
+    <dt class="s-neutral">α</dt><dd>how much context to mix in. 0 = ignore the sentence (static). 1 = only the neighbors.</dd>
+    <dt><span class="s-pred">c</span><sub>bank</sub></dt><dd>the <b>contextual</b> vector of "bank" in this sentence.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="cx-svg" role="img" aria-label="The vector of bank in two sentences moves toward river in one and toward loan in the other"></svg>
+        <p class="stage-caption"><span class="s-data">●</span> bank in sentence A · <span class="s-vec2">●</span> bank in sentence B · ◌ the static vector. Line thickness = weight w<sub>j</sub>.</p></div>
+      <div>
+        <div class="btn-row pick" id="cx-pick">
+          <button data-cx="sim" aria-pressed="true">weights from similarity</button>
+          <button data-cx="flat">all neighbors equal</button>
+        </div>
+        <div class="controls"><div id="cx-alpha"></div></div>
+        <p class="calc" id="cx-calc"></p>
+        <p class="status" id="cx-status"></p>
+        <div class="btn-row"><button class="primary" id="cx-play">▶ Mix in the context</button><button id="cx-reset">↺ Reset</button></div>
+      </div>
+    </div>
+    <div class="pair">
+      <div><h4><span class="s-data">A</span> · weights w<sub>j</sub> for "bank"</h4><div class="wbars c-data" id="cx-w1"></div></div>
+      <div><h4><span class="s-vec2">B</span> · weights w<sub>j</sub> for "bank"</h4><div class="wbars c-vec2" id="cx-w2"></div></div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Split one word into two meanings</strong>
+    <ol>
+      <li>α = 0: both "bank" points sit on the static vector. Cosine between them = 1.</li>
+      <li>Press <b>Mix in the context</b>. In A, "bank" drifts to <b>river</b>. In B, it drifts to <b>loan</b>. The cosine between the two drops.</li>
+      <li>Choose <b>all neighbors equal</b>. Filler words ("the", "on", "my") now pull as hard as "river". The two meanings separate less.</li>
+      <li>Back to <b>weights from similarity</b>: w<sub>j</sub> = softmax of the dot products x<sub>bank</sub> · x<sub>j</sub> (01-06). Related words get the big weights.</li>
+    </ol>
+  </div>
+  <div class="callout warn">
+    <strong>This is a toy preview of attention (Module 05)</strong>
+    "Look at the other tokens, decide how much each one matters, take the weighted average" is the heart of <b>attention</b>.
+    What is missing here: a real model <b>learns</b> how to score the neighbors (extra weight matrices), does this for <b>every</b> token at once, repeats it in many layers,
+    knows word <b>positions</b>, and works in hundreds of dimensions. The fixed α and the hand-made 2-D vectors are only for the picture.
+  </div>
+  <h3 id="deberta">The same in real code: token embeddings from DeBERTa</h3>
+  <p>The book makes contextual vectors with a small, strong model: <b>DeBERTa v3</b> (xsmall). Six lines:</p>
+  <pre><code>from transformers import AutoModel, AutoTokenizer      <span class="k-dim"># the book's ch 2 example</span>
+
+tokenizer = AutoTokenizer.from_pretrained("microsoft/deberta-base")       <span class="k-dim"># ① load a tokenizer</span>
+model = AutoModel.from_pretrained("microsoft/deberta-v3-xsmall")          <span class="k-dim"># ② load a language model</span>
+<span class="k-data">tokens</span> = tokenizer('Hello world', return_tensors='pt')                    <span class="k-dim"># ③ tokenize the sentence</span>
+<span class="k-pred">output</span> = model(**<span class="k-data">tokens</span>)[0]                                               <span class="k-dim"># ④ process the tokens</span>
+
+<span class="k-pred">output</span>.shape                          <span class="k-dim"># ⑤ torch.Size([1, 4, 384])</span>
+
+for token in <span class="k-data">tokens</span>['input_ids'][0]:    <span class="k-dim"># ⑥ what are the 4 tokens?</span>
+    print(tokenizer.decode(token))    <span class="k-dim">#    [CLS]   Hello   world   [SEP]</span></code></pre>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>Call</th><th>What it does</th></tr>
+    <tr><td>②</td><td><code>AutoModel.from_pretrained(name)</code></td><td>Loads the model <b>body</b> only: embeddings + Transformer layers, no task head. Its output is vectors.
+      (<code>AutoModelForCausalLM</code> in <a href="../05-transformers/05-03-generating-text.html">05-03</a> = the same body + a head that predicts the next token.)</td></tr>
+    <tr><td>③</td><td><code>tokenizer(text, return_tensors='pt')</code></td><td>Text → a dict of PyTorch tensors: <code>input_ids</code> (the IDs, shape [1, 4]) and <code>attention_mask</code> (1 = real token, 0 = padding).</td></tr>
+    <tr><td>④</td><td><code>model(**tokens)</code></td><td><code>**</code> unpacks the dict into keyword arguments: <code>model(input_ids=…, attention_mask=…)</code>. One forward pass (03-03).</td></tr>
+    <tr><td>④</td><td><code>[0]</code></td><td>The first item of the model's output = <code>.last_hidden_state</code>: the vectors after the <b>last</b> layer. These are the contextual embeddings.</td></tr>
+    <tr><td>⑥</td><td><code>tokenizer.decode(token)</code></td><td>One ID → its text (04-01). It shows that the tokenizer wrapped the two words in <span class="tok special">[CLS]</span> and <span class="tok special">[SEP]</span>: that is why there are 4 vectors, not 2.</td></tr>
+  </table></div>
+
+  <div class="card" id="shape-card">
+    <div class="sub-h">Read the shape: <code>torch.Size([1, 4, 384])</code></div>
+    <div class="btn-row pick" id="shape-picks">
+      <button data-dim="0">1 · batch</button>
+      <button data-dim="1">4 · tokens</button>
+      <button data-dim="2">384 · numbers per token</button>
+      <button data-dim="batch">what if: 2 texts</button>
+      <button data-dim="reset">↺ Reset</button>
+    </div>
+    <div class="shape-fig" id="shape-fig"></div>
+    <p class="status" id="shape-status"></p>
+  </div>
+  <pre><code><span class="k-dim"># print(output): the raw output of a language model. Every LLM application is built on tensors like this.</span>
+tensor([[[-3.3060, -0.0507, -0.1098,  ..., -0.1704, -0.1618,  0.6932],     <span class="k-dim"># [CLS]</span>
+         [ 0.8918,  0.0740, -0.1583,  ...,  0.1869,  1.4760,  0.0751],     <span class="k-dim"># Hello</span>
+         [ 0.0871,  0.6364, -0.3050,  ...,  0.4729, -0.1829,  1.0157],     <span class="k-dim"># world</span>
+         [-3.1624, -0.1436, -0.0941,  ..., -0.0290, -0.1265,  0.7954]]],   <span class="k-dim"># [SEP]</span>
+       grad_fn=&lt;NativeLayerNormBackward0&gt;)</code></pre>
+  <p class="small muted"><code>grad_fn=…</code>: the tensor remembers how it was computed, so backprop could run through it (03-05). <code>LayerNorm</code> is the last operation of the model (<a href="../05-transformers/05-02-multi-head-attention-and-transformer-block.html">05-02</a>).
+    Inside the model, step one was the table lookup of 04-02: IDs → static vectors. Everything after that mixes in context.</p>
+  <div class="callout warn">
+    <strong>One thing to do differently in your own code</strong>
+    The book's listing loads the tokenizer from <code>deberta-base</code> and the model from <code>deberta-v3-xsmall</code>: two different repositories with different vocabularies.
+    It runs, and it shows the shapes, which is the point of the example. But 04-01's rule holds: a model only understands the IDs of <b>its own</b> tokenizer.
+    Normally you pass the <b>same name</b> to both <code>from_pretrained</code> calls.
+  </div>
+
+  <h3 id="uses">What contextual vectors are used for</h3>
+  <p>The book names three uses. One vector per token, aware of its sentence, is the raw material for all of them.</p>
+  <div class="card" id="use-card">
+    <div class="btn-row pick" id="use-picks">
+      <button data-use="ner">named-entity recognition</button>
+      <button data-use="sum">extractive summarization</button>
+      <button data-use="img">image generation</button>
+    </div>
+    <div id="use-stage"></div>
+    <p class="status" id="use-status"></p>
+    <div class="btn-row">
+      <button class="primary" id="use-play">▶ Play</button>
+      <button id="use-step">Step ×1</button>
+      <button id="use-reset">↺ Reset</button>
+    </div>
+    <p class="stage-caption">Hand-made toy numbers, to show the mechanism. The book only names these uses; a real system runs a trained model.</p>
+  </div>
+
+
+  <!-- ─────────────────────────────── 4. Sentence embeddings -->
+  <h2 id="sentence">4. One vector for a whole sentence</h2>
+  <p>A model gives one vector <b>per token</b>. Search, clustering and classification want one vector <b>per text</b>. Two common ways to get it:</p>
+  <div class="card" id="levels">
+    <div class="sub-h">Levels of embeddings: what does one vector stand for?</div>
+    <div class="levels">
+      <div class="box c-param"><b>word / token</b><small>one vector per word or token.<br><b>word2vec</b> makes these, and only these (<a href="04-02-word-embeddings.html">04-02</a>). Contextual token vectors: section 3.</small></div>
+      <div class="box c-pred"><b>sentence</b><small>one vector for a whole sentence.<br><code>SentenceTransformer.encode</code>, below.</small></div>
+      <div class="box c-data"><b>document</b><small>one vector for a whole text.<br><b>Bag-of-words</b> is this level: one count vector per document (section 1). Sentence models work here too, up to their token limit.</small></div>
+    </div>
+    <p class="small muted" style="margin-bottom:0">The book's point (ch 1, "Types of Embeddings"): embeddings exist at different levels of abstraction, and you pick the level the task needs.
+      It uses them for classification (<a href="../06-using-llms/06-01-text-classification.html">06-01</a>), clustering (<a href="../06-using-llms/06-02-clustering-and-topic-modeling.html">06-02</a>) and semantic search and RAG (<a href="../06-using-llms/06-05-semantic-search-and-rag.html">06-05</a>).
+      This section moves from the token level to the sentence level.</p>
+  </div>
+  <div class="pair">
+    <div class="card" style="margin:0">
+      <h4>Mean pooling: average the token vectors</h4>
+      <div class="formula sm" id="pool-formula"><span class="s-pred" data-sym="s">s</span> = <span class="frac" data-sym="n"><span>1</span><span class="s-neutral">n</span></span> <span data-sym="sum"><span class="big s-neutral">Σ</span><sub class="s-neutral">i</sub></span> <span class="s-data" data-sym="c">c<sub>i</sub></span></div>
+      <p class="small muted" style="margin:0"><span class="s-data">c<sub>i</sub></span> = contextual vector of token i (the output of section 3 is the input here, so it is blue) · <span class="s-neutral">n</span> = number of tokens · <span class="s-pred">s</span> = the sentence vector. Average each column (01-01).</p>
+    </div>
+    <div class="card" style="margin:0">
+      <h4>A summary token: [CLS]</h4>
+      <div class="toks" style="margin:10px 0"><span class="tok special role-out">[CLS]</span><span class="tok tk0">restart</span><span class="tok tk1">the</span><span class="tok tk2">pod</span><span class="tok special">[SEP]</span></div>
+      <p class="small muted" style="margin:0">BERT-style models put an extra token in front. After the mixing, <b>its</b> contextual vector has seen every word. Use that one vector as the summary.</p>
+    </div>
+  </div>
+  <div class="card">
+    <div class="pool" id="mp-rows"></div>
+    <p class="calc center" id="mp-calc"></p>
+    <div class="btn-row" style="justify-content:center">
+      <button class="primary" id="mp-play">▶ Pool</button>
+      <button id="mp-step">Step ×1</button>
+      <button id="mp-reset">↺ Reset</button>
+    </div>
+  </div>
+
+  <h3>Compare sentences: cosine again</h3>
+  <p>Two sentence vectors, one cosine similarity (01-02; formula and explainer in <a href="04-02-word-embeddings.html#cosine">04-02</a>). Here: toy 4-D word vectors, mean-pooled. Next to it, the bag-of-words score from section 1.</p>
+  <div class="card">
+    <div class="btn-row pick" id="ss-pick">
+      <span class="muted small">Query:</span>
+      <button data-ss="0" aria-pressed="true">the puppy naps</button>
+      <button data-ss="1">the database crashed</button>
+      <button data-ss="2">feed the kitten</button>
+      <button id="ss-reset">↺ Reset</button>
+    </div>
+    <div class="table-scroll"><table class="scores" id="ss-table"></table></div>
+    <p class="status" id="ss-status"></p>
+  </div>
+  <div class="callout warn">
+    <strong>Honest notes</strong>
+    Averaging <b>static</b> vectors is still a bag: "dog bites man" and "man bites dog" average to the same vector. Real text-embedding models pool <b>contextual</b> vectors, so order and context are inside.
+    The best ones are trained for exactly this job: similar sentences close, different ones apart (contrastive training, like word2vec's pairs; book ch 10).
+    The code for that is next.
+  </div>
+  <h3 id="st-code">In code: sentence-transformers</h3>
+  <p>The book uses the <code>sentence-transformers</code> package: one object that does tokenizer → model → pooling for you.</p>
+  <pre><code>from sentence_transformers import SentenceTransformer
+
+model = SentenceTransformer("sentence-transformers/all-mpnet-base-v2")    <span class="k-dim"># load model</span>
+<span class="k-pred">vector</span> = model.encode("Best movie ever!")                                 <span class="k-dim"># text → one vector</span>
+<span class="k-pred">vector</span>.shape                                                              <span class="k-dim"># (768,)</span></code></pre>
+  <p>Inside that one <code>encode</code> call is a chain of parts. Step through it. Then break it twice.</p>
+  <div class="card">
+    <div id="st-scene"></div>
+    <p class="muted small" style="margin-bottom:0">Model facts: all-mpnet-base-v2 has 12 layers, 768 dimensions and a 384-token limit. "Best movie ever!" is 6 tokens: 4 pieces plus the 2 special tokens.
+      <b>Illustrative</b>: the 1,500-token runbook. Not in the book: steps 6 to 9 (the book runs only the short example); they are the two ways this call most often goes wrong.</p>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>Piece</th><th>What it is</th></tr>
+    <tr><td><code>SentenceTransformer(name)</code></td><td>Downloads a model trained <b>for sentence embeddings</b> and wires up the chain above. Like <code>transformers</code>, it loads public models from the Hub by name.</td></tr>
+    <tr><td><code>.encode(text)</code></td><td>One string → a 1-D NumPy array. A <b>list</b> of n strings → an array of shape <code>(n, 768)</code>: one row per text.</td></tr>
+    <tr><td><code>(768,)</code></td><td>The dimension belongs to the model, not to the text. A 3-word review and a full page both give 768 numbers. (Longer inputs than the model's limit, 384 tokens here, are cut off.)</td></tr>
+  </table></div>
+  <p class="small muted">Labeled substitution: the book uses <code>all-mpnet-base-v2</code> (768-D, about 420 MB). This course's labs use the smaller <code>all-MiniLM-L6-v2</code> (384-D, about 88 MB): the same call, <code>vector.shape</code> is then <code>(384,)</code>.
+    How to choose an embedding model: <a href="../06-using-llms/06-01-text-classification.html">06-01</a>.</p>
+  <div class="callout why">
+    <strong>Where this goes: semantic search (Module 06)</strong>
+    Embed every document once and store the vectors. Embed the query. Return the documents with the highest cosine. No shared keyword needed.
+    That is the retrieval half of RAG.
+  </div>
+
+  <!-- ─────────────────────────────── 5. History -->
+  <h2 id="history">5. The road to LLMs</h2>
+  <div class="card" data-anim style="--stagger: .5s">
+    <ul class="timeline">
+      <li class="a" style="--i:0"><span class="year">1950s → 2000s</span><h4>Bag-of-words</h4><p>Count words. No meaning, no order. Sparse vectors.</p></li>
+      <li class="a" style="--i:1"><span class="year">2013</span><h4>word2vec</h4><p>Dense embeddings learned from neighbors. Meaning, but <b>static</b>: one vector per word.</p></li>
+      <li class="a" style="--i:2"><span class="year">2014</span><h4>Attention, on top of RNNs</h4><p>RNNs read a sentence one token at a time (encode), then write one out (decode). <b>Attention</b> lets the decoder look back at every input word instead of one squeezed context vector. Context at last, but sequential and slow to train. Pictures: <a href="../05-transformers/05-02-multi-head-attention-and-transformer-block.html#rnn">the two RNNs</a>, <a href="../05-transformers/05-02-multi-head-attention-and-transformer-block.html#bottleneck">the bottleneck</a>, <a href="../05-transformers/05-02-multi-head-attention-and-transformer-block.html#rnn-attention">attention</a> (05-02).</p></li>
+      <li class="a" style="--i:3"><span class="year">2017</span><h4>The Transformer</h4><p>"Attention Is All You Need": drop the RNN, keep only attention. Every token looks at every token in one go, so training runs in <b>parallel</b>. An encoder stack plus a decoder stack, joined by <a href="../05-transformers/05-02-multi-head-attention-and-transformer-block.html#cross-attention">cross-attention</a> (<a href="../05-transformers/05-02-multi-head-attention-and-transformer-block.html#original-transformer">picture</a>).</p></li>
+      <li class="a" style="--i:4"><span class="year">2018</span><h4>BERT and GPT</h4><p><b>BERT</b> keeps only the encoder: a <b>representation model</b>. <b>GPT</b> keeps only the decoder: a <b>generative model</b>. GPT-1 had 117 million parameters; GPT-2 1.5 billion (2019); GPT-3 175 billion (2020).</p></li>
+      <li class="a" style="--i:5"><span class="year">2023</span><h4>"The year of generative AI"</h4><p>ChatGPT (GPT-3.5) makes generative LLMs mainstream.</p></li>
+    </ul>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+
+  <h3>Representation models vs generative models</h3>
+  <p>Same building blocks, two jobs. Pick a token and see <b>which tokens it may look at</b> while its vector is mixed.</p>
+  <div class="card">
+    <div class="pair">
+      <div class="arch">
+        <span class="kind">encoder-only · BERT</span>
+        <h4>Representation model</h4>
+        <p class="io">in: tokens</p>
+        <div class="toks" id="ed-enc-in"></div>
+        <div class="blocks"><span>encoder block × 12 · attention sees both directions</span></div>
+        <p class="io">out: one contextual vector per token</p>
+        <p class="calc" id="ed-enc-out"></p>
+      </div>
+      <div class="arch">
+        <span class="kind">decoder-only · GPT</span>
+        <h4>Generative model</h4>
+        <p class="io">in: tokens so far</p>
+        <div class="toks" id="ed-dec-in"></div>
+        <div class="blocks"><span>decoder block × N · attention sees only the past</span></div>
+        <p class="io">out: the next token</p>
+        <p class="calc" id="ed-dec-out"></p>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="ed-play">▶ Play</button>
+      <button id="ed-step">Step ×1</button>
+      <button id="ed-reset">↺ Reset</button>
+      <span class="muted small">or click a token</span>
+    </div>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>Representation model</th><th>Generative model</th></tr>
+    <tr><td>Architecture</td><td>encoder-only</td><td>decoder-only</td></tr>
+    <tr><td>Each token sees</td><td>the whole text, left <b>and</b> right</td><td>only the tokens <b>before</b> it</td></tr>
+    <tr><td>Trained by</td><td>masked language modeling: hide a token, guess it<br><code>the [MASK] is down</code> → <code>pod</code></td><td>next-token prediction<br><code>the pod is</code> → <code>down</code></td></tr>
+    <tr><td>Output</td><td>embeddings (and labels after fine-tuning)</td><td>text, one token at a time (autoregressive)</td></tr>
+    <tr><td>Good for</td><td>classification, clustering, semantic search</td><td>chat, completion, writing code</td></tr>
+    <tr><td>Examples</td><td>BERT, DeBERTa, all-mpnet-base-v2</td><td>GPT, Llama, Phi-3</td></tr>
+  </table></div>
+  <div class="callout why">
+    <strong>Why two kinds?</strong>
+    Looking both ways gives the best <b>understanding</b> of a text that is already complete. But you cannot write text that way: when you generate, the future does not exist yet.
+    So a generative model must hide the future during training, or it would cheat by reading the answer. The original Transformer had both halves (for translation); T5 and Flan-T5 still do. <a href="../05-transformers/05-02-multi-head-attention-and-transformer-block.html#enc-dec">05-02</a> draws the encoder-decoder, the RNN version before it, and what GPT dropped.
+    The book calls both kinds LLMs. Module 05 opens the blocks.
+  </div>
+
+  <div class="callout book">
+    <strong>Hands-On Large Language Models, Chapters 1 and 2</strong>
+    Alammar &amp; Grootendorst. <b>Ch 1</b> <i>"An Introduction to Large Language Models"</i>, section "A Recent History of Language AI":
+    bag-of-words, dense vector embeddings (word2vec), "Encoding and Decoding Context with Attention", "Attention Is All You Need",
+    then "Representation Models: Encoder-Only Models" and "Generative Models: Decoder-Only Models". That is section 5 here, in the same order.
+    <b>Ch 2</b>: "Creating Contextualized Word Embeddings with Language Models" (section 3, with the DeBERTa code, the <code>[1, 4, 384]</code> shape and the uses) and "Text Embeddings (for Sentences and Whole Documents)" (section 4, with the <code>SentenceTransformer</code> code).
+    The encoder-decoder pictures of ch 1 (RNNs, the context vector, cross-attention) are in <a href="../05-transformers/05-02-multi-head-attention-and-transformer-block.html#enc-dec">05-02</a>.
+    Also ch 1: whitespace tokenization and the Mandarin caveat (<a href="#whitespace">section 1</a>) and "Types of Embeddings" (<a href="#levels">section 4</a>).
+    <b>Sources the book names:</b> word2vec, <i>"Efficient estimation of word representations in vector space"</i> (Mikolov et al., 2013);
+    attention on RNNs, <i>"Neural machine translation by jointly learning to align and translate"</i> (Bahdanau, Cho &amp; Bengio, 2014);
+    the Transformer, <i>"Attention is all you need"</i> (Vaswani et al., 2017);
+    <i>"BERT: Pre-training of deep bidirectional transformers for language understanding"</i> (Devlin et al., 2018);
+    GPT-1, <i>"Improving language understanding by generative pre-training"</i> (Radford et al., 2018);
+    the model of section 3, <i>"DeBERTaV3: Improving DeBERTa using ELECTRA-style pre-training with gradient-disentangled embedding sharing"</i> (He et al., 2021);
+    sentence embeddings, <i>"Sentence-BERT: Sentence embeddings using Siamese BERT-networks"</i> (Reimers &amp; Gurevych, 2019; trained in <a href="../08-training-and-finetuning/08-01-creating-text-embedding-models.html">08-01</a>).
+    <a href="https://github.com/HandsOnLLM/Hands-On-Large-Language-Models">Chapter notebooks</a>
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Bag-of-words</b>: a text = a vector of word counts over the vocabulary. Simple, sparse. Loses <b>order</b> and <b>meaning</b>.</li>
+      <li><b>TF-IDF</b>: count × ln(N / df). Words that are everywhere get weight 0; rare words stand out. Still a bag.</li>
+      <li><b>Static</b> embeddings (word2vec): meaning, but one vector per word. "bank" is the same by the river and at the loan desk.</li>
+      <li><b>Contextual</b> embeddings: each token's vector is mixed with its neighbors, so the same token gets a different vector per sentence. The mixing is <b>attention</b> (Module 05).</li>
+      <li><b>Sentence embedding</b> = one vector per text: mean pooling, or a [CLS] summary token. Compare texts with cosine.</li>
+      <li>In code: <code>AutoModel(…)(**tokens)[0]</code> → token vectors, shape [batch, tokens, hidden] = [1, 4, 384]. <code>SentenceTransformer(…).encode(text)</code> → one vector, shape (768,).</li>
+      <li>Contextual vectors feed named-entity recognition, extractive summarization, classification, and the text side of image generators.</li>
+      <li>History: bag-of-words → word2vec (2013) → attention on RNNs (2014) → Transformer (2017) → BERT and GPT (2018).</li>
+      <li><b>Representation models</b> (encoder-only, BERT) see both directions and output embeddings. <b>Generative models</b> (decoder-only, GPT) see only the past and output the next token.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/04-03_contextual_embeddings.py</code></strong>
+    You code bag-of-words and TF-IDF, prove that two different sentences share one bag, mean-pool word vectors into sentence vectors, and mix context into "bank" until its two vectors differ.
+    Part 5 runs the book's <code>AutoModel</code> code path on a tiny random BERT built from a config (no download): you get the same <code>[1, 4, 384]</code> and write masked mean pooling on real tensors. The real sentence model runs only if it is already in your cache.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="04-02-word-embeddings.html"><small>◀ Previous</small>04-02 · Word embeddings</a>
+    <a class="next" href="04-04-the-llm-landscape.html"><small>Next ▶</small>04-04 · Landscape</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, fmt, num, svg, tween, vecGrid, clamp, player, pressOne, slider, smoothstep, chip } = AiLab;
+  const span = (kind, text) => `<span class="s-${kind}">${text}</span>`;
+  const vecText = (list, digits = 2) => `[${list.map((v) => num(v, digits)).join(", ")}]`;
+  const cellsHtml = (list, cls = "c-data", digits = 2) => `<span class="cells ${cls}">${list.map((v) => `<i>${fmt(v, digits)}</i>`).join("")}</span>`;
+  const dotOf = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
+  const lengthOf = (a) => Math.sqrt(dotOf(a, a));
+  const cosineOf = (a, b) => { const scale = lengthOf(a) * lengthOf(b); return scale < 1e-12 ? 0 : clamp(dotOf(a, b) / scale, -1, 1); };
+  /* ── Token chips (same helper as 04-01) ── */
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  /* a leading "_" is our space marker: drawn dimmed */
+  /* the simplest tokenizer: lower case, drop punctuation, split on spaces (04-01 shows why real ones do more) */
+  const wordsOf = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, " ").split(/\s+/).filter(Boolean);
+  const countVector = (words, vocab) => vocab.map((entry) => words.filter((word) => word === entry).length);
+
+  /* ── 1. Bag-of-words, live ── */
+  {
+    const PRESETS = [["the dog bites the man", "the man bites the dog"], ["my server is down", "restart my server now"], ["the puppy naps", "a dog sleeps"]];
+    const inputA = $("bw-a"), inputB = $("bw-b"), MAX_WORDS = 14;
+    function draw() {
+      const a = wordsOf(inputA.value).slice(0, MAX_WORDS), b = wordsOf(inputB.value).slice(0, MAX_WORDS);
+      const vocab = [...new Set([...a, ...b])];
+      const countsA = countVector(a, vocab), countsB = countVector(b, vocab);
+      const row = (name, cls, counts) => `<tr class="${cls}"><th class="row">${name}</th>${counts.map((count) => `<td class="${count ? "" : "zero"}">${count}</td>`).join("")}</tr>`;
+      $("bw-table").innerHTML = vocab.length === 0 ? "" :
+        `<tr><th class="row muted">vocabulary</th>${vocab.map((word) => `<th>${esc(word)}</th>`).join("")}</tr>` + row("A", "c-data", countsA) + row("B", "c-vec2", countsB);
+      const status = $("bw-status");
+      if (a.length === 0 || b.length === 0) {
+        setHtml("bw-calc", "Type something in both boxes.");
+        status.className = "status muted"; status.textContent = "";
+        return;
+      }
+      const cos = cosineOf(countsA, countsB), same = countsA.every((count, i) => count === countsB[i]), sameText = a.join(" ") === b.join(" ");
+      const shared = vocab.filter((_, i) => countsA[i] && countsB[i]).length;
+      setHtml("bw-calc", `${span("data", "A")} = ${span("data", vecText(countsA))}<br>${span("vec2", "B")} = ${span("vec2", vecText(countsB))}<br>` +
+        `cosine(${span("data", "A")}, ${span("vec2", "B")}) = <b class="${cos > 0.5 ? "s-pred" : "s-neg"}">${fmt(cos, 2)}</b> &nbsp; shared words: ${shared} of ${vocab.length}`);
+      status.className = "status " + (sameText ? "muted" : same ? "bad" : cos === 0 ? "bad" : "muted");
+      status.textContent = sameText ? "The same text twice."
+        : same ? "Different sentences, identical vectors. The bag cannot tell who did what."
+        : cos === 0 ? "No shared word → score 0, whatever the texts mean."
+        : "The score only counts shared words.";
+    }
+    function load(index) { [inputA.value, inputB.value] = PRESETS[index]; pressOne($("bw-pick"), "data-bw", String(index)); draw(); }
+    $("bw-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-bw]"); if (button) load(Number(button.dataset.bw)); });
+    $("bw-reset").addEventListener("click", () => load(0));
+    for (const input of [inputA, inputB]) input.addEventListener("input", () => { pressOne($("bw-pick"), "data-bw", "none"); draw(); });
+    load(0);
+  }
+
+  /* ── 2. TF-IDF: slide from plain counts to full TF-IDF ── */
+  {
+    const DOCS = ["the disk is full the disk is slow", "the deploy is done", "the cat is on the mat", "the pod went down restart the pod"].map(wordsOf);
+    const N = DOCS.length;
+    const documentFrequency = (word) => DOCS.filter((doc) => doc.includes(word)).length;
+    const idf = (word) => Math.log(N / documentFrequency(word));
+    let picked = 0, cancel = () => {};
+    $("tf-docs").innerHTML = DOCS.map((doc, i) => `<button data-doc="${i}">d${i + 1}: ${doc.join(" ")}</button>`).join("");
+    function draw() {
+      const strength = strengthSlider.value, doc = DOCS[picked], vocab = [...new Set(doc)];
+      /* strength 0 = the plain count, 1 = count × IDF */
+      const rows = vocab.map((word) => { const tf = doc.filter((entry) => entry === word).length; return { word, tf, df: documentFrequency(word), weight: tf * (1 - strength + strength * idf(word)) }; });
+      const top = Math.max(...rows.map((row) => row.weight), 1e-9);
+      $("tf-bars").innerHTML = rows.map((row) =>
+        `<div><span>${row.word}</span><span class="track"><i style="width:${row.weight / top * 100}%"></i></span><b>${fmt(row.weight, 2)}</b></div>`).join("");
+      const best = rows.reduce((a, b) => (b.weight > a.weight ? b : a));
+      const everywhere = rows.filter((row) => row.df === N).map((row) => `"${row.word}"`).join(", ");
+      setHtml("tf-note", rows.map((row) => `${row.word}: tf ${row.tf}, in ${row.df} of ${N} docs`).join(" · "));
+      const status = $("tf-status");
+      status.className = "status " + (strength >= 0.99 ? "good" : "muted");
+      /* at strength 0: the word TF-IDF will pick, and the more common words that count just as much now */
+      const content = rows.reduce((a, b) => (b.tf * idf(b.word) > a.tf * idf(a.word) ? b : a));
+      const fillers = rows.filter((row) => row.df > content.df && row.tf >= content.tf);
+      const level = fillers.every((row) => row.tf === content.tf) ? "as high as" : "at least as high as";
+      status.textContent = strength <= 0.01 ? `Plain counts: ${fillers.map((row) => `"${row.word}"`).join(" and ")} score${fillers.length === 1 ? "s" : ""} ${level} "${content.word}".`
+        : strength >= 0.99 ? `Full TF-IDF. ${everywhere} → weight 0 (in every document). "${best.word}" stands out.`
+        : `Halfway. "${best.word}" leads.`;
+      pressOne($("tf-docs"), "data-doc", String(picked));
+    }
+    const strengthSlider = slider($("tf-strength"), { label: "IDF strength (0 = plain counts, 1 = TF-IDF)", min: 0, max: 1, step: 0.05, value: 0, onInput: () => { cancel(); draw(); } });
+    $("tf-docs").addEventListener("click", (event) => { const button = event.target.closest("[data-doc]"); if (!button) return; picked = Number(button.dataset.doc); draw(); });
+    $("tf-play").addEventListener("click", () => {
+      cancel(); cancel = tween(1800, (t) => { strengthSlider.set(Math.round(t * 20) / 20); draw(); }, () => {}, { always: true, ease: smoothstep });
+    });
+    $("tf-reset").addEventListener("click", () => { cancel(); picked = 0; strengthSlider.set(0); draw(); });
+    draw();
+  }
+
+  /* ── 3. Static vs contextual: the two "bank"s ── */
+  {
+    const VECTORS = { bank: [1, 1], river: [0.1, 1.8], loan: [1.7, 0.2], sat: [0.2, 0.5], approved: [0.9, 0.2], we: [0.1, 0.1], on: [0.1, 0.1], the: [0.1, 0.1], my: [0.1, 0.1] };
+    const SENTENCES = [{ words: ["we", "sat", "on", "the", "river", "bank"], at: 5, cls: "c-data", role: "role-a" }, { words: ["the", "bank", "approved", "my", "loan"], at: 1, cls: "c-vec2", role: "role-b" }];
+    SENTENCES.forEach((sentence, k) => {
+      $(`st-s${k + 1}`).innerHTML = sentence.words.map((word) => chip(word, word === "bank" ? sentence.role : "")).join("");
+      $(`st-v${k + 1}`).innerHTML = cellsHtml(VECTORS.bank, sentence.cls, 1);
+    });
+    /* weights over the OTHER words: softmax of the dot products with "bank", or all equal */
+    function weightsOf(sentence, mode) {
+      const scores = sentence.words.map((word, j) => (j === sentence.at ? null : mode === "sim" ? dotOf(VECTORS.bank, VECTORS[word]) : 0));
+      const top = Math.max(...scores.filter((score) => score !== null));
+      const exps = scores.map((score) => (score === null ? 0 : Math.exp(score - top)));
+      const sum = exps.reduce((a, b) => a + b, 0);
+      return exps.map((value) => value / sum);
+    }
+    function contextual(sentence, alpha, mode) {
+      const weights = weightsOf(sentence, mode);
+      const mix = [0, 1].map((d) => sentence.words.reduce((sum, word, j) => sum + weights[j] * VECTORS[word][d], 0));
+      return { weights, vector: [0, 1].map((d) => (1 - alpha) * VECTORS.bank[d] + alpha * mix[d]) };
+    }
+    const grid = vecGrid($("cx-svg"), { xMin: 0, xMax: 2.1, yMin: 0, yMax: 2.1, unit: 190, pad: 26 });
+    const linkLayer = svg("g", {}, grid.layer);
+    const links = SENTENCES.map((sentence) => sentence.words.map((word) => svg("line", { class: "link", style: `stroke: var(--${sentence.cls === "c-data" ? "data" : "vec2"})` }, linkLayer)));
+    for (const [word, v] of Object.entries(VECTORS)) {
+      if (["we", "on", "my", "bank"].includes(word)) continue;   // the filler words share one spot; "bank" gets its own marks
+      const filler = word === "the";
+      const g = svg("g", { class: "wpt" + (filler ? " small" : "") }, grid.layer);
+      svg("circle", { cx: grid.X(v[0]), cy: grid.Y(v[1]), r: filler ? 5 : 7 }, g);
+      svg("text", { x: grid.X(v[0]) + 11, y: grid.Y(v[1]) + (filler ? -8 : 5) }, g).textContent = filler ? "we, on, the, my" : word;
+    }
+    svg("circle", { class: "static-dot", cx: grid.X(1), cy: grid.Y(1), r: 13 }, grid.layer);
+    const arrows = SENTENCES.map((sentence) => grid.arrow(sentence.cls));
+    let mode = "sim", cancel = () => {};
+    function draw() {
+      const alpha = alphaSlider.value;
+      const results = SENTENCES.map((sentence) => contextual(sentence, alpha, mode));
+      SENTENCES.forEach((sentence, k) => {
+        const { weights, vector } = results[k];
+        arrows[k].set(0, 0, vector[0], vector[1], k === 0 ? "bank A" : "bank B");
+        sentence.words.forEach((word, j) => {
+          const line = links[k][j], v = VECTORS[word];
+          line.setAttribute("x1", grid.X(vector[0])); line.setAttribute("y1", grid.Y(vector[1]));
+          line.setAttribute("x2", grid.X(v[0])); line.setAttribute("y2", grid.Y(v[1]));
+          line.style.strokeWidth = `${(j === sentence.at ? 0 : weights[j] * 12 * Math.min(1, alpha * 4)).toFixed(2)}px`;
+        });
+        $(`cx-w${k + 1}`).innerHTML = sentence.words.map((word, j) => (j === sentence.at ? "" :
+          `<div><span>${word}</span><span class="track"><i style="width:${weights[j] * 100}%"></i></span><b>${fmt(weights[j], 2)}</b></div>`)).join("");
+      });
+      const [a, b] = results.map((result) => result.vector), cos = cosineOf(a, b);
+      setHtml("cx-calc",
+        `${span("data", "bank A")} = ${span("data", vecText(a))} &nbsp; cos with river: ${fmt(cosineOf(a, VECTORS.river), 2)}<br>` +
+        `${span("vec2", "bank B")} = ${span("vec2", vecText(b))} &nbsp; cos with loan: ${fmt(cosineOf(b, VECTORS.loan), 2)}<br>` +
+        `cosine(${span("data", "bank A")}, ${span("vec2", "bank B")}) = <b class="s-pred">${fmt(cos, 2)}</b>`);
+      const status = $("cx-status");
+      status.className = "status " + (alpha === 0 ? "bad" : cos < 0.9 ? "good" : "slow");
+      status.textContent = alpha === 0 ? "α = 0: static. One vector for both meanings."
+        : cos < 0.9 ? "Two different vectors for one token: a river bank and a money bank." : "The two vectors start to separate.";
+      pressOne($("cx-pick"), "data-cx", mode);
+    }
+    const alphaSlider = slider($("cx-alpha"), { label: "how much context to mix in", symbol: "α", min: 0, max: 1, step: 0.05, value: 0, onInput: () => { cancel(); draw(); } });
+    $("cx-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-cx]"); if (!button) return; mode = button.dataset.cx; draw(); });
+    $("cx-play").addEventListener("click", () => {
+      cancel(); cancel = tween(1800, (t) => { alphaSlider.set(Math.round(t * 0.6 * 20) / 20); draw(); }, () => {}, { always: true, ease: smoothstep });
+    });
+    $("cx-reset").addEventListener("click", () => { cancel(); mode = "sim"; alphaSlider.set(0); draw(); });
+    draw();
+  }
+
+  /* toy 4-D word vectors for section 4. Slots, loosely: animal, rest, tech, food */
+  const WORD_VECTORS = {
+    dog: [1, 0, 0, 0.1], puppy: [0.95, 0.1, 0, 0.1], cat: [0.9, 0.1, 0, 0.2], kitten: [0.9, 0.15, 0, 0.15], sleeps: [0.1, 1, 0, 0], naps: [0.1, 0.95, 0, 0],
+    eats: [0.1, 0, 0, 1], feed: [0.15, 0, 0, 0.9], fish: [0.4, 0, 0, 0.8], server: [0, 0, 1, 0], database: [0, 0.05, 0.95, 0], pod: [0, 0, 0.9, 0],
+    down: [0, 0.3, 0.6, 0], crashed: [0, 0.25, 0.7, 0], restart: [0, 0.1, 0.8, 0], is: [0.05, 0.05, 0.05, 0.05], the: [0.05, 0.05, 0.05, 0.05], a: [0.05, 0.05, 0.05, 0.05], my: [0.05, 0.05, 0.05, 0.05],
+  };
+  const meanPool = (vectors) => vectors[0].map((_, d) => vectors.reduce((sum, vector) => sum + vector[d], 0) / vectors.length);
+  const embedText = (text) => meanPool(wordsOf(text).map((word) => WORD_VECTORS[word]));
+
+  /* ── 4a. Mean pooling, one column at a time ── */
+  {
+    const WORDS = ["restart", "the", "pod"], ROWS = WORDS.map((word) => WORD_VECTORS[word]), DIM = ROWS[0].length;
+    const pooled = meanPool(ROWS);
+    let done = 0;   // how many columns are averaged
+    function draw() {
+      const active = done - 1;
+      $("mp-rows").innerHTML = WORDS.map((word, k) =>
+        `<div><span>${chip(word, `tk${k}`)}</span><span class="cells c-data">${ROWS[k].map((value, d) => `<i class="${d === active ? "lit" : ""}">${fmt(value, 2)}</i>`).join("")}</span></div>`).join("") +
+        `<div><span></span><hr></div>` +
+        `<div><span>${span("pred", "s")} = mean</span><span class="cells c-pred">${pooled.map((value, d) => `<i class="${d < done ? (d === active ? "lit" : "") : "empty"}">${d < done ? fmt(value, 2) : "?"}</i>`).join("")}</span></div>`;
+      setHtml("mp-calc", done === 0 ? "3 token vectors in. Press Pool."
+        : `slot ${done}: (${ROWS.map((row) => fmt(row[active], 2)).join(" + ")}) / 3 = <b class="s-pred">${fmt(pooled[active], 2)}</b>` +
+          (done === DIM ? `<br>3 vectors → ${span("pred", "1 sentence vector")}, same size as one token vector.` : ""));
+    }
+    const step = () => { if (done >= DIM) return false; done += 1; draw(); return done < DIM; };
+    const play = player($("mp-play"), "▶ Pool", step, 800);
+    const reset = () => { play.stop(); done = 0; draw(); };
+    $("mp-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (done >= DIM) reset(); play.start(); });
+    $("mp-step").addEventListener("click", () => { play.stop(); if (done >= DIM) reset(); step(); });
+    $("mp-reset").addEventListener("click", reset);
+    draw();
+  }
+
+  /* ── 4b. Sentence similarity: bag-of-words score next to embedding score ── */
+  {
+    const DOCS = ["a dog sleeps", "the cat eats fish", "the server is down", "restart the pod", "my kitten naps"];
+    const QUERIES = ["the puppy naps", "the database crashed", "feed the kitten"];
+    let picked = 0;
+    function draw() {
+      const query = QUERIES[picked], queryWords = wordsOf(query), queryVector = embedText(query);
+      const rows = DOCS.map((doc) => {
+        const docWords = wordsOf(doc), vocab = [...new Set([...queryWords, ...docWords])];
+        return { doc, bag: cosineOf(countVector(queryWords, vocab), countVector(docWords, vocab)), dense: cosineOf(queryVector, embedText(doc)) };
+      });
+      /* winners per column. Scores that show the same 2 decimals count as a tie: every tied row is marked. */
+      const winners = (key) => { const top = Math.max(...rows.map((row) => row[key])); return rows.filter((row) => fmt(row[key], 2) === fmt(top, 2)); };
+      const bagWins = winners("bag"), denseWins = winners("dense");
+      const names = (list) => list.map((row) => `"${row.doc}"`).join(" and ");
+      const bar = (value, cls) => `<span class="bar ${cls}" style="width:${Math.max(0, value) * 70}px"></span> ${fmt(value, 2)}`;
+      $("ss-table").innerHTML = `<tr><th>document</th><th>bag-of-words cosine</th><th>embedding cosine (mean-pooled)</th></tr>` +
+        rows.map((row) => `<tr class="${denseWins.includes(row) ? "best" : ""}"><td>${row.doc}</td><td>${bar(row.bag, "c-neg")}${bagWins.includes(row) ? (bagWins.length > 1 ? " ◀ tie" : " ◀") : ""}</td><td>${bar(row.dense, "c-pred")}${denseWins.includes(row) ? " ◀ best" : ""}</td></tr>`).join("");
+      const status = $("ss-status");
+      status.className = "status good";
+      const shared = [...new Set(bagWins.flatMap((row) => wordsOf(row.doc).filter((word) => queryWords.includes(word))))].map((word) => `"${word}"`).join(" and ");
+      status.textContent = (bagWins.length > 1
+        ? `Bag-of-words: tie at ${fmt(bagWins[0].bag, 2)} for ${names(bagWins)}: bag-of-words can't tell them apart. `
+        : `Bag-of-words picks ${names(bagWins)} (it shares ${shared}). `)
+        + `The embeddings pick ${names(denseWins)}: the meaning matches, not one shared word.`;
+      pressOne($("ss-pick"), "data-ss", String(picked));
+    }
+    $("ss-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-ss]"); if (!button) return; picked = Number(button.dataset.ss); draw(); });
+    $("ss-reset").addEventListener("click", () => { picked = 0; draw(); });
+    draw();
+  }
+
+  /* ── 5. Encoder-only vs decoder-only: who may look at whom ── */
+  {
+    const WORDS = ["the", "pod", "is", "down"], NEXT = [...WORDS.slice(1), "again"];
+    let picked = -1;
+    function draw() {
+      const none = picked < 0;
+      $("ed-enc-in").innerHTML = `<span class="tok special">[CLS]</span>` +
+        WORDS.map((word, i) => `<span class="tok tk${i}${i === picked ? " hit" : ""}" data-ed="${i}" style="cursor:pointer">${word}</span>`).join("") + `<span class="tok special">[SEP]</span>`;
+      $("ed-dec-in").innerHTML = WORDS.map((word, i) => `<span class="tok tk${i}${i === picked ? " hit" : ""}${!none && i > picked ? " ghost" : ""}" data-ed="${i}" style="cursor:pointer">${word}</span>`).join("");
+      setHtml("ed-enc-out", none ? "Pick a token." : `vector of ${span("data", `"${WORDS[picked]}"`)} is mixed from <b>all ${WORDS.length + 2}</b> tokens:<br>[CLS] ${WORDS.join(" ")} [SEP]`);
+      setHtml("ed-dec-out", none ? "Pick a token." : `vector of ${span("data", `"${WORDS[picked]}"`)} is mixed from <b>${picked + 1}</b> token${picked ? "s" : ""}: ${WORDS.slice(0, picked + 1).join(" ")}<br>` +
+        `→ predicts the next token: ${chip(NEXT[picked], `tk${(picked + 1) % 6} role-out`)}`);
+    }
+    const step = () => { picked = (picked + 1) % WORDS.length; draw(); return picked < WORDS.length - 1; };
+    const play = player($("ed-play"), "▶ Play", step, 1100);
+    $("ed-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (picked >= WORDS.length - 1) picked = -1; play.start(); });
+    $("ed-step").addEventListener("click", () => { play.stop(); step(); });
+    $("ed-reset").addEventListener("click", () => { play.stop(); picked = -1; draw(); });
+    for (const id of ["ed-enc-in", "ed-dec-in"]) $(id).addEventListener("click", (event) => {
+      const chip = event.target.closest("[data-ed]"); if (!chip) return; play.stop(); picked = Number(chip.dataset.ed); draw();
+    });
+    draw();
+  }
+
+  /* ── 3b. Read the shape [1, 4, 384] ── */
+  {
+    const ONE = [["[CLS]", "Hello", "world", "[SEP]"]], TWO = [["[CLS]", "Hello", "world", "[SEP]", "[PAD]"], ["[CLS]", "Hello", "big", "world", "[SEP]"]];
+    const SAY = {
+      reset: "output.shape = [1, 4, 384]: one text, four tokens, 384 numbers for each token.",
+      0: "1 = the batch dimension. The model always takes a batch, here a batch of one text. In training many texts go in together: faster.",
+      1: "4 = the tokens: [CLS] Hello world [SEP]. One contextual vector comes out for every token that went in, special tokens included.",
+      2: "384 = the size of each vector: this model's hidden size. deberta-v3-xsmall: 384. BERT base: 768. Phi-3-mini: 3,072.",
+      batch: "Two texts → [2, 5, 384]. A tensor must be a rectangle, so the shorter text is filled with [PAD]. The attention_mask tells the model to ignore it.",
+    };
+    function show(key) {
+      const rows = key === "batch" ? TWO : ONE;
+      pressOne($("shape-picks"), "data-dim", key);
+      setHtml("shape-fig", `<div class="shp2 ${key === "reset" ? "" : `hi-${key}`}">${rows.map((row) => `<div class="shp2-row">${row.map((t) =>
+        `<div class="shp2-tok"><span class="tok ${t.startsWith("[") ? "special" : "tk1"}">${esc(t)}</span><i></i><small>384</small></div>`).join("")}</div>`).join("")}
+        <div class="shp2-shape">[<b class="d0">${rows.length}</b>, <b class="d1">${rows[0].length}</b>, <b class="d2">384</b>]</div></div>`);
+      setText("shape-status", SAY[key]);
+    }
+    $("shape-picks").addEventListener("click", (event) => { const b = event.target.closest("[data-dim]"); if (b) show(b.dataset.dim); });
+    show("reset");
+  }
+
+  /* ── 3c. What contextual vectors are used for (toy numbers) ── */
+  {
+    const NER = [["Apple", "ORG"], ["hired", "O"], ["Tim", "PER"], ["Cook", "PER"], ["in", "O"], ["Cupertino", "LOC"]];
+    const SUM = [["The 14:02 deploy failed on every node.", 0.91], ["Marta was on call that day.", 0.42], ["The cause was an expired TLS certificate.", 0.88], ["Lunch had been pizza.", 0.12]];
+    const USES = {
+      ner: { steps: [
+        "Task: mark the names in a text, and say what kind each is. Person, organization, place.",
+        "Static vectors can't do it: “Apple” has one row. Fruit or company? “Cook”: a job or a surname?",
+        "Contextual vectors: “Apple” has now seen “hired”, “Cook” has seen “Tim”. Each vector carries its sentence.",
+        "A tiny classifier reads each token's vector and outputs a label. ORG = organization, PER = person, LOC = place, O = nothing. Neighbors with the same label form one entity: “Tim Cook”.",
+      ] },
+      sum: { steps: [
+        "Task: shorten a text by picking its most important sentences. Nothing new is written.",
+        "Embed every sentence (mean-pool its contextual token vectors, section 4).",
+        "Score each sentence: cosine with the average of all of them = “how central is this sentence?”",
+        "Keep the top 2, in their original order. That is the summary: extracted, not generated. A generative model would write new sentences instead.",
+      ] },
+      img: { steps: [
+        "Task: text in, picture out (DALL·E, Midjourney, Stable Diffusion).",
+        "A text encoder turns the prompt into contextual vectors, one per token. “red” has seen “fox”; “snow” has seen “in the”.",
+        "The image model starts from noise and cleans it step by step. At every step it looks at those vectors (cross-attention, 05-02).",
+        "The picture is steered by the vectors, token by token. Without contextual vectors, “red fox” and “fox, red snow” would look the same to it.",
+      ] },
+    };
+    let use = "ner", k = 0;
+    const bar = (v) => `<span class="track"><i style="width:${v * 100}%"></i></span>`;
+    function stage() {
+      if (use === "ner") return `<div class="use-ner">${NER.map(([word, label], i) => `<div><span class="tok tk${i % 6}">${word}</span>
+        <i class="use-vec ${k >= 2 ? "ctx" : k === 1 ? "static" : ""}"></i>
+        <small class="use-lab ${label === "O" ? "o" : ""}">${k >= 3 ? label : k === 1 && (word === "Apple" || word === "Cook") ? "?" : "&nbsp;"}</small></div>`).join("")}</div>`;
+      if (use === "sum") {
+        const keep = SUM.map((s) => s[1]).sort((a, b) => b - a)[1];
+        return `<div class="use-sum">${SUM.map(([text, score]) => `<div class="${k >= 3 ? (score >= keep ? "keep" : "drop") : ""}"><span>${text}</span>${k >= 1 ? `<i class="use-vec ctx"></i>` : "<i></i>"}
+          <span class="use-score">${k >= 2 ? `${bar(score)}<b>${fmt(score, 2)}</b>` : ""}</span></div>`).join("")}</div>`;
+      }
+      const on = (n) => (k >= n ? "" : " off");
+      return `<div class="flow stack-sm use-img">
+        <div class="box c-data"><b>“a red fox in the snow”</b><small>the prompt</small></div><span class="arrow${on(1)}">→</span>
+        <div class="box c-param${on(1)}"><b>text encoder</b><small>one contextual vector per token</small></div><span class="arrow${on(2)}">→</span>
+        <div class="box c-neutral${on(2)}"><b>image model</b><small>noise → less noise → …<br>looks at the vectors at every step</small></div><span class="arrow${on(3)}">→</span>
+        <div class="box c-pred${on(3)}"><b>🦊 image</b><small>matches the prompt</small></div></div>`;
+    }
+    function show() {
+      pressOne($("use-picks"), "data-use", use);
+      setHtml("use-stage", stage());
+      setText("use-status", `${k + 1} / 4 · ${USES[use].steps[k]}`);
+    }
+    const play = player($("use-play"), "▶ Play", () => { if (k >= 3) return false; k += 1; show(); return k < 3; }, 1800);
+    $("use-picks").addEventListener("click", (event) => { const b = event.target.closest("[data-use]"); if (b) { play.stop(); use = b.dataset.use; k = 0; show(); } });
+    $("use-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (k >= 3) { k = 0; show(); } play.start(); });
+    $("use-step").addEventListener("click", () => { play.stop(); k = k >= 3 ? 0 : k + 1; show(); });
+    $("use-reset").addEventListener("click", () => { play.stop(); k = 0; show(); });
+    show();
+  }
+
+  /* ── Page-local explainer figures ──
+     stageFig(def) → a figure function for AiLab.explain. def = { order: [stage names], calc(set) → numbers,
+     html(c, at) → the picture for stage number `at`, caption(c, at), values(c, before) → {token: text}, results(c, before, changed) }. */
+  function stageFig(def) {
+    return function (stageEl, f, ui) {
+      let set = null, stage = def.order[0], glow = [], timer = 0, pending = null, grow = false;
+      function draw() {
+        const c = def.calc(set), at = Math.max(0, def.order.indexOf(stage));
+        stageEl.innerHTML = `<div class="xf${glow.length ? " ex-dim" : ""}${grow ? " xf-grow" : ""}">${def.html(c, at)}</div>`;
+        stageEl.querySelectorAll("[data-fig]").forEach((node) => node.classList.toggle("ex-glow", node.dataset.fig.split(" ").some((name) => glow.includes(name))));
+        ui.calc.innerHTML = def.caption ? def.caption(c, at) : "";
+        grow = false;
+      }
+      const finish = (value) => { clearTimeout(timer); if (pending) { const resolve = pending; pending = null; resolve(value); } };
+      return {
+        go(step, animate) { finish(false); stage = step.stage || def.order[0]; grow = !!animate; draw(); return animate ? new Promise((resolve) => { pending = resolve; timer = setTimeout(() => finish(true), 900); }) : Promise.resolve(true); },
+        stop() { finish(false); }, refresh: draw,
+        highlight(layers) { glow = layers; draw(); },
+        apply(change) { set = change; grow = true; draw(); },
+        values() { return def.values(def.calc(set), def.calc(null)); },
+        results() { return def.results ? def.results(def.calc(set), def.calc(null), !!set) : []; },
+      };
+    };
+  }
+  /* one labelled bar row for a stageFig picture */
+  const xfBar = (name, share, text, fig, kind = "data", cls = "") => `<div class="xf-row ${cls}" data-fig="${fig}" style="--c: var(--${kind})"><span class="name">${name}</span><span class="track"><i style="width:${Math.max(0, Math.min(1, share)) * 100}%"></i></span><b>${text}</b></div>`;
+
+  /* ── Formula explainers ── */
+  {
+    const frac = (top, bottom) => `<span class="frac"><span>${top}</span><span>${bottom}</span></span>`;
+
+    /* 1. TF-IDF */
+    const DOCS = ["the disk is full the disk is slow", "the deploy is done", "the cat is on the mat", "the pod went down restart the pod"].map(wordsOf);
+    const WORDS = ["the", "disk", "is", "full", "slow"];
+    function tfCalc(set) {
+      const N = (set && set.N) || DOCS.length;
+      const rows = WORDS.map((word) => {
+        const tf = DOCS[0].filter((w) => w === word).length * (set && set.tfTimes && set.tfTimes.word === word ? set.tfTimes.by : 1);
+        const df = set && set.df && set.df[word] !== undefined ? set.df[word] : set && set.N ? (word === "the" ? N : word === "is" ? Math.round(N * 0.75) : 1) : DOCS.filter((doc) => doc.includes(word)).length;
+        const idf = Math.log(N / df);
+        return { word, tf, df, idf, w: tf * idf };
+      });
+      const top = rows.reduce((best, row) => (row.w > best.w ? row : best), rows[0]);
+      return { N, rows, top, of: (word) => rows.find((row) => row.word === word) };
+    }
+    const big = (n) => n.toLocaleString("en-US");
+    const tfFigure = stageFig({
+      order: ["tf", "df", "ratio", "log", "times"],
+      calc: tfCalc,
+      html(c, at) {
+        const maxTf = Math.max(...c.rows.map((r) => r.tf)), maxIdf = Math.max(...c.rows.map((r) => r.idf), 1e-9), maxW = Math.max(...c.rows.map((r) => r.w), 1e-9), maxRatio = Math.max(...c.rows.map((r) => c.N / r.df));
+        return `<div class="xf-h">document d1: “the disk is full the disk is slow” · ${big(c.N)} documents in total</div>` + c.rows.map((r) =>
+          at === 0 ? xfBar(r.word, r.tf / maxTf, `tf = ${r.tf}`, "tf", "data")
+          : at === 1 ? xfBar(r.word, r.df / c.N, `in ${big(r.df)} of ${big(c.N)}`, "df N", "data")
+          : at === 2 ? xfBar(r.word, (c.N / r.df) / maxRatio, `${big(c.N)} / ${big(r.df)} = ${num(c.N / r.df, 2)}`, "ratio df N", "neutral")
+          : at === 3 ? xfBar(r.word, r.idf / maxIdf, `ln ${num(c.N / r.df, 2)} = ${fmt(r.idf, 2)}`, "idf", "neutral")
+          : xfBar(r.word, r.w / maxW, `${r.tf} × ${fmt(r.idf, 2)} = ${fmt(r.w, 2)}`, "w tf idf", r === c.top ? "pred" : "data", r === c.top ? "win" : "")).join("");
+      },
+      caption: (c, at) => ["how often each word is in THIS document", "in how many documents the word appears at all", "N ÷ df: big for rare words", "ln tames the ratio; a word in every document gets ln 1 = 0", `the weights: “${c.top.word}” stands out`][at],
+      values(c, before) {
+        const out = { N: big(c.N), top: c.top.word, "top.w": fmt(c.top.w, 2) };
+        for (const r of c.rows) { const b = before.of(r.word); Object.assign(out, { [`${r.word}.tf`]: String(r.tf), [`${r.word}.df`]: big(r.df), [`${r.word}.idf`]: fmt(r.idf, 2), [`${r.word}.w`]: fmt(r.w, 2), [`${r.word}.w.before`]: fmt(b.w, 2), [`${r.word}.idf.before`]: fmt(b.idf, 2) }); }
+        return out;
+      },
+      results: (c, before, changed) => [{ label: "tf-idf(disk, d1)", kind: "pred", value: c.of("disk").w, before: changed ? before.of("disk").w : undefined, digits: 2 },
+        { label: "tf-idf(the, d1)", kind: "neutral", value: c.of("the").w, before: changed ? before.of("the").w : undefined, digits: 2 }],
+    });
+    const TF = span("data", "tf"), DF = span("data", "df"), NN = span("neutral", "N");
+    AiLab.explain($("tfidf-formula"), {
+      says: `A word's weight in a document = <b>how often it is in this document</b> × <b>how rare it is across all documents</b>.`,
+      readAloud: [{ say: "t f i d f of term t in document d", key: "w" }, "equals", { say: "the term frequency of t in d", key: "tf" }, "times", { say: "the natural log of", key: "ln" }, { say: "N", key: "N" }, "over", { say: "the document frequency of t", key: "df" }],
+      symbols: [
+        { symbol: span("data", "t"), name: "term", say: "t", means: "One word of the vocabulary.", example: "“disk”" },
+        { symbol: span("data", "d"), name: "document", say: "d", means: "One text of the collection.", example: "d1: one log line, one review, one page" },
+        { symbol: `${TF}(t, d)`, name: "term frequency", say: "the term frequency of t in d", key: "tf", means: "The count of t in d. The bag-of-words number.", example: "“disk” is in d1 twice: tf = 2" },
+        { symbol: `${DF}(t)`, name: "document frequency", say: "the document frequency of t", key: "df", means: "In how many documents t appears at least once.", example: "<code>SELECT COUNT(DISTINCT doc_id) WHERE word = t</code>" },
+        { symbol: NN, name: "number of documents", say: "N", key: "N", means: "The size of the collection.", example: "4 here" },
+        { symbol: "ln", name: "natural logarithm", say: "the natural log of", key: "ln", means: "ln 1 = 0, ln 2.72 = 1, ln 1000 ≈ 6.9. Grows slowly.", example: `<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>` },
+      ],
+      symbolsRule: `<b>Reading rule:</b> f(t, d) = “a number for this word in this document”. df(t) has no d: it is one number per word for the whole collection.`,
+      parts: [
+        { key: "tf", fig: "tf", means: "Local importance: said often here.", depends: "this document only" },
+        { key: "df", fig: "df", means: "How common the word is everywhere.", depends: "the whole collection" },
+        { key: "N", fig: "N", means: "Makes df a share: N / df = “one in how many documents”.", depends: "the collection size" },
+        { key: "ln", symbol: `ln ${frac(NN, DF)}`, fig: "idf ratio", means: "IDF: the rarity score. 0 for a word in every document.", depends: "N and df, not this document" },
+        { key: "w", symbol: "tf-idf(t, d)", fig: "w", means: "The final weight: one slot of the document's vector.", depends: "both: frequent here AND rare overall" },
+      ],
+      buildSteps: [
+        { math: `${TF}(t, d)`, caption: "Start with the bag-of-words count. Problem: “the” wins everywhere.", step: 0, key: "tf" },
+        { math: frac(NN, `${DF}(t)`), caption: "Idea: boost rare words. “disk” is in 1 of 4 documents → 4. “the” is in 4 of 4 → 1.", step: 2, key: "df" },
+        { math: `ln ${frac(NN, `${DF}(t)`)}`, caption: "With a million documents the raw ratio would be a million. ln squeezes it (≈ 13.8), and turns the 1 of “in every document” into exactly 0.", step: 3, key: "ln" },
+        { math: `${TF}(t, d) × ln ${frac(NN, `${DF}(t)`)}`, caption: "Multiply: a word must be frequent here and rare elsewhere to score high.", step: 4, key: "w" },
+      ],
+      figure: tfFigure,
+      steps: [
+        { stage: "tf", title: `${TF}: count in this document`, html: `“the”, “disk” and “is” all appear twice in d1. By counts alone they are equally important.` },
+        { stage: "df", title: `${DF}: in how many documents?`, html: `“the” is in {the.df} of {N} documents. “disk” is in {disk.df}.` },
+        { stage: "ratio", title: `${NN} ÷ ${DF}`, html: `Rare words get a big ratio, common words get 1.` },
+        { stage: "log", title: "ln: the IDF", html: `“the”: ln 1 = <b>{the.idf}</b>. “disk”: <b>{disk.idf}</b>. “is” (3 of 4 documents): {is.idf}.` },
+        { stage: "times", title: "tf × idf", html: `“disk”: 2 × {disk.idf} = <b class="s-pred">{disk.w}</b>. “the”: 2 × 0 = <b>{the.w}</b>. The top word is <b class="s-pred">{top}</b>: what this document is about.` },
+      ],
+      whatIf: [
+        { label: "“disk” appears in every document", set: { df: { disk: 4 } }, step: 4, html: `df = N → ln 1 = 0 → weight {disk.w.before} → <b>{disk.w}</b>. A word that is everywhere tells documents apart as little as “the”. Now <b class="s-pred">{top}</b> leads.` },
+        { label: "A million documents", set: { N: 1000000 }, step: 3, html: `“disk” still in 1 document: IDF = ln 1,000,000 = <b>{disk.idf}</b> (it was {disk.idf.before}). A million times rarer, only 10× the score: that is what the ln is for.` },
+        { label: "“slow” written 5 times", set: { tfTimes: { word: "slow", by: 5 } }, step: 4, html: `tf goes 1 → 5, the weight {slow.w.before} → <b>{slow.w}</b>. Repeating a rare word in one document makes it that document's top term: <b class="s-pred">{top}</b>.` },
+      ],
+      whatIfReset: "Back to the four documents",
+      why: [
+        `<b>Why multiply, not add?</b> Both must be true at once. A product is 0 as soon as one side is 0.`,
+        `<b>Why ln?</b> Rarity ranges over many orders of magnitude; counts in one document do not. ln brings them to a similar scale.`,
+        `<b>Still a bag.</b> TF-IDF reweights the counts. Order and meaning are still lost: “dog bites man” = “man bites dog”.`,
+      ],
+      again: [
+        { href: "../06-using-llms/06-02-clustering-and-topic-modeling.html", label: "06-02 · Topic modeling", note: "c-TF-IDF: the same formula with “topic” in place of “document”, to name clusters." },
+        { href: "../06-using-llms/06-05-semantic-search-and-rag.html", label: "06-05 · Semantic search", note: "BM25, the keyword half of hybrid search, is a tuned TF-IDF." },
+      ],
+    });
+
+    /* 2. The toy mixing: c = (1 − α) x + α Σ w_j x_j */
+    const VEC = { bank: [1, 1], river: [0.1, 1.8], loan: [1.7, 0.2], sat: [0.2, 0.5], approved: [0.9, 0.2], we: [0.1, 0.1], on: [0.1, 0.1], the: [0.1, 0.1], my: [0.1, 0.1] };
+    const SENT = { A: ["we", "sat", "on", "the", "river"], B: ["the", "approved", "my", "loan"] };
+    function mix(which, alpha, flat) {
+      const words = SENT[which], scores = words.map((w) => (flat ? 0 : dotOf(VEC.bank, VEC[w]))), top = Math.max(...scores);
+      const exps = scores.map((s) => Math.exp(s - top)), sum = exps.reduce((a, b) => a + b, 0);
+      const m = [0, 1].map((d) => words.reduce((acc, w, j) => acc + (exps[j] / sum) * VEC[w][d], 0));
+      return { a: VEC.bank.map((v) => (1 - alpha) * v), b: m.map((v) => alpha * v) };
+    }
+    const Xb = `${span("data", "x")}<sub>bank</sub>`, Cb = `${span("pred", "c")}<sub>bank</sub>`, AL = span("neutral", "α"), WJ = span("neutral", "w<sub>j</sub>"), XJ = span("data", "x<sub>j</sub>");
+    AiLab.explain($("mix-formula"), {
+      says: `The new vector of “bank” = <b>part of its own static vector</b> + <b>part of a weighted average of its neighbors</b>. α sets the split.`,
+      readAloud: [{ say: "c bank", key: "c" }, "equals", { say: "one minus alpha", key: "alpha" }, "times", { say: "x bank", key: "x" }, "plus", { say: "alpha", key: "alpha" }, "times", { say: "the sum over j of w j times x j", key: "ctx" }],
+      symbols: [
+        { symbol: Xb, name: "static vector", say: "x bank", key: "x", means: "The table row of “bank”. The same in every sentence.", example: "[1, 1]: halfway between river and loan" },
+        { symbol: XJ, name: "a neighbor's vector", say: "x j", key: "ctx", means: "The static vector of another word in this sentence.", example: "x<sub>river</sub> = [0.1, 1.8]" },
+        { symbol: WJ, name: "weight of neighbor j", say: "w j", key: "ctx", means: "How much neighbor j counts. All weights add up to 1.", example: "river 0.4, the 0.1 …" },
+        { symbol: span("neutral", "Σ<sub>j</sub>"), name: "sigma", say: "the sum over j of", key: "ctx", means: "Add up over the neighbors.", example: "a <code>for</code> loop over the other words" },
+        { symbol: AL, name: "alpha", say: "alpha", key: "alpha", means: "The mixing share, 0 … 1. A setting of this toy.", example: "0.5 = half own meaning, half context" },
+        { symbol: Cb, name: "contextual vector", say: "c bank", key: "c", means: "“bank” as meant in this sentence.", example: "near river in A, near loan in B" },
+      ],
+      symbolsRule: `<b>Reading rule:</b> (1 − α) and α add up to 1. Two shares of a whole: a weighted average of “me” and “my context”.`,
+      parts: [
+        { key: "x", fig: "a", means: "What the word means on its own.", depends: "the embedding table" },
+        { key: "ctx", symbol: `Σ<sub>j</sub> ${WJ} ${XJ}`, fig: "b", means: "One vector that summarizes the neighbors: their weighted average.", depends: "which words are in the sentence, and the weights" },
+        { key: "alpha", fig: "a b", means: "Shrinks one arrow and grows the other.", depends: "you (a real model learns this)" },
+        { key: "c", fig: "result", means: "The mixed vector.", depends: "the word AND its sentence" },
+      ],
+      buildSteps: [
+        { math: `${Cb} = ${Xb}`, caption: "Static: the vector ignores the sentence. This is α = 0." },
+        { math: `Σ<sub>j</sub> ${WJ} ${XJ}`, caption: "Summarize the neighbors in one vector: a weighted average. Related words get the big weights.", step: 0, key: "ctx" },
+        { math: `${Cb} = (1 − ${AL}) ${Xb} + ${AL} Σ<sub>j</sub> ${WJ} ${XJ}`, caption: "Blend the two. The shares add up to 1, so the result stays between them.", step: 2, key: "c" },
+      ],
+      figure: { kind: "arrows", op: "add", data: () => mix("A", 0.5, false), aLabel: "(1 − α)·x", bLabel: "α·context", aKind: "data", bKind: "neutral", resultKind: "pred", grid: { xMin: 0, xMax: 2, yMin: 0, yMax: 2, unit: 150 }, digits: 2,
+        label: "The mix as arrows: half of bank's own vector plus half of the neighbors' average",
+        results: [{ token: "r1", label: "c₁ (money axis)", kind: "pred" }, { token: "r2", label: "c₂ (river axis)", kind: "pred" }] },
+      steps: [
+        { stage: "vectors", title: "Two shares", html: `Sentence A, “we sat on the river bank”, α = 0.5. Half of x<sub>bank</sub> = [{a1}, {a2}]. Half of the neighbors' weighted average = [{b1}, {b2}]: it points up, toward “river”.` },
+        { stage: "slide", title: "Add them", html: `Put the context share on the tip of the own share.` },
+        { stage: "sum", title: `${Cb}`, html: `[{r1}, {r2}]. The static vector was [1, 1]. “bank” moved <b>up</b>, toward river: less money, more water.` },
+      ],
+      whatIf: [
+        { label: "Sentence B: “the bank approved my loan”", set: { fn: () => mix("B", 0.5, false) }, step: 2, html: `Other neighbors, other average: the context share is [{b1}, {b2}], pointing right, toward “loan”. c = [{r1}, {r2}]. Same word, another vector.` },
+        { label: "α = 0", set: { fn: () => mix("A", 0, false) }, step: 2, html: `No context: c = x = [{r1}, {r2}]. A static embedding.` },
+        { label: "α = 1", set: { fn: () => mix("A", 1, false) }, step: 2, html: `Only context: c = [{r1}, {r2}]. The word's own meaning is gone. Real models keep both (the residual connection, 05-02).` },
+        { label: "All neighbors equal", set: { fn: () => mix("A", 0.5, true) }, step: 2, html: `“we”, “on”, “the” now count as much as “river”: the context share shrinks to [{b1}, {b2}] and c = [{r1}, {r2}] barely leaves [1, 1]. Good weights matter.` },
+      ],
+      whatIfReset: "Back to sentence A, α = 0.5",
+      why: [
+        `<b>Why an average and not a sum?</b> So that a long sentence does not blow the vector up. Weights that add to 1 keep the scale.`,
+        `<b>Why keep (1 − α) of the word itself?</b> “bank” must stay recognizably “bank”. Context shades a meaning; it does not replace it.`,
+      ],
+      again: [
+        { href: "../05-transformers/05-01-attention.html", label: "05-01 · Attention", note: "the real thing: the weights w<sub>j</sub> come from learned queries and keys, for every token at once." },
+        { href: "../05-transformers/05-02-multi-head-attention-and-transformer-block.html", label: "05-02 · The Transformer block", note: "x + attention(x): the residual add plays the role of (1 − α) x + α · context." },
+      ],
+    });
+
+    /* 3. Mean pooling */
+    const POOL = ["restart", "the", "pod"];
+    const poolData = (words, vectors) => ({ b: words.map(() => 1 / words.length), rows: [0, 1, 2, 3].map((d) => ({ a: vectors.map((v) => v[d]), label: `column ${d + 1}`, out: `s${"₁₂₃₄"[d]}` })) });
+    const basePool = () => poolData(POOL, POOL.map((w) => WORD_VECTORS[w]));
+    /* a what-if for the dotSum kind: fn(row, k) gives column k of other words, each weighted 1/n */
+    const poolFn = (words, n) => (row, k) => ({ a: words.map((w) => WORD_VECTORS[w][k]), b: words.map(() => 1 / n) });
+    const S = span("pred", "s"), CI = span("data", "c<sub>i</sub>"), Nn = span("neutral", "n");
+    AiLab.explain($("pool-formula"), {
+      says: `Add up the token vectors, slot by slot, and <b>divide by the number of tokens</b>. One average vector stands for the whole sentence.`,
+      readAloud: [{ say: "s", key: "s" }, "equals", { say: "one over n", key: "n" }, "times", { say: "the sum over i of", key: "sum" }, { say: "c i", key: "c" }],
+      symbols: [
+        { symbol: CI, name: "token vector", say: "c i", key: "c", means: "The contextual vector of token number i.", example: "one row of <code>last_hidden_state</code>" },
+        { symbol: span("neutral", "Σ<sub>i</sub>"), name: "sigma", say: "the sum over i of", key: "sum", means: "Add the vectors of all tokens, slot by slot.", example: "<code>hidden.sum(dim=1)</code>" },
+        { symbol: Nn, name: "number of tokens", say: "n", key: "n", means: "How many vectors were added.", example: "3 for “restart the pod”" },
+        { symbol: frac("1", Nn), name: "one over n", say: "one over n", key: "n", means: "Dividing by n turns a sum into an average.", example: "<code>AVG()</code> in SQL" },
+        { symbol: S, name: "sentence vector", say: "s", key: "s", means: "One vector, the same size as a token vector.", example: "<code>model.encode(text)</code> → (768,)" },
+      ],
+      symbolsRule: `<b>Reading rule:</b> a sum of vectors is done one slot (column) at a time. Each column is an ordinary average of n numbers.`,
+      parts: [
+        { key: "c", fig: "a", means: "The inputs: one row per token.", depends: "the model and the sentence" },
+        { key: "sum", fig: "prod sum", means: "Per column: the total over all tokens.", depends: "every token, each with the same say" },
+        { key: "n", fig: "b", means: "The weight of each token: 1/n.", depends: "the sentence length (padding must not be counted)" },
+        { key: "s", fig: "result", means: "The text embedding.", depends: "which tokens are there, not their order (order is already inside the contextual vectors)" },
+      ],
+      buildSteps: [
+        { math: `Σ<sub>i</sub> ${CI}`, caption: "First idea: add all token vectors. Problem: a longer sentence gives a longer vector.", key: "sum" },
+        { math: `${S} = ${frac("1", Nn)} Σ<sub>i</sub> ${CI}`, caption: "Divide by the count. Now length does not matter; only the average content does.", step: 2, key: "n" },
+      ],
+      figure: { kind: "dotSum", data: basePool, aLabel: "column of c", bLabel: "1/n", aKind: "data", bKind: "neutral", names: POOL, resultLabel: "s", resultKind: "pred", digits: 2 },
+      steps: [
+        { stage: "pairs", row: 2, title: "Column 3 of every token, each with weight 1/n", html: `Three tokens, so each counts 1/3 = {b1}. Column 3 is the “servers” feature in this toy: {r3.a1}, {r3.a2}, {r3.a3}.` },
+        { stage: "multiply", row: 2, title: "× 1/n", html: `{r3.a1} × {b1} = {r3.p1} · {r3.a2} × {b2} = {r3.p2} · {r3.a3} × {b3} = {r3.p3}.` },
+        { stage: "sum", row: 2, title: "Add → s₃", html: `s₃ = <b class="s-pred">{r3.sum}</b>: the average of column 3.` },
+        { stage: "sum", row: 1, title: "Every other column the same way", html: `s = [{r1.sum}, {r2.sum}, {r3.sum}, {r4.sum}]. Strong on slot 3: a sentence about servers.` },
+      ],
+      whatIf: [
+        { label: "Other word order: “pod the restart”", set: { fn: poolFn(["pod", "the", "restart"], 3) }, step: 2, html: `The same numbers in another order: s₃ is still <b class="s-pred">{r3.sum}</b>. An average cannot see order. With <b>static</b> vectors this loses meaning; contextual vectors already carry the order inside.` },
+        { label: "Two [PAD] tokens counted by mistake", set: { fn: poolFn(POOL, 5) }, step: 2, html: `n = 5 instead of 3: s₃ drops to <b class="s-pred">{r3.sum}</b>. Real code multiplies by the <code>attention_mask</code> first, so padding counts neither in the sum nor in n.` },
+        { label: "One word swapped: “restart the cat”", set: { fn: poolFn(["restart", "the", "cat"], 3) }, step: 3, html: `s = [{r1.sum}, {r2.sum}, {r3.sum}, {r4.sum}]: slot 1 (animals) rises, slot 3 (servers) falls. Every token pulls the average its way. Long mixed texts get blurry vectors: one reason to chunk documents (06-05).` },
+      ],
+      whatIfReset: "Back to “restart the pod”",
+      why: [
+        `<b>Why the mean?</b> It is the simplest way to make one fixed-size vector from any number of tokens, and it works well when the model is trained with it.`,
+        `<b>Why do trained models beat it?</b> The average treats “the” like “pod”. Sentence-embedding models are fine-tuned so that the token vectors already put the important content where the mean keeps it.`,
+      ],
+      again: [
+        { href: "#st-code", label: "sentence-transformers", note: "the Pooling module inside <code>SentenceTransformer</code> does exactly this." },
+        { href: "../06-using-llms/06-01-text-classification.html", label: "06-01 · Text classification", note: "embed, then a small classifier on top of s." },
+        { href: "../06-using-llms/06-05-semantic-search-and-rag.html", label: "06-05 · Semantic search", note: "s for every chunk, cosine with the query's s." },
+      ],
+    });
+  }
+
+  /* ── 4c. model.encode as a system: a stepped scene (AiLab.scene). Model facts: all-mpnet-base-v2 = 12 layers, 768-D, 384-token limit;
+        all-MiniLM-L6-v2 = 384-D. The tokens of "Best movie ever!" are a real run (same pieces as bert-base-uncased; MPNet adds <s> and </s>).
+        Illustrative: the 1,500-token document. Everything else is computed here. ── */
+  {
+    const big = (n) => Math.round(n).toLocaleString("en-US");
+    const TEXT = "Best movie ever!", PIECES = ["<s>", "best", "movie", "ever", "!", "</s>"], T = PIECES.length;
+    const DIM = 768, LAYERS = 12, LIMIT = 384, SPECIAL = 2, ROOM = LIMIT - SPECIAL;          /* tokens of your text that fit */
+    const DOC = 1500, DROPPED = DOC - ROOM, USED = (ROOM / DOC) * 100, CHUNKS = Math.ceil(DOC / ROOM), PER = Math.ceil(DOC / CHUNKS);
+    const SMALL = 384;                                                                       /* all-MiniLM-L6-v2's dimension */
+    const cm = (text) => `<span class="cm">${text}</span>`, bad = (text) => `<span class="bad">${text}</span>`;
+    const CODE = [
+      `from sentence_transformers import SentenceTransformer\nmodel = SentenceTransformer("sentence-transformers/all-mpnet-base-v2")\n${cm("# one object: tokenizer → model → pooling")}`,
+      `model.tokenize(["${TEXT}"])["input_ids"]\n${cm(`# ${T} IDs:  ${PIECES.join("  ")}`)}\nmodel.max_seq_length            ${cm(`# ${LIMIT}`)}`,
+      `${cm("# inside encode: the Transformer's output")}\ntoken_embeddings.shape          ${cm(`# [1, ${T}, ${DIM}]`)}\n${cm(`# 1 text · ${T} tokens · ${DIM} numbers per token`)}`,
+      `vector = model.encode("${TEXT}")\nvector.shape                    ${cm(`# (${DIM},)`)}\n${cm(`# mean over the ${T} token vectors, then scaled to length 1`)}`,
+      `doc_vectors = model.encode(documents)   ${cm(`# (n, ${DIM}): once`)}\nquery_vector = model.encode(query)      ${cm(`# (${DIM},)`)}\nmodel.similarity(query_vector, doc_vectors)   ${cm("# cosine")}`,
+      `len(model.tokenizer(runbook)["input_ids"])   ${cm(`# ${big(DOC + SPECIAL)}`)}\nvector = model.encode(runbook)\n${bad(`# no error, no warning: tokens ${LIMIT + 1} … ${big(DOC + SPECIAL)} were cut`)}`,
+      `chunks = split(runbook)         ${cm(`# ${CHUNKS} pieces of ≈ ${PER} tokens`)}\nvectors = model.encode(chunks)\nvectors.shape                   ${cm(`# (${CHUNKS}, ${DIM})`)}`,
+      `small = SentenceTransformer("all-MiniLM-L6-v2")\nquery_vector = small.encode(query)      ${cm(`# (${SMALL},)`)}\nsmall.similarity(query_vector, doc_vectors)\n${bad(`# error: shapes do not match, ${SMALL} vs ${DIM}`)}`,
+      `doc_vectors = small.encode(documents)   ${cm(`# (n, ${SMALL}): all again`)}\nquery_vector = small.encode(query)      ${cm(`# (${SMALL},)`)}\nsmall.similarity(query_vector, doc_vectors)   ${cm("# works")}`,
+      `${cm("# the whole chain is one call")}\nvector = model.encode(text)     ${cm(`# text → IDs → [T, ${DIM}] → (${DIM},)`)}\n${cm(`# T ≤ ${LIMIT}. Same model for documents and queries.`)}`,
+    ];
+    const numbers = (tokens, used, vectors, dims, badIds = []) => {
+      const cell = (id, value) => (badIds.includes(id) ? { value, tone: "loss" } : value);
+      return { tokens: cell("tokens", tokens), used: cell("used", used), vectors: cell("vectors", vectors), dims: cell("dims", dims) };
+    };
+    const limit = (tokens, text) => ({ bar: Math.min(1, tokens / LIMIT), barText: text || `${big(tokens)} of ${LIMIT} tokens` });
+    const chain = ["x-k", "k-e"], tail = ["e-p", "p-v"];
+
+    AiLab.scene($("st-scene"), {
+      id: "encode", label: "model.encode: your text goes through the tokenizer, the MPNet model and mean pooling, and one vector comes out and is stored",
+      size: { w: 620, h: 350 }, narrow: { layout: "column", x: 92 },
+      nodes: [
+        { id: "text", x: 62, y: 246, kind: "data", icon: "doc", label: "Your text", sub: "a string" },
+        { id: "tok", x: 178, y: 196, kind: "neutral", icon: "text", label: "Tokenizer", sub: "adds 2 special tokens", bar: { label: `limit: ${LIMIT} tokens`, kind: "data", w: 108 }, labelAt: "above", barAt: [-54, -100] },
+        { id: "enc", x: 298, y: 246, kind: "param", icon: "model", label: "Model", sub: `MPNet · ${LAYERS} layers` },
+        { id: "pool", x: 416, y: 196, kind: "neutral", icon: "table", shape: "flat", label: "Mean pooling", sub: "average the tokens", labelAt: "above" },
+        { id: "vec", x: 534, y: 246, kind: "pred", icon: "target", label: "Vector", sub: `(${DIM},)` },
+        { id: "store", x: 534, y: 90, kind: "neutral", icon: "db", shape: "cylinder", label: "Vector store", sub: "all your documents", labelAt: "above" },
+      ],
+      wires: [
+        { id: "x-k", from: "text", to: "tok", labelOffset: [30, 26] },
+        { id: "k-e", from: "tok", to: "enc", labelOffset: [24, -24], narrow: { labelOffset: [-12, 0], labelAnchor: "end" } },
+        { id: "e-p", from: "enc", to: "pool", labelOffset: [34, 26] },
+        { id: "p-v", from: "pool", to: "vec", labelOffset: [8, -24] },
+        { id: "v-s", from: "vec", to: "store", labelAt: 0.6, labelOffset: [44, 0] },
+      ],
+      packets: {
+        txt: { kind: "data", label: "text → token IDs → one vector per token" },
+        vec: { kind: "pred", label: "the sentence vector" },
+        cut: { kind: "loss", label: "tokens that are cut off" },
+      },
+      legend: [{ kind: "data", label: `how full the ${LIMIT}-token limit is`, shape: "bar" }],
+      metrics: [
+        { id: "tokens", label: "Tokens in", kind: "data" },
+        { id: "used", label: "Text used", format: (v) => `${big(v)}%` },
+        { id: "vectors", label: "Vectors out", kind: "pred" },
+        { id: "dims", label: "Dimensions" },
+      ],
+      detailTitle: "In code", detailClass: "stcode",
+      steps: [
+        { name: "Load", title: "One object, a chain of parts",
+          body: ["<code>SentenceTransformer(name)</code> downloads a model trained <b>for sentence embeddings</b> and wires up this chain.", "<code>encode</code> then looks like one function. Step through what it does."],
+          tip: "Like <code>transformers</code>, it loads public models from the Hub by name.",
+          metrics: numbers("–", "–", "–", DIM), detail: CODE[0],
+          state: { focus: ["text", "tok", "enc", "pool", "vec"], nodes: { text: { badge: `“${TEXT}”`, badgeTone: "data" }, tok: limit(0, "empty") }, flows: [{ path: [...chain, ...tail], packet: "txt", count: 2, period: 5 }] } },
+        { name: "Tokenize", title: "Text → token IDs",
+          body: [`The tokenizer lowercases, cuts and looks up IDs (<a href="04-01-tokenization.html">04-01</a>): 4 pieces. It adds <span class="tok special">&lt;s&gt;</span> and <span class="tok special">&lt;/s&gt;</span> around them.`, `${T} tokens. The model accepts at most <b>${LIMIT}</b>.`],
+          tip: `Keep that limit in mind: <code>model.max_seq_length</code>. Step 6 hits it.`,
+          changes: [["+", `${T} token IDs: 4 pieces + 2 special tokens`], ["~", "Text used – → 100%"]],
+          metrics: numbers(T, 100, "–", DIM), detail: CODE[1],
+          state: { focus: ["text", "tok"], nodes: { tok: limit(T) }, wires: { "x-k": { label: `${TEXT.length} characters` } }, flows: [{ wire: "x-k", packet: "txt", count: 2, period: 2.2 }] } },
+        { name: "Encode", title: "MPNet: one vector per token",
+          body: [`${LAYERS} layers of attention mix the tokens, as in <a href="#contextual">section 3</a>. Each token leaves as a <b>contextual</b> vector of ${DIM} numbers.`, `Shape: [1, ${T}, ${DIM}]. Still one vector per token, not per text.`],
+          tip: `${DIM} belongs to the model. A 3-word review and a full page both get ${DIM} numbers per token.`,
+          changes: [["+", `${T} token vectors × ${DIM} numbers`]],
+          metrics: numbers(T, 100, "–", DIM), detail: CODE[2],
+          state: { focus: ["tok", "enc", "pool"], nodes: { tok: limit(T), enc: { badge: `[1, ${T}, ${DIM}]`, badgeTone: "data" } }, wires: { "k-e": { label: `${T} IDs` }, "e-p": { label: `${T} vectors` } },
+            flows: [{ wire: "k-e", packet: "txt", count: 2, period: 2 }, { wire: "e-p", packet: "txt", count: 6, spread: 0.5, period: 2.4 }] } },
+        { name: "Pool", title: `Mean pooling: ${T} vectors → 1`,
+          body: [`Average the ${T} token vectors, column by column (the formula above). The result is scaled to length 1.`, `One vector of ${DIM} numbers stands for the whole text.`],
+          tip: { label: "Key idea", html: `Any text in, <b>always</b> shape (${DIM},) out. That fixed size is what makes texts comparable.` },
+          changes: [["+", "1 sentence vector"], ["~", `shape [1, ${T}, ${DIM}] → (${DIM},)`]],
+          metrics: numbers(T, 100, 1, DIM), detail: CODE[3],
+          state: { focus: ["enc", "pool", "vec"], nodes: { tok: limit(T), vec: { badge: "1 vector", badgeTone: "pred" } }, wires: { "e-p": { label: `${T} vectors` }, "p-v": { label: "1 vector" } },
+            flows: [{ wire: "e-p", packet: "txt", count: 6, spread: 0.5, period: 2.4 }, { wire: "p-v", packet: "vec", count: 1, period: 2.4, phase: 0.5 }] } },
+        { name: "Store", title: "Use it: store once, compare by cosine",
+          body: ["Embed every document <b>once</b> and keep the vectors. Embed the query the same way.", "The documents with the highest cosine are the answer. No shared keyword needed."],
+          tip: "This is the retrieval half of RAG (<a href=\"../06-using-llms/06-05-semantic-search-and-rag.html#dense\">06-05 §1</a>).",
+          changes: [["+", `a store of ${DIM}-D vectors, one row per document`]],
+          metrics: numbers(T, 100, 1, DIM), detail: CODE[4],
+          state: { focus: ["vec", "store"], nodes: { tok: limit(T), store: { badge: `(n, ${DIM})` } }, wires: { "v-s": { label: "cosine" } }, flows: [{ path: tail, packet: "vec", count: 1, period: 3 }, { wire: "v-s", packet: "vec", count: 2, period: 2.2 }] } },
+        { name: "Too long", tag: "problem", title: "Break it: a text longer than the limit",
+          body: [`Embed a runbook of ${big(DOC)} tokens. Only ${ROOM} fit next to the 2 special tokens. The other ${big(DROPPED)} are <b>cut off</b>.`, "No error and no warning. You get a normal-looking vector that describes the first quarter of the text."],
+          tip: "A search for something on page 2 of that runbook finds nothing, and nothing tells you why.",
+          changes: [["!", `${big(DROPPED)} tokens dropped, silently`], ["~", `Tokens in ${T} → ${big(DOC + SPECIAL)}`], ["~", `Text used 100 → ${big(USED)}%`]],
+          metrics: numbers(DOC + SPECIAL, USED, 1, DIM, ["used"]), detail: CODE[5],
+          state: { focus: ["text", "tok", "enc"], nodes: { text: { sub: "a long runbook" }, tok: { tone: "loss", ...limit(LIMIT, `${LIMIT} of ${big(DOC + SPECIAL)} · rest cut`) }, vec: { badge: "looks fine", badgeTone: "loss" } },
+            wires: { "x-k": { label: `${big(DOC)} tokens` }, "k-e": { label: `only ${LIMIT}`, tone: "loss" } },
+            flows: [{ wire: "x-k", packet: "txt", count: 3, period: 2 }, { wire: "x-k", packet: "cut", count: 8, period: 2, phase: 0.06 }, { wire: "k-e", packet: "txt", count: 3, period: 2 }, { path: tail, packet: "vec", count: 1, period: 3 }] } },
+        { name: "Chunk", tag: "fix", title: "Fix: cut the text into chunks that fit",
+          body: [`Split the runbook yourself: ${CHUNKS} chunks of about ${PER} tokens. Each one fits, so nothing is dropped.`, `<code>encode</code> takes the list and returns ${CHUNKS} vectors: one row per chunk.`],
+          tip: "How to cut (by sentence, by paragraph, with overlap) is <a href=\"../06-using-llms/06-05-semantic-search-and-rag.html#chunking\">06-05 §2</a>.",
+          changes: [["+", `${CHUNKS} chunks, each ≤ ${LIMIT} tokens`], ["~", `Text used ${big(USED)} → 100%`], ["~", `Vectors out 1 → ${CHUNKS}`]],
+          metrics: numbers(DOC + CHUNKS * SPECIAL, 100, CHUNKS, DIM), detail: CODE[6],
+          state: { nodes: { text: { sub: `${CHUNKS} chunks` }, tok: limit(PER + SPECIAL, `${PER + SPECIAL} of ${LIMIT} per chunk`), vec: { badge: `${CHUNKS} vectors`, badgeTone: "pred" }, store: { badge: `+ ${CHUNKS} rows` } },
+            wires: { "x-k": { label: `${CHUNKS} × ${PER} tokens` } }, flows: [{ path: chain, packet: "txt", count: 4, period: 3.2 }, { path: [...tail, "v-s"], packet: "vec", count: 4, period: 3.2, phase: 0.5 }] } },
+        { name: "New model", tag: "problem", title: "Break it: a second model for the query",
+          body: [`The store holds ${DIM}-D vectors from all-mpnet-base-v2. Now embed the query with the smaller all-MiniLM-L6-v2: ${SMALL} numbers.`, "The shapes do not match: an error. The two models do not share a space."],
+          tip: `The quiet version is worse: two different ${DIM}-D models. No error, and the scores mean nothing.`,
+          changes: [["!", `query: ${SMALL}-D · store: ${DIM}-D`], ["~", `Dimensions ${DIM} → ${SMALL} ≠ ${DIM}`]],
+          metrics: numbers(T, 100, 1, { value: `${SMALL} ≠ ${DIM}`, tone: "loss" }), detail: CODE[7],
+          state: { focus: ["enc", "pool", "vec", "store"], nodes: { tok: limit(T), enc: { sub: "MiniLM · 6 layers" }, vec: { sub: `(${SMALL},)`, badge: "other space", badgeTone: "loss" }, store: { tone: "loss", badge: `(n, ${DIM})` } },
+            wires: { "v-s": { label: `${SMALL} vs ${DIM}`, tone: "loss", cut: true } }, flows: [{ path: tail, packet: "vec", count: 1, period: 2.6 }] } },
+        { name: "Re-embed", tag: "fix", title: "Fix: one model for everything",
+          body: ["Documents and queries must go through the <b>same</b> model. A vector only means something next to vectors from that model.", "Changing the model means embedding every document again."],
+          tip: `Store the model's name next to the vectors, like a schema version. (The labs' model: ${SMALL}-D, 256-token limit.)`,
+          changes: [["+", "all documents embedded again with the new model"], ["~", `Dimensions: ${SMALL} on both sides`]],
+          metrics: numbers(T, 100, 1, SMALL), detail: CODE[8],
+          state: { nodes: { tok: limit(T, `${T} of 256 tokens`), enc: { sub: "MiniLM · 6 layers" }, vec: { sub: `(${SMALL},)` }, store: { badge: `(n, ${SMALL})`, badgeTone: "pred" } }, wires: { "v-s": { label: "cosine" } },
+            flows: [{ path: chain, packet: "txt", count: 2, period: 3.2 }, { path: [...tail, "v-s"], packet: "vec", count: 2, period: 3.2, phase: 0.5 }] } },
+        { name: "Recap", tag: "idea", title: "Four parts behind one call",
+          body: ["<b>Tokenizer</b> → <b>model</b> → <b>pooling</b> → one <b>vector</b> of a fixed size.", `Two things the call hides: the token limit (${LIMIT} here), and that vectors from different models do not mix.`],
+          tip: { label: "Key idea", html: "Long text: chunk it first. New model: embed everything again." },
+          metrics: numbers(T, 100, 1, DIM), detail: CODE[9],
+          state: { nodes: { tok: limit(T) }, flows: [{ path: chain, packet: "txt", count: 2, period: 3.2 }, { path: [...tail, "v-s"], packet: "vec", count: 2, period: 3.2, phase: 0.5 }] } },
+      ],
+    });
+  }
+
+  AiLab.wireAnimations();
+</script>
+</body>
+</html>

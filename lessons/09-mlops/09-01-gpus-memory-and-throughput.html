@@ -1,0 +1,1030 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>09-01 · GPUs, memory and throughput</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page colors: weights = orange (parameters). Tokens / requests going in = blue. Tokens out, tokens/s, throughput = green.
+       Over budget, out of memory, latency = red. Every setting you pick (bits, batch B, context T) = gray.
+       The VRAM total is green while it fits and red only when it is over.
+       Page-only: the KV cache is teal (--vec2), as a second kind of memory next to the weights. */
+    .s-neutral { color: var(--neutral); font-weight: 700; }
+    .s-kv { color: var(--vec2); font-weight: 700; } .c-kv { --c: var(--vec2); }
+    .calc { font: 14.5px/1.9 var(--mono); color: var(--text-dim); margin: 8px 0; overflow-wrap: anywhere; }
+    .calc b { font-size: 1.05rem; color: var(--text); }
+    /* code blocks keep their lines and indentation; long lines scroll sideways inside the block */
+    pre.code { white-space: pre; overflow-x: auto; max-width: 100%; line-height: 1.55; margin: 10px 0; font-size: 13px; }
+    .cm { color: var(--text-dim); } .k-set { color: var(--neutral); font-weight: 700; } .k-out { color: var(--pred); } .k-par { color: var(--param); } .k-bad { color: var(--loss); }
+    .pick-label { font: 12.5px var(--mono); color: var(--text-dim); margin: 8px 0 2px; }
+
+    .wbars { display: grid; gap: 7px; margin: 10px 0; }
+    .wbars > div { display: grid; grid-template-columns: var(--name, 9em) minmax(0, 1fr) var(--numw, 7em); gap: 8px; align-items: center; font: 13.5px var(--mono); }
+    .wbars .track { position: relative; height: 16px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .wbars .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 8px; background: var(--c, var(--pred)); transition: width .3s; min-width: 2px; }
+    .wbars b { text-align: right; color: var(--text); }
+    .wbars .name { color: var(--text); font-weight: 700; overflow-wrap: anywhere; } .wbars .name small { display: block; font-weight: 400; color: var(--text-dim); font-size: 11.5px; }
+    [data-anim] .wbars .track i { animation: grow-w .9s both; animation-delay: calc(var(--i, 0) * .25s); }
+    @keyframes grow-w { from { width: 0; } }
+
+    /* 1. CPU vs GPU race */
+    .race { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px; }
+    .cells { display: grid; grid-template-columns: repeat(16, 1fr); gap: 2px; margin: 6px 0; max-width: 272px; }
+    .cells i { aspect-ratio: 1; border-radius: 2px; background: var(--bg-sunken); border: 1px solid var(--line); }
+    .cells i.on { background: var(--pred); border-color: var(--pred); }
+    .cells i.now { background: var(--text); border-color: var(--text); }
+    .pane-title { font: 700 14px var(--sans); margin: 0 0 4px; }
+
+    /* 4. VRAM bar */
+    .vram-wrap { position: relative; padding-top: 1px; }
+    .vram { position: relative; display: flex; height: 28px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; margin: 24px 0 6px; }
+    .vram i { display: block; height: 100%; transition: width .25s; }
+    .vram .d { background: var(--neutral); opacity: .85; } .vram .w { background: var(--param); } .vram .c { background: var(--vec2); } .vram .a { background: var(--data); } .vram .o { background: var(--neutral); opacity: .45; }
+    .vram-mark { position: absolute; top: 17px; bottom: -2px; width: 0; border-left: 2.5px dashed var(--text); }
+    .vram-mark span { position: absolute; top: -18px; right: 2px; padding: 0 4px; font: 700 11.5px var(--mono); color: var(--text); white-space: nowrap; }
+    .keyline { display: flex; gap: 4px 14px; flex-wrap: wrap; font: 12.5px var(--mono); color: var(--text-dim); margin: 6px 0; }
+    .keyline b { color: var(--c); }
+
+    /* 6. request timeline */
+    .tl { position: relative; height: 34px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; margin: 8px 0 4px; }
+    .tl .pre { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--data) 55%, transparent); }
+    .tl .tk { position: absolute; top: 5px; bottom: 5px; width: 3px; border-radius: 2px; background: var(--pred); }
+    .tl .cur { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); }
+    .tl-axis { display: flex; justify-content: space-between; font: 11.5px var(--mono); color: var(--text-dim); }
+
+    /* 7. nvidia-smi */
+    .smi { font: 12.5px/1.75 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; overflow-x: auto; white-space: pre; color: var(--text-dim); }
+    .smi button { all: unset; cursor: pointer; color: var(--text); border-bottom: 2px dotted var(--data); font: inherit; }
+    .smi button:hover, .smi button[aria-pressed="true"] { background: color-mix(in srgb, var(--data) 28%, transparent); border-bottom-style: solid; }
+    .smi button:focus-visible { outline: 2px solid var(--data); }
+    .explainbox { border-left: 4px solid var(--data); background: color-mix(in srgb, var(--data) 8%, var(--bg-sunken)); border-radius: 0 8px 8px 0; padding: 8px 12px; min-height: 66px; font-size: 14.5px; }
+    .explainbox b.t { font-family: var(--mono); }
+
+    /* 3. scene: its "The arithmetic" box uses the shared span colors (style.css, SCENE) */
+
+    @media (max-width: 640px) {
+      .wbars > div { --name: 6.4em; --numw: 5.6em; gap: 5px; font-size: 12px; }
+      .smi { font-size: 10.5px; padding: 8px; }
+    }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="09-01-gpus-memory-and-throughput.html">09-01 GPUs &amp; memory</a>
+  <a href="09-02-serving-llms.html">09-02 Serving LLMs</a>
+  <a href="09-03-evaluation-monitoring-and-safety.html">09-03 Eval, monitoring, safety</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 09 · Lesson 01 · ~50 min</span>
+  <h1>GPUs, memory and throughput</h1>
+  <p class="lede">You know capacity planning for CPU, RAM and disk. A GPU box needs the same three questions:
+    <b>does it fit</b> (VRAM), <b>how fast is one user</b> (tokens/s), and <b>how many users at once</b> (batching). All three come from a few multiplications.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: tokens and requests going in</span>
+    <span class="chip c-param">parameters: the model's weights</span>
+    <span class="chip c-kv">KV cache (page-only color)</span>
+    <span class="chip c-pred">outputs: tokens out, tokens/s</span>
+    <span class="chip c-loss">over budget · latency</span>
+    <span class="chip c-neutral">settings you pick: bits, batch B, context T</span>
+  </div>
+  <p class="muted small">This module is <b>not from the book</b>. It builds on the book-based lessons and links back to them. Hardware numbers were
+    <b>measured on a desktop RTX 3080 (10 GB, ~9.6 GB usable), this course's reference GPU</b>, with this lesson's lab on 2026-11-16, or are marked "spec".</p>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="gpu">1. What a GPU is good at</h2>
+  <p>A neural network is matrix multiplications (<a href="../01-math-toolkit/01-03-matrices.html#gpus">01-03 §9</a>). Every cell of the result is an independent dot product.
+    Independent work = parallel work.</p>
+  <div class="card">
+    <div class="race">
+      <div><p class="pane-title">CPU: 16 strong cores</p><div class="cells" id="race-cpu"></div><p class="calc" id="race-cpu-n"></p></div>
+      <div><p class="pane-title">GPU: thousands of simple cores</p><div class="cells" id="race-gpu"></div><p class="calc" id="race-gpu-n"></p></div>
+    </div>
+    <div class="btn-row"><button class="primary" id="race-play">▶ Play</button><button id="race-reset">↺ Reset</button></div>
+    <p class="status muted" id="race-status">256 cells of a matrix product. Each cell = one dot product. Press Play.</p>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>part</th><th>what it is</th><th>RTX 3080 (spec)</th><th>dev analogy</th></tr>
+    <tr><td><b>CUDA cores</b></td><td>small general number-crunching cores. They run the same code on different data.</td><td>8,704</td><td>a huge worker pool, one job type</td></tr>
+    <tr><td><b>Tensor cores</b></td><td>circuits that do only one thing: small matrix multiply-adds in 16-bit floats or 8-bit ints. Much faster than CUDA cores at it.</td><td>272</td><td>a hardware accelerator, like AES-NI for crypto</td></tr>
+    <tr><td><b>VRAM</b></td><td>the GPU's own memory, soldered next to the chip. The weights must sit here.</td><td>10 GB GDDR6X (~9.6 usable, section 4)</td><td>the node's local NVMe: fast, fixed size</td></tr>
+    <tr><td><b>CUDA</b></td><td>NVIDIA's API + driver + libraries (cuBLAS, cuDNN). PyTorch calls them for you.</td><td>CUDA 13</td><td>the syscall layer + libc of the GPU</td></tr>
+  </table></div>
+  <div class="callout">
+    <strong>Measured on the RTX 3080</strong>
+    One 4,096 × 4,096 matrix product, <code>a @ b</code>: <b>23 TFLOP/s</b> in 32-bit floats (CUDA cores), <b>63 TFLOP/s</b> in 16-bit floats (tensor cores).
+    1 TFLOP/s = 10¹² multiply-or-add operations per second. Same card, same code, 2.7× faster: this is one reason LLMs run in 16 bits (<a href="../06-using-llms/06-04-advanced-text-generation.html#floats">06-04 §1</a>).
+  </div>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="hierarchy">2. The memory hierarchy</h2>
+  <p>Weights travel <b>disk → RAM → PCIe → VRAM → cores</b>. Each hop has a speed. The slowest hop on the path sets the pace.</p>
+  <div class="card" data-anim>
+    <div class="wbars" style="--name: 11em; --numw: 6.4em">
+      <div style="--c: var(--neutral); --i: 0"><span class="name">NVMe disk<small>where the model file lives</small></span><span class="track"><i style="width: 22%"></i></span><b>~3 GB/s</b></div>
+      <div style="--c: var(--neutral); --i: 1"><span class="name">PCIe 4.0 ×16<small>the cable RAM → GPU</small></span><span class="track"><i style="width: 50%"></i></span><b>~25 GB/s</b></div>
+      <div style="--c: var(--neutral); --i: 2"><span class="name">RAM (DDR5, 2 ch.)<small>what a CPU reads from</small></span><span class="track"><i style="width: 61%"></i></span><b>~60 GB/s</b></div>
+      <div style="--c: var(--param); --i: 3"><span class="name">VRAM (RTX 3080)<small>GDDR6X · spec 708 · measured 650</small></span><span class="track"><i style="width: 90%"></i></span><b>650 GB/s</b></div>
+      <div style="--c: var(--param); --i: 4"><span class="name">HBM (data center)<small>H100: stacked, on the package next to the chip</small></span><span class="track"><i style="width: 100%"></i></span><b>~3,100 GB/s</b></div>
+    </div>
+    <p class="muted small">Bar length is on a log scale. Typical values; 1 GB = 1024³ bytes (a spec sheet's "760 GB/s" for the 3080 = 708 GB/s here).</p>
+    <div class="btn-row"><button data-replay>↺ Replay</button></div>
+  </div>
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr))">
+    <div class="card"><h4>Load time = size ÷ slowest hop</h4><p>A 5 GB model from NVMe: 5 ÷ 3 ≈ 2 s at best. From a network volume at 0.2 GB/s: 25 s. This is your <b>cold start</b> (<a href="09-02-serving-llms.html#cold-start">09-02</a>).</p></div>
+    <div class="card"><h4>Never spill</h4><p><code>device_map="auto"</code> puts layers that don't fit into RAM (<a href="../05-transformers/05-03-generating-text.html#hf-load">05-03 §6</a>). Every token then crosses PCIe: 25× slower than VRAM. Like swapping.</p></div>
+    <div class="card"><h4>HBM is why data-center GPUs cost more</h4><p>High Bandwidth Memory: stacked memory chips on the same package, right next to the GPU chip. More GB <b>and</b> more GB/s. Section 3 shows why GB/s is the number that matters for chat.</p></div>
+  </div>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="bound">3. Compute-bound or memory-bound?</h2>
+  <p>To make <b>one token</b>, the GPU must read <b>every weight once</b> (<a href="../05-transformers/05-03-generating-text.html#parallel">05-03 §4</a>).
+    Reading takes time: bytes ÷ bandwidth. No amount of cores makes this faster.</p>
+  <div class="formula wrap" id="tps-formula">
+    <span class="eq"><span class="s-pred" data-sym="tps">tokens/s</span> <span data-sym="le">≤</span> <span class="frac"><span><span class="s-neutral" data-sym="bw">memory bandwidth</span></span><span><span class="s-param" data-sym="bytes">bytes of weights</span></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">tokens/s</dt><dd>decode speed of <b>one</b> sequence (one chat). An upper bound: real speed is often 50 to 80% of it.</dd>
+    <dt class="s-neutral">memory bandwidth</dt><dd>how many GB per second the cores can read from VRAM. The RTX 3080: 650 GB/s measured.</dd>
+    <dt class="s-param">bytes of weights</dt><dd>parameters × bits ÷ 8. Fewer bits per weight → fewer bytes → faster.</dd>
+  </dl>
+  <div class="card">
+    <p class="pick-label">model</p>
+    <div class="btn-row pick" id="tp-model" style="--pick: var(--param)"><button data-m="qwen">Qwen2.5-0.5B</button><button data-m="phi3">Phi-3-mini 3.8B</button><button data-m="llama3">Llama-3 8B</button></div>
+    <p class="pick-label">weights stored as</p>
+    <div class="btn-row pick" id="tp-bits" style="--pick: var(--neutral)"><button data-b="16">16-bit</button><button data-b="8">8-bit</button><button data-b="4">4-bit</button></div>
+    <p class="pick-label">the weights sit in</p>
+    <div class="btn-row pick" id="tp-hw" style="--pick: var(--neutral)"><button data-h="ram">CPU + RAM (60 GB/s)</button><button data-h="rtx">RTX 3080 (650 GB/s)</button><button data-h="h100">H100 (3,100 GB/s)</button><button data-h="pcie">spilled over PCIe (25 GB/s)</button></div>
+    <div class="wbars" id="tp-bars" style="--name: 9em; --numw: 8em"></div>
+    <p class="calc" id="tp-calc"></p>
+    <div class="btn-row"><button id="tp-reset">↺ Reset</button></div>
+    <p class="status muted" id="tp-status"></p>
+  </div>
+
+  <h3 id="intensity">Arithmetic intensity: which wall do you hit?</h3>
+  <p>Count the math done per byte that is moved. Little math per byte → the memory is the bottleneck. Lots of math per byte → the cores are.</p>
+  <div class="formula wrap" id="ai-formula">
+    <span class="eq"><span class="s-neutral" data-sym="I">I</span> = <span class="frac"><span><span class="s-pred" data-sym="flops">FLOPs done</span></span><span><span class="s-param" data-sym="moved">bytes moved</span></span></span></span>
+    <span class="eq">memory-bound when <span class="s-neutral" data-sym="I">I</span> &lt; <span data-sym="ridge"><span class="frac"><span>peak FLOP/s</span><span>bandwidth</span></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">I</dt><dd>arithmetic intensity, in FLOPs per byte.</dd>
+    <dt class="s-pred">FLOPs done</dt><dd>floating-point operations. Each weight is used in 1 multiply + 1 add = 2 FLOPs, per token that passes through it.</dd>
+    <dt class="s-param">bytes moved</dt><dd>bytes read from memory. A 16-bit weight = 2 bytes.</dd>
+    <dt>peak ÷ bandwidth</dt><dd>the <b>ridge point</b> of the hardware. The RTX 3080: 63 TFLOP/s ÷ 650 GB/s ≈ 90 FLOPs per byte.</dd>
+  </dl>
+  <div class="card">
+    <div class="controls"><div id="rf-k"></div></div>
+    <p class="pick-label">weights stored as</p>
+    <div class="btn-row pick" id="rf-bits" style="--pick: var(--neutral)"><button data-b="16">16-bit</button><button data-b="8">8-bit</button><button data-b="4">4-bit</button></div>
+    <div class="stage"><svg id="rf-plot" viewBox="0 0 640 300" role="img" aria-label="Roofline: reachable FLOP per second against arithmetic intensity"></svg></div>
+    <p class="stage-caption">The <b>roofline</b> of the RTX 3080. Slope = memory-bound (speed grows with intensity). Flat = compute-bound (cores are full). The dot = your workload.</p>
+    <p class="calc" id="rf-calc"></p>
+    <div class="btn-row"><button id="rf-reset">↺ Reset</button></div>
+    <p class="status" id="rf-status"></p>
+  </div>
+  <div class="callout why">
+    <strong>Why this matters for serving</strong>
+    <b>Decode, one chat</b>: 1 token passes through each weight per read → I ≈ 1 → deep in the memory-bound slope. Your GPU's cores are ~99% idle. Measured: a matrix × <b>one</b> vector runs at 0.69 TFLOP/s on a card that can do 63.
+    <br><b>Prefill</b> (the whole prompt at once) and <b>batching</b> (many chats per read) push many tokens through each weight per read → more math per byte → nearly free throughput. That is the whole business case of an inference server (<a href="09-02-serving-llms.html#batching">09-02</a>).
+  </div>
+
+  <h3 id="token-path">One token through the hardware</h3>
+  <p>Sections 2 and 3 as one picture. Follow the <span class="s-param">weights</span>: one load, then one full read for every token. Then two ways to waste the card, and the fix for each. Step through them.</p>
+  <div class="card">
+    <div id="tk-scene"></div>
+    <p class="muted small">Llama-3 8B on the RTX 3080, the model this section's widget starts with. Bandwidths: section 2. Step time: <a href="#batching">section 5</a>'s model, max(weights ÷ bandwidth, 2 × params × B ÷ peak FLOP/s) + 2 ms fixed. Real servers are slower; the shape holds.
+      The spill in step 6 uses this section's PCIe row: every weight at 25 GB/s. That is the worst case.</p>
+  </div>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="vram">4. The VRAM budget</h2>
+  <p>"Does it fit" is a sum of four lines, like a pod's memory request.</p>
+  <div class="formula wrap" id="vram-formula">
+    <span class="eq"><span class="s-pred" data-sym="total" id="vr-sym">VRAM</span> = <span class="s-param" data-sym="w">weights</span> + <span class="s-kv" data-sym="kv">KV cache</span></span>
+    <span class="eq cont">+ <span class="s-data" data-sym="act">activations</span> + <span class="s-neutral" data-sym="over">overhead</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">VRAM</dt><dd>the sum you need. <span class="s-pred">Green</span> while it fits, <span class="s-loss">red</span> when it is over the card's usable memory.</dd>
+    <dt class="s-param">weights</dt><dd>parameters × bits ÷ 8. Fixed once loaded. Shared by every request.</dd>
+    <dt class="s-kv">KV cache</dt><dd>the stored keys and values of every token of every running sequence (<a href="../05-transformers/05-03-generating-text.html#kv-cache">05-03 §5</a>). Grows with traffic.</dd>
+    <dt class="s-data">activations</dt><dd>scratch memory of the forward pass: the streams being computed right now, and the logits.</dd>
+    <dt class="s-neutral">overhead</dt><dd>the CUDA context and the framework's allocator (~0.5 GB), plus whatever else uses the card. A desktop that renders on this GPU takes ~1.3 GB.</dd>
+  </dl>
+  <div class="formula wrap" id="kv-formula">
+    <span class="eq"><span class="s-kv" data-sym="kvb">KV bytes</span> = <span data-sym="two">2</span> × <span class="s-neutral" data-sym="N">N</span> × <span class="s-neutral" data-sym="nkv">n<sub>kv</sub></span> × <span class="s-neutral" data-sym="dh">d<sub>head</sub></span> × <span class="s-neutral" data-sym="by">bytes</span></span>
+    <span class="eq cont">× <span class="s-neutral" data-sym="T">T</span> × <span class="s-neutral" data-sym="B">B</span></span>
+  </div>
+  <dl class="legend">
+    <dt>2</dt><dd>one key vector and one value vector.</dd>
+    <dt class="s-neutral">N · n<sub>kv</sub> · d<sub>head</sub></dt><dd>layers · K/V heads per layer · numbers per head. Fixed by the model (<a href="../05-transformers/05-02-multi-head-attention-and-transformer-block.html">05-02</a>).</dd>
+    <dt class="s-neutral">bytes</dt><dd>per number: 2 for 16-bit floats. The cache is usually <b>not</b> quantized, even when the weights are.</dd>
+    <dt class="s-neutral">T</dt><dd>tokens held per sequence: prompt + generated so far. Worst case: the context length.</dd>
+    <dt class="s-neutral">B</dt><dd>sequences running at once (concurrent chats). T and B are settings: you cap them in the server's config.</dd>
+  </dl>
+  <p><b>10 GB on the box, ~9.6 usable.</b> CUDA sees 9,871 MiB ≈ 9.64 GB of the 10,240 MiB: the driver keeps ~0.36 GB for itself. Budget against <b>9.6 GB</b>.</p>
+  <div class="card">
+    <p class="pick-label">presets for the 10 GB card (9.6 usable)</p>
+    <div class="btn-row pick" id="vr-preset">
+      <button data-p="0">Qwen 0.5B · 16-bit · 1 chat</button><button data-p="1">Phi-3-mini · 16-bit · 1 chat · 4K</button><button data-p="2">Phi-3-mini · 4-bit · 8 chats · 2K</button>
+      <button data-p="3">Llama-3 8B · 4-bit · 4 chats · 4K</button><button data-p="4">Llama-3 8B · 16-bit</button><button data-p="5">Llama-2 7B · 4-bit · 4 chats · 4K</button>
+    </div>
+    <p class="pick-label">model</p>
+    <div class="btn-row pick" id="vr-model" style="--pick: var(--param)"><button data-m="qwen">Qwen2.5-0.5B</button><button data-m="phi3">Phi-3-mini</button><button data-m="llama3">Llama-3 8B (GQA)</button><button data-m="llama2">Llama-2 7B</button></div>
+    <p class="pick-label">weights stored as</p>
+    <div class="btn-row pick" id="vr-bits" style="--pick: var(--neutral)"><button data-b="16">16-bit</button><button data-b="8">8-bit</button><button data-b="4">4-bit</button></div>
+    <div class="controls"><div id="vr-T"></div><div id="vr-B"></div></div>
+    <div class="btn-row pick" id="vr-desk" style="--pick: var(--neutral)"><button data-d="1">desktop on this GPU (1.3 GB)</button><button data-d="0">headless / desktop on another GPU</button></div>
+    <div class="vram-wrap">
+      <div class="vram"><i class="d" id="vr-bd"></i><i class="w" id="vr-bw"></i><i class="c" id="vr-bc"></i><i class="a" id="vr-ba"></i><i class="o" id="vr-bo"></i></div>
+      <div class="vram-mark" id="vr-mark"><span>9.6 GB usable · 10 GB card</span></div>
+    </div>
+    <div class="keyline" id="vr-key"></div>
+    <p class="calc" id="vr-calc"></p>
+    <div class="btn-row"><button id="vr-reset">↺ Reset</button></div>
+    <p class="status" id="vr-status"></p>
+    <p class="muted small">Approximate. Activations and overhead are rules of thumb (0.25 GB + 0.05 GB per sequence; 0.5 GB). The dashed line is the usable 9.6 GB, not the 10 GB on the box. Bar axis: 0 → 16 GB. Real 4-bit files use ~4.5 to 5 bits per weight.</p>
+  </div>
+  <div class="callout warn">
+    <strong>Two things a devops person trips on</strong>
+    <b>OOM is not graceful.</b> No swap, no eviction: <code>torch.OutOfMemoryError: CUDA out of memory</code> kills the request, sometimes the process.
+    Servers avoid it by <b>reserving the KV cache up front</b> (vLLM's <code>--gpu-memory-utilization 0.9</code>) and capping concurrency.
+    <br><b>The weights are a fixed cost, the cache is per user.</b> Budget the cache for your peak concurrency × longest context, not for the average.
+  </div>
+
+  <h3 id="precision">Precision recap: the cheapest way to shrink both walls</h3>
+  <div class="table-scroll"><table>
+    <tr><th>format</th><th>bytes / weight</th><th>8B model</th><th>quality</th><th>taught in</th></tr>
+    <tr><td>float32</td><td>4</td><td>29.9 GB</td><td>reference; pointless for inference</td><td><a href="../06-using-llms/06-04-advanced-text-generation.html#floats">06-04 §1</a></td></tr>
+    <tr><td>float16 / bfloat16</td><td>2</td><td>15.0 GB</td><td>same answers in practice; the GPU default</td><td><a href="../05-transformers/05-03-generating-text.html#hf-load">05-03 §6</a></td></tr>
+    <tr><td>8-bit int</td><td>1</td><td>7.5 GB</td><td>very close</td><td><a href="../06-using-llms/06-04-advanced-text-generation.html#quantization">06-04 §1</a></td></tr>
+    <tr><td>4-bit (GGUF Q4, bitsandbytes NF4, AWQ)</td><td>~0.5 to 0.6</td><td>3.7 to 4.5 GB</td><td>small loss; the sweet spot for 10 GB</td><td><a href="../08-training-and-finetuning/08-03-fine-tuning-generation-models.html#quantization">08-03 §5</a></td></tr>
+  </table></div>
+  <p class="muted small">Quantization helps twice: fewer GB to fit (section 4) and fewer bytes to read per token (section 3). Fine-tuning on the same card: QLoRA (<a href="../08-training-and-finetuning/08-03-fine-tuning-generation-models.html#qlora">08-03</a>).</p>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="batching">5. Batching: throughput vs latency</h2>
+  <p>Two clocks describe a streamed answer. They are your SLIs.</p>
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr))">
+    <div class="card"><h4>TTFT</h4><p><b>Time to first token</b>: queue wait + prefill (the prompt pass). What the user feels as "it started".</p></div>
+    <div class="card"><h4>TPOT</h4><p><b>Time per output token</b> (also ITL, inter-token latency): one decode step. 1 ÷ TPOT = that user's tokens/s. Reading speed ≈ 5 to 10 tokens/s.</p></div>
+    <div class="card"><h4>Throughput</h4><p>Tokens/s <b>summed over all users</b>. What you pay for. Batch size B ÷ TPOT.</p></div>
+  </div>
+  <div class="formula wrap" id="lat-formula">
+    <span class="eq"><span class="s-loss" data-sym="lat">latency</span> = <span class="s-data" data-sym="ttft">TTFT</span> + ( <span class="s-neutral" data-sym="n">n</span> − 1 ) × <span class="s-pred" data-sym="tpot">TPOT</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-loss">latency</dt><dd>end-to-end time of one request.</dd>
+    <dt class="s-data">TTFT</dt><dd>time until the first output token arrives.</dd>
+    <dt class="s-neutral">n</dt><dd>number of output tokens. You don't control it fully: set <code>max_tokens</code>.</dd>
+    <dt class="s-pred">TPOT</dt><dd>time per output token after the first.</dd>
+  </dl>
+  <div class="card">
+    <p class="pick-label">model on the RTX 3080</p>
+    <div class="btn-row pick" id="bt-model" style="--pick: var(--param)"><button data-m="phi3">Phi-3-mini · 4-bit</button><button data-m="llama3">Llama-3 8B · 4-bit</button></div>
+    <div class="controls"><div id="bt-B"></div></div>
+    <div class="pair">
+      <div><div class="stage"><svg id="bt-thr" viewBox="0 0 420 250" role="img" aria-label="Total throughput against batch size"></svg></div><p class="stage-caption"><b class="s-pred">total tokens/s</b>: climbs, then flattens. The axis follows the model.</p></div>
+      <div><div class="stage"><svg id="bt-lat" viewBox="0 0 420 250" role="img" aria-label="Time per output token against batch size"></svg></div><p class="stage-caption"><b class="s-loss">TPOT</b> per user: flat, then climbs</p></div>
+    </div>
+    <p class="pick-label">one request at this batch size: 500 prompt tokens in, 60 tokens out</p>
+    <div class="tl" id="bt-tl"></div>
+    <div class="tl-axis"><span>0</span><span id="bt-tl-end"></span></div>
+    <p class="calc" id="bt-calc"></p>
+    <div class="btn-row"><button class="primary" id="bt-play">▶ Play the request</button><button id="bt-reset">↺ Reset</button></div>
+    <p class="status" id="bt-status"></p>
+    <p class="muted small">A model of sections 3 and 4: step time = max(weights ÷ bandwidth, 2 × params × B ÷ peak FLOP/s) + 2 ms fixed. Real servers land below it; the <b>shape</b> is what holds.
+      <b class="s-loss">Red zone</b> = batch sizes whose weights + KV cache (560 tokens per sequence) + activations + overhead pass the 9.6 usable GB of section 4, with section 4's desktop switch. Phi-3-mini has no GQA (384 KB of cache per token), so it runs out of memory before Llama-3 8B does, although its weights are half the size.</p>
+  </div>
+  <div class="callout">
+    <strong>Dev analogy: group commit</strong>
+    A database fsyncs many transactions with one disk flush. A GPU serves many chats with one pass over the weights.
+    Up to the knee, batching is free. Past it, you trade each user's latency for total throughput. Pick the batch cap from your TPOT SLO, then load-test it.
+  </div>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="smi">6. Reading <code>nvidia-smi</code></h2>
+  <p>Your <code>top</code> for the GPU. Click a field.</p>
+  <div class="card">
+    <div class="smi" id="smi-box">+-----------------------------------------------------------------------------+
+| NVIDIA-SMI 580.178.04   <button data-f="drv">Driver Version: 580.178.04</button>   <button data-f="cuda">CUDA Version: 13.0</button>     |
+|-------------------------------+----------------------+----------------------|
+| GPU  Name                     | Bus-Id        Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp  Perf  Pwr:Usage/Cap|         Memory-Usage | GPU-Util  Compute M. |
+|===============================+======================+======================|
+|   0  <button data-f="name">NVIDIA GeForce RTX 3080</button>  | 00000000:01:00.0  <button data-f="disp">On</button> |                  N/A |
+| <button data-f="fan">53%</button>  <button data-f="temp">32C</button>   <button data-f="perf">P8</button>   <button data-f="pwr">56W / 370W</button>    |   <button data-f="mem">1339MiB / 10240MiB</button> |    <button data-f="util">11%</button>       Default |
++-------------------------------+----------------------+----------------------+
+| Processes:                                                                  |
+|  GPU    PID  <button data-f="type">Type</button>  Process name                              GPU Memory     |
+|    0   2379     G  /usr/libexec/Xorg                              21MiB     |
+|    0   2808   C+G  /usr/bin/kwin_wayland                          45MiB     |
+|    0  41872     C  <button data-f="proc">python (vllm serve)                        7650MiB</button>       |
++-----------------------------------------------------------------------------+</div>
+    <div class="explainbox" id="smi-info"></div>
+    <div class="btn-row"><button id="smi-reset">↺ Reset</button></div>
+    <p class="muted small">Layout simplified; driver 580 prints a wider table. The fields are the same.</p>
+  </div>
+
+  <h3 id="dmon"><code>nvidia-smi dmon</code>: one line per second</h3>
+  <p>Like <code>vmstat 1</code>. The best quick view while a load test runs.</p>
+  <div class="card">
+    <div class="smi" id="dmon-box"># gpu    <button data-f="d-pwr">pwr</button>  <button data-f="d-temp">gtemp</button>  mtemp     <button data-f="d-sm">sm</button>    <button data-f="d-mem">mem</button>    <button data-f="d-enc">enc    dec</button>   <button data-f="d-clk">mclk   pclk</button>
+# Idx      W      C      C      %      %      %      %    MHz    MHz
+    0     56     32      -     11      4      0      0    405    210    <span class="cm">← idle desktop</span>
+    0    291     63      -     97     71      0      0   9501   1920    <span class="cm">← decode, 1 chat</span>
+    0    318     67      -     99     38      0      0   9501   1935    <span class="cm">← decode, 32 chats batched</span></div>
+    <div class="explainbox" id="dmon-info"></div>
+    <div class="btn-row"><button id="dmon-reset">↺ Reset</button></div>
+    <p class="muted small">The two loaded rows are illustrative. Run it yourself during lab 09-01's benchmark.</p>
+  </div>
+  <div class="callout warn">
+    <strong>GPU-Util is not CPU utilization</strong>
+    <code>GPU-Util</code> / <code>sm</code> = the share of the last second in which <b>at least one</b> kernel was running. One chat decoding = ~97%, yet the card can serve 30× more tokens/s (section 5).
+    Never autoscale on it. Scale on queue depth or tokens/s (<a href="09-02-serving-llms.html#autoscaling">09-02</a>).
+  </div>
+  <pre class="code"><span class="cm"># the commands worth memorizing</span>
+nvidia-smi                                   <span class="cm"># snapshot: memory, util, processes</span>
+nvidia-smi dmon -s pucm                      <span class="cm"># stream: power, utilization, clocks, memory</span>
+nvidia-smi pmon                              <span class="cm"># per-process stream, like top</span>
+nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used,power.draw --format=csv -l 1   <span class="cm"># CSV for a script</span>
+watch -n 1 nvidia-smi                        <span class="cm"># the classic</span>
+<span class="cm"># in a cluster: NVIDIA's dcgm-exporter publishes the same counters to Prometheus
+#   DCGM_FI_DEV_GPU_UTIL, DCGM_FI_DEV_FB_USED (VRAM used), DCGM_FI_DEV_POWER_USAGE …</span>
+<span class="cm"># inside PyTorch</span>
+torch.cuda.mem_get_info()                    <span class="cm"># (free, total) bytes, as the driver sees them</span>
+torch.cuda.memory_allocated()                <span class="cm"># bytes held by live tensors</span>
+torch.cuda.memory_reserved()                 <span class="cm"># bytes PyTorch's allocator keeps (≥ allocated). nvidia-smi shows this + the CUDA context (~0.3 to 0.5 GB)</span></pre>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>GPU</b> = thousands of simple cores + tensor cores for 16-bit matrix math + its own fast memory. The RTX 3080: 63 TFLOP/s (16-bit), 650 GB/s, 10 GB on the box, ~9.6 usable.</li>
+      <li><b>Hierarchy</b>, slowest to fastest: disk 3 &lt; PCIe 25 &lt; RAM 60 &lt; VRAM 650 &lt; HBM 3,100 GB/s. (That is the speed ranking. The travel path is disk → RAM → PCIe → VRAM.) Load time = size ÷ slowest hop. Never spill weights to RAM.</li>
+      <li><b>Decode is memory-bound</b>: tokens/s ≤ bandwidth ÷ bytes of weights. Fewer bits = faster.</li>
+      <li><b>Arithmetic intensity</b> = FLOPs ÷ bytes moved. Below the ridge (peak ÷ bandwidth): memory-bound. Batching and prefill raise it.</li>
+      <li><b>VRAM</b> = weights + KV cache + activations + overhead, against 9.6 usable GB. KV bytes = 2 × N × n<sub>kv</sub> × d<sub>head</sub> × bytes × T × B.</li>
+      <li><b>Latency</b> = TTFT + (n − 1) × TPOT. Batching raises throughput for free up to the knee, then costs TPOT. The KV cache caps the batch before the curve ends.</li>
+      <li><b>nvidia-smi</b>: Memory-Usage = what each process reserved (PyTorch's pool + its CUDA context), not what live tensors use; GPU-Util = "something ran", not "full". <code>dmon</code> streams it; DCGM exports it.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/09-01_gpus_memory_and_throughput.py</code></strong>
+    You code the weight size, the KV-cache size, the full VRAM budget and a fits-or-not check, the decode tokens/s bound, arithmetic intensity and the batched-throughput model.
+    Then a real micro-benchmark runs on your GPU (if CUDA is there): matmul TFLOP/s in 32 and 16 bits, memory bandwidth, and the memory-bound matrix × vector case. No model, no download.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="../08-training-and-finetuning/08-04-preference-tuning-and-evaluation.html"><small>◀ Previous</small>08-04 · Preference tuning</a>
+    <a class="next" href="09-02-serving-llms.html"><small>Next ▶</small>09-02 · Serving LLMs</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, fmt, num, player, pressOne, slider, svg, clamp, tween } = AiLab;
+  const GIB = 1024 ** 3;
+  const big = (n) => Math.round(n).toLocaleString("en-US");
+  const MODELS = {
+    qwen: { name: "Qwen2.5-0.5B", params: 0.494e9, layers: 24, kv: 2, dh: 64, ctx: 32768 },
+    phi3: { name: "Phi-3-mini", params: 3.82e9, layers: 32, kv: 32, dh: 96, ctx: 4096 },
+    llama3: { name: "Llama-3 8B", params: 8.03e9, layers: 32, kv: 8, dh: 128, ctx: 8192 },
+    llama2: { name: "Llama-2 7B", params: 6.74e9, layers: 32, kv: 32, dh: 128, ctx: 4096 },
+  };
+  const USABLE = 9.6;                                   /* GB that CUDA can use: 9,871 MiB of the 10,240 MiB on the box (the driver keeps ~0.36 GB) */
+  const RTX = { bw: 650, peak: 63 };                    /* GB/s (1024³) and TFLOP/s in 16-bit, measured */
+  const weightsGb = (params, bits) => (params * bits) / 8 / GIB;
+  const onPick = (id, attr, fn) => $(id).addEventListener("click", (event) => { const b = event.target.closest(`[data-${attr}]`); if (b) fn(b.dataset[attr]); });
+  const LIVE = {};
+
+  /* ── 1. CPU vs GPU ── */
+  {
+    const N = 256, cpu = $("race-cpu"), gpu = $("race-gpu");
+    cpu.innerHTML = gpu.innerHTML = "<i></i>".repeat(N);
+    let tick = 0;
+    function draw() {
+      const cpuDone = Math.min(N, tick * 4), gpuDone = Math.min(N, tick * 64);
+      [...cpu.children].forEach((cell, i) => { cell.className = i < cpuDone ? "on" : ""; });
+      [...gpu.children].forEach((cell, i) => { cell.className = i < gpuDone ? "on" : ""; });
+      setHtml("race-cpu-n", `<b>${cpuDone}</b> / ${N} cells`); setHtml("race-gpu-n", `<b>${gpuDone}</b> / ${N} cells`);
+      const status = $("race-status");
+      status.className = `status ${cpuDone >= N ? "good" : "muted"}`;
+      status.textContent = tick === 0 ? "256 cells of a matrix product. Each cell = one dot product. Press Play."
+        : gpuDone >= N && cpuDone < N ? "GPU done. Its cores are each slower than a CPU core, but there are thousands, and no cell waits for another."
+        : cpuDone >= N ? "Both done: 4 ticks vs 64. The gap grows with the matrix: an LLM layer has millions of cells." : "Each tick, every core finishes one cell.";
+    }
+    const play = player($("race-play"), "▶ Play", () => { tick += 1; draw(); return tick < 64; }, 90);
+    $("race-reset").addEventListener("click", () => { play.stop(); tick = 0; draw(); });
+    draw();
+  }
+
+  /* ── 3a. tokens/s bound ── */
+  {
+    const HW = { ram: [60, "CPU + RAM"], rtx: [RTX.bw, "RTX 3080"], h100: [3100, "H100"], pcie: [25, "PCIe spill"] };
+    const start = { m: "llama3", b: "4", h: "rtx" };
+    const S = LIVE.tp = { ...start };
+    function draw() {
+      const model = MODELS[S.m], gb = weightsGb(model.params, Number(S.b)), bw = HW[S.h][0], tps = bw / gb;
+      const rows = Object.keys(HW).map((key) => [HW[key][1], HW[key][0] / gb, key === S.h]);
+      setHtml("tp-bars", rows.map(([name, v, on]) => `<div style="--c: var(--${on ? "pred" : "neutral"})"><span class="name">${name}</span><span class="track"><i style="width:${clamp(Math.log10(v + 1) / Math.log10(4000) * 100, 1, 100)}%"></i></span><b>≤ ${big(v)} tok/s</b></div>`).join(""));
+      setHtml("tp-calc", `${model.name}: ${fmt(model.params / 1e9, 2)} B weights × ${S.b} bits ÷ 8 = <b>${fmt(gb, 2)} GB</b><br>${big(bw)} GB/s ÷ ${fmt(gb, 2)} GB = at most <b class="s-pred">${big(tps)} tokens/s</b> for one chat &nbsp;(${fmt(1000 / tps, 1)} ms per token)`);
+      const fits = gb + 0.8 <= USABLE, status = $("tp-status");
+      status.className = `status ${S.h === "rtx" && !fits ? "bad" : "muted"}`;
+      status.textContent = S.h === "rtx" && !fits ? `${fmt(gb, 1)} GB of weights do not fit in the ${USABLE} usable GB: in reality this spills to RAM and you get the PCIe row. Pick fewer bits.`
+        : S.h === "pcie" ? "This is what a model that does not fit feels like." : S.h === "ram" ? "Why CPU inference is slow: not too few cores, too little bandwidth."
+        : "An upper bound for one sequence. Bars: log scale.";
+      pressOne($("tp-model"), "data-m", S.m); pressOne($("tp-bits"), "data-b", S.b); pressOne($("tp-hw"), "data-h", S.h);
+      if (LIVE.tpEx) LIVE.tpEx.refresh();
+    }
+    onPick("tp-model", "m", (v) => { S.m = v; draw(); }); onPick("tp-bits", "b", (v) => { S.b = v; draw(); }); onPick("tp-hw", "h", (v) => { S.h = v; draw(); });
+    $("tp-reset").addEventListener("click", () => { Object.assign(S, start); draw(); });
+    LIVE.tpData = () => ({ params: MODELS[S.m].params / 1e9, bits: Number(S.b), bw: HW[S.h][0] });
+    draw();
+  }
+
+  /* ── 3b. roofline ── */
+  {
+    const S = LIVE.rf = { k: 0, bits: "16" };
+    const slope = (RTX.bw * GIB) / 1e12, ridge = RTX.peak / slope;          /* TFLOP/s per (FLOP/byte); FLOP/byte */
+    const node = $("rf-plot");
+    const plot = AiLab.plot(node, { xMin: -0.5, xMax: 4, yMin: 0.2, yMax: 200, yLog: true,
+      xTicks: [0, 1, 2, 3, 4].map((e) => ({ at: e, label: big(10 ** e) })), yTicks: [1, 10, 100], xLabel: "arithmetic intensity I (FLOPs per byte)", yLabel: "TFLOP/s", pad: { right: 34 } });
+    const roof = (I) => Math.min(RTX.peak, I * slope), X = (I) => plot.x(Math.log10(I));
+    svg("polyline", { class: "curve", fill: "none", style: "stroke: var(--neutral)", points: [0.32, ridge, 10000].map((I) => `${X(I)},${plot.y(roof(I))}`).join(" ") }, plot.layer);
+    svg("line", { class: "gridline", style: "stroke-dasharray: 4 4; stroke: var(--text-dim)", x1: X(ridge), x2: X(ridge), y1: plot.y(0.2), y2: plot.y(RTX.peak) }, plot.layer);
+    const ridgeText = svg("text", { class: "tick", x: X(ridge) + 6, y: plot.y(0.3), "text-anchor": "start" }, plot.layer); ridgeText.textContent = `ridge ≈ ${big(ridge)}`;
+    const drop = svg("line", { style: "stroke: var(--pred); stroke-width: 1.5; stroke-dasharray: 3 3" }, plot.layer);
+    const dot = svg("circle", { r: 7, style: "fill: var(--pred); stroke: var(--bg); stroke-width: 2" }, plot.layer);
+    const kOf = () => 2 ** S.k;
+    const control = slider($("rf-k"), { label: "tokens pushed through each weight per read", symbol: "k", kind: "neutral", min: 0, max: 10, step: 1, value: 0,
+      format: (v) => { const k = 2 ** v; return k === 1 ? "1 (decode, one chat)" : k <= 64 ? `${k} (decode, ${k} chats batched)` : `${k} (prefill of a ${k}-token prompt)`; }, onInput: (v) => { S.k = v; draw(); } });
+    function draw() {
+      const k = kOf(), bytes = Number(S.bits) / 8, I = (2 * k) / bytes, speed = roof(I), bound = I < ridge;
+      dot.setAttribute("cx", X(I)); dot.setAttribute("cy", plot.y(speed));
+      drop.setAttribute("x1", X(I)); drop.setAttribute("x2", X(I)); drop.setAttribute("y1", plot.y(0.2)); drop.setAttribute("y2", plot.y(speed));
+      setHtml("rf-calc", `I = 2 FLOPs × ${k} token${k > 1 ? "s" : ""} ÷ ${num(bytes, 1)} byte${bytes === 1 ? "" : "s"} = <b>${big(I)} FLOPs/byte</b> &nbsp;·&nbsp; ridge = ${big(ridge)}<br>reachable: <b class="s-pred">${fmt(speed, speed < 10 ? 1 : 0)} TFLOP/s</b> of ${RTX.peak} → cores ${big(speed / RTX.peak * 100)}% busy`);
+      const status = $("rf-status"); status.className = `status ${bound ? "slow" : "good"}`;
+      status.textContent = bound ? `Memory-bound: the cores wait for bytes. Doubling k doubles the tokens/s for free.` : `Compute-bound: the cores are full. More tokens per read now cost time.`;
+      pressOne($("rf-bits"), "data-b", S.bits);
+      if (LIVE.aiEx) LIVE.aiEx.refresh();
+    }
+    onPick("rf-bits", "b", (v) => { S.bits = v; draw(); });
+    $("rf-reset").addEventListener("click", () => { S.k = 0; S.bits = "16"; control.reset(); draw(); });
+    LIVE.aiData = () => ({ k: kOf(), bits: Number(S.bits), peak: RTX.peak, bw: RTX.bw });
+    draw();
+  }
+
+  /* ── 4. VRAM budget ── */
+  {
+    const PRESETS = [["qwen", "16", 2048, 1], ["phi3", "16", 4096, 1], ["phi3", "4", 2048, 8], ["llama3", "4", 4096, 4], ["llama3", "16", 2048, 1], ["llama2", "4", 4096, 4]];
+    const S = LIVE.vr = { m: "llama3", bits: "4", T: 4096, B: 4, desk: "1", preset: 3 };
+    const sT = slider($("vr-T"), { label: "tokens held per sequence", symbol: "T", kind: "neutral", min: 256, max: 8192, step: 256, value: 4096, format: (v) => big(v), onInput: (v) => { S.T = v; S.preset = -1; draw(); } });
+    const sB = slider($("vr-B"), { label: "sequences at once", symbol: "B", kind: "neutral", min: 1, max: 32, step: 1, value: 4, format: (v) => String(v), onInput: (v) => { S.B = v; S.preset = -1; draw(); } });
+    const budget = (d) => { const model = MODELS[d.m], w = weightsGb(model.params, Number(d.bits)), perTok = 2 * model.layers * model.kv * model.dh * 2;
+      const kv = (perTok * d.T * d.B) / GIB, act = 0.25 + 0.05 * d.B, over = 0.5, desk = d.desk === "1" ? 1.3 : 0;
+      return { w, kv, act, over, desk, perTok, total: w + kv + act + over + desk }; };
+    function draw() {
+      const b = budget(S), model = MODELS[S.m], pct = (v) => `${clamp(v / 16 * 100, 0, 100)}%`;
+      let left = 100; const width = (v) => { const share = Math.min(left, v / 16 * 100); left -= share; return `${share}%`; };
+      $("vr-bd").style.width = width(b.desk); $("vr-bw").style.width = width(b.w); $("vr-bc").style.width = width(b.kv); $("vr-ba").style.width = width(b.act); $("vr-bo").style.width = width(b.over);
+      $("vr-mark").style.left = pct(USABLE);
+      setHtml("vr-key", `<span style="--c: var(--neutral)"><b>■</b> desktop ${fmt(b.desk, 1)}</span><span style="--c: var(--param)"><b>■</b> weights ${fmt(b.w, 2)}</span><span style="--c: var(--vec2)"><b>■</b> KV cache ${fmt(b.kv, 2)}</span><span style="--c: var(--data)"><b>■</b> activations ${fmt(b.act, 2)}</span><span style="--c: var(--neutral)"><b>■</b> overhead ${fmt(b.over, 1)}</span>`);
+      setHtml("vr-calc", `KV cache: 2 × ${model.layers} × ${model.kv} × ${model.dh} × 2 bytes = ${big(b.perTok / 1024)} KB per token × ${big(S.T)} tokens × ${S.B} = <b>${fmt(b.kv, 2)} GB</b><br>total <b class="${b.total > USABLE ? "s-loss" : "s-pred"}">${fmt(b.total, 2)} GB</b> of ${USABLE} usable (10 GB on the box)`);
+      const over = b.total > USABLE, tight = !over && b.total > USABLE - 0.8, status = $("vr-status");
+      $("vr-sym").className = over ? "s-loss" : "s-pred";
+      status.className = `status ${over ? "bad" : tight ? "slow" : "good"}`;
+      status.textContent = over ? `Over by ${fmt(b.total - USABLE, 2)} GB → CUDA out of memory. ${b.w > 8.5 ? "The weights alone are too big: fewer bits or a smaller model." : b.kv > 2 ? "The cache is the problem: fewer sequences, a shorter context, or a GQA model." : "Free the 1.3 GB the desktop holds, or use fewer bits."}`
+        : tight ? `Fits with ${fmt(USABLE - b.total, 2)} GB to spare. Too tight for production: one long prompt and it is out of memory.` : `Fits: ${fmt(USABLE - b.total, 2)} GB free. Room for about ${big(Math.max(0, (USABLE - b.total) * GIB / b.perTok))} more cached tokens.`;
+      if (S.T > model.ctx) status.textContent += ` (Note: ${model.name}'s context is ${big(model.ctx)} tokens; T above that can't happen.)`;
+      pressOne($("vr-model"), "data-m", S.m); pressOne($("vr-bits"), "data-b", S.bits); pressOne($("vr-desk"), "data-d", S.desk); pressOne($("vr-preset"), "data-p", String(S.preset));
+      if (LIVE.vrEx) { LIVE.vrEx.refresh(); LIVE.kvEx.refresh(); }
+      if (LIVE.btDraw) LIVE.btDraw();                    /* section 5 marks the batch sizes that don't fit with this budget */
+    }
+    const load = (i) => { const [m, bits, T, B] = PRESETS[i]; Object.assign(S, { m, bits, T, B, preset: i }); sT.set(T); sB.set(B); draw(); };
+    onPick("vr-preset", "p", (v) => load(Number(v)));
+    onPick("vr-model", "m", (v) => { S.m = v; S.preset = -1; draw(); }); onPick("vr-bits", "b", (v) => { S.bits = v; S.preset = -1; draw(); }); onPick("vr-desk", "d", (v) => { S.desk = v; draw(); });
+    $("vr-reset").addEventListener("click", () => { S.desk = "1"; load(3); });
+    LIVE.vrData = () => { const b = budget(S); return { w: b.w, kv: b.kv, act: b.act, over: b.over + b.desk, cap: USABLE }; };
+    LIVE.vrBudget = budget;
+    LIVE.kvData = () => { const model = MODELS[S.m]; return { N: model.layers, nkv: model.kv, dh: model.dh, by: 2, T: S.T, B: S.B }; };
+    draw();
+  }
+
+  /* ── 5. batching ── */
+  {
+    const P = 500, NOUT = 60, FIXED = 2, BMAX = 64;
+    const S = LIVE.bt = { m: "llama3", B: 1, t: 0 };
+    const stepMs = (model, tokens) => Math.max(weightsGb(model.params, 4) / RTX.bw, (2 * model.params * tokens) / (RTX.peak * 1e12)) * 1000 + FIXED;
+    const at = (B) => { const model = MODELS[S.m], tpot = stepMs(model, B), ttft = stepMs(model, B * P); return { tpot, ttft, thr: B / tpot * 1000, total: ttft + (NOUT - 1) * tpot }; };
+    /* does batch B fit? Section 4's budget: 4-bit weights + KV cache at the end of the request (P + NOUT tokens per sequence) + activations + overhead (+ desktop: section 4's switch) */
+    const need = (B) => LIVE.vrBudget({ m: S.m, bits: "4", T: P + NOUT, B, desk: LIVE.vr.desk }).total;
+    const maxFit = () => { let B = 0; while (B < BMAX && need(B + 1) <= USABLE) B += 1; return B; };
+    const sB = slider($("bt-B"), { label: "sequences decoded together (batch size)", symbol: "B", kind: "neutral", min: 1, max: BMAX, step: 1, value: 1, format: (v) => String(v), onInput: (v) => { S.B = v; stop(); draw(); } });
+    const xTicks = [1, 16, 32, 48, 64];
+    const marks = (p, color) => {                                   /* curve, dot, and the "won't fit" zone of one chart */
+      const zone = svg("rect", { style: "fill: color-mix(in srgb, var(--loss) 14%, transparent)" }, p.layer);
+      const edge = svg("line", { style: "stroke: var(--loss); stroke-width: 1.5; stroke-dasharray: 4 3" }, p.layer);
+      const text = svg("text", { class: "tick", style: "fill: var(--loss); font-weight: 700", "text-anchor": "middle" }, p.layer); text.textContent = "won't fit (§4)";
+      const line = svg("polyline", { class: "curve", fill: "none", style: `stroke: var(--${color})` }, p.layer);
+      const dot = svg("circle", { r: 6, style: `fill: var(--${color}); stroke: var(--bg); stroke-width: 2` }, p.layer);
+      return { p, zone, edge, text, line, dot };
+    };
+    const lat = marks(AiLab.plot($("bt-lat"), { xMin: 1, xMax: BMAX, yMin: 0, yMax: 24, xTicks, yTicks: [0, 6, 12, 18, 24], xLabel: "batch size B", yLabel: "ms per token" }), "loss");
+    let thr = null, thrModel = "";
+    function buildThr() {                                           /* the y-axis follows the data: Phi-3 reaches 6,557 tokens/s, Llama-3 3,495 */
+      const node = $("bt-thr"), top = at(BMAX).thr, tick = top <= 4000 ? 1000 : 2000, yMax = Math.ceil(top * 1.05 / tick) * tick, yTicks = [];
+      for (let v = 0; v <= yMax; v += tick) yTicks.push({ at: v, label: big(v) });
+      node.replaceChildren();
+      thr = marks(AiLab.plot(node, { xMin: 1, xMax: BMAX, yMin: 0, yMax, xTicks, yTicks, xLabel: "batch size B", yLabel: "tokens/s", pad: { left: 66 } }), "pred");
+      thrModel = S.m;
+    }
+    function place(m, key, fit) {
+      const { p } = m, list = []; for (let B = 1; B <= BMAX; B += 1) list.push(B);
+      m.line.setAttribute("points", list.map((B) => `${p.x(B)},${p.y(at(B)[key])}`).join(" "));
+      m.dot.setAttribute("cx", p.x(S.B)); m.dot.setAttribute("cy", p.y(at(S.B)[key]));
+      m.dot.style.fill = S.B > fit ? "var(--neutral)" : "";
+      const x0 = p.x(Math.min(BMAX, fit + 0.5)), x1 = p.x(BMAX), show = fit < BMAX ? "" : "none";
+      for (const node of [m.zone, m.edge, m.text]) node.style.display = show;
+      m.zone.setAttribute("x", x0); m.zone.setAttribute("y", p.y(p.yMax)); m.zone.setAttribute("width", Math.max(0, x1 - x0)); m.zone.setAttribute("height", p.y(p.yMin) - p.y(p.yMax));
+      m.edge.setAttribute("x1", x0); m.edge.setAttribute("x2", x0); m.edge.setAttribute("y1", p.y(p.yMin)); m.edge.setAttribute("y2", p.y(p.yMax));
+      m.text.setAttribute("x", Math.max((x0 + x1) / 2, p.x(p.xMin) + 50)); m.text.setAttribute("y", p.y(p.yMin) - 8);
+    }
+    let cancel = () => {};
+    const stop = () => { cancel(); S.t = 0; $("bt-play").textContent = "▶ Play the request"; };
+    function timeline() {
+      const a = at(S.B), end = Math.max(1200, Math.ceil(at(BMAX).total / 200) * 200), now = S.t * a.total, x = (ms) => `${ms / end * 100}%`;
+      let html = `<span class="pre" style="width:${x(Math.min(now, a.ttft))}"></span>`;
+      for (let i = 0; i < NOUT; i += 1) { const when = a.ttft + i * a.tpot; if (when <= now + 1e-6) html += `<span class="tk" style="left:${x(when)}"></span>`; }
+      if (S.t > 0 && S.t < 1) html += `<span class="cur" style="left:${x(now)}"></span>`;
+      setHtml("bt-tl", html); setText("bt-tl-end", `${big(end)} ms`);
+    }
+    function draw() {
+      if (thrModel !== S.m) buildThr();
+      const a = at(S.B), fit = maxFit(), gb = need(S.B), over = S.B > fit;
+      place(thr, "thr", fit); place(lat, "tpot", fit);
+      timeline();
+      setHtml("bt-calc", `<span class="s-data">TTFT</span> ${big(a.ttft)} ms &nbsp;·&nbsp; <span class="s-pred">TPOT</span> ${fmt(a.tpot, 1)} ms = ${big(1000 / a.tpot)} tokens/s per user &nbsp;·&nbsp; latency ${big(a.ttft)} + 59 × ${fmt(a.tpot, 1)} = <b class="s-loss">${big(a.total)} ms</b><br>total throughput: ${S.B} ÷ ${fmt(a.tpot, 1)} ms = <b class="s-pred">${big(a.thr)} tokens/s</b>`
+        + `<br>VRAM at this batch (section 4's budget, ${P + NOUT} tokens per sequence): <b class="${over ? "s-loss" : "s-pred"}">${fmt(gb, 1)} GB</b> of ${USABLE} usable → ${over ? "<b class=\"s-loss\">won't fit</b>" : "fits"}`);
+      const model = MODELS[S.m], knee = (weightsGb(model.params, 4) / RTX.bw) / ((2 * model.params) / (RTX.peak * 1e12)), status = $("bt-status");
+      status.className = `status ${over ? "bad" : S.B <= knee ? "good" : "slow"}`;
+      status.textContent = over ? `Won't fit (§4): B = ${S.B} needs ${fmt(gb, 1)} GB, the card has ${USABLE} usable. The largest batch that fits here is ${fit}. The curve in the red zone needs a bigger card.`
+        : S.B <= knee ? `Below the knee (B ≈ ${big(knee)}): memory-bound. Every extra user is nearly free; TPOT barely moves.`
+        : `Past the knee (B ≈ ${big(knee)}): compute-bound. Throughput climbs ever more slowly; each extra user slows everyone, and prefill gets long.`;
+      pressOne($("bt-model"), "data-m", S.m);
+      if (LIVE.latEx) LIVE.latEx.refresh();
+    }
+    $("bt-play").addEventListener("click", () => { cancel(); S.t = 0; cancel = tween(2600, (t) => { S.t = t; timeline(); }, () => { S.t = 1; timeline(); }, { always: true }); });
+    onPick("bt-model", "m", (v) => { S.m = v; stop(); draw(); });
+    $("bt-reset").addEventListener("click", () => { stop(); S.B = 1; S.m = "llama3"; sB.reset(); draw(); });
+    LIVE.latData = () => { const a = at(S.B); return { ttft: a.ttft, tpot: a.tpot, n: NOUT }; };
+    LIVE.btDraw = draw; LIVE.btFit = maxFit;
+    draw();
+  }
+
+  /* ── 3c. one token through the hardware: a stepped system scene (AiLab.scene). Every number is computed here from sections 2 to 5 ── */
+  {
+    const model = MODELS.llama3, W4 = weightsGb(model.params, 4), W16 = weightsGb(model.params, 16), NVME = 3, PCIE = 25, FIXED = 2, MANY = 16, FULL = 32;
+    const read = W4 / RTX.bw * 1000, math = (B) => (2 * model.params * B) / (RTX.peak * 1e12) * 1000;            /* ms per step: moving the bytes · doing the math */
+    const at = (B) => { const step = Math.max(read, math(B)) + FIXED; return { step, each: 1000 / step, total: B * 1000 / step, busy: Math.min(1, math(B) / read) * 100 }; };
+    const one = at(1), many = at(MANY), full = at(FULL), KNEE = read / math(1), BOUND = RTX.bw / W4;
+    const spillStep = W16 / PCIE * 1000, spillRate = 1000 / spillStep;                                           /* section 3's PCIe row */
+    const need = (B) => LIVE.vrBudget({ m: "llama3", bits: "4", T: 560, B, desk: "1" }).total;                   /* section 5's VRAM check */
+    const g2 = (v) => fmt(v, 2), m1 = (v) => fmt(v, 1), rate = (v) => (v < 10 ? fmt(v, 1) : big(v));
+    const numbers = (w, step, each, total, busy, bad = []) => {
+      const cell = (id, value) => (bad.includes(id) ? { value, tone: "loss" } : value);
+      return { w: cell("w", w), step: cell("step", step), each: cell("each", each), total: cell("total", total), busy: cell("busy", busy) };
+    };
+    const vram = (gb) => ({ bar: gb / USABLE, barText: gb > USABLE ? `full: ${g2(gb)} GB do not fit` : `${g2(gb)} of ${USABLE} GB` });
+    const cores = (share) => ({ bar: share / 100, barText: `${big(share)}% busy` });
+    const decode = (tokens) => [{ wire: "v-c", packet: "w", count: 7, period: 1.6 }, { wire: "c-ch", packet: "in", count: 1, period: 1.6 }, { wire: "-c-ch", packet: "tok", count: tokens, period: 1.6, phase: 0.5 }];
+    const CALC = [
+      `<span class="par">weights</span> = ${fmt(model.params / 1e9, 2)} B × 4 bits ÷ 8 = <span class="par">${g2(W4)} GB</span>\ndisk → RAM     ${g2(W4)} GB ÷ ${NVME} GB/s  = ${g2(W4 / NVME)} s   ← the slowest hop\nRAM → VRAM     ${g2(W4)} GB ÷ ${PCIE} GB/s = ${g2(W4 / PCIE)} s   (PCIe)\nload time ≈ size ÷ slowest hop ≈ ${m1(W4 / NVME)} s`,
+      `read  = <span class="par">${g2(W4)} GB</span> ÷ ${RTX.bw} GB/s = ${m1(read)} ms\nstep  = ${m1(read)} + ${FIXED} ms fixed = ${m1(one.step)} ms\n<span class="out">1 ÷ ${m1(one.step)} ms = ${big(one.each)} tokens/s</span>\nthe bound, no fixed work: ${RTX.bw} ÷ ${g2(W4)} = ${big(BOUND)} tokens/s`,
+      `math  = 2 FLOPs × ${fmt(model.params / 1e9, 2)} B weights × 1 token ÷ ${RTX.peak} TFLOP/s = ${g2(math(1))} ms\nread  = ${m1(read)} ms\n<span class="bad">cores busy = ${g2(math(1))} ÷ ${m1(read)} = ${big(one.busy)}%</span>\nused: ${m1(one.busy / 100 * RTX.peak)} of ${RTX.peak} TFLOP/s`,
+      `math  = ${g2(math(1))} ms × ${MANY} tokens = ${m1(math(MANY))} ms   (still under the ${m1(read)} ms read)\nstep  = max(${m1(read)}, ${m1(math(MANY))}) + ${FIXED} = ${m1(many.step)} ms\n<span class="out">${MANY} ÷ ${m1(many.step)} ms = ${big(many.total)} tokens/s in total</span>\ncores busy = ${m1(math(MANY))} ÷ ${m1(read)} = ${big(many.busy)}%`,
+      `knee: math = read at B = ${m1(read)} ÷ ${g2(math(1))} ≈ ${big(KNEE)}\nB = ${FULL}: math = ${m1(math(FULL))} ms > read ${m1(read)} ms → compute-bound\nstep  = ${m1(math(FULL))} + ${FIXED} = ${m1(full.step)} ms\n<span class="out">${FULL} ÷ ${m1(full.step)} ms = ${big(full.total)} tokens/s in total</span> · ${big(full.each)} per chat`,
+      `<span class="par">weights</span> = ${fmt(model.params / 1e9, 2)} B × 16 bits ÷ 8 = <span class="bad">${g2(W16)} GB</span> &gt; ${USABLE} GB usable\nleft in RAM: at least ${m1(W16 - USABLE)} GB of layers\nworst case, every weight over PCIe: ${g2(W16)} GB ÷ ${PCIE} GB/s = ${big(spillStep)} ms per token\n<span class="bad">= ${m1(spillRate)} tokens/s</span>`,
+      `<span class="par">weights</span> = ${g2(W16)} GB × 4 ÷ 16 = <span class="par">${g2(W4)} GB</span> → fits in ${USABLE} GB\nbytes per token: ${g2(W16)} → ${g2(W4)} GB, all from VRAM at ${RTX.bw} GB/s\n<span class="out">${m1(spillRate)} → ${big(one.each)} tokens/s for one chat</span>`,
+      `load, once:        size ÷ slowest hop          = ${m1(W4 / NVME)} s\none chat:          1 ÷ (weights ÷ bandwidth + ${FIXED} ms) = ${big(one.each)} tokens/s\n<span class="out">${MANY} chats batched:  ${MANY} × ${big(many.each)}                    = ${big(many.total)} tokens/s</span>\nthe knee:          B ≈ ${big(KNEE)}`,
+    ];
+
+    AiLab.scene($("tk-scene"), {
+      id: "path", label: "The path of the weights: NVMe disk, RAM, VRAM, the GPU cores, and the chats that get the tokens",
+      size: { w: 620, h: 420 }, narrow: "column",
+      nodes: [
+        { id: "disk", x: 58, y: 336, kind: "neutral", icon: "db", shape: "cylinder", label: "NVMe disk", sub: `${NVME} GB/s` },
+        { id: "ram", x: 170, y: 268, kind: "neutral", icon: "memory", label: "RAM", sub: "60 GB/s", badgeAt: [4, 80] },
+        { id: "vram", x: 296, y: 196, kind: "param", icon: "memory", label: "VRAM", sub: `${RTX.bw} GB/s`, bar: { label: "empty", kind: "param", w: 104 } },
+        { id: "cores", x: 432, y: 122, kind: "neutral", icon: "gpu", label: "GPU cores", sub: `${RTX.peak} TFLOP/s`, labelAt: "above", bar: { label: "idle", kind: "neutral", w: 104 }, barAt: [54, -10], badgeAt: [106, -30] },
+        { id: "chats", x: 540, y: 276, kind: "data", icon: "chat", label: "Chats", sub: "1 chat" },
+      ],
+      wires: [
+        { id: "d-r", from: "disk", to: "ram", labelOffset: [-34, -22] },
+        { id: "r-v", from: "ram", to: "vram", labelOffset: [-62, -30] },
+        { id: "v-c", from: "vram", to: "cores", labelOffset: [-66, -22] },
+        { id: "c-ch", from: "cores", to: "chats", both: true, labelOffset: [80, 0] },
+      ],
+      packets: {
+        w: { kind: "param", label: "weights: bytes being moved" },
+        in: { kind: "data", label: "token in" },
+        tok: { kind: "pred", label: "token out" },
+      },
+      legend: [{ kind: "param", label: "weights in VRAM", shape: "bar" }, { kind: "neutral", label: "cores busy", shape: "bar" }],
+      metrics: [
+        { id: "w", label: "Weights", unit: "GB", digits: 2, kind: "param" },
+        { id: "step", label: "One step", unit: "ms", digits: 1 },
+        { id: "each", label: "Chat tok/s", kind: "pred", format: rate },
+        { id: "total", label: "Total tok/s", kind: "pred", format: rate },
+        { id: "busy", label: "Cores busy", unit: "%" },
+      ],
+      detailTitle: "The arithmetic",
+      steps: [
+        { name: "Load", title: "Load: the weights travel to VRAM, once",
+          body: [`Llama-3 8B in 4 bits is a ${g2(W4)} GB file. It goes disk → RAM → PCIe → VRAM.`, `The slowest hop sets the pace: ${g2(W4)} ÷ ${NVME} GB/s ≈ ${m1(W4 / NVME)} s at best. This is the cold start (<a href="09-02-serving-llms.html#cold-start">09-02 §5</a>).`],
+          tip: "After the load, the disk and the RAM are out of the picture. If they are not: step 6.",
+          changes: [["+", `${g2(W4)} GB of weights in VRAM (${USABLE} usable)`]],
+          metrics: numbers(W4, "–", "–", "–", 0), detail: CALC[0],
+          state: { focus: ["disk", "ram", "vram"], nodes: { vram: vram(W4) }, wires: { "d-r": { label: `${NVME} GB/s` }, "r-v": { label: `PCIe · ${PCIE} GB/s` } },
+            flows: [{ path: ["d-r", "r-v"], packet: "w", count: 8, period: 3.2 }] } },
+        { name: "One token", title: "Decode: one token = one read of all weights",
+          body: ["To make one token, the cores read <b>every weight once</b> from VRAM. The last token goes in, the next one comes out.", `${g2(W4)} GB ÷ ${RTX.bw} GB/s = ${m1(read)} ms to move the bytes, plus ${FIXED} ms of fixed work: ${m1(one.step)} ms per token.`],
+          tip: `The formula above is the limit with no fixed work: ${RTX.bw} ÷ ${g2(W4)} = ${big(BOUND)} tokens/s.`,
+          changes: [["+", `one step: ${m1(one.step)} ms`], ["+", `${big(one.each)} tokens/s for this chat`]],
+          metrics: numbers(W4, one.step, one.each, one.total, one.busy), detail: CALC[1],
+          state: { focus: ["vram", "cores", "chats"], nodes: { vram: vram(W4), cores: cores(one.busy) }, wires: { "v-c": { label: `${g2(W4)} GB per token` } }, flows: decode(1) } },
+        { name: "Idle", tag: "problem", title: "Break it: one chat leaves the cores idle",
+          body: [`In those ${m1(read)} ms the cores have ${g2(math(1))} ms of math to do: 2 FLOPs per weight, for one token.`, `They are ${big(one.busy)}% busy and wait for bytes the rest of the time. A card that can do ${RTX.peak} TFLOP/s does ${m1(one.busy / 100 * RTX.peak)}.`],
+          tip: "<code>nvidia-smi</code> still shows GPU-Util ≈ 97% (<a href=\"#smi\">section 6</a>): a kernel is running, even while it waits for memory.",
+          changes: [["!", `cores ${big(one.busy)}% busy: memory-bound`], ["~", `${RTX.peak} TFLOP/s paid for, ${m1(one.busy / 100 * RTX.peak)} used`]],
+          metrics: numbers(W4, one.step, one.each, one.total, one.busy, ["busy", "total"]), detail: CALC[2],
+          state: { focus: ["vram", "cores", "chats"], nodes: { vram: vram(W4), cores: { ...cores(one.busy), tone: "loss", badge: "waiting for bytes" } }, wires: { "v-c": { label: `the wall: ${RTX.bw} GB/s`, tone: "loss" } }, flows: decode(1) } },
+        { name: "Batch", tag: "fix", title: `Fix: ${MANY} chats share each read`,
+          body: [`While a weight is in the cores, push ${MANY} chats' tokens through it. The bytes moved are the same: still ${m1(read)} ms.`, `The math grows to ${m1(math(MANY))} ms and hides inside the read. Each chat keeps ${big(many.each)} tokens/s; together: ${big(many.total)}.`],
+          tip: `That is the business case of an inference server (<a href="09-02-serving-llms.html#batching">09-02 §3</a>).`,
+          changes: [["~", `All chats ${big(one.total)} → ${big(many.total)} tokens/s`], ["~", `Cores busy ${big(one.busy)} → ${big(many.busy)}%`], ["~", `One step stays ${m1(many.step)} ms`]],
+          metrics: numbers(W4, many.step, many.each, many.total, many.busy), detail: CALC[3],
+          state: { focus: ["vram", "cores", "chats"], nodes: { vram: vram(W4), cores: { ...cores(many.busy), badge: `batch of ${MANY}`, badgeTone: "pred" }, chats: { sub: `${MANY} chats` } }, wires: { "v-c": { label: `${g2(W4)} GB per step` }, "c-ch": { label: `${MANY} in · ${MANY} out` } },
+            flows: [...decode(8), { wire: "c-ch", packet: "in", count: 7, period: 1.6, phase: 0.1 }] } },
+        { name: "Knee", title: "The knee: where free ends",
+          body: [`The math catches up with the read at B ≈ ${big(KNEE)}. Past it the cores are full: compute-bound.`, `At ${FULL} chats a step takes ${m1(full.step)} ms. Each chat slows to ${big(full.each)} tokens/s; the total still climbs, to ${big(full.total)}.`],
+          tip: { label: "Key number", html: `${FULL} is also the largest batch that fits here: weights + KV cache + the rest = ${g2(need(FULL))} of ${USABLE} GB (<a href="#batching">section 5</a>'s red zone).` },
+          changes: [["~", `One step ${m1(many.step)} → ${m1(full.step)} ms`], ["~", `Per chat ${big(many.each)} → ${big(full.each)} tokens/s`], ["~", `Cores busy ${big(many.busy)} → ${big(full.busy)}%`]],
+          metrics: numbers(W4, full.step, full.each, full.total, full.busy), detail: CALC[4],
+          state: { focus: ["vram", "cores", "chats"], nodes: { vram: vram(W4), cores: { ...cores(full.busy), badge: "cores full" }, chats: { sub: `${FULL} chats` } }, wires: { "c-ch": { label: `${FULL} in · ${FULL} out` } },
+            flows: [{ wire: "v-c", packet: "w", count: 7, period: 2.1 }, { wire: "c-ch", packet: "in", count: 10, period: 2.1, phase: 0.1 }, { wire: "-c-ch", packet: "tok", count: 10, period: 2.1, phase: 0.5 }] } },
+        { name: "Spill", tag: "problem", title: "Break it: load the 16-bit file",
+          body: [`In 16 bits the same model is ${g2(W16)} GB. Only ${USABLE} fit. <code>device_map="auto"</code> leaves the other layers in RAM, with no error.`, `Now weights cross PCIe (${PCIE} GB/s) for <b>every token</b>. Worst case: ${PCIE} ÷ ${g2(W16)} = ${m1(spillRate)} tokens/s.`],
+          tip: "It looks like a slow model, not like a failure. Check <code>model.hf_device_map</code> for the word <code>cpu</code>.",
+          changes: [["!", `≥ ${m1(W16 - USABLE)} GB of layers stay in RAM`], ["~", `One step ${m1(one.step)} → ${big(spillStep)} ms`], ["~", `Per chat ${big(one.each)} → ${m1(spillRate)} tokens/s`]],
+          metrics: numbers(W16, spillStep, spillRate, spillRate, 0, ["w", "step", "each"]), detail: CALC[5],
+          state: { nodes: { vram: { ...vram(W16), tone: "loss" }, ram: { tone: "loss", badge: `${m1(W16 - USABLE)} GB left here` }, cores: { bar: 0, barText: "waiting for PCIe" } }, wires: { "r-v": { label: `PCIe · ${PCIE} GB/s · per token`, tone: "loss" } },
+            flows: [{ path: ["r-v", "v-c"], packet: "w", count: 4, period: 7 }, { wire: "-c-ch", packet: "tok", count: 1, period: 7 }] } },
+        { name: "4-bit", tag: "fix", title: "Fix: fewer bits, all of it in VRAM",
+          body: [`4 bits per weight: ${g2(W4)} GB. Everything sits in VRAM again, and nothing crosses PCIe after the load.`, `Fewer bits help twice: the model fits (<a href="#vram">section 4</a>), and every token moves fewer bytes (the formula above).`],
+          tip: "No 4-bit file? Take a smaller model. A model that fits beats a bigger one that spills.",
+          changes: [["~", `Weights ${g2(W16)} → ${g2(W4)} GB`], ["~", `One step ${big(spillStep)} → ${m1(one.step)} ms`], ["~", `Per chat ${m1(spillRate)} → ${big(one.each)} tokens/s`]],
+          metrics: numbers(W4, one.step, one.each, one.total, one.busy), detail: CALC[6],
+          state: { focus: ["vram", "cores", "chats"], nodes: { vram: { ...vram(W4), badge: "4-bit: fits", badgeTone: "pred" }, cores: cores(one.busy) }, wires: { "v-c": { label: `${g2(W4)} GB per token` } }, flows: decode(1) } },
+        { name: "Recap", tag: "idea", title: "Bytes first, math second",
+          body: ["<b>Load</b>: once, at the speed of the slowest hop.", "<b>Decode</b>: every token reads all weights from VRAM. Bandwidth sets the speed of one chat.", "<b>Batch</b>: more tokens per read fill the idle cores, up to the knee."],
+          tip: { label: "Key idea", html: `tokens/s for one chat ≤ bandwidth ÷ bytes of weights. Total ≈ B × that, until B ≈ ${big(KNEE)}.` },
+          metrics: numbers(W4, many.step, many.each, many.total, many.busy), detail: CALC[7],
+          state: { nodes: { vram: vram(W4), cores: cores(many.busy), chats: { sub: `${MANY} chats` } },
+            flows: [...decode(8), { wire: "c-ch", packet: "in", count: 7, period: 1.6, phase: 0.1 }] } },
+      ],
+    });
+  }
+
+  /* ── 6. nvidia-smi ── */
+  {
+    const INFO = {
+      drv: ["Driver Version", "The kernel module's version. PyTorch's CUDA build needs a driver that is new enough (labs/README: ≥ 580 for cu132). In containers the driver comes from the host, the CUDA libraries from the image."],
+      cuda: ["CUDA Version", "The <b>highest</b> CUDA version this driver supports. Not what is installed: PyTorch wheels ship their own CUDA runtime."],
+      name: ["Name", "GPU 0. With several cards, pick one with <code>CUDA_VISIBLE_DEVICES=0</code>. In Kubernetes the device plugin sets it for you."],
+      disp: ["Disp.A", "Display active: a monitor is driven by this GPU. That is where your ~1.3 GB of desktop VRAM comes from."],
+      fan: ["Fan", "Fan speed in percent. A desktop card has its own fans. Server cards often show N/A (chassis fans cool them)."],
+      temp: ["Temp", "Core temperature. Above ~83 °C the card throttles its clocks: tokens/s drop with no error. Watch it in long load tests."],
+      perf: ["Perf", "Performance state: P0 = full speed … P8 = idle. A cold card needs a moment to clock up: one cause of a slow first request."],
+      pwr: ["Pwr: Usage / Cap", "Watts now / the limit (370 W on the desktop RTX 3080). Memory-bound decode draws less than full power because the cores wait. Cap it with <code>nvidia-smi -pl 250</code> to trade a little speed for heat."],
+      mem: ["Memory-Usage", "VRAM <b>reserved</b> by all processes / total. An inference server grabs its whole budget at start, so this is flat and tells you little about load. The 1,339 MiB here is your idle desktop. The total says 10,240 MiB, but CUDA can use only ~9,871 MiB (9.64 GB): the driver keeps ~0.36 GB. Per process, the number is PyTorch's reserved pool <b>plus</b> its CUDA context."],
+      util: ["GPU-Util", "Share of the last sample period in which <b>any</b> kernel ran. 100% with one request does not mean saturated. It is a busy flag, not a load average."],
+      type: ["Type", "<b>G</b> = graphics (desktop, browser). <b>C</b> = compute (CUDA: your model). C+G = both."],
+      proc: ["A compute process", "One process holding 7,650 MiB: weights + pre-reserved KV cache + its CUDA context. In a container you see the host PIDs only with <code>hostPID</code>; per-pod numbers come from DCGM."],
+    };
+    const DMON = {
+      "d-pwr": ["pwr", "Power draw in watts. The fastest proxy for real work: it rises as more cores do math."],
+      "d-temp": ["gtemp / mtemp", "GPU and memory temperature. mtemp shows “-” on cards without that sensor."],
+      "d-sm": ["sm", "The same number as GPU-Util: % of time a kernel was running. 97 and 99 look alike here, yet the second row serves 30× more tokens."],
+      "d-mem": ["mem", "<b>Not VRAM used.</b> The % of time the memory controller was busy reading or writing: bandwidth use. One chat: high (memory-bound). Batched: the math takes longer per read, so its share drops."],
+      "d-enc": ["enc / dec", "Video encoder and decoder load. 0 for LLM work."],
+      "d-clk": ["mclk / pclk", "Memory and processor clock in MHz. Low = power-saving idle. A drop under load = thermal throttling."],
+    };
+    function wire(boxId, infoId, resetId, table, hint) {
+      const box = $(boxId); let on = "";
+      const draw = () => { box.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.f === on)));
+        setHtml(infoId, on ? `<b class="t">${table[on][0]}</b><br>${table[on][1]}` : `<span class="muted">${hint}</span>`); };
+      box.addEventListener("click", (event) => { const b = event.target.closest("[data-f]"); if (b) { on = b.dataset.f; draw(); } });
+      $(resetId).addEventListener("click", () => { on = ""; draw(); });
+      draw();
+    }
+    wire("smi-box", "smi-info", "smi-reset", INFO, "Underlined fields are clickable. This is the RTX 3080's real idle readout, plus one made-up server process.");
+    wire("dmon-box", "dmon-info", "dmon-reset", DMON, "Click a column name.");
+  }
+
+  /* ── Formula explainers ── */
+  {
+    const P = (cls, text) => `<span class="s-${cls}">${text}</span>`;
+    LIVE.tpEx = AiLab.explain($("tps-formula"), {
+      says: `To write one token the GPU reads all the weights once. So the weights' size divided by the read speed is the <b>least time</b> a token can take.`,
+      readAloud: [{ say: "tokens per second", key: "tps" }, { say: "is at most", key: "le" }, { say: "the memory bandwidth", key: "bw" }, "divided by", { say: "the bytes of the weights", key: "bytes" }],
+      symbols: [
+        { symbol: P("pred", "tokens/s"), name: "decode speed", say: "tokens per second", key: "tps", means: "New tokens per second for one sequence.", example: "ChatGPT-like feel: 30 to 80" },
+        { symbol: "≤", name: "at most", say: "is at most", key: "le", means: "A ceiling. Real speed is below it.", example: "like a link's line rate" },
+        { symbol: P("neutral", "bandwidth"), name: "memory bandwidth", say: "bandwidth", key: "bw", means: "GB per second from memory to the cores.", example: "RTX 3080: 650 GB/s" },
+        { symbol: P("param", "bytes"), name: "size of the weights", say: "bytes of the weights", key: "bytes", means: "parameters × bits ÷ 8.", example: "8B at 4-bit = 3.74 GB" },
+      ],
+      symbolsRule: `<b>Reading rule:</b> a rate divided by a size = "how many of these sizes per second".`,
+      parts: [
+        { key: "bytes", fig: "bpw gb", means: "How much must be read per token.", depends: "parameter count and bits per weight" },
+        { key: "bw", fig: "sec", means: "How fast the hardware reads.", depends: "the memory type: RAM, VRAM, HBM" },
+        { key: "tps", fig: "tps", means: "The ceiling for one chat.", depends: "both; not on the number of cores" },
+      ],
+      buildSteps: [
+        { math: `bytes = params × bits ÷ 8`, caption: "The size of the model in memory.", step: 1, key: "bytes" },
+        { math: `seconds per token ≥ bytes ÷ bandwidth`, caption: "Every weight is touched once per token. Reading them takes at least this long.", step: 2, key: "bw" },
+        { math: `tokens/s ≤ bandwidth ÷ bytes`, caption: "Flip it: tokens per second instead of seconds per token.", step: 3, key: "tps" },
+      ],
+      figure: { kind: "ladder", label: "From bits per weight to tokens per second", digits: 2, data: () => LIVE.tpData(),
+        rows: [
+          { key: "bpw", label: "bytes / weight", kind: "neutral", calc: (d) => d.bits / 8, how: (d, v, t) => `${t(d.bits, 0)} bits ÷ 8`, full: () => 2 },
+          { key: "gb", label: "weights (GB)", kind: "param", calc: (d, v) => d.params * 1e9 * v.bpw / GIB, how: (d, v, t) => `${t(d.params)} B × ${t(v.bpw)} bytes ÷ 1024³`, full: () => 16 },
+          { key: "sec", label: "ms per token", kind: "loss", digits: 1, calc: (d, v) => v.gb / d.bw * 1000, how: (d, v, t) => `${t(v.gb, 2)} GB ÷ ${t(d.bw, 0)} GB/s` },
+          { key: "tps", label: "tokens/s", kind: "pred", digits: 0, total: true, calc: (d, v) => 1000 / v.sec, how: (d, v, t) => `1000 ÷ ${t(v.sec, 1)} ms` },
+        ] },
+      steps: [
+        { stage: "bpw", title: "Bytes per weight", html: `{bits|0} bits ÷ 8 = <b>{bpw}</b> bytes for every weight.` },
+        { stage: "gb", title: "Bytes of weights", html: `{params} billion weights × {bpw} bytes = <b>{gb} GB</b>. All of it is read for every token.` },
+        { stage: "sec", title: "Time to read them once", html: `{gb} GB ÷ {bw|0} GB/s = <b>{sec} ms</b>. No token can be faster.` },
+        { stage: "tps", title: "The bound", html: `1 second ÷ {sec} ms = at most <b class="s-pred">{tps} tokens/s</b>.` },
+      ],
+      whatIf: [
+        { label: "Half the bits", set: { fn: (d) => ({ bits: d.bits / 2 }) }, step: 3, html: `Half the bytes to read → twice the ceiling: {tps.before} → <b>{tps}</b> tokens/s. Quantization buys speed, not only space.` },
+        { label: "A model twice as big", set: { scale: { params: 2 } }, step: 3, html: `{gb} GB per token → <b>{tps}</b> tokens/s (was {tps.before}). Bigger models are slower on the same card, even if they fit.` },
+        { label: "CPU + RAM (60 GB/s)", set: { bw: 60 }, step: 3, html: `Same model, slower memory: <b>{tps}</b> tokens/s. That is CPU inference.` },
+        { label: "H100 (3,100 GB/s)", set: { bw: 3100 }, step: 3, html: `HBM reads 5× faster than your VRAM: up to <b>{tps}</b> tokens/s per chat.` },
+      ],
+      whatIfReset: "Back to the widget's model",
+      why: [
+        `<b>Why is the core count missing?</b> At one token per read the cores do 2 FLOPs per weight and then wait for the next bytes. They are not the bottleneck.`,
+        `<b>Why only a bound?</b> Attention over the KV cache, sampling and Python overhead add time. Good runtimes reach 50 to 80% of it.`,
+        `<b>When does it stop holding?</b> When you batch: then many tokens share one read (the next formula).`,
+      ],
+      again: [
+        { href: "../05-transformers/05-03-generating-text.html#parallel", label: "05-03 §4 · One token per step", note: "why every new token needs a full pass." },
+        { href: "../06-using-llms/06-04-advanced-text-generation.html#quantization", label: "06-04 §1 · Quantization", note: "where the fewer bits come from." },
+      ],
+    });
+
+    LIVE.aiEx = AiLab.explain($("ai-formula"), {
+      says: `Divide the math you do by the bytes you move. Compare with what the hardware can do per byte it delivers. Below that: <b>memory-bound</b>. Above: <b>compute-bound</b>.`,
+      readAloud: [[{ say: "the intensity I", key: "I" }, "equals", { say: "FLOPs done", key: "flops" }, "divided by", { say: "bytes moved", key: "moved" }],
+        ["memory-bound when", { say: "I", key: "I" }, "is less than", { say: "peak FLOPs per second over bandwidth", key: "ridge" }]],
+      symbols: [
+        { symbol: P("neutral", "I"), name: "arithmetic intensity", say: "I", key: "I", means: "Math per byte of memory traffic.", example: "decode, 16-bit, one chat: 1" },
+        { symbol: P("pred", "FLOPs"), name: "floating-point operations", say: "flops", key: "flops", means: "One multiply or one add = 1 FLOP.", example: "w·x + … = 2 per weight per token" },
+        { symbol: P("param", "bytes moved"), name: "memory traffic", say: "bytes moved", key: "moved", means: "Bytes read from (or written to) memory.", example: "a 16-bit weight: 2" },
+        { symbol: "peak ÷ bandwidth", name: "ridge point", say: "peak over bandwidth", key: "ridge", means: "FLOPs the cores could do per byte the memory delivers.", example: "3080: 63e12 ÷ (650 × 1024³) ≈ 90" },
+      ],
+      symbolsRule: `<b>Reading rule:</b> two walls, FLOP/s and bytes/s. The lower one for your workload is your speed.`,
+      parts: [
+        { key: "flops", fig: "fl", means: "Work per weight: 2 FLOPs for each token that passes through.", depends: "k = batch size × tokens per sequence in this pass" },
+        { key: "moved", fig: "by", means: "Traffic per weight.", depends: "bits per weight" },
+        { key: "I", fig: "I", means: "The workload's number.", depends: "k and bits. Not the hardware." },
+        { key: "ridge", fig: "ridge", means: "The hardware's number.", depends: "the GPU. Not the workload." },
+      ],
+      buildSteps: [
+        { math: `FLOPs per weight = 2 × k`, caption: "k tokens flow through the weight in one read: k multiplies and k adds.", step: 0, key: "flops" },
+        { math: `bytes per weight = bits ÷ 8`, caption: "The weight is read once, however many tokens use it.", step: 1, key: "moved" },
+        { math: `I = 2k ÷ (bits ÷ 8)`, caption: "The workload's intensity.", step: 2, key: "I" },
+        { math: `ridge = peak FLOP/s ÷ bandwidth`, caption: "The intensity at which both walls are hit at once.", step: 3, key: "ridge" },
+        { math: `I &lt; ridge → memory-bound`, caption: "The cores could do more math per byte than you give them.", step: 4 },
+      ],
+      figure: { kind: "ladder", label: "Arithmetic intensity against the ridge point", digits: 1, data: () => LIVE.aiData(),
+        rows: [
+          { key: "fl", label: "FLOPs / weight", kind: "pred", digits: 0, calc: (d) => 2 * d.k, how: (d, v, t) => `2 × ${t(d.k, 0)} tokens` },
+          { key: "by", label: "bytes / weight", kind: "param", calc: (d) => d.bits / 8, how: (d, v, t) => `${t(d.bits, 0)} bits ÷ 8`, full: () => 2 },
+          { key: "I", label: "I (FLOPs/byte)", kind: "neutral", unit: "i", digits: 0, calc: (d, v) => v.fl / v.by, how: (d, v, t) => `${t(v.fl, 0)} ÷ ${t(v.by, 1)}` },
+          { key: "ridge", label: "ridge", kind: "neutral", unit: "i", digits: 0, calc: (d) => d.peak * 1e12 / (d.bw * GIB), how: (d, v, t) => `${t(d.peak, 0)}e12 ÷ (${t(d.bw, 0)} × 1024³)` },
+          { key: "busy", label: "cores busy (%)", kind: "pred", digits: 0, total: true, calc: (d, v) => Math.min(100, v.I / v.ridge * 100), how: (d, v, t) => `min(100, ${t(v.I, 0)} ÷ ${t(v.ridge, 0)})`, full: () => 100 },
+        ] },
+      steps: [
+        { stage: "fl", title: "Math per weight", html: `k = {k|0} token(s) per read → 2 × {k|0} = <b>{fl}</b> FLOPs on each weight.` },
+        { stage: "by", title: "Traffic per weight", html: `{bits|0} bits = <b>{by}</b> bytes, read once.` },
+        { stage: "I", title: "Intensity", html: `{fl} ÷ {by} = <b>{I}</b> FLOPs per byte.` },
+        { stage: "ridge", title: "The hardware's ridge", html: `{peak|0} TFLOP/s ÷ {bw|0} GB/s = <b>{ridge}</b> FLOPs per byte. The RTX 3080 can do that much math on each byte it reads.` },
+        { stage: "busy", title: "Which wall?", html: `{I} against {ridge}: the cores are <b>{busy}%</b> busy. Under 100% = memory-bound.` },
+      ],
+      whatIf: [
+        { label: "Batch 32 chats", set: { k: 32 }, step: 4, html: `32 tokens share each read: I = {I}. Cores {busy}% busy. 32× the tokens/s for the same memory traffic.` },
+        { label: "Prefill 1,024 tokens", set: { k: 1024 }, step: 4, html: `I = {I}, far past the ridge of {ridge}: compute-bound. This is why a long prompt costs TTFT but little per token.` },
+        { label: "4-bit weights", set: { bits: 4 }, step: 4, html: `Each weight is only {by} bytes, so I = {I}: 4× the 16-bit value. Quantized models reach the compute wall at a smaller batch.` },
+        { label: "A GPU with 5× the bandwidth", set: { scale: { bw: 5 } }, step: 4, html: `The ridge drops to {ridge}. The same workload uses the cores {busy}% (was {busy.before}%).` },
+      ],
+      whatIfReset: "Back to the widget's workload",
+      why: [
+        `<b>Why a ratio?</b> It is a property of the <b>workload</b> alone. You compare it with one number of the <b>hardware</b>. The picture is called the roofline model.`,
+        `<b>Why 2 FLOPs?</b> A matrix product is multiply-then-add for every (weight, input) pair (<a href="../01-math-toolkit/01-03-matrices.html#matrix-times-vector">01-03 §3</a>).`,
+      ],
+      again: [
+        { href: "#batching", label: "Section 5 · Batching", note: "the same knee, seen as tokens/s and TPOT." },
+        { href: "09-02-serving-llms.html#batching", label: "09-02 · Continuous batching", note: "how a server keeps the batch full." },
+      ],
+    });
+
+    LIVE.vrEx = AiLab.explain($("vram-formula"), {
+      says: `Four things live in VRAM at once. Add them. If the sum is above the card's size, the process dies.`,
+      readAloud: [{ say: "V-RAM needed", key: "total" }, "equals", { say: "the weights", key: "w" }, "plus", { say: "the KV cache", key: "kv" }, "plus", { say: "the activations", key: "act" }, "plus", { say: "overhead", key: "over" }],
+      symbols: [
+        { symbol: P("param", "weights"), name: "model weights", say: "weights", key: "w", means: "params × bits ÷ 8.", example: "Llama-3 8B, 4-bit: 3.74 GB" },
+        { symbol: P("kv", "KV cache"), name: "key/value cache", say: "K V cache", key: "kv", means: "Stored K and V of all tokens of all running sequences.", example: "the next formula" },
+        { symbol: P("data", "activations"), name: "working memory", say: "activations", key: "act", means: "Tensors of the pass in flight.", example: "~0.3 GB at batch 1" },
+        { symbol: P("pred", "VRAM"), name: "VRAM needed", say: "V-RAM", key: "total", means: "The sum. It must stay under the usable memory.", example: "under 9.6 GB on the RTX 3080" },
+        { symbol: P("neutral", "overhead"), name: "fixed overhead", say: "overhead", key: "over", means: "CUDA context, allocator slack, other processes.", example: "0.5 GB + 1.3 GB desktop" },
+      ],
+      symbolsRule: `<b>Reading rule:</b> one fixed cost (weights, overhead) + one cost per concurrent user (cache, activations).`,
+      parts: [
+        { key: "w", means: "The floor. Paid before the first request.", depends: "model size and quantization" },
+        { key: "kv", means: "The variable part.", depends: "concurrency × context length" },
+        { key: "act", means: "Small for inference. Huge for training (stored for backprop).", depends: "batch size" },
+        { key: "over", means: "What the card holds besides your model.", depends: "the runtime and the desktop" },
+      ],
+      buildSteps: [
+        { math: `${P("param", "weights")}`, caption: "Load the model: this much is gone for good.", step: 0, key: "w" },
+        { math: `+ ${P("kv", "KV cache")}`, caption: "Each running chat stores K and V for every token it has seen.", step: 1, key: "kv" },
+        { math: `+ ${P("data", "activations")} + ${P("neutral", "overhead")}`, caption: "Scratch space and the fixed costs.", step: 3 },
+        { math: `≤ 9.6 GB ?`, caption: "Compare with what the card lets you use (10 GB on the box, ~9.6 usable). Leave headroom: fragmentation and a long prompt eat the last 5 to 10%.", step: 5, key: "total" },
+      ],
+      figure: { kind: "ladder", label: "The four lines of the VRAM budget and what is left", digits: 2, data: () => LIVE.vrData(),
+        rows: [
+          { key: "w", label: "weights", kind: "param", unit: "gb", calc: (d) => d.w, full: (d) => d.cap },
+          { key: "kv", label: "KV cache", kind: "vec2", unit: "gb", calc: (d) => d.kv },
+          { key: "act", label: "activations", kind: "data", unit: "gb", calc: (d) => d.act },
+          { key: "over", label: "overhead", kind: "neutral", unit: "gb", calc: (d) => d.over },
+          { key: "total", label: "total (GB)", kind: "neutral", unit: "gb", total: true, calc: (d, v) => v.w + v.kv + v.act + v.over, how: (d, v, t) => `${t(v.w)} + ${t(v.kv)} + ${t(v.act)} + ${t(v.over)}` },
+          { key: "free", label: "free of 9.6 GB", kind: "pred", unit: "gb", calc: (d, v) => d.cap - v.total, how: (d, v, t) => `${t(d.cap, 1)} − ${t(v.total)}` },
+        ], results: [{ token: "total", label: "VRAM needed (GB)", kind: "neutral" }, { token: "free", label: "free of 9.6 (GB)", kind: "pred" }] },
+      steps: [
+        { stage: "w", title: "Weights", html: `<b>{w} GB</b>. Fixed, and shared by every request.` },
+        { stage: "kv", title: "KV cache", html: `<b>{kv} GB</b> for the sequences and context set in the calculator.` },
+        { stage: "act", title: "Activations", html: `About <b>{act} GB</b> of scratch memory.` },
+        { stage: "over", title: "Overhead", html: `<b>{over} GB</b>: the CUDA context, and the desktop if it renders on this card.` },
+        { stage: "total", title: "Add them", html: `{w} + {kv} + {act} + {over} = <b>{total} GB</b>.` },
+        { stage: "free", title: "Compare with the card", html: `Usable: 9.6 GB (10 on the box; the driver keeps ~0.36). 9.6 − {total} = <b>{free} GB</b>. A bar to the left of zero = <span class="s-loss">out of memory</span>.` },
+      ],
+      whatIf: [
+        { label: "Twice the users", set: { scale: { kv: 2 } }, step: 5, html: `Only the cache doubles: total {total.before} → <b>{total} GB</b>, {free} GB free.` },
+        { label: "Weights at half the bits", set: { scale: { w: 0.5 } }, step: 5, html: `Weights {w} GB. Total <b>{total} GB</b>: {free} GB free for more cache.` },
+        { label: "Headless (no desktop)", set: { over: 0.5 }, step: 5, html: `Overhead {over} GB. You get back the desktop's share: {free} GB free (was {free.before}).` },
+        { label: "No cache yet (just loaded)", set: { kv: 0 }, step: 5, html: `Right after loading: <b>{total} GB</b>. A model that "fits" at startup can still die under load.` },
+      ],
+      whatIfReset: "Back to the calculator's numbers",
+      why: [
+        `<b>Why not just "model size × 1.2"?</b> That rule (04-04) is fine for one chat. With concurrency the cache can pass the weights.`,
+        `<b>Why reserve up front?</b> A server that allocates cache on demand can run out mid-request. vLLM takes its whole share at start and admits only what fits.`,
+      ],
+      again: [
+        { href: "../05-transformers/05-03-generating-text.html#kv-cache", label: "05-03 §5 · The KV cache", note: "what is stored, and the same bar for one chat." },
+        { href: "../04-tokens-and-embeddings/04-04-the-llm-landscape.html#choose", label: "04-04 §11 · Choosing a model", note: "the weights-only rule of thumb." },
+      ],
+    });
+
+    LIVE.kvEx = AiLab.explain($("kv-formula"), {
+      says: `Every token of every running sequence leaves one key vector and one value vector in <b>every layer</b>. Multiply it out.`,
+      readAloud: [{ say: "K V bytes", key: "kvb" }, "equals", { say: "two", key: "two" }, "times", { say: "N layers", key: "N" }, "times", { say: "n k v heads", key: "nkv" }, "times", { say: "d head", key: "dh" }, "times", { say: "bytes per number", key: "by" }, "times", { say: "T tokens", key: "T" }, "times", { say: "B sequences", key: "B" }],
+      symbols: [
+        { symbol: "2", name: "K and V", say: "two", key: "two", means: "One key and one value per token.", example: "queries are not stored" },
+        { symbol: P("neutral", "N"), name: "layers", say: "N", key: "N", means: "Transformer blocks; each has its own attention.", example: "Llama-3 8B: 32" },
+        { symbol: P("neutral", "n<sub>kv</sub>"), name: "K/V heads", say: "n k v", key: "nkv", means: "Key/value heads per layer. GQA models share them between query heads.", example: "Llama-3: 8 · Llama-2: 32" },
+        { symbol: P("neutral", "d<sub>head</sub>"), name: "head size", say: "d head", key: "dh", means: "Numbers per head.", example: "128" },
+        { symbol: P("neutral", "bytes"), name: "bytes per number", say: "bytes", key: "by", means: "2 for float16.", example: "<code>dtype=torch.float16</code>" },
+        { symbol: P("neutral", "T"), name: "tokens", say: "T", key: "T", means: "Tokens held per sequence.", example: "4,096" },
+        { symbol: P("neutral", "B"), name: "batch", say: "B", key: "B", means: "Sequences alive at once.", example: "4" },
+      ],
+      symbolsRule: `<b>Reading rule:</b> the first five factors are the model's (bytes per token). The last two are your traffic, capped by your settings.`,
+      parts: [
+        { key: "nkv", fig: "tok", means: "Numbers per token per layer: 2 × n<sub>kv</sub> × d<sub>head</sub>.", depends: "the architecture" },
+        { key: "N", fig: "lay", means: "Every layer keeps its own copy.", depends: "model depth" },
+        { key: "by", fig: "kb", means: "Bytes per token of context.", depends: "the cache's dtype" },
+        { key: "T", fig: "seq", means: "One sequence's cache.", depends: "prompt + output length" },
+        { key: "B", fig: "gb", means: "All sequences.", depends: "concurrency" },
+      ],
+      buildSteps: [
+        { math: `2 × n<sub>kv</sub> × d<sub>head</sub>`, caption: "Numbers one token leaves in one layer.", step: 0, key: "nkv" },
+        { math: `× N`, caption: "…in all layers.", step: 1, key: "N" },
+        { math: `× bytes`, caption: "Numbers → bytes. This is the model's cost per token of context.", step: 2, key: "by" },
+        { math: `× ${P("neutral", "T")}`, caption: "One full sequence.", step: 3, key: "T" },
+        { math: `× ${P("neutral", "B")}`, caption: "All sequences that run at once.", step: 4, key: "B" },
+      ],
+      figure: { kind: "ladder", label: "KV cache size, one factor per row", digits: 0, data: () => LIVE.kvData(),
+        rows: [
+          { key: "tok", label: "numbers / layer", kind: "neutral", calc: (d) => 2 * d.nkv * d.dh, how: (d, v, t) => `2 × ${t(d.nkv)} × ${t(d.dh)}`, format: big },
+          { key: "lay", label: "numbers / token", kind: "neutral", calc: (d, v) => v.tok * d.N, how: (d, v, t) => `${big(v.tok)} × ${t(d.N)} layers`, format: big },
+          { key: "kb", label: "KB / token", kind: "vec2", calc: (d, v) => v.lay * d.by / 1024, how: (d, v, t) => `${big(v.lay)} × ${t(d.by)} bytes ÷ 1024`, format: big },
+          { key: "seq", label: "MB / sequence", kind: "vec2", calc: (d, v) => v.kb * d.T / 1024, how: (d, v, t) => `${big(v.kb)} KB × ${big(d.T)} tokens ÷ 1024`, format: big },
+          { key: "gb", label: "GB total", kind: "vec2", digits: 2, total: true, calc: (d, v) => v.seq * d.B / 1024, how: (d, v, t) => `${big(v.seq)} MB × ${t(d.B)} ÷ 1024`, full: () => USABLE },
+        ] },
+      steps: [
+        { stage: "tok", title: "One token, one layer", html: `2 × {nkv} heads × {dh} numbers = <b>{tok.text}</b> numbers.` },
+        { stage: "lay", title: "All layers", html: `× {N} layers = <b>{lay.text}</b> numbers per token.` },
+        { stage: "kb", title: "In bytes", html: `× {by} bytes = <b>{kb.text} KB</b> per token of context.` },
+        { stage: "seq", title: "One sequence", html: `× {T} tokens = <b>{seq.text} MB</b> per sequence.` },
+        { stage: "gb", title: "All sequences", html: `× {B} sequences = <b class="s-kv">{gb} GB</b> of VRAM.` },
+      ],
+      whatIf: [
+        { label: "No GQA (32 K/V heads)", set: { nkv: 32 }, step: 4, html: `Every query head with its own K/V: <b>{gb} GB</b> (was {gb.before}). Grouped-query attention exists to shrink this.` },
+        { label: "16 concurrent users", set: { B: 16 }, step: 4, html: `<b>{gb} GB</b> of cache. On a 10 GB card the cache, not the weights, caps your concurrency.` },
+        { label: "Short chats (512 tokens)", set: { T: 512 }, step: 4, html: `Only {seq.text} MB per sequence: <b>{gb} GB</b>. Capping <code>max_model_len</code> is a capacity knob.` },
+        { label: "32-bit cache", set: { by: 4 }, step: 4, html: `Double: <b>{gb} GB</b>. Check your runtime keeps the cache in 16 bits.` },
+      ],
+      whatIfReset: "Back to the calculator's numbers",
+      why: [
+        `<b>Why keep it at all?</b> Without it every step recomputes all earlier tokens: n² work instead of n (05-03 §5).`,
+        `<b>Why does it matter more in serving?</b> At home B = 1. A server multiplies by its concurrency, and reserves for the worst-case T.`,
+      ],
+      again: [
+        { href: "../05-transformers/05-03-generating-text.html#kv-cache", label: "05-03 §5 · What the cache costs", note: "the per-token part of this formula, animated." },
+        { href: "09-02-serving-llms.html#paged", label: "09-02 · PagedAttention", note: "how vLLM stores it in blocks instead of one slab per sequence." },
+      ],
+    });
+
+    LIVE.latEx = AiLab.explain($("lat-formula"), {
+      says: `A streamed answer has two phases: wait for the first token, then one token per decode step.`,
+      readAloud: [{ say: "latency", key: "lat" }, "equals", { say: "time to first token", key: "ttft" }, "plus", { say: "n minus one", key: "n" }, "times", { say: "time per output token", key: "tpot" }],
+      symbols: [
+        { symbol: P("data", "TTFT"), name: "time to first token", say: "T T F T", key: "ttft", means: "Queue wait + prefill of the prompt.", example: "200 ms" },
+        { symbol: P("neutral", "n"), name: "output tokens", say: "n", key: "n", means: "How many tokens the answer has.", example: "60" },
+        { symbol: P("pred", "TPOT"), name: "time per output token", say: "T pot", key: "tpot", means: "One decode step.", example: "8 ms = 125 tokens/s" },
+        { symbol: P("loss", "latency"), name: "end-to-end latency", say: "latency", key: "lat", means: "Request sent → last token received.", example: "what a non-streaming client waits" },
+      ],
+      symbolsRule: `<b>Reading rule:</b> the first token comes from prefill, so only n − 1 tokens wait for a decode step.`,
+      parts: [
+        { key: "ttft", means: "Grows with prompt length and queue depth.", depends: "input tokens, load" },
+        { key: "tpot", means: "Grows with batch size past the knee.", depends: "model bytes, bandwidth, B" },
+        { key: "n", fig: "gen", means: "The multiplier you cap with <code>max_tokens</code>.", depends: "the answer" },
+      ],
+      buildSteps: [
+        { math: `${P("data", "TTFT")}`, caption: "Phase 1: the prompt is processed in one parallel pass; its last position gives token 1.", step: 0, key: "ttft" },
+        { math: `( n − 1 ) × ${P("pred", "TPOT")}`, caption: "Phase 2: every further token is one decode step.", step: 3, key: "tpot" },
+        { math: `${P("loss", "latency")} = sum`, caption: "Usually dominated by phase 2: output tokens are the expensive ones.", step: 4, key: "lat" },
+      ],
+      figure: { kind: "ladder", label: "Latency from TTFT, TPOT and the number of output tokens", digits: 0, data: () => LIVE.latData(),
+        rows: [
+          { key: "ttft", label: "TTFT (ms)", kind: "data", unit: "ms", calc: (d) => d.ttft },
+          { key: "tpot", label: "TPOT (ms)", kind: "pred", digits: 1, calc: (d) => d.tpot },
+          { key: "n", label: "n − 1", kind: "neutral", calc: (d) => d.n - 1, how: (d, v, t) => `${t(d.n)} − 1` },
+          { key: "gen", label: "decode (ms)", kind: "pred", unit: "ms", calc: (d, v) => v.n * v.tpot, how: (d, v, t) => `${t(v.n)} × ${t(v.tpot, 1)} ms` },
+          { key: "lat", label: "latency (ms)", kind: "loss", unit: "ms", total: true, calc: (d, v) => v.ttft + v.gen, how: (d, v, t) => `${t(v.ttft)} + ${t(v.gen)}` },
+        ] },
+      steps: [
+        { stage: "ttft", title: "TTFT", html: `The prompt pass takes <b>{ttft} ms</b> at the widget's batch size.` },
+        { stage: "tpot", title: "TPOT", html: `Each later token: <b>{tpot} ms</b>.` },
+        { stage: "n", title: "How many steps", html: `60 output tokens → <b>{n}</b> decode steps after the first token.` },
+        { stage: "gen", title: "Decode time", html: `{n} × {tpot} = <b>{gen} ms</b>.` },
+        { stage: "lat", title: "Latency", html: `{ttft} + {gen} = <b class="s-loss">{lat} ms</b>.` },
+      ],
+      whatIf: [
+        { label: "A 10× longer answer", set: { n: 600 }, step: 4, html: `Decode grows to {gen} ms; latency <b>{lat} ms</b>. TTFT did not move: streaming hides long answers, nothing hides a long TTFT.` },
+        { label: "Queue wait of 2 s", set: { add: { ttft: 2000 } }, step: 4, html: `TTFT {ttft} ms. An overloaded server shows up here first. Alert on TTFT.` },
+        { label: "TPOT doubles (over-batched)", set: { scale: { tpot: 2 } }, step: 4, html: `Latency {lat.before} → <b>{lat} ms</b>: nearly doubled, because decode dominates.` },
+      ],
+      whatIfReset: "Back to the widget's numbers",
+      why: [
+        `<b>Why two metrics and not one?</b> They have different causes (prompt + queue vs batch + model) and different fixes. One latency number hides which one broke.`,
+        `<b>Why per token?</b> Requests differ 100× in length. Normalizing by tokens makes them comparable, like bytes/s instead of seconds per download.`,
+      ],
+      again: [
+        { href: "09-02-serving-llms.html#lifecycle", label: "09-02 · Request lifecycle", note: "prefill, decode and streaming, step by step." },
+        { href: "09-03-evaluation-monitoring-and-safety.html#online", label: "09-03 · Online metrics", note: "TTFT and TPOT as percentiles and SLOs." },
+      ],
+    });
+  }
+
+  AiLab.wireAnimations();
+</script>
+</body>
+</html>

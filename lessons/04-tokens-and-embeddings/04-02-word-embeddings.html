@@ -1,0 +1,1539 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>04-02 · Word embeddings: meaning as a point in space</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* page-local extra colors (same hex and meaning as 01-02): the "other" vector in a pair, and "negative" */
+    :root { --vec2: #39c5cf; --neg: #d29922; }
+    .c-vec2 { --c: var(--vec2); } .s-vec2 { color: var(--vec2); font-weight: 700; }
+    .c-neg { --c: var(--neg); } .s-neg { color: var(--neg); font-weight: 700; }
+    .stage svg { user-select: none; -webkit-user-select: none; }
+    .calc { font: 14.5px/1.9 var(--mono); color: var(--text-dim); margin: 8px 0; overflow-wrap: anywhere; }
+    .calc b { font-size: 1.1rem; }
+    pre .k-data { color: var(--data); } pre .k-param { color: var(--param); } pre .k-pred { color: var(--pred); }
+    pre .k-loss { color: var(--loss); } pre .k-grad { color: var(--grad); } pre .k-dim { color: var(--text-dim); }
+
+    /* Token chips (.toks .tok .tok-id, --tk0 … --tk5) are shared: TOKEN CHIPS in assets/style.css, AiLab.chip in assets/lab.js */
+    /* this page: a colored ring on a chip = the role of that word in a training pair */
+    .tok.role-center { box-shadow: 0 0 0 2.5px var(--data); }
+    .tok.role-ctx { box-shadow: 0 0 0 2.5px var(--vec2); }
+    .tok.role-neg { box-shadow: 0 0 0 2.5px var(--neg); }
+    .tokbtn { all: unset; display: inline-flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; padding: 2px; border-radius: 8px; }
+    .tokbtn:focus-visible { outline: 2px solid var(--accent); }
+    .props { display: grid; grid-template-columns: 5.4em repeat(4, minmax(0, 1fr)); gap: 6px 8px; align-items: center; font: 13px var(--mono); margin: 6px 0; }
+    .props .h { color: var(--text-dim); font-size: 12px; text-align: center; overflow-wrap: anywhere; }
+    .props .cellp { display: grid; gap: 2px; justify-items: center; }
+    .props .cellp i { display: block; width: 100%; height: 10px; border-radius: 5px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .props .cellp i::after { content: ""; display: block; height: 100%; width: calc(var(--v) * 100%); background: var(--param); }
+    .props .cellp b { color: var(--param); font-size: 12.5px; }
+    @media (max-width: 640px) { .props { grid-template-columns: 4.6em repeat(3, minmax(0, 1fr)) 2.2em; gap: 5px 4px; font-size: 11.5px; } .props .tok { font-size: 12px; padding: 2px 5px; } .props .h { font-size: 10.5px; } }
+    .toks.roomy { gap: 8px; margin: 8px 0; }
+
+    /* vector cells */
+    .cells { display: inline-flex; gap: 4px; flex-wrap: wrap; vertical-align: middle; }
+    .cells i { font: 700 13.5px var(--mono); font-style: normal; min-width: 3.3em; padding: 4px 3px; text-align: center; border-radius: 6px;
+      color: var(--c, var(--data)); border: 1.5px solid var(--c, var(--data)); background: color-mix(in srgb, var(--c, var(--data)) 13%, transparent); }
+
+    /* 1. embedding table */
+    .emb { width: auto; margin: 6px auto; font: 600 14px var(--mono); border-collapse: separate; border-spacing: 4px; }
+    .emb th, .emb td { text-align: center; padding: 5px 6px; border: 0; vertical-align: middle; }
+    .emb th { font: 600 11px var(--mono); text-transform: none; letter-spacing: 0; }
+    .emb tr { cursor: pointer; }
+    .emb td.oh { color: var(--data); border: 1.5px solid var(--data); border-radius: 6px; min-width: 2em; opacity: .45; transition: opacity .2s, background .2s; }
+    .emb td.w { color: var(--param); border: 1.5px solid color-mix(in srgb, var(--param) 55%, transparent); border-radius: 6px; min-width: 3.4em;
+      background: color-mix(in srgb, var(--param) 9%, transparent); transition: background .25s, border-color .25s, color .25s, opacity .25s; }
+    .emb tr.on td.oh { opacity: 1; background: color-mix(in srgb, var(--data) 30%, transparent); }
+    .emb tr.on td.w { color: var(--data); border-color: var(--data); background: color-mix(in srgb, var(--data) 22%, transparent); }
+    .emb.picked tr:not(.on) td.w { opacity: .4; }
+    .emb td.times { color: var(--text-dim); font-weight: 400; padding: 0 2px; }
+    .stack { display: grid; gap: 4px; margin: 8px 0; min-height: 34px; }
+    .stack > div { display: flex; gap: 8px; align-items: center; animation: pop-in .35s both; }
+    .stack > div > span:first-child { min-width: 3.6em; text-align: right; }
+
+    /* 2. similarity matrix */
+    .sim { width: auto; margin: 8px auto; font: 600 13.5px var(--mono); border-collapse: separate; border-spacing: 3px; }
+    .sim th, .sim td { text-align: center; padding: 6px 5px; border: 0; min-width: 3.6em; }
+    .sim th { text-transform: none; letter-spacing: 0; font: 600 12.5px var(--mono); color: var(--data); }
+    .sim td { border-radius: 6px; color: var(--text); transition: background .3s; }
+    .sizebar { display: grid; grid-template-columns: 7.5em 1fr; gap: 6px 10px; align-items: center; font: 13.5px var(--mono); color: var(--text-dim); margin: 10px 0; }
+    .sizebar .track { height: 14px; border-radius: 7px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .sizebar .track i { display: block; height: 100%; min-width: 3px; border-radius: 7px; background: var(--data); transition: width .15s; }
+
+    /* 3. sliding window */
+    .pairs { display: flex; flex-wrap: wrap; gap: 5px; min-height: 64px; align-content: flex-start; margin: 8px 0; }
+    .pair-chip { font: 600 12.5px var(--mono); padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg-sunken);
+      animation: pop-in .3s both; white-space: nowrap; }
+    .pair-chip.old { opacity: .55; }
+
+    /* 4. training rows */
+    .rows { width: auto; margin: 6px auto; font: 600 14px var(--mono); }
+    .rows td, .rows th { padding: 5px 12px; text-align: center; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    .pmeter { position: relative; height: 16px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; margin: 4px 0 2px; }
+    .pmeter i { display: block; height: 100%; width: 50%; background: var(--pred); transition: width .15s; }
+    .pmeter-ends { display: flex; justify-content: space-between; font: 12px var(--mono); color: var(--text-dim); }
+
+    /* 5. training picture */
+    .wpt { cursor: pointer; outline: none; }
+    .wpt .shape { fill: var(--param); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .wpt .hit { fill: transparent; }
+    .wpt text { fill: var(--text); font: 600 12px var(--sans); paint-order: stroke; stroke: var(--bg-sunken); stroke-width: 3.5px; }
+    .wpt.sel .shape { stroke: var(--text); stroke-width: 2.5; }
+    .wpt.sel text { fill: var(--param); }
+    .wpt:hover .shape, .wpt:focus-visible .shape { stroke: var(--text); }
+    .loss-line { fill: none; stroke: var(--loss); stroke-width: 2.5; stroke-linejoin: round; }
+    .rank { list-style: none; margin: 6px 0; padding: 0; }
+    .rank li { display: grid; grid-template-columns: var(--name, 8.2em) 1fr 3.4em; gap: 8px; align-items: center; padding: 2px 6px; font: 13.5px var(--mono); border-radius: 6px; }
+    .rank .track { height: 10px; border-radius: 5px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .rank .track i { display: block; height: 100%; background: var(--pred); }
+    .rank .track i.neg { background: var(--neg); }
+    details.corpus { margin: 8px 0; font-size: 14px; }
+    details.corpus summary { cursor: pointer; color: var(--text-dim); }
+    details.corpus ul { columns: 3 170px; margin: 8px 0; padding-left: 18px; font: 13px var(--mono); color: var(--text-dim); }
+
+    /* 6. analogy */
+    .apt circle { fill: var(--data); stroke: var(--bg-sunken); stroke-width: 2; }
+    .apt text { fill: var(--text); font: 600 14px var(--sans); paint-order: stroke; stroke: var(--bg-sunken); stroke-width: 4px; }
+    .apt.hit circle { fill: var(--pred); stroke: var(--text); stroke-width: 3; }
+    .apt.used circle { stroke: var(--text); }
+    .star { fill: var(--pred); font: 700 22px var(--sans); paint-order: stroke; stroke: var(--bg-sunken); stroke-width: 4px; }
+    .axis-note { font: 12px var(--mono); fill: var(--text-dim); }
+
+    /* 7. projection */
+    .ppt { fill: var(--data); stroke: var(--bg-sunken); stroke-width: 1.2; }
+    .pax { stroke: var(--neutral); stroke-width: 1.5; }
+    .pax-label { font: 700 13px var(--mono); fill: var(--neutral); }
+
+    /* 8. playlists */
+    .playlists { display: grid; gap: 6px; margin: 8px 0; }
+    .playlists > div { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .playlists > div > span { font: 600 12px var(--mono); color: var(--text-dim); min-width: 5.2em; }
+    .song { font: 600 12.5px var(--sans); padding: 3px 9px; border-radius: 99px; cursor: pointer; }
+    .song.on { border-color: var(--data); background: color-mix(in srgb, var(--data) 25%, #21262d); }
+
+    @media (max-width: 640px) {
+      .emb { font-size: 12px; border-spacing: 2px; } .emb th, .emb td { padding: 4px 2px; } .emb td.w { min-width: 2.9em; }
+      .sim { font-size: 12px; } .sim th, .sim td { min-width: 3em; padding: 5px 2px; }
+      .cells i { font-size: 12px; min-width: 3em; }
+      .wpt text { font-size: 17px; } .apt text { font-size: 19px; } .axis-note { font-size: 16px; } .pax-label { font-size: 17px; }
+      .rank li { grid-template-columns: var(--name, 7.2em) 1fr 3.2em; font-size: 12.5px; }
+    }
+
+    /* Added: gensim output, recsys files */
+    .filebox { margin: 6px 0; font-size: 13px; white-space: pre-wrap; }
+    #rec-table td:first-child { font-family: var(--mono); color: var(--text-dim); }
+    #rec-table tr.a { animation: pop-in .4s both; animation-delay: calc(var(--i) * .25s); }
+    #gs-rank li { transition: opacity .3s; } #gs-rank li.off { opacity: 0; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="04-01-tokenization.html">04-01 Tokens</a>
+  <a href="04-02-word-embeddings.html">04-02 Word vectors</a>
+  <a href="04-03-from-bag-of-words-to-contextual-embeddings.html">04-03 Contextual</a>
+  <a href="04-04-the-llm-landscape.html">04-04 Landscape</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 04 · Lesson 02 · ~45 min</span>
+  <h1>Word embeddings: meaning as a point in space</h1>
+  <p class="lede">04-01 turned text into <b>token IDs</b>. An ID is only a row number: token 464 is not "close to" token 465.
+    An <b>embedding</b> swaps each ID for a <b>vector</b> whose position means something. Similar words land close together.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">tokens, IDs, labels, looked-up vectors (data)</span>
+    <span class="chip c-param">embedding table E (learned knobs)</span>
+    <span class="chip c-vec2">the other word of a pair (context)</span>
+    <span class="chip c-neg">negative sample · negative score</span>
+    <span class="chip c-pred">prediction p · similarity score</span>
+    <span class="chip c-loss">loss</span>
+    <span class="chip c-grad">gradient / update</span>
+    <span class="chip c-neutral">settings (window, V, angle)</span>
+    <span class="chip">token chips <span class="toks"><span class="tok">6</span><span class="tok">co</span><span class="tok">lo</span><span class="tok">rs</span><span class="tok">in</span><span class="tok">turn</span></span> as in 04-01 · ring = role in a pair: <span class="s-data">center</span>, <span class="s-vec2">context</span>, <span class="s-neg">negative</span></span>
+  </div>
+
+  <!-- ─────────────────────────────── 1. Lookup -->
+  <h2 id="lookup">1. From token ID to vector: a table lookup</h2>
+  <p>The <b>embedding table</b> <span class="s-param">E</span> is a matrix. <b>One row per token</b> in the vocabulary. The token ID is the row number.</p>
+  <div class="formula" id="lk-formula">
+    <span class="eq"><span class="s-data" data-sym="x">x</span> = <span class="s-param" data-sym="E">E</span>[<span class="s-data" data-sym="id">id</span>]</span>
+    <span class="eq cont">&nbsp;= <span data-sym="hot">onehot(<span class="s-data">id</span>)</span> · <span class="s-param" data-sym="E">E</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">id</dt><dd>the token ID from the tokenizer (04-01). A whole number, 0 … V−1.</dd>
+    <dt class="s-param">E</dt><dd>the embedding table: <b>V rows × d columns</b>. Every number is a <b>learned weight</b>, random at first.</dd>
+    <dt class="s-data">x</dt><dd>the token's <b>embedding vector</b>: row <span class="s-data">id</span> of the table, d numbers. This is what the network actually reads.</dd>
+    <dt>onehot(<span class="s-data">id</span>)</dt><dd>a vector of V zeros with a single 1 in slot <span class="s-data">id</span>. Times a matrix, it <b>picks one row</b> (01-03).</dd>
+    <dt class="s-neutral">V, d</dt><dd>vocabulary size, and embedding dimension (you choose d). GPT-2: 50,257 × 768 ≈ 38.6 million weights.</dd>
+  </dl>
+
+  <div class="card">
+    <p class="muted small" style="margin-bottom:2px">Tokens from the tokenizer. Click one, or press Play.</p>
+    <div class="toks roomy" id="lk-sent"></div>
+    <div class="two-col">
+      <div class="table-scroll"><table class="emb" id="lk-table"></table></div>
+      <div>
+        <p class="calc" id="lk-calc"></p>
+        <h4>What the network receives</h4>
+        <div class="stack" id="lk-stack"></div>
+        <p class="muted small" id="lk-note"></p>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="lk-play">▶ Play</button>
+      <button id="lk-step">Step ×1</button>
+      <button id="lk-reset">↺ Reset</button>
+    </div>
+  </div>
+
+  <pre><code>emb = nn.Embedding(num_embeddings=<span class="k-dim">6</span>, embedding_dim=<span class="k-dim">4</span>)   <span class="k-dim"># a layer, like nn.Linear in 03-05. Its weight is E.</span>
+<span class="k-data">ids</span> = torch.tensor([0, 1, 2, 3, 0, 4])                  <span class="k-dim"># "the cat sat on the mat"</span>
+<span class="k-data">x</span> = emb(<span class="k-data">ids</span>)                                            <span class="k-dim"># shape (6, 4): one row per token</span>
+<span class="k-dim"># the same thing by hand:</span>
+<span class="k-data">x</span> = <span class="k-param">emb.weight</span>[<span class="k-data">ids</span>]                                    <span class="k-dim"># index the rows</span>
+<span class="k-data">x</span> = F.one_hot(<span class="k-data">ids</span>, 6).float() @ <span class="k-param">emb.weight</span>             <span class="k-dim"># one-hot times matrix (slow, same numbers)</span></code></pre>
+
+  <div class="callout why">
+    <strong>Backend view: it is a key-value lookup</strong>
+    <code>SELECT vector FROM embeddings WHERE token_id = 1</code>. No math happens. The one-hot product is only the algebra way to write "index this row".
+    It matters for one reason: a lookup written as a matrix product has a <b>gradient</b>. So backprop (03-04) can reach into the table and
+    <b>tune the rows that were used</b>. <code>emb.weight</code> is a normal parameter with <code>requires_grad=True</code>.
+  </div>
+
+  <div class="callout">
+    <strong>Where the numbers in E come from (book: "Token Embeddings")</strong>
+    For the model, language is a <b>sequence of tokens</b>. Train a good-enough model on enough tokens and it picks up the patterns in them:
+    lots of English text → it can represent and write English; facts in the text (Wikipedia) → it can state some facts.
+    The embedding table is where those patterns start to live as numbers. It begins <b>random</b>, like every other weight, and training gives the rows their values.
+    A downloaded model is tied to its tokenizer for this reason: row 464 only means something for the tokenizer that made ID 464.
+  </div>
+
+  <!-- ─────────────────────────────── 2. One-hot -->
+  <h2 id="one-hot">2. Why not feed the one-hot vector itself?</h2>
+  <p>A one-hot vector already is "a vector per word". Two problems.</p>
+  <div class="card">
+    <div class="btn-row pick" id="oh-pick">
+      <button data-oh="onehot" aria-pressed="true">one-hot vectors</button>
+      <button data-oh="dense">dense embeddings</button>
+      <span class="muted small">cosine similarity between every pair (01-02)</span>
+    </div>
+    <div class="table-scroll"><table class="sim" id="oh-table"></table></div>
+    <p class="status" id="oh-status"></p>
+    <div class="controls"><div id="oh-v"></div></div>
+    <div class="sizebar">
+      <span>one-hot</span><span class="track"><i id="oh-bar1"></i></span>
+      <span>dense, d = 300</span><span class="track"><i id="oh-bar2"></i></span>
+    </div>
+    <p class="calc" id="oh-size"></p>
+  </div>
+  <div class="grid">
+    <div class="card"><h4>Problem 1: no meaning</h4>
+      Every pair of one-hot vectors is perpendicular: dot product 0, cosine 0. <b>cat</b> is exactly as far from <b>kitten</b> as from <b>docker</b>. Nothing the model learns about cats can carry over to kittens.</div>
+    <div class="card"><h4>Problem 2: huge and empty</h4>
+      One slot per word in the vocabulary. With V = 50,000, each word is 49,999 zeros and a single 1. A dense vector packs meaning into a few hundred numbers that are all used.</div>
+  </div>
+
+  <!-- ─────────────────────────────── 3. Distributional idea -->
+  <h2 id="company">3. Where does meaning come from? The company a word keeps</h2>
+  <p>Nobody writes the vectors by hand. They are learned from one observation: <b>words used in the same contexts mean similar things</b>.
+    "I ate a ripe <u>mango</u>" and "I ate a ripe <u>banana</u>": same neighbors, so similar meaning.</p>
+  <p>To turn text into training data, slide a <b>window</b> over it. Each position gives pairs: (<span class="s-data">center word</span>, <span class="s-vec2">context word</span>).</p>
+  <div class="card">
+    <div class="btn-row pick" id="sw-which" style="--pick: var(--neutral)">
+      <span class="muted small">sentence:</span>
+      <button data-sw="firth" aria-pressed="true">this course · Firth</button>
+      <button data-sw="dune">the book · Dune</button>
+    </div>
+    <div class="toks roomy" id="sw-sent"></div>
+    <div class="controls"><div id="sw-win"></div></div>
+    <div class="btn-row">
+      <button class="primary" id="sw-play">▶ Play</button>
+      <button id="sw-step">Step ×1</button>
+      <button id="sw-reset">↺ Reset</button>
+    </div>
+    <p class="calc" id="sw-count"></p>
+    <div class="pairs" id="sw-pairs"></div>
+  </div>
+  <div class="callout why">
+    <strong>Free labels</strong>
+    The text labels itself. No human marks anything: a neighbor pair is simply two words that stood close together.
+    Wikipedia alone gives billions of pairs. Backend view: it is a co-occurrence log, like "which services show up in the same trace".
+    <b>Substitution:</b> the book's example sentence is <i>"Thou shalt not make a machine in the likeness of a human mind"</i> (the Dune novels, Frank Herbert), with window size 2: the second button.
+    This course starts with the linguist J. R. Firth's quote (1957) because it states the idea itself: you know a word by the company it keeps.
+  </div>
+
+  <!-- ─────────────────────────────── 4. Classifier -->
+  <h2 id="classifier">4. word2vec: a tiny yes/no classifier</h2>
+  <p><b>word2vec</b> (2013) trains the table with one question: <i>"were these two words neighbors?"</i>
+    Selecting the neighbor pairs is called <b>skip-gram</b>. But if every example says "yes", a model that always answers 1 wins
+    (a health check that always returns 200). So we add fake pairs with random words, labelled 0: <b>negative sampling</b>.</p>
+
+  <div class="card" data-anim style="--stagger: .3s">
+    <div class="table-scroll"><table class="rows">
+      <tr><th>center</th><th>other word</th><th>label <span class="s-data">y</span></th><th></th></tr>
+      <tr class="a" style="--i:0"><td><span class="tok tk2 role-center">word</span></td><td><span class="tok tk0 role-ctx">know</span></td><td class="s-data">1</td><td class="muted small">real neighbor</td></tr>
+      <tr class="a" style="--i:1"><td><span class="tok tk2 role-center">word</span></td><td><span class="tok tk3 role-ctx">by</span></td><td class="s-data">1</td><td class="muted small">real neighbor</td></tr>
+      <tr class="a" style="--i:2"><td><span class="tok tk2 role-center">word</span></td><td><span class="tok tk5 role-neg">banana</span></td><td class="s-data">0</td><td class="muted small">random word</td></tr>
+      <tr class="a" style="--i:3"><td><span class="tok tk2 role-center">word</span></td><td><span class="tok tk4 role-neg">docker</span></td><td class="s-data">0</td><td class="muted small">random word</td></tr>
+      <tr class="a" style="--i:4"><td><span class="tok tk2 role-center">word</span></td><td><span class="tok tk1 role-neg">purple</span></td><td class="s-data">0</td><td class="muted small">random word</td></tr>
+    </table></div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+
+  <p>The classifier is as small as a model can be. It is logistic regression (02-04) where the "features" are the other word's vector:</p>
+  <div class="formula" id="sg-formula">
+    <span class="eq"><span class="s-pred" data-sym="p">p</span> = <span data-sym="sig">σ</span>( <span data-sym="dot"><span class="s-param">v</span> · <span class="s-vec2">u</span></span> )</span>
+    <span class="eq"><span class="s-loss" data-sym="L">L</span> = −[ <span data-sym="pos"><span class="s-data">y</span> ln <span class="s-pred">p</span></span> + <span data-sym="neg">(1 − <span class="s-data">y</span>) ln(1 − <span class="s-pred">p</span>)</span> ]</span>
+  </div>
+  <dl class="legend">
+    <dt class="s-param">v</dt><dd>the <b>center</b> word's row of the table. Learned.</dd>
+    <dt class="s-vec2">u</dt><dd>the <b>other</b> word's row (a real neighbor or a random word). Also learned.</dd>
+    <dt><span class="s-param">v</span> · <span class="s-vec2">u</span></dt><dd>dot product (01-02): big and positive when the two arrows point the same way.</dd>
+    <dt>σ</dt><dd>sigmoid (02-04): squashes any number into 0 … 1, so it can be read as a probability.</dd>
+    <dt class="s-pred">p</dt><dd>the model's answer: "probability that these two were neighbors".</dd>
+    <dt class="s-data">y</dt><dd>the label: 1 = real neighbor, 0 = negative sample.</dd>
+    <dt class="s-loss">L</dt><dd>binary cross-entropy (01-06): small when <span class="s-pred">p</span> agrees with <span class="s-data">y</span>.</dd>
+  </dl>
+  <p class="small muted"><span class="s-param">v</span> is a row of <span class="s-param">E</span>, like <span class="s-data">x</span> in section 1; orange here because training changes it.</p>
+  <p>The gradient is the same short one as in 02-04. Each vector moves along the <b>other</b> vector:</p>
+  <div class="formula sm" id="sgd-formula">
+    <span class="eq"><span class="s-grad" data-sym="dv">∂L/∂v</span> = <span data-sym="err">(<span class="s-pred">p</span> − <span class="s-data">y</span>)</span> <span class="s-vec2" data-sym="u">u</span></span>
+    <span class="eq"><span class="s-grad" data-sym="du">∂L/∂u</span> = <span data-sym="err">(<span class="s-pred">p</span> − <span class="s-data">y</span>)</span> <span class="s-param" data-sym="v">v</span></span>
+    <span class="eq"><span class="s-param" data-sym="v">v</span> ← <span class="s-param" data-sym="v">v</span> − <span class="s-grad" data-sym="eta">η</span> <span data-sym="err">(<span class="s-pred">p</span> − <span class="s-data">y</span>)</span> <span class="s-vec2" data-sym="u">u</span></span>
+  </div>
+
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="cl-svg" role="img" aria-label="Two draggable arrows: the center word vector v and the other word vector u"></svg></div>
+      <div>
+        <div class="btn-row pick" id="cl-pick">
+          <button data-y="1" aria-pressed="true">y = 1 · real neighbor</button>
+          <button data-y="0">y = 0 · negative sample</button>
+        </div>
+        <p class="calc" id="cl-calc"></p>
+        <div class="pmeter"><i id="cl-meter"></i></div>
+        <div class="pmeter-ends"><span>0 · not neighbors</span><span>p</span><span>1 · neighbors</span></div>
+        <p class="status" id="cl-status"></p>
+        <div class="btn-row">
+          <button class="primary" id="cl-step">Step ×1</button>
+          <button id="cl-run">▶ Run 15 steps</button>
+          <button id="cl-reset">↺ Reset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Pull together, push apart</strong>
+    <ol>
+      <li>Keep <b>y = 1</b>. Press <b>Step</b> a few times. Both arrows turn <b>toward</b> each other and grow. <span class="s-pred">p</span> climbs, <span class="s-loss">L</span> falls.</li>
+      <li>Reset. Choose <b>y = 0</b> and drag <span class="s-vec2">u</span> close to <span class="s-param">v</span>. Step: they are pushed <b>apart</b>.</li>
+      <li>Drag the arrows by hand so they are perpendicular. <span class="s-pred">p</span> = 0.5: "no idea".</li>
+    </ol>
+  </div>
+  <div class="callout math">
+    <strong>Why not predict the neighbor directly?</strong>
+    "Which word sits near this one?" is a softmax over the whole vocabulary (01-06): 50,000 scores for every single training pair.
+    Negative sampling replaces that with a handful of yes/no questions: 1 real pair + a few random ones. Same kind of answer, thousands of times cheaper.
+    Real word2vec keeps <b>two</b> tables (one for center words, one for context words) and hands you the first.
+  </div>
+
+  <div class="callout">
+    <strong>Before training: the same decisions as an LLM tokenizer</strong>
+    The pairs can come by the million from plain text. But first someone must decide what a "word" is, exactly as in 04-01:
+    <b>capitalization</b> (is <code>Apple</code> = <code>apple</code>?), <b>punctuation</b> (keep <code>,</code> and <code>.</code> as tokens, or drop them?) and <b>vocabulary size</b> (how rare may a word be and still get a row?).
+    word2vec uses <b>word tokens</b>, so every word outside the vocabulary has no vector at all.
+    Then the table is created: <b>vocab_size × embedding_dimensions</b>, random numbers (section 1).
+    The book adds the name of the idea behind random negatives: <b>noise-contrastive estimation</b>. You don't have to pick negatives cleverly; telling real pairs from random noise is enough.
+  </div>
+  <p class="small muted" id="papers"><b>Sources the book names.</b> word2vec: <i>"Efficient estimation of word representations in vector space"</i> (Mikolov et al., 2013).
+    Random negatives: <i>"Noise-contrastive estimation: A new estimation principle for unnormalized statistical models"</i> (Gutmann &amp; Hyvärinen, 2010).
+    The book's pointer for a longer picture walk: Jay Alammar's <a href="https://jalammar.github.io/illustrated-word2vec/"><i>The Illustrated Word2vec</i></a>; sections 3 to 5 here follow the same steps.</p>
+
+  <h3 id="cosine">How close are two vectors? Cosine similarity</h3>
+  <p>"Near" needs a number. Embeddings are compared by the <b>angle</b> between them, not by their length (01-02):</p>
+  <div class="formula" id="cos-formula">
+    <span class="eq"><span class="s-pred" data-sym="cos">cos θ</span> = <span class="frac"><span data-sym="dot"><span class="s-data">a</span> · <span class="s-vec2">b</span></span><span data-sym="lens">‖<span class="s-data">a</span>‖ ‖<span class="s-vec2">b</span>‖</span></span></span>
+  </div>
+  <dl class="legend">
+    <dt><span class="s-data">a</span>, <span class="s-vec2">b</span></dt><dd>two embedding vectors: two rows of <span class="s-param">E</span>.</dd>
+    <dt><span class="s-data">a</span> · <span class="s-vec2">b</span></dt><dd>dot product: multiply slot by slot, add up.</dd>
+    <dt>‖<span class="s-data">a</span>‖</dt><dd>the length of a: √(a₁² + a₂² + …).</dd>
+    <dt class="s-pred">cos θ</dt><dd>1 = same direction (same meaning) · 0 = unrelated · −1 = opposite. Every "nearest words" list on this page is sorted by it.</dd>
+  </dl>
+
+  <!-- ─────────────────────────────── 5. Train live -->
+  <h2 id="train">5. Train it, right here</h2>
+  <p>20 short sentences about three topics. 24 words. Each word gets a <b>random 2-D vector</b>. Then the loop from section 4 runs on every pair.
+    Nobody tells the model which words belong together.</p>
+  <details class="corpus"><summary>Show the 20 sentences</summary><ul id="tr-corpus"></ul></details>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="tr-svg" viewBox="0 0 520 470" role="img" aria-label="Every word as a point. During training the points move into three clusters."></svg>
+        <p class="stage-caption">● royalty · ▲ fruit · ■ servers. The shape is only for you. The model never sees it. Click a word.</p></div>
+      <div>
+        <div class="readout">
+          <span>epoch <b id="tr-epoch">0</b></span>
+          <span>loss <b class="s-loss" id="tr-loss">0</b></span>
+        </div>
+        <div class="stage"><svg id="tr-loss-svg" viewBox="0 0 360 190" role="img" aria-label="Loss per epoch"></svg></div>
+        <p class="status" id="tr-status"></p>
+        <h4>Nearest to <span class="s-param" id="tr-query"></span> (cosine)</h4>
+        <ol class="rank" id="tr-rank"></ol>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="tr-run">▶ Train</button>
+      <button id="tr-step">Step ×5 epochs</button>
+      <button id="tr-reset">↺ Reset</button>
+      <button id="tr-seed">🎲 New random start</button>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Watch meaning appear</strong>
+    <ol>
+      <li>Before training: click <b>king</b>. Its "nearest words" are noise.</li>
+      <li>Press <b>Train</b>. Three clusters form. Click <b>king</b> again: queen, prince, crown, palace.</li>
+      <li><b>mango</b> and <b>banana</b> never appear in the same sentence. They still end up together, because they share neighbors (<i>eat, ripe, tastes</i>).</li>
+      <li>Press <b>New random start</b> and train again. The clusters land in other places, but the same words group. Only <b>relative</b> position has meaning.</li>
+    </ol>
+  </div>
+  <div class="callout warn">
+    <strong>Honest notes on this toy</strong>
+    The loss stays well above 0: a random "negative" is sometimes a real neighbor, so the task can never be solved perfectly. That is fine. The classifier is thrown away; the <b>table</b> is the product.
+    Shortcut: this demo uses one shared table for center and context words. Two dimensions is also very tight. Real models use hundreds.
+  </div>
+
+  <h3 id="pretrained">Real vectors: download them with gensim</h3>
+  <p>You rarely train word vectors yourself. The book downloads a trained table with the <b>Gensim</b> library and asks it for neighbors:</p>
+  <pre><code>import gensim.downloader as api
+
+<span class="k-dim"># Download embeddings (66MB, glove, trained on wikipedia, vector size: 50)</span>
+<span class="k-dim"># Other options include "word2vec-google-news-300"</span>
+<span class="k-param">model</span> = api.load("glove-wiki-gigaword-50")
+
+<span class="k-param">model</span>.most_similar([<span class="k-param">model</span>['king']], topn=11)</code></pre>
+  <div class="table-scroll"><table>
+    <tr><th>Piece</th><th>What it is</th></tr>
+    <tr><td><code>gensim.downloader</code></td><td>A small catalog of ready-made tables. <code>api.load(name)</code> downloads once into <code>~/gensim-data</code>, then loads from disk. Like <code>docker pull</code>.</td></tr>
+    <tr><td><code>"glove-wiki-gigaword-50"</code></td><td>The name is the recipe: <b>GloVe</b> algorithm · trained on <b>Wikipedia + Gigaword</b> news · <b>50</b> dimensions. 400,000 lowercase words, 66 MB.</td></tr>
+    <tr><td><code>"word2vec-google-news-300"</code></td><td>The classic word2vec table: 3 million words and phrases, <b>300</b> dimensions, about 1.6 GB.</td></tr>
+    <tr><td><code>model</code></td><td>A <code>KeyedVectors</code> object: only the table and its word list. No network left to run; the classifier was thrown away after training.</td></tr>
+    <tr><td><code>model['king']</code></td><td>The lookup of section 1: one row, 50 numbers.</td></tr>
+    <tr><td><code>most_similar([vector], topn=11)</code></td><td>Cosine between that vector and <b>every</b> row, sorted, top 11. Returns <code>(word, cosine)</code> pairs.</td></tr>
+  </table></div>
+  <div class="card" id="gs-card">
+    <div class="sub-h">The book's output: nearest to <span class="s-param">king</span> in GloVe-50</div>
+    <ol class="rank" id="gs-rank" style="--name: 6.5em"></ol>
+    <p class="status" id="gs-status"></p>
+    <div class="btn-row">
+      <button class="primary" id="gs-play">▶ Play</button>
+      <button id="gs-reset">↺ Reset</button>
+    </div>
+    <p class="stage-caption">Numbers copied from the book (ch 2). Gensim is not installed in this course's venv, so this output was not re-run here. To try it: <code>pip install gensim</code> (the load downloads 66 MB).</p>
+  </div>
+  <div class="tryit">
+    <strong>Read the list</strong>
+    <ol>
+      <li>Row 1 is <b>king</b> itself with 1.0: the query was a <b>vector</b>, and the nearest row to a vector is its own. Ask with the word, <code>model.most_similar('king')</code>, and gensim leaves it out.</li>
+      <li><b>prince, queen, emperor, throne, ruler</b>: nobody labeled these as royalty. They share neighbors in Wikipedia text.</li>
+      <li><b>ii</b>: from "King George II". The table is lowercase and has no idea that this is a number.</li>
+      <li>Compare with your trained toy in the card above: the same kind of list, from 400,000 words instead of 24.</li>
+    </ol>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>Static word embeddings before LLMs</th><th>Year</th><th>How it learns</th><th>Special trait</th></tr>
+    <tr><td><b>word2vec</b></td><td>2013</td><td>predicts neighbors in a sliding window (sections 3–5)</td><td>fast; the pair-classifier idea</td></tr>
+    <tr><td><b>GloVe</b></td><td>2014</td><td>counts how often every word pair co-occurs in the <b>whole</b> corpus, then fits vectors whose dot products match those counts</td><td>uses global statistics</td></tr>
+    <tr><td><b>fastText</b></td><td>2016</td><td>word2vec, but a word = the sum of its <b>character n-gram</b> vectors (<code>&lt;wh</code>, <code>whe</code>, <code>her</code>, <code>ere</code>, <code>re&gt;</code>)</td><td>gives a vector to typos and unseen words</td></tr>
+  </table></div>
+  <p class="small muted">The book names all three in its summary: popular before LLMs, now mostly replaced by contextual embeddings from language models (04-03). The table lookup itself lives on as the first layer of every LLM.</p>
+
+  <!-- ─────────────────────────────── 6. Analogies -->
+  <h2 id="analogy">6. Directions have meaning: analogies</h2>
+  <p>In a good embedding space, a <b>difference</b> between two vectors is itself a meaning.
+    "king − man" is roughly "royalty without the man part". Add "woman" and you land near "queen".</p>
+  <div class="card" id="properties">
+    <div class="sub-h">First: what do the numbers in a vector stand for? The book's picture</div>
+    <p class="small">Think of every dimension as one <b>property</b> of the word, with a score. "baby" scores high on <i>newborn</i> and <i>human</i>. "apple" scores low on both.</p>
+    <div class="props">
+      <span></span><span class="h">newborn</span><span class="h">human</span><span class="h">fruit</span><span class="h">… d more</span>
+      <span class="tok tk0">baby</span>
+      <span class="cellp"><i style="--v:.92"></i><b>0.92</b></span><span class="cellp"><i style="--v:.95"></i><b>0.95</b></span><span class="cellp"><i style="--v:.03"></i><b>0.03</b></span><span class="cellp muted">…</span>
+      <span class="tok tk2">apple</span>
+      <span class="cellp"><i style="--v:.04"></i><b>0.04</b></span><span class="cellp"><i style="--v:.02"></i><b>0.02</b></span><span class="cellp"><i style="--v:.96"></i><b>0.96</b></span><span class="cellp muted">…</span>
+    </div>
+    <p class="small muted" style="margin-bottom:0"><b>A deliberate oversimplification</b> (the book says so too; the scores and the <i>fruit</i> column are made up here).
+      The vector has a fixed size, and training decides what each slot is used for. In a real model one dimension is rarely one human concept: a meaning is spread over many numbers.
+      Together they still work, and they let us <b>measure</b> how close two words are (<a href="#cosine">cosine</a>). The toy below uses two named axes for the same reason: to be readable.</p>
+  </div>
+  <div class="formula" id="an-formula">
+    <span class="eq"><span class="s-data" data-sym="king">king</span> − <span class="s-neg" data-sym="man">man</span> + <span class="s-vec2" data-sym="woman">woman</span></span>
+    <span class="eq cont">&nbsp;≈ <span class="s-pred" data-sym="queen">queen</span></span>
+  </div>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="an-svg" role="img" aria-label="Eight words as points. Arrows show the analogy as vector arithmetic."></svg>
+        <p class="stage-caption">Hand-placed 2-D toy. The axes got names to make it readable. Real dimensions have no names.</p></div>
+      <div>
+        <div class="btn-row pick" id="an-pick" style="--pick: var(--pred)">
+          <button data-an="0" aria-pressed="true">king − man + woman</button>
+          <button data-an="1">queen − woman + man</button>
+          <button data-an="2">uncle − man + woman</button>
+          <button data-an="3">princess − woman + man</button>
+        </div>
+        <p class="calc" id="an-calc"></p>
+        <p class="status" id="an-status"></p>
+        <div class="btn-row"><button class="primary" id="an-replay">↻ Replay</button><button id="an-reset">↺ Reset</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="callout warn">
+    <strong>Honest notes on analogies</strong>
+    <ul>
+      <li>It is <b>≈</b>, never =. The result lands <i>near</i> queen. The answer is "the nearest word to that spot".</li>
+      <li>The famous examples come from <b>300-dimensional</b> word2vec vectors, ranked by cosine. This flat toy uses the nearest point.</li>
+      <li>Libraries <b>leave out the three input words</b> from the answer. Otherwise the nearest word to "king − man + woman" is often just "king".</li>
+      <li>Many analogies fail, and the vectors copy the biases of their training text. Nice evidence of structure. Not a reasoning engine.</li>
+    </ul>
+  </div>
+
+  <!-- ─────────────────────────────── 7. Dimensions -->
+  <h2 id="dims">7. How many dimensions? And what are these 2-D pictures?</h2>
+  <div class="table-scroll"><table>
+    <tr><th>Embedding</th><th>Dimensions d</th><th>Note</th></tr>
+    <tr><td>GloVe (small download)</td><td><b>50</b></td><td>the book's word2vec/GloVe example in ch 2</td></tr>
+    <tr><td>word2vec (Google News)</td><td><b>300</b></td><td>the classic static word vectors</td></tr>
+    <tr><td>DeBERTa-v3-xsmall</td><td><b>384</b></td><td>small language model, token vectors</td></tr>
+    <tr><td>BERT-base, all-mpnet-base-v2</td><td><b>768</b></td><td>the usual size for sentence embeddings</td></tr>
+    <tr><td>Phi-3-mini (the book's LLM)</td><td><b>3,072</b></td><td>token vectors inside a small LLM</td></tr>
+    <tr><td>large LLMs</td><td><b>4,096 +</b></td><td>more room = finer shades of meaning, more memory</td></tr>
+  </table></div>
+  <p>Nobody can draw 300 dimensions. Every embedding picture you will see is a <b>projection</b>: a shadow of the points on a flat screen.
+    A shadow can lie. Try it with 3-D points:</p>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="pj-svg" viewBox="0 0 440 380" role="img" aria-label="A 3-D cloud of points, drawn as its 2-D shadow from a chosen viewing angle"></svg>
+        <p class="stage-caption">Big = near you, small = far away. Three groups: ● ▲ ■.</p></div>
+      <div>
+        <div class="controls"><div id="pj-angle"></div></div>
+        <p class="calc">spread kept by this view: <b class="s-pred" id="pj-kept"></b></p>
+        <div class="pmeter"><i id="pj-meter"></i></div>
+        <p class="status" id="pj-status"></p>
+        <div class="btn-row">
+          <button class="primary" id="pj-pca">★ PCA: best view</button>
+          <button id="pj-spin">▶ Spin</button>
+          <button id="pj-reset">↺ Reset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="callout math">
+    <strong>PCA in one breath</strong>
+    <b>Principal Component Analysis</b> finds the direction in which the points are <b>most spread out</b>, then the next best one at a right angle, and so on.
+    Keep the top 2 and you have the most informative flat view. Here it turns the cloud until ▲ and ■ stop hiding behind each other.
+    Even the best 2-D view of 300 dimensions throws most of the information away. Trust <b>cosine in the full space</b>, not distances in a picture.
+    (The book uses a cousin, UMAP, in ch 5.)
+  </div>
+
+  <!-- ─────────────────────────────── 8. Recommendations -->
+  <h2 id="beyond">8. Embeddings beyond words: recommendations</h2>
+  <p>The algorithm never needed <i>words</i>. It needs <b>tokens that appear in sequences</b>. Swap the data and keep the code:</p>
+  <div class="card" data-anim style="--stagger: .4s">
+    <div class="flow">
+      <div class="box c-data a" style="--i:0"><b>word</b><small>a token</small></div>
+      <span class="arrow a" style="--i:0">→</span>
+      <div class="box c-data a" style="--i:1"><b>song</b><small>a token</small></div>
+      <span class="plus">&nbsp;</span>
+      <div class="box c-neutral a" style="--i:2"><b>sentence</b><small>tokens in a row</small></div>
+      <span class="arrow a" style="--i:2">→</span>
+      <div class="box c-neutral a" style="--i:3"><b>playlist</b><small>songs in a row</small></div>
+      <span class="plus">&nbsp;</span>
+      <div class="box c-pred a" style="--i:4"><b>similar meaning</b><small>same neighbors</small></div>
+      <span class="arrow a" style="--i:4">→</span>
+      <div class="box c-pred a" style="--i:5"><b>"you may also like"</b><small>same playlists</small></div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+  <div class="card">
+    <p class="muted small" style="margin-bottom:2px">14 playlists, 15 made-up songs. The model sees only song IDs in a row: no genre, no audio. It was trained when this page loaded. Click a song.</p>
+    <div class="two-col">
+      <div class="playlists" id="pl-lists"></div>
+      <div>
+        <h4>Because you played <span class="s-data" id="pl-query"></span></h4>
+        <ol class="rank" id="pl-rank" style="--name: 10.5em"></ol>
+        <p class="status" id="pl-status"></p>
+        <div class="btn-row"><button id="pl-reset">↺ Reset</button></div>
+      </div>
+    </div>
+  </div>
+  <p class="small muted">Labeled substitution: the widget above trains in your browser on 14 made-up playlists. The book trains on a real dataset. Its code and its real results follow.</p>
+
+  <h3 id="songs-data">The book's dataset: radio playlists</h3>
+  <p>Collected by <b>Shuo Chen</b> (Cornell University): playlists from <b>hundreds of radio stations around the US</b>. Two text files:</p>
+  <div class="pair">
+    <div class="card" style="margin:0">
+      <h4><code>train.txt</code>: the "sentences"</h4>
+      <pre class="filebox"><span class="k-dim">(2 header lines: metadata)</span>
+0 1 2 3 4 5 … 43
+78 79 80 3 62 … 210
+…</pre>
+      <p class="small muted" style="margin:0">One line = one playlist. The numbers are <b>song IDs</b>, separated by spaces. Song 3 is in both playlists: that overlap is the training signal.</p>
+    </div>
+    <div class="card" style="margin:0">
+      <h4><code>song_hash.txt</code>: the lookup for humans</h4>
+      <pre class="filebox">id ⇥ title ⇥ artist
+2172 ⇥ Fade To Black ⇥ Metallica
+3822 ⇥ Billie Jean ⇥ Michael Jackson
+…</pre>
+      <p class="small muted" style="margin:0">Tab-separated. The model never reads this file. It is only used to print names instead of IDs.</p>
+    </div>
+  </div>
+  <pre><code>import pandas as pd
+from urllib import request
+
+<span class="k-dim"># ① fetch the playlist file</span>
+data = request.urlopen('https://storage.googleapis.com/maps-premium/dataset/yes_complete/train.txt')
+<span class="k-dim"># ② one string per line; skip the first two lines (metadata)</span>
+lines = data.read().decode("utf-8").split('\n')[2:]
+<span class="k-dim"># ③ each line → a list of song IDs; drop playlists with only one song</span>
+<span class="k-data">playlists</span> = [s.rstrip().split() for s in lines if len(s.split()) &gt; 1]
+
+<span class="k-dim"># ④ song metadata → a table indexed by song ID</span>
+songs_file = request.urlopen('https://storage.googleapis.com/maps-premium/dataset/yes_complete/song_hash.txt')
+songs_file = songs_file.read().decode("utf-8").split('\n')
+songs = [s.rstrip().split('\t') for s in songs_file]
+songs_df = pd.DataFrame(data=songs, columns=['id', 'title', 'artist'])
+songs_df = songs_df.set_index('id')</code></pre>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>Line</th><th>Why</th></tr>
+    <tr><td>①②</td><td><code>urlopen(…).read().decode("utf-8").split('\n')[2:]</code></td><td>Download the bytes, turn them into text, cut into lines. <code>[2:]</code> skips the two header lines.</td></tr>
+    <tr><td>③</td><td><code>s.rstrip().split()</code></td><td>"tokenize" a playlist: split on spaces. The IDs stay <b>strings</b> (<code>'2172'</code>), which is why <code>str(song_id)</code> is needed later.</td></tr>
+    <tr><td>③</td><td><code>if len(s.split()) &gt; 1</code></td><td>A playlist with one song has no neighbors: it would produce zero training pairs.</td></tr>
+    <tr><td>④</td><td><code>pd.DataFrame(…).set_index('id')</code></td><td>A table (pandas) with the ID as the key, so <code>songs_df.iloc[2172]</code> returns title and artist.</td></tr>
+  </table></div>
+  <pre><code>print('Playlist #1:\n ', <span class="k-data">playlists</span>[0], '\n')     <span class="k-dim"># ['0', '1', '2', '3', '4', '5', ..., '43']</span>
+print('Playlist #2:\n ', <span class="k-data">playlists</span>[1])           <span class="k-dim"># ['78', '79', '80', '3', '62', ..., '210']</span></code></pre>
+
+  <h3 id="songs-train">Train: one call</h3>
+  <pre><code>from gensim.models import Word2Vec     <span class="k-dim"># the book's ch 2 example, on the real radio playlists</span>
+model = Word2Vec(
+    <span class="k-data">playlists</span>, vector_size=32, window=20, negative=50, min_count=1, workers=4
+)</code></pre>
+  <div class="table-scroll"><table>
+    <tr><th>Argument</th><th>Meaning</th><th>Why this value (gensim's default for text)</th></tr>
+    <tr><td><code>playlists</code></td><td>the "sentences": a list of lists of tokens</td><td>songs instead of words</td></tr>
+    <tr><td class="s-neutral"><code>vector_size=32</code></td><td>d: numbers per song (section 7)</td><td>fewer than for words (default 100): there are far fewer songs than words, and less to tell apart</td></tr>
+    <tr><td class="s-neutral"><code>window=20</code></td><td>neighbors on each side that count as "context" (section 3)</td><td>wide (default 5): in a playlist the exact order matters little; being in the same playlist is the signal</td></tr>
+    <tr><td class="s-neutral"><code>negative=50</code></td><td>random "not neighbors" per real pair (section 4)</td><td>many (default 5): more pushing apart gives sharper genres</td></tr>
+    <tr><td class="s-neutral"><code>min_count=1</code></td><td>keep a token only if it appears at least this often</td><td>keep every song (default 5 would drop rare ones, and then they could never be recommended)</td></tr>
+    <tr><td class="s-neutral"><code>workers=4</code></td><td>CPU threads</td><td>speed only. Training takes a minute or two, on a CPU</td></tr>
+  </table></div>
+
+  <h3 id="songs-use">Recommend: nearest neighbors</h3>
+  <pre><code>song_id = 2172
+<span class="k-dim"># str(): the playlists were read from a text file, so every key is a string. An int raises KeyError.</span>
+model.wv.most_similar(positive=str(<span class="k-data">song_id</span>))    <span class="k-dim"># nearest songs by cosine = the recommendations</span>
+<span class="k-dim"># [('2976', 0.9977), ('3167', 0.9977), ('3094', 0.9976), ('2640', 0.9966), ('2849', 0.9963)]</span>
+
+print(songs_df.iloc[2172])                         <span class="k-dim"># title: Fade To Black · artist: Metallica</span>
+
+import numpy as np
+def print_recommendations(song_id):
+    similar_songs = np.array(
+        model.wv.most_similar(positive=str(song_id), topn=5)
+    )[:, 0]                                        <span class="k-dim"># keep column 0: the IDs, drop the scores</span>
+    return songs_df.iloc[similar_songs]            <span class="k-dim"># IDs → rows with title and artist</span>
+
+print_recommendations(2172)</code></pre>
+  <p class="small muted"><code>model.wv</code> ("word vectors") is the trained table, a <code>KeyedVectors</code> like the GloVe download in section 5. <code>most_similar</code> is the same call; <code>positive=</code> takes a key instead of a vector, so the song itself is left out.</p>
+
+  <div class="card" id="rec-card">
+    <div class="sub-h">The book's real results. Pick a song.</div>
+    <div class="btn-row pick" id="rec-picks"></div>
+    <div class="table-scroll"><table id="rec-table"></table></div>
+    <p class="status" id="rec-status"></p>
+    <div class="btn-row"><button class="primary" id="rec-play">▶ Play all three</button><button id="rec-reset">↺ Reset</button></div>
+    <p class="stage-caption">Copied from the book's output (not re-run here: gensim and pandas are not in this course's venv). The model saw only ID sequences. Genre, artist and era were never given to it.</p>
+  </div>
+  <div class="callout why">
+    <strong>Same trick, everywhere</strong>
+    Products in a shopping basket. Pages in a browsing session. Apps installed on the same phone. Anything that shows up in sequences can get an embedding.
+    And the idea of "take two things, predict if they belong together" comes back later as <b>contrastive training</b>: sentence embeddings (book ch 10) and matching images with captions (ch 9).
+  </div>
+
+  <div class="callout book">
+    <strong>Hands-On Large Language Models, Chapter 2</strong>
+    Alammar &amp; Grootendorst, <i>"Tokens and Embeddings"</i>. This lesson covers <b>"Token Embeddings"</b> (a language model holds one vector per token of its tokenizer: section 1 here),
+    <b>"Word Embeddings Beyond LLMs"</b> and <b>"The Word2vec Algorithm and Contrastive Training"</b> (sliding window, skip-gram, negative sampling: sections 3 to 5),
+    <b>"Using pretrained Word Embeddings"</b> (the gensim download and <code>most_similar</code>: end of section 5),
+    then <b>"Embeddings for Recommendation Systems"</b> (songs as tokens, playlists as sentences; the dataset, the loader, the <code>Word2Vec</code> arguments and the book's results: section 8). Ch 1 introduces word2vec in "Better Representations with Dense Vector Embeddings", with the picture of dimensions as <b>properties</b> (baby: newborn, human): <a href="#properties">section 6</a>.
+    <b>Substitutions:</b> the sliding-window demo starts with the Firth quote; the book's Dune sentence is its second button. Papers and further reading: <a href="#papers">section 4</a>.
+    <a href="https://github.com/HandsOnLLM/Hands-On-Large-Language-Models">Chapter notebooks</a>
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>An <b>embedding table</b> <span class="s-param">E</span> has one row per token. Lookup = pick row <span class="s-data">id</span> = one-hot × matrix. In PyTorch: <code>nn.Embedding</code>.</li>
+      <li><b>One-hot</b> vectors are huge and every pair is equally far apart. <b>Dense</b> embeddings are small and similar words are close.</li>
+      <li>Meaning comes from <b>context</b>: a sliding window turns plain text into (<span class="s-data">center</span>, <span class="s-vec2">context</span>) pairs. No human labels.</li>
+      <li><b>word2vec</b> = skip-gram pairs + <b>negative sampling</b>. A tiny classifier: <span class="mexpr"><span class="s-pred">p</span> = σ(<span class="s-param">v</span> · <span class="s-vec2">u</span>)</span>, "were these neighbors?"</li>
+      <li>Training <b>pulls</b> real neighbors together and <b>pushes</b> random pairs apart. Clusters of meaning fall out.</li>
+      <li>Compare words with <b>cosine similarity</b>. Differences between vectors carry meaning too (king − man + woman ≈ queen), approximately.</li>
+      <li>Real embeddings have 300 to 4,096 dimensions. 2-D pictures are <b>projections</b> (PCA) and lose information.</li>
+      <li>Pretrained tables are one call away: <code>gensim.downloader.load("glove-wiki-gigaword-50")</code>, then <code>most_similar</code>. word2vec, GloVe and fastText are the pre-LLM family.</li>
+      <li>Any tokens in sequences can be embedded: songs in playlists give a recommender. The book: <code>Word2Vec(playlists, vector_size=32, window=20, negative=50, min_count=1, workers=4)</code>, then <code>model.wv.most_similar(positive=str(song_id))</code>.</li>
+      <li>Limit: one word, <b>one vector</b>, whatever the sentence. Lesson 04-03 fixes that.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/04-02_word_embeddings.py</code></strong>
+    You code the lookup (one-hot @ E equals E[id]), cosine and nearest neighbors, generate skip-gram pairs, then train skip-gram with negative sampling in NumPy and check that related words end up closer.
+    Part 6 is the book's recommender in small: you clean playlist lines like the book's loader, train your own word2vec on them and write <code>recommend()</code>. If <code>gensim</code> is installed, the same data also runs through the book's <code>Word2Vec(…)</code> call.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="04-01-tokenization.html"><small>◀ Previous</small>04-01 · Tokens</a>
+    <a class="next" href="04-03-from-bag-of-words-to-contextual-embeddings.html"><small>Next ▶</small>04-03 · Contextual embeddings</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, fmt, num, svg, el, tween, vecGrid, plot, clamp, player, pressOne, slider, smoothstep, chip } = AiLab;
+  const span = (kind, text) => `<span class="s-${kind}">${text}</span>`;
+  /* ── Token chips (same helper as 04-01) ── */
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  /* a leading "_" is our space marker: drawn dimmed */
+  const vecText = (list, digits = 2) => `[${list.map((v) => num(v, digits)).join(", ")}]`;
+  const cellsHtml = (list, cls = "c-data", digits = 1) => `<span class="cells ${cls}">${list.map((v) => `<i>${fmt(v, digits)}</i>`).join("")}</span>`;
+  const dotOf = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
+  const lengthOf = (a) => Math.sqrt(dotOf(a, a));
+  const cosineOf = (a, b) => { const scale = lengthOf(a) * lengthOf(b); return scale < 1e-12 ? 0 : clamp(dotOf(a, b) / scale, -1, 1); };
+  const sigmoid = AiLab.math.sigmoid;
+  const big = (n) => Math.round(n).toLocaleString("en-US");
+  /* ● ▲ ■ : one shape per group, so groups do not need extra colors */
+  const SHAPE_CHAR = ["●", "▲", "■"];
+  function drawShape(kind, parent, r = 6.5) {
+    if (kind === 0) return svg("circle", { class: "shape", r }, parent);
+    if (kind === 1) return svg("path", { class: "shape", d: `M0,${-r * 1.25} L${r * 1.15},${r * 0.85} L${-r * 1.15},${r * 0.85} z` }, parent);
+    return svg("rect", { class: "shape", x: -r * 0.92, y: -r * 0.92, width: r * 1.84, height: r * 1.84 }, parent);
+  }
+  function rankHtml(entries) {
+    return entries.map((entry) =>
+      `<li><span>${entry.name}</span><span class="track"><i class="${entry.cos < 0 ? "neg" : ""}" style="width:${Math.abs(entry.cos) * 100}%"></i></span>` +
+      `<b class="${entry.cos < 0 ? "s-neg" : "s-pred"}">${fmt(entry.cos, 2)}</b></li>`).join("");
+  }
+
+  /* ── Skip-gram with negative sampling (the whole algorithm) ──
+     One shared table E (toy shortcut; real word2vec has a second table for context words). */
+  function skipGramPairs(sentences, windowSize) {
+    const vocab = [], idOf = {}, pairs = [];
+    for (const sentence of sentences) {
+      const ids = sentence.map((word) => { if (!(word in idOf)) { idOf[word] = vocab.length; vocab.push(word); } return idOf[word]; });
+      ids.forEach((center, i) => {
+        for (let j = Math.max(0, i - windowSize); j <= Math.min(ids.length - 1, i + windowSize); j += 1) if (j !== i) pairs.push([center, ids[j]]);
+      });
+    }
+    return { vocab, idOf, pairs };
+  }
+  function sgns({ sentences, dim, windowSize, negatives, seed, spread = 1 }) {
+    const { vocab, idOf, pairs } = skipGramPairs(sentences, windowSize);
+    const random = AiLab.rng(seed);
+    const E = vocab.map(() => Array.from({ length: dim }, () => (random() - 0.5) * spread));   // random start in ±spread/2
+    /* one pass over every pair: 1 real neighbor (y = 1) + `negatives` random words (y = 0) */
+    function epoch(learningRate) {
+      let loss = 0;
+      for (const p of AiLab.shuffled(pairs.length, random)) {
+        const [center, context] = pairs[p], v = E[center];
+        for (let k = 0; k <= negatives; k += 1) {
+          let other = context;
+          if (k > 0) do { other = Math.floor(random() * vocab.length); } while (other === context || other === center);
+          const y = k === 0 ? 1 : 0, u = E[other];
+          let z = 0;
+          for (let d = 0; d < dim; d += 1) z += v[d] * u[d];
+          const prob = sigmoid(z), error = prob - y;                      // ∂L/∂z = p − y  (lesson 02-04)
+          loss -= Math.log(Math.max(1e-12, y ? prob : 1 - prob));
+          for (let d = 0; d < dim; d += 1) {
+            const vd = v[d];
+            v[d] -= learningRate * error * u[d];                          // ∂L/∂v = (p − y)·u
+            u[d] -= learningRate * error * vd;                            // ∂L/∂u = (p − y)·v
+          }
+        }
+      }
+      return loss / (pairs.length * (negatives + 1));
+    }
+    return { vocab, idOf, pairs, E, epoch };
+  }
+
+  /* ── 1. Lookup: token ID → row of E ── */
+  {
+    const VOCAB = ["the", "cat", "sat", "on", "mat", "dog"];
+    const E = [[0.1, -0.3, 0.5, 0.2], [0.9, 0.7, -0.2, 0.4], [-0.4, 0.6, 0.8, -0.1], [0.2, -0.5, 0.1, 0.3], [0.6, -0.1, -0.7, 0.5], [0.8, 0.8, -0.3, 0.3]];
+    const SENTENCE = [0, 1, 2, 3, 0, 4];
+    const table = $("lk-table"), sentence = $("lk-sent"), stack = $("lk-stack");
+    let position = -1;   // which token of the sentence is being looked up (−1 = none yet)
+    let picked = null;   // token ID whose row is lit
+    let done = 0;        // how many rows are in the stack
+    sentence.innerHTML = SENTENCE.map((id, i) => `<button class="tokbtn" data-pos="${i}">${chip(VOCAB[id], `tk${id}`)}<span class="tok-id">${id}</span></button>`).join("");
+    table.innerHTML = `<tr><th>one-hot</th><th></th><th>id</th><th>token</th>${E[0].map((_, d) => `<th>d${d + 1}</th>`).join("")}</tr>` +
+      VOCAB.map((word, id) => `<tr data-id="${id}"><td class="oh">0</td><td class="times">×</td><td><span class="tok-id">${id}</span></td><td>${chip(word, `tk${id}`)}</td>` +
+        E[id].map((weight) => `<td class="w">${fmt(weight, 1)}</td>`).join("") + "</tr>").join("");
+    function draw() {
+      table.classList.toggle("picked", picked !== null);
+      table.querySelectorAll("tr[data-id]").forEach((row) => {
+        const on = Number(row.dataset.id) === picked;
+        row.classList.toggle("on", on);
+        row.querySelector(".oh").textContent = on ? "1" : "0";
+      });
+      sentence.querySelectorAll(".tokbtn").forEach((chip, i) => {
+        for (const part of chip.children) { part.classList.toggle("hit", i === position); part.classList.toggle("ghost", done > 0 && i >= done); }
+      });
+      if (picked === null) {
+        setHtml("lk-calc", `Each ${span("data", "id")} picks one row of ${span("param", "E")}. Press Play.`);
+      } else {
+        const terms = VOCAB.map((_, id) => `${id === picked ? span("data", "1") : "0"}·row<sub>${id}</sub>`).join(" + ");
+        setHtml("lk-calc", `"${VOCAB[picked]}" → ${span("data", "id " + picked)}<br>onehot · ${span("param", "E")} = ${terms}<br>= row<sub>${picked}</sub> = ${span("data", "x")} = ${cellsHtml(E[picked])}`);
+      }
+      stack.innerHTML = SENTENCE.slice(0, done).map((id) => `<div><span>${chip(VOCAB[id], `tk${id}`)}</span>${cellsHtml(E[id])}</div>`).join("");
+      setText("lk-note", done === 0 ? "Nothing yet." : done < SENTENCE.length ? `${done} of ${SENTENCE.length} tokens looked up.`
+        : `Done: ${SENTENCE.length} tokens → a ${SENTENCE.length} × ${E[0].length} matrix. Both "the" rows are identical: same ID, same vector.`);
+    }
+    function step() {
+      if (done >= SENTENCE.length) return false;
+      position = done; picked = SENTENCE[position]; done += 1; draw();
+      return done < SENTENCE.length;
+    }
+    const play = player($("lk-play"), "▶ Play", step, 800);
+    const reset = () => { play.stop(); position = -1; picked = null; done = 0; draw(); };
+    $("lk-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (done >= SENTENCE.length) reset(); play.start(); });
+    $("lk-step").addEventListener("click", () => { play.stop(); if (done >= SENTENCE.length) reset(); step(); });
+    $("lk-reset").addEventListener("click", reset);
+    sentence.addEventListener("click", (event) => {
+      const chip = event.target.closest(".tokbtn"); if (!chip) return;
+      play.stop(); position = Number(chip.dataset.pos); picked = SENTENCE[position]; done = Math.max(done, position + 1); draw();
+    });
+    table.addEventListener("click", (event) => {
+      const row = event.target.closest("tr[data-id]"); if (!row) return;
+      play.stop(); position = -1; picked = Number(row.dataset.id); draw();
+    });
+    draw();
+  }
+
+  /* ── 2. One-hot vs dense ── */
+  {
+    const WORDS = ["cat", "kitten", "dog", "server", "docker"];
+    const DENSE = [[0.9, 0.8, 0.1], [0.95, 0.7, 0.05], [0.8, 0.9, 0.2], [0.1, 0.2, 0.9], [0.05, 0.1, 0.95]];
+    const ONEHOT = WORDS.map((_, i) => WORDS.map((__, j) => (i === j ? 1 : 0)));
+    let mode = "onehot";
+    function draw() {
+      const vectors = mode === "onehot" ? ONEHOT : DENSE;
+      $("oh-table").innerHTML = `<tr><th></th>${WORDS.map((word) => `<th>${word}</th>`).join("")}</tr>` +
+        WORDS.map((word, i) => `<tr><th>${word}</th>${WORDS.map((_, j) => {
+          const cos = cosineOf(vectors[i], vectors[j]);
+          return `<td style="background: color-mix(in srgb, var(--pred) ${Math.round(Math.max(0, cos) * 55)}%, var(--bg-sunken))">${fmt(cos, 2)}</td>`;
+        }).join("")}</tr>`).join("");
+      const status = $("oh-status");
+      status.className = "status " + (mode === "onehot" ? "bad" : "good");
+      status.textContent = mode === "onehot"
+        ? "cat · kitten = 0. cat · docker = 0. Every pair is equally unrelated. Only the diagonal (a word with itself) is 1."
+        : `cat · kitten = ${fmt(cosineOf(DENSE[0], DENSE[1]), 2)}. cat · docker = ${fmt(cosineOf(DENSE[0], DENSE[4]), 2)}. Animals with animals, infrastructure with infrastructure.`;
+      pressOne($("oh-pick"), "data-oh", mode);
+    }
+    $("oh-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-oh]"); if (!button) return; mode = button.dataset.oh; draw(); });
+    const DIM = 300;
+    const sizeOf = (power) => Math.round(10 ** power);
+    function drawSize(power) {
+      const V = sizeOf(power);
+      /* bar length on a log scale: 10 … 100,000 numbers per word */
+      $("oh-bar1").style.width = `${clamp(Math.log10(V) / 5, 0, 1) * 100}%`;
+      $("oh-bar2").style.width = `${Math.log10(DIM) / 5 * 100}%`;
+      setHtml("oh-size", `one-hot: ${span("data", big(V))} numbers per word, ${big(V - 1)} of them zero<br>` +
+        `dense: ${span("data", String(DIM))} numbers per word, whatever V is <span class="muted">(bars: log scale)</span>`);
+    }
+    const sizeSlider = slider($("oh-v"), { label: "vocabulary size", symbol: "V", min: 1, max: 5, step: 0.1, value: 4.7, format: (power) => big(sizeOf(power)), onInput: drawSize });
+    draw(); drawSize(sizeSlider.value);
+  }
+
+  /* ── 3. Sliding window → (center, context) pairs ── */
+  {
+    const SENTENCES = { firth: "you shall know a word by the company it keeps", dune: "Thou shalt not make a machine in the likeness of a human mind" };
+    let WORDS = SENTENCES.firth.split(" ");
+    const sentence = $("sw-sent"), pairsBox = $("sw-pairs");
+    let chips = [];
+    const fill = () => { sentence.innerHTML = WORDS.map((word) => chip(word)).join(""); chips = [...sentence.children]; };
+    fill();
+    let center = -1, pairs = [], fresh = 0;
+    const windowOf = () => windowSlider.value;
+    function draw() {
+      const size = windowOf();
+      chips.forEach((chip, i) => {
+        chip.className = "tok" + (center < 0 ? "" : i === center ? " role-center" : Math.abs(i - center) <= size ? " role-ctx" : " ghost");
+      });
+      pairsBox.innerHTML = pairs.map((pair, i) =>
+        `<span class="pair-chip${i < pairs.length - fresh ? " old" : ""}">(${span("data", WORDS[pair[0]])}, ${span("vec2", WORDS[pair[1]])})</span>`).join("");
+      setHtml("sw-count", center < 0 ? `window = ±${size}. Press Play.`
+        : `center ${span("data", `"${WORDS[center]}"`)} → ${fresh} new pair${fresh === 1 ? "" : "s"} · <b>${pairs.length}</b> pairs so far` +
+          (center === WORDS.length - 1 ? ` <span class="muted">(end of the sentence)</span>` : ""));
+    }
+    function step() {
+      if (center >= WORDS.length - 1) return false;
+      center += 1; fresh = 0;
+      const size = windowOf();
+      for (let j = Math.max(0, center - size); j <= Math.min(WORDS.length - 1, center + size); j += 1) if (j !== center) { pairs.push([center, j]); fresh += 1; }
+      draw();
+      return center < WORDS.length - 1;
+    }
+    const play = player($("sw-play"), "▶ Play", step, 750);
+    const reset = () => { play.stop(); center = -1; pairs = []; fresh = 0; draw(); };
+    const windowSlider = slider($("sw-win"), { label: "window size (words on each side)", min: 1, max: 3, step: 1, value: 2, format: (v) => `±${v}`, onInput: reset });
+    $("sw-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (center >= WORDS.length - 1) reset(); play.start(); });
+    $("sw-step").addEventListener("click", () => { play.stop(); if (center >= WORDS.length - 1) reset(); step(); });
+    $("sw-reset").addEventListener("click", reset);
+    $("sw-which").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-sw]"); if (!button) return;
+      WORDS = SENTENCES[button.dataset.sw].split(" "); pressOne($("sw-which"), "data-sw", button.dataset.sw); fill(); reset();
+    });
+    draw();
+  }
+
+  /* ── 4. The classifier: p = σ(v · u), one gradient step at a time ── */
+  {
+    const START = { v: [2, 0.5], u: [-0.5, 2] }, RATE = 0.4, LIMIT = 4;
+    const grid = vecGrid($("cl-svg"), { xMin: -LIMIT, xMax: LIMIT, yMin: -LIMIT, yMax: LIMIT, unit: 44 });
+    const arrowU = grid.arrow("c-vec2"), arrowV = grid.arrow("c-param");
+    let label = 1, cancel = () => {};
+    const handleV = grid.handle({ x: START.v[0], y: START.v[1], cls: "c-param", snap: 0.25, label: "v, the center word", onMove: draw });
+    const handleU = grid.handle({ x: START.u[0], y: START.u[1], cls: "c-vec2", snap: 0.25, label: "u, the other word", onMove: draw });
+    function draw() {
+      const v = [handleV.x, handleV.y], u = [handleU.x, handleU.y];
+      arrowV.set(0, 0, v[0], v[1], "v"); arrowU.set(0, 0, u[0], u[1], "u");
+      const z = dotOf(v, u), prob = sigmoid(z), loss = -Math.log(Math.max(1e-12, label ? prob : 1 - prob));
+      setHtml("cl-calc",
+        `${span("param", "v")} = ${span("param", vecText(v))} &nbsp; ${span("vec2", "u")} = ${span("vec2", vecText(u))}<br>` +
+        `${span("param", "v")} · ${span("vec2", "u")} = <b>${fmt(z, 2)}</b><br>` +
+        `${span("pred", "p")} = σ(${fmt(z, 2)}) = <b class="s-pred">${fmt(prob, 2)}</b> &nbsp; ${span("data", "y")} = ${span("data", String(label))}<br>` +
+        `${span("loss", "L")} = <b class="s-loss">${fmt(loss, 2)}</b> &nbsp; ${span("grad", "p − y")} = <b class="s-grad">${fmt(prob - label, 2)}</b>`);
+      $("cl-meter").style.width = `${prob * 100}%`;
+      const right = label ? prob > 0.5 : prob < 0.5, status = $("cl-status");
+      status.className = "status " + (right ? "good" : "bad");
+      status.textContent = Math.abs(prob - 0.5) < 0.005 ? "p = 0.5: the model has no idea."
+        : `The model says "${prob > 0.5 ? "neighbors" : "not neighbors"}". The label says "${label ? "neighbors" : "not neighbors"}". ${right ? "Right." : "Wrong: big loss."}`;
+    }
+    function gradientStep(animate = true, after = () => {}) {
+      const v = [handleV.x, handleV.y], u = [handleU.x, handleU.y];
+      const error = sigmoid(dotOf(v, u)) - label;
+      const nextV = v.map((value, d) => clamp(value - RATE * error * u[d], -LIMIT, LIMIT));
+      const nextU = u.map((value, d) => clamp(value - RATE * error * v[d], -LIMIT, LIMIT));
+      cancel();
+      cancel = tween(animate ? 320 : 0, (t) => {
+        handleV.set(v[0] + (nextV[0] - v[0]) * t, v[1] + (nextV[1] - v[1]) * t);
+        handleU.set(u[0] + (nextU[0] - u[0]) * t, u[1] + (nextU[1] - u[1]) * t);
+        draw();
+      }, after, { ease: smoothstep });
+    }
+    let left = 0;
+    const run = player($("cl-run"), "▶ Run 15 steps", () => { gradientStep(); left -= 1; return left > 0; }, 380);
+    const reset = () => { run.stop(); cancel(); handleV.set(...START.v); handleU.set(...START.u); draw(); };
+    $("cl-step").addEventListener("click", () => { run.stop(); gradientStep(); });
+    $("cl-run").addEventListener("click", () => { if (run.running) { run.stop(); return; } left = 15; run.start(); });
+    $("cl-reset").addEventListener("click", reset);
+    $("cl-pick").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-y]"); if (!button) return;
+      label = Number(button.dataset.y); pressOne($("cl-pick"), "data-y", String(label)); draw();
+    });
+    draw();
+  }
+
+  /* ── 5. Live training ── */
+  {
+    const TOPICS = [
+      ["king wears crown", "queen wears crown", "king rules palace", "queen rules palace", "prince loves queen", "prince rules palace", "king loves queen"],
+      ["eat ripe apple", "eat ripe banana", "eat ripe mango", "apple juice tastes sweet", "mango juice tastes sweet", "banana tastes sweet"],
+      ["deploy docker server", "restart docker server", "server writes logs", "docker writes logs", "deploy kubernetes pod", "restart kubernetes pod", "pod writes logs"],
+    ];
+    const SENTENCES = TOPICS.flat().map((text) => text.split(" "));
+    const topicOf = {};
+    TOPICS.forEach((list, topic) => list.forEach((text) => text.split(" ").forEach((word) => { topicOf[word] = topic; })));
+    const SETTINGS = { dim: 2, windowSize: 2, negatives: 3, spread: 2.4 }, RATE = 0.02, EPOCHS = 150, RANGE = 1.9;
+    $("tr-corpus").innerHTML = SENTENCES.map((words) => `<li>${words.join(" ")}</li>`).join("");
+
+    const scatter = plot($("tr-svg"), { xMin: -RANGE, xMax: RANGE, yMin: -RANGE, yMax: RANGE, xTicks: [-1, 0, 1], yTicks: [-1, 0, 1],
+      xLabel: "dimension 1", yLabel: "dimension 2", pad: { left: 44, right: 10, top: 10, bottom: 40 } });
+    const chart = plot($("tr-loss-svg"), { xMin: 0, xMax: EPOCHS, yMin: 0.54, yMax: 0.8, xTicks: [0, 50, 100, 150], yTicks: [0.55, 0.6, 0.65, 0.7, 0.75],
+      xLabel: "epoch", yLabel: "loss", pad: { left: 62 } });
+    const lossPath = svg("path", { class: "loss-line" }, chart.layer);
+
+    let seed = 1, model, losses, selected = "king";
+    const nodes = {};
+    function build() {
+      model = sgns({ sentences: SENTENCES, ...SETTINGS, seed });
+      losses = [];
+      if (!Object.keys(nodes).length) {
+        model.vocab.forEach((word) => {
+          const g = svg("g", { class: "wpt", tabindex: 0, role: "button", "aria-label": word }, scatter.layer);
+          svg("circle", { class: "hit", r: 15 }, g);
+          drawShape(topicOf[word], g);
+          const text = svg("text", {}, g); text.textContent = word;
+          const pick = () => { selected = word; draw(); };
+          g.addEventListener("click", pick);
+          g.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); pick(); } });
+          nodes[word] = { g, text };
+        });
+      }
+    }
+    /* how many words have a nearest neighbor (by cosine) from their own topic */
+    function sameTopicCount() {
+      let count = 0;
+      model.vocab.forEach((word, i) => {
+        let best = -2, bestWord = "";
+        model.vocab.forEach((other, j) => { if (i === j) return; const cos = cosineOf(model.E[i], model.E[j]); if (cos > best) { best = cos; bestWord = other; } });
+        if (topicOf[bestWord] === topicOf[word]) count += 1;
+      });
+      return count;
+    }
+    function draw() {
+      /* points, then labels pushed apart so they stay readable (phones use a bigger font: scale the label boxes with it) */
+      const fontScale = (parseFloat(getComputedStyle(nodes[model.vocab[0]].text).fontSize) || 12) / 12, lineStep = 13 * fontScale;
+      const labels = model.vocab.map((word, i) => {
+        const x = scatter.x(clamp(model.E[i][0], -RANGE, RANGE)), y = scatter.y(clamp(model.E[i][1], -RANGE, RANGE));
+        nodes[word].g.setAttribute("transform", `translate(${x.toFixed(1)},${y.toFixed(1)})`);
+        nodes[word].g.classList.toggle("sel", word === selected);
+        const leftSide = x > scatter.x(0.9);
+        return { word, x, y, ly: y + 4, leftSide, width: word.length * 7 * fontScale + 6 };
+      }).sort((a, b) => a.ly - b.ly);
+      labels.forEach((label, i) => {
+        const x0 = label.leftSide ? label.x - 10 - label.width : label.x + 10;
+        for (let j = 0; j < i; j += 1) {
+          const other = labels[j], ox0 = other.leftSide ? other.x - 10 - other.width : other.x + 10;
+          if (x0 < ox0 + other.width && ox0 < x0 + label.width && label.ly - other.ly < lineStep) label.ly = other.ly + lineStep;
+        }
+        const text = nodes[label.word].text;
+        text.setAttribute("x", label.leftSide ? -10 : 10); text.setAttribute("y", (label.ly - label.y).toFixed(1));
+        text.setAttribute("text-anchor", label.leftSide ? "end" : "start");
+      });
+      lossPath.setAttribute("d", losses.map((loss, i) => `${i ? "L" : "M"}${chart.x(i + 1).toFixed(1)},${chart.y(loss).toFixed(1)}`).join(" "));
+      setText("tr-epoch", String(losses.length));
+      setText("tr-loss", losses.length ? fmt(losses[losses.length - 1], 3) : "…");
+      const good = sameTopicCount(), total = model.vocab.length, status = $("tr-status");
+      status.className = "status " + (good === total ? "good" : good > total * 0.7 ? "slow" : "bad");
+      status.textContent = `${good} of ${total} words have a nearest neighbor from their own topic.` + (losses.length === 0 ? " (Random start.)" : "");
+      const query = model.idOf[selected];
+      setText("tr-query", `"${selected}"`);
+      $("tr-rank").innerHTML = rankHtml(model.vocab.map((word, i) => ({ name: `${SHAPE_CHAR[topicOf[word]]} ${word}`, i, cos: cosineOf(model.E[query], model.E[i]) }))
+        .filter((entry) => entry.i !== query).sort((a, b) => b.cos - a.cos).slice(0, 5));
+    }
+    function trainEpochs(count) {
+      for (let i = 0; i < count && losses.length < EPOCHS; i += 1) losses.push(model.epoch(RATE));
+      draw();
+      return losses.length < EPOCHS;
+    }
+    const run = player($("tr-run"), "▶ Train", () => trainEpochs(1), 45);
+    const restart = () => { run.stop(); build(); draw(); };
+    $("tr-run").addEventListener("click", () => { if (run.running) { run.stop(); return; } if (losses.length >= EPOCHS) { build(); } run.start(); });
+    $("tr-step").addEventListener("click", () => { run.stop(); if (losses.length >= EPOCHS) build(); trainEpochs(5); });
+    $("tr-reset").addEventListener("click", restart);
+    $("tr-seed").addEventListener("click", () => { seed = seed % 40 + 1; restart(); });
+    build(); draw();
+  }
+
+  /* ── 6. Analogy as vector arithmetic ── */
+  {
+    const WORDS = { man: [1, 1], woman: [1.3, 3.1], king: [4.1, 1.3], queen: [4.3, 3.3], uncle: [2.3, 0.7], aunt: [2.7, 2.9], prince: [5.3, 0.8], princess: [5.5, 2.9] };
+    const PRESETS = [["king", "man", "woman"], ["queen", "woman", "man"], ["uncle", "man", "woman"], ["princess", "woman", "man"]];
+    const grid = vecGrid($("an-svg"), { xMin: 0, xMax: 6.5, yMin: 0, yMax: 4.2, unit: 76, pad: 26 });
+    svg("text", { class: "axis-note", x: grid.X(6.45), y: grid.Y(0) - 8, "text-anchor": "end" }, grid.layer).textContent = "more royal →";
+    svg("text", { class: "axis-note", x: grid.X(0) + 8, y: grid.Y(4.05) }, grid.layer).textContent = "↑ female · male ↓";
+    const arrowA = grid.arrow("c-data"), arrowB = grid.arrow("c-neg"), arrowC = grid.arrow("c-vec2");
+    const nodes = {};
+    for (const [word, v] of Object.entries(WORDS)) {
+      const g = svg("g", { class: "apt" }, grid.layer);
+      svg("circle", { cx: grid.X(v[0]), cy: grid.Y(v[1]), r: 8 }, g);
+      svg("text", { x: grid.X(v[0]) + 12, y: grid.Y(v[1]) - 9 }, g).textContent = word;
+      nodes[word] = g;
+    }
+    const star = svg("text", { class: "star", "text-anchor": "middle" }, grid.layer); star.textContent = "★";
+    let preset = 0, cancel = () => {};
+    /* stage: 0 → 1 draws A, 1 → 2 subtracts B, 2 → 3 adds C */
+    function draw(stage) {
+      const [a, b, c] = PRESETS[preset], A = WORDS[a], B = WORDS[b], C = WORDS[c];
+      const t1 = clamp(stage, 0, 1), t2 = clamp(stage - 1, 0, 1), t3 = clamp(stage - 2, 0, 1);
+      const afterB = [A[0] - B[0] * t2, A[1] - B[1] * t2], result = [afterB[0] + C[0] * t3, afterB[1] + C[1] * t3];
+      arrowA.set(0, 0, A[0] * t1, A[1] * t1, t1 > 0.5 ? a : "");
+      arrowB.g.style.visibility = stage > 1 ? "visible" : "hidden";
+      arrowC.g.style.visibility = stage > 2 ? "visible" : "hidden";
+      arrowB.set(A[0], A[1], afterB[0], afterB[1], t2 > 0.5 ? `− ${b}` : "");
+      arrowC.set(afterB[0], afterB[1], result[0], result[1], t3 > 0.5 ? `+ ${c}` : "");
+      const finished = stage >= 3;
+      star.style.visibility = finished ? "visible" : "hidden";
+      star.setAttribute("x", grid.X(result[0])); star.setAttribute("y", grid.Y(result[1]) + 8);
+      const ranked = Object.keys(WORDS).filter((word) => ![a, b, c].includes(word))
+        .map((word) => ({ word, distance: Math.hypot(result[0] - WORDS[word][0], result[1] - WORDS[word][1]) })).sort((x, y) => x.distance - y.distance);
+      for (const word of Object.keys(WORDS)) {
+        nodes[word].classList.toggle("hit", finished && word === ranked[0].word);
+        nodes[word].classList.toggle("used", [a, b, c].includes(word));
+      }
+      const final = [A[0] - B[0] + C[0], A[1] - B[1] + C[1]];
+      setHtml("an-calc",
+        `${span("data", a)} = ${span("data", vecText(A))}<br>` +
+        (stage > 1 ? `− ${span("neg", b)} = ${span("neg", vecText(B))}<br>` : "") +
+        (stage > 2 ? `+ ${span("vec2", c)} = ${span("vec2", vecText(C))}<br>` : "") +
+        (finished ? `= ${span("pred", "★ " + vecText(final))}<br>nearest word: <b class="s-pred">${ranked[0].word}</b> = ${vecText(WORDS[ranked[0].word])}, ${fmt(ranked[0].distance, 2)} away` : ""));
+      const status = $("an-status");
+      status.className = "status " + (finished ? "good" : "muted");
+      status.textContent = finished ? `★ lands next to "${ranked[0].word}". Close, not exact. The next word, "${ranked[1].word}", is ${fmt(ranked[1].distance, 2)} away.`
+        : stage <= 0 ? "Press Replay." : "…";
+    }
+    function playIt() { cancel(); cancel = tween(2600, (t) => draw(t * 3), () => draw(3), { always: true }); }
+    $("an-pick").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-an]"); if (!button) return;
+      preset = Number(button.dataset.an); pressOne($("an-pick"), "data-an", String(preset)); playIt();
+    });
+    $("an-replay").addEventListener("click", playIt);
+    $("an-reset").addEventListener("click", () => { cancel(); preset = 0; pressOne($("an-pick"), "data-an", "0"); draw(3); });
+    draw(3);
+  }
+
+  /* ── 7. Projection: a 3-D cloud seen from one angle ── */
+  {
+    const random = AiLab.rng(11);
+    const CENTERS = [[-1.3, -0.9, 0], [0.9, 0.7, -1.5], [0.9, 0.7, 1.5]];
+    const POINTS = CENTERS.flatMap((center, group) => Array.from({ length: 9 }, () => ({ group, p: center.map((value) => value + random.normal() * 0.28) })));
+    const mean = [0, 1, 2].map((d) => POINTS.reduce((sum, point) => sum + point.p[d], 0) / POINTS.length);
+    const variance = [0, 1, 2].map((d) => POINTS.reduce((sum, point) => sum + (point.p[d] - mean[d]) ** 2, 0) / POINTS.length);
+    const covXZ = POINTS.reduce((sum, point) => sum + (point.p[0] - mean[0]) * (point.p[2] - mean[2]), 0) / POINTS.length;
+    const total = variance[0] + variance[1] + variance[2];
+    /* the view turns around the vertical axis: screen x = x·cos θ + z·sin θ, screen y = y */
+    const keptAt = (deg) => {
+      const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180);
+      return (c * c * variance[0] + s * s * variance[2] + 2 * c * s * covXZ + variance[1]) / total;
+    };
+    let bestAngle = 0;
+    for (let deg = 0; deg <= 180; deg += 1) if (keptAt(deg) > keptAt(bestAngle)) bestAngle = deg;
+    const stage = $("pj-svg"), W = 440, H = 380, SCALE = 62;
+    const axes = ["x", "y", "z"].map((name) => ({ line: svg("line", { class: "pax" }, stage), text: svg("text", { class: "pax-label", "text-anchor": "middle" }, stage), name }));
+    const dots = POINTS.map((point) => { const g = svg("g", {}, stage); drawShape(point.group, g, 6).setAttribute("class", "ppt"); return g; });
+    let cancel = () => {};
+    function draw(deg) {
+      const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180);
+      const project = (p) => ({ x: W / 2 + (p[0] * c + p[2] * s) * SCALE, y: H / 2 - p[1] * SCALE, depth: -p[0] * s + p[2] * c });
+      POINTS.forEach((point, i) => {
+        const at = project(point.p), size = clamp(1 + at.depth * 0.16, 0.6, 1.5);
+        dots[i].setAttribute("transform", `translate(${at.x.toFixed(1)},${at.y.toFixed(1)}) scale(${size.toFixed(2)})`);
+        dots[i].style.opacity = clamp(0.75 + at.depth * 0.12, 0.45, 1);
+      });
+      [[2.4, 0, 0], [0, 2.4, 0], [0, 0, 2.4]].forEach((tip, i) => {
+        const origin = project([0, 0, 0]), end = project(tip);
+        for (const [key, value] of [["x1", origin.x], ["y1", origin.y], ["x2", end.x], ["y2", end.y]]) axes[i].line.setAttribute(key, value.toFixed(1));
+        axes[i].text.setAttribute("x", (end.x + (end.x - origin.x) * 0.08).toFixed(1)); axes[i].text.setAttribute("y", (end.y + (end.y - origin.y) * 0.08 + 4).toFixed(1));
+        axes[i].text.textContent = axes[i].name;
+      });
+      const kept = keptAt(deg);
+      setText("pj-kept", `${fmt(kept * 100, 0)}%`);
+      $("pj-meter").style.width = `${kept * 100}%`;
+      const status = $("pj-status"), near = Math.abs(deg - bestAngle) <= 4;
+      status.className = "status " + (near ? "good" : kept < 0.6 ? "bad" : "slow");
+      status.textContent = near ? `Best view (${bestAngle}°): all three groups are apart.`
+        : kept < 0.6 ? "▲ and ■ sit on top of each other. This shadow hides a whole direction." : "Better. Some of the depth is still hidden.";
+    }
+    const angle = slider($("pj-angle"), { label: "viewing angle", min: 0, max: 180, step: 1, value: 0, format: (v) => `${v}°`, onInput: (v) => { cancel(); spin.stop(); draw(v); } });
+    function goTo(target, ms) {
+      const from = angle.value; cancel();
+      cancel = tween(ms, (t) => { const now = Math.round(from + (target - from) * t); angle.set(now); draw(now); }, () => {}, { ease: smoothstep });
+    }
+    const spin = player($("pj-spin"), "▶ Spin", () => { const next = (angle.value + 2) % 181; angle.set(next); draw(next); return true; }, 40);
+    $("pj-spin").addEventListener("click", () => { cancel(); if (spin.running) spin.stop(); else spin.start(); });
+    $("pj-pca").addEventListener("click", () => { spin.stop(); goTo(bestAngle, 900); });
+    $("pj-reset").addEventListener("click", () => { spin.stop(); cancel(); angle.set(0); draw(0); });
+    draw(0);
+  }
+
+  /* ── 8. Songs as tokens, playlists as sentences ── */
+  {
+    const GENRES = [
+      { icon: "🎤", songs: ["Neon Heart", "Dance Again", "Summer Crush", "Glitter Sky", "Call Me Up"] },
+      { icon: "🎸", songs: ["Iron Storm", "Black Thunder", "Riff Hammer", "Steel Wolves", "Night Furnace"] },
+      { icon: "🎧", songs: ["Block Flow", "Mic Check", "Low Rider", "Gold Chain", "Street Poet"] },
+    ];
+    const ORDERS = [[0, 1, 2, 3, 4], [1, 3, 0, 4], [2, 0, 4, 1, 3], [4, 2, 3]];
+    const PLAYLISTS = GENRES.flatMap((genre) => ORDERS.map((order, k) => order.map((i) => genre.songs[(i + k) % 5])))
+      .concat([["Neon Heart", "Block Flow", "Dance Again", "Mic Check"], ["Iron Storm", "Low Rider", "Black Thunder"]]);
+    const iconOf = {};
+    GENRES.forEach((genre) => genre.songs.forEach((song) => { iconOf[song] = genre.icon; }));
+    const model = sgns({ sentences: PLAYLISTS, dim: 2, windowSize: 20, negatives: 3, seed: 3 });
+    for (let i = 0; i < 200; i += 1) model.epoch(0.05);
+    $("pl-lists").innerHTML = PLAYLISTS.map((list, i) =>
+      `<div><span>playlist ${i + 1}</span>${list.map((song) => `<button class="song" data-song="${song}">${iconOf[song]} ${song}</button>`).join("")}</div>`).join("");
+    const START = "Iron Storm";
+    let selected = START;
+    function draw() {
+      document.querySelectorAll("#pl-lists .song").forEach((button) => button.classList.toggle("on", button.dataset.song === selected));
+      const query = model.idOf[selected];
+      const ranked = model.vocab.map((song, i) => ({ name: `${iconOf[song]} ${song}`, song, i, cos: cosineOf(model.E[query], model.E[i]) }))
+        .filter((entry) => entry.i !== query).sort((a, b) => b.cos - a.cos).slice(0, 4);
+      setText("pl-query", `${iconOf[selected]} ${selected}`);
+      $("pl-rank").innerHTML = rankHtml(ranked);
+      const same = ranked.filter((entry) => iconOf[entry.song] === iconOf[selected]).length;
+      const status = $("pl-status");
+      status.className = "status " + (same === ranked.length ? "good" : "slow");
+      status.textContent = `${same} of ${ranked.length} recommendations share its icon. The model never saw the icons.`;
+    }
+    $("pl-lists").addEventListener("click", (event) => { const button = event.target.closest("[data-song]"); if (!button) return; selected = button.dataset.song; draw(); });
+    $("pl-reset").addEventListener("click", () => { selected = START; draw(); });
+    draw();
+  }
+
+  /* ── 5b. The book's gensim output: nearest to "king" in glove-wiki-gigaword-50 ── */
+  {
+    const KING = [["king", 1.0000001192092896], ["prince", 0.8236179351806641], ["queen", 0.7839043140411377], ["ii", 0.7746230363845825], ["emperor", 0.7736247777938843],
+      ["son", 0.766719400882721], ["uncle", 0.7627150416374207], ["kingdom", 0.7542161345481873], ["throne", 0.7539914846420288], ["brother", 0.7492411136627197], ["ruler", 0.7434253692626953]];
+    let shown = KING.length;
+    function draw() {
+      $("gs-rank").innerHTML = KING.map(([word, cos], i) => `<li class="${i < shown ? "" : "off"}"><span>${word}</span><span class="track"><i style="width:${Math.min(1, cos) * 100}%"></i></span><b>${fmt(cos, 3)}</b></li>`).join("");
+      setText("gs-status", shown === 0 ? "model.most_similar([model['king']], topn=11) → …" : shown < KING.length ? `${shown} of 11 · cosine with every one of the 400,000 rows, best first`
+        : "All 11. The first is king itself (cosine 1.0): the query was its own vector.");
+    }
+    const play = player($("gs-play"), "▶ Play", () => { if (shown >= KING.length) return false; shown += 1; draw(); return shown < KING.length; }, 380);
+    $("gs-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (shown >= KING.length) { shown = 0; draw(); } play.start(); });
+    $("gs-reset").addEventListener("click", () => { play.stop(); shown = KING.length; draw(); });
+    draw();
+  }
+
+  /* ── 8b. The book's real recommendations ── */
+  {
+    const REC = [
+      { id: 2172, title: "Fade To Black", artist: "Metallica", call: "print_recommendations(2172)", say: "All heavy metal and hard rock. Nobody told the model what a genre is.",
+        rows: [[11473, "Little Guitars", "Van Halen"], [3167, "Unchained", "Van Halen"], [5586, "The Last in Line", "Dio"], [5634, "Mr. Brownstone", "Guns N' Roses"], [3094, "Breaking the Law", "Judas Priest"]] },
+      { id: 3822, title: "Billie Jean", artist: "Michael Jackson", call: "print_recommendations(3822)", say: "Prince, Madonna and more Michael Jackson: 80s pop that radio stations play together.",
+        rows: [[4181, "Kiss", "Prince & The Revolution"], [12749, "Wanna Be Startin' Somethin'", "Michael Jackson"], [1506, "The Way You Make Me Feel", "Michael Jackson"], [3396, "Holiday", "Madonna"], [500, "Don't Stop 'Til You Get Enough", "Michael Jackson"]] },
+      { id: 842, title: "California Love", artist: "2Pac", call: "print_recommendations(842)", say: "From pop to rap: Nas, The Notorious B.I.G., Snoop Dogg. Another region of the same 32-D space.",
+        rows: [[413, "If I Ruled the World (Imagine That) (w/ Lauryn Hill)", "Nas"], [196, "I'll Be Missing You", "Puff Daddy & The Family"], [330, "Hate It or Love It (w/ 50 Cent)", "The Game"], [211, "Hypnotize", "The Notorious B.I.G."], [5788, "Drop It Like It's Hot (w/ Pharrell)", "Snoop Dogg"]] },
+    ];
+    let at = 0;
+    setHtml("rec-picks", REC.map((r, i) => `<button data-rec="${i}">${r.title} · ${r.artist}</button>`).join(""));
+    function show(i) {
+      at = i;
+      const r = REC[i];
+      pressOne($("rec-picks"), "data-rec", String(i));
+      setHtml("rec-table", `<tr><th>id</th><th>title</th><th>artist</th></tr>` + r.rows.map((row, k) => `<tr class="a" style="--i:${k}"><td>${row[0]}</td><td>${row[1]}</td><td>${row[2]}</td></tr>`).join(""));
+      setHtml("rec-status", `<code>${r.call}</code> · song ${r.id} = “${r.title}”. ${r.say}`);
+    }
+    let fresh = false;
+    const play = player($("rec-play"), "▶ Play all three", () => { if (fresh) { fresh = false; return true; } if (at >= REC.length - 1) return false; show(at + 1); return at < REC.length - 1; }, 2600);
+    $("rec-picks").addEventListener("click", (event) => { const b = event.target.closest("[data-rec]"); if (b) { play.stop(); show(Number(b.dataset.rec)); } });
+    $("rec-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } show(0); fresh = true; play.start(); });
+    $("rec-reset").addEventListener("click", () => { play.stop(); show(0); });
+    show(0);
+  }
+
+  /* ── Formula explainers ── */
+  {
+    const X = span("data", "x"), EE = span("param", "E"), ID = span("data", "id"), V = span("param", "v"), U = span("vec2", "u"), P = span("pred", "p"), Y = span("data", "y"), L = span("loss", "L"), ETA = span("grad", "η");
+    const sigma = (z) => 1 / (1 + Math.exp(-z));
+    const frac = (top, bottom) => `<span class="frac"><span>${top}</span><span>${bottom}</span></span>`;
+
+    /* 1. x = E[id] = onehot(id) · E */
+    const VOCAB = ["the", "cat", "sat", "on", "mat", "dog"];
+    const E = [[0.1, -0.3, 0.5, 0.2], [0.9, 0.7, -0.2, 0.4], [-0.4, 0.6, 0.8, -0.1], [0.2, -0.5, 0.1, 0.3], [0.6, -0.1, -0.7, 0.5], [0.8, 0.8, -0.3, 0.3]];
+    const hot = (id) => VOCAB.map((_, i) => (i === id ? 1 : 0));
+    const lookupData = (id) => ({ b: hot(id), rows: [0, 1, 2, 3].map((j) => ({ a: E.map((row) => row[j]), label: `column ${j + 1} of E`, out: `x${"₁₂₃₄"[j]}` })) });
+    AiLab.explain($("lk-formula"), {
+      says: `The token ID is a row number. <b>Take that row out of the table.</b> Written as math: a vector of zeros with a single 1, times the table.`,
+      readAloud: [
+        [{ say: "x", key: "x" }, "equals", { say: "E", key: "E" }, { say: "at row id", key: "id" }],
+        ["which equals", { say: "one-hot of id", key: "hot" }, "times", { say: "E", key: "E" }],
+      ],
+      symbols: [
+        { symbol: ID, name: "token ID", say: "id", key: "id", means: "A whole number from the tokenizer. A name, not a quantity.", example: "“cat” → 1. Like an enum value." },
+        { symbol: EE, name: "embedding table", say: "E", key: "E", means: "A matrix: V rows × d columns. Learned.", example: "<code>emb.weight</code>, here 6 × 4." },
+        { symbol: `${EE}[${ID}]`, name: "indexing", say: "E at row id", key: "id", means: "Square brackets = pick a row, as in code.", example: "<code>E[1]</code>" },
+        { symbol: `onehot(${ID})`, name: "one-hot vector", say: "one-hot of id", key: "hot", means: "V numbers: all 0, except a 1 in slot id.", example: "id 1 of 6 → [0, 1, 0, 0, 0, 0]" },
+        { symbol: "·", name: "matrix product", say: "times", means: "Row vector × matrix: each output slot is a dot product with one column.", example: `<a href="../01-math-toolkit/01-03-matrices.html">01-03</a>` },
+        { symbol: X, name: "embedding vector", say: "x", key: "x", means: "The d numbers the network reads for this token.", example: "[0.9, 0.7, −0.2, 0.4]" },
+      ],
+      symbolsRule: `<b>Reading rule:</b> a 1 keeps a number, a 0 deletes it. A one-hot vector times a matrix keeps exactly one row.`,
+      parts: [
+        { key: "id", fig: "b", means: "Which row.", depends: "the tokenizer (04-01)" },
+        { key: "hot", symbol: `onehot(${ID})`, fig: "b", means: "The same information as the ID, written as a vector so that it can be multiplied.", depends: "the ID and the vocab size V" },
+        { key: "E", fig: "a", means: "All the vectors. Each column holds one feature of every token.", depends: "training. The lookup itself changes nothing" },
+        { key: "x", fig: "result sum", means: "Row id of E, number by number.", depends: "the ID only. Not the sentence: that is the limit 04-03 fixes" },
+      ],
+      buildSteps: [
+        { math: `${X} = ${EE}[${ID}]`, caption: "What we want: row number id of the table. In code this is all there is.", key: "id" },
+        { math: `onehot(1) = [0, 1, 0, 0, 0, 0]`, caption: "Write the ID as a vector: a 1 in slot 1, zeros elsewhere.", step: 0, key: "hot" },
+        { math: `x₁ = 0·0.1 + <b>1·0.9</b> + 0·(−0.4) + 0·0.2 + 0·0.6 + 0·0.8`, caption: "Multiply it with column 1 of E. Every product is 0, except the one in row 1.", step: 2, key: "x" },
+        { math: `${X} = onehot(${ID}) · ${EE}`, caption: "Do the same with every column: you get row 1, whole. Now the lookup is a matrix product, and backprop can flow through it.", step: 3, key: "E" },
+      ],
+      figure: { kind: "dotSum", data: () => lookupData(1), aLabel: "E column", bLabel: "onehot", aKind: "param", bKind: "data", names: VOCAB, resultLabel: "x", resultKind: "data", digits: 1 },
+      steps: [
+        { stage: "pairs", row: 0, title: `onehot(${ID}) meets column 1 of ${EE}`, html: `Six pairs: one per vocabulary row. The one-hot vector for “cat” (id 1) has its 1 in slot 2 of 6.` },
+        { stage: "multiply", row: 0, title: "Multiply pair by pair", html: `Five products are 0. One is 1 × {a2} = {p2}.` },
+        { stage: "sum", row: 0, title: "Add up → x₁", html: `x₁ = <b>{sum}</b>: exactly the number in row “cat”, column 1.` },
+        { stage: "sum", row: 1, title: "Column 2 → x₂", html: `Same one-hot vector, next column: x₂ = <b>{r2.sum}</b>.` },
+        { stage: "sum", row: 3, title: "… column 4 → x₄", html: `x₄ = <b>{r4.sum}</b>. Four columns, four numbers: [{r1.sum}, {r2.sum}, {r3.sum}, {r4.sum}] = row “cat” of the table.` },
+      ],
+      whatIf: [
+        { label: "Look up “mat” (id 4)", set: { b: hot(4) }, step: 2, html: `The 1 moves to slot 5. Now x₁ = <b>{sum}</b>: row “mat”. Another ID, another row; nothing else changes.` },
+        { label: "Two 1s: “cat” + “dog”", set: { b: [0, 1, 0, 0, 0, 1] }, step: 2, html: `x₁ = 0.9 + 0.8 = <b>{sum}</b>: the <b>sum</b> of two rows. A bag-of-words vector times E adds up the word vectors (04-03).` },
+        { label: "A 2 instead of a 1", set: { b: [0, 2, 0, 0, 0, 0] }, step: 2, html: `x₁ = <b>{sum}</b>: the row, doubled. The vector times E is ordinary arithmetic; one-hot is just the input that makes it a lookup.` },
+      ],
+      whatIfReset: "Back to “cat” (id 1)",
+      why: [
+        `<b>Why write a lookup as a product?</b> A product has a gradient. So training can adjust the row that was used (03-04).`,
+        `<b>Why not compute it this way?</b> Multiplying 50,257 numbers by zero is waste. Code indexes the row; the math says what that means.`,
+      ],
+      again: [
+        { href: "#one-hot", label: "Section 2", note: "why the one-hot vector itself is a bad input." },
+        { href: "../05-transformers/05-03-generating-text.html", label: "05-03 · Generating text", note: "the LM head is the same table used backwards: vector in, one score per token out." },
+      ],
+    });
+
+    /* 2. p = σ(v · u) and the loss */
+    const SG = { a: [1.2, 0.4], b: [0.9, 1.1] };
+    const sgFigure = (stageEl, f, ui) => {
+      const inner = AiLab.explain.figures.dotSum(stageEl, { kind: "dotSum", data: () => SG, aLabel: "v", bLabel: "u", aKind: "param", bKind: "vec2", names: ["slot 1", "slot 2"], resultLabel: "p", resultKind: "pred", digits: 2,
+        post: { label: "σ", fn: (total) => sigma(total) } }, ui);
+      return Object.assign({}, inner, {
+        values() {
+          const v = inner.values(), p = Number(v.result), pb = Number(v["result.before"]);
+          const clampP = (q) => Math.min(1 - 1e-9, Math.max(1e-9, q));
+          Object.assign(v, { loss1: -Math.log(clampP(p)), loss0: -Math.log(1 - clampP(p)), "loss1.before": -Math.log(clampP(pb)), pct: `${Math.round(p * 100)}%` });
+          Object.assign(v["#digits"], { loss1: 2, loss0: 2, "loss1.before": 2 });
+          return v;
+        },
+      });
+    };
+    AiLab.explain($("sg-formula"), {
+      says: `Line up the two word vectors with a dot product, squash the score into 0…1, and <b>read it as “probability that these two were neighbors”</b>. The loss says how wrong that was.`,
+      readAloud: [
+        [{ say: "p", key: "p" }, "equals", { say: "sigmoid of", key: "sig" }, { say: "v dot u", key: "dot" }],
+        [{ say: "L", key: "L" }, "equals minus", { say: "y times log p", key: "pos" }, "plus", { say: "one minus y, times log of one minus p", key: "neg" }],
+      ],
+      symbols: [
+        { symbol: V, name: "center vector", say: "v", key: "dot", means: "The center word's row of the table.", example: "“word” → [1.2, 0.4]" },
+        { symbol: U, name: "other vector", say: "u", key: "dot", means: "The other word's row: a real neighbor or a random word.", example: "“know” → [0.9, 1.1]" },
+        { symbol: "·", name: "dot product", say: "dot", key: "dot", means: "Multiply slot by slot, add up. Big when both point the same way.", example: `<a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>` },
+        { symbol: "σ", name: "sigmoid", say: "sigmoid of", key: "sig", means: "1 / (1 + e<sup>−z</sup>): any number → between 0 and 1.", example: "σ(0) = 0.5 · σ(4) ≈ 0.98 · σ(−4) ≈ 0.02" },
+        { symbol: P, name: "prediction", say: "p", key: "p", means: "The model's “yes, neighbors” probability.", example: "0.82 = “82% sure”" },
+        { symbol: Y, name: "label", say: "y", key: "y", means: "The truth: 1 = real neighbor, 0 = negative sample.", example: "Made for free by the sliding window." },
+        { symbol: "ln", name: "natural log", say: "log", means: "ln(1) = 0; ln of a small number is very negative.", example: `<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>` },
+        { symbol: L, name: "loss", say: "L", key: "L", means: "Binary cross-entropy. 0 = right and sure. Large = wrong and sure.", example: "Like 02-04's loss, same formula." },
+      ],
+      symbolsRule: `<b>Reading rule:</b> y is 0 or 1, so one of the two terms of L is always switched off. y = 1 → L = −ln p. y = 0 → L = −ln(1 − p).`,
+      parts: [
+        { key: "dot", symbol: `${V} · ${U}`, fig: "a b prod sum", means: "The raw score: how much the two vectors agree.", depends: "both vectors: their angle and their lengths" },
+        { key: "sig", symbol: "σ( )", fig: "post", means: "Turns the score into a probability.", depends: "only the score" },
+        { key: "p", fig: "result", means: "The answer to “neighbors?”.", depends: "the two rows of E, nothing else. No hidden layers" },
+        { key: "pos", symbol: `${Y} ln ${P}`, means: "Active when y = 1: punishes a low p.", depends: "p" },
+        { key: "neg", symbol: `(1 − ${Y}) ln(1 − ${P})`, means: "Active when y = 0: punishes a high p.", depends: "p" },
+        { key: "L", means: "One number to push down with gradient descent.", depends: "p and the label" },
+      ],
+      buildSteps: [
+        { math: `${V} · ${U}`, caption: "Goal: a score that is high for real neighbors. The dot product is high when two vectors point the same way.", step: 2, key: "dot" },
+        { math: `${P} = σ(${V} · ${U})`, caption: "A score can be any number. A probability must be in 0…1. Sigmoid squashes it.", step: 3, key: "sig" },
+        { math: `${Y} = 1: &nbsp; ${L} = −ln ${P}`, caption: "Real neighbor: we want p near 1. −ln p is 0 at p = 1 and grows as p falls.", key: "pos" },
+        { math: `${Y} = 0: &nbsp; ${L} = −ln(1 − ${P})`, caption: "Random word: we want p near 0. Same shape, mirrored.", key: "neg" },
+        { math: `${L} = −[ ${Y} ln ${P} + (1 − ${Y}) ln(1 − ${P}) ]`, caption: "One line for both cases: y switches the right term on.", key: "L" },
+      ],
+      figure: sgFigure,
+      steps: [
+        { stage: "pairs", title: `${V} and ${U}, slot by slot`, html: `Two 2-D rows of the table: v = [{a1}, {a2}], u = [{b1}, {b2}].` },
+        { stage: "multiply", title: "Multiply the pairs", html: `{a1} × {b1} = {p1} and {a2} × {b2} = {p2}.` },
+        { stage: "sum", title: `Add up: ${V} · ${U}`, html: `The score is <b>{sum}</b>. Positive: the arrows point roughly the same way.` },
+        { stage: "post", title: "σ: squash to a probability", html: `σ({sum}) = <b class="s-pred">{result}</b>. If the pair is real (y = 1) the loss is −ln {result} = <b class="s-loss">{loss1}</b>. If it was a negative (y = 0): −ln(1 − {result}) = <b class="s-loss">{loss0}</b>.` },
+      ],
+      whatIf: [
+        { label: "u points the other way", set: { scaleB: -1 }, step: 3, html: `The score flips sign: p = <b class="s-pred">{result}</b>. For a real neighbor the loss jumps from {loss1.before} to <b class="s-loss">{loss1}</b>. For a negative sample this would be a good answer: loss {loss0}.` },
+        { label: "v twice as long", set: { scaleA: 2 }, step: 3, html: `Same angle, score × 2 = {sum}: p rises from {result.before} to <b class="s-pred">{result}</b>. Length = confidence. Training grows the vectors of pairs it is sure about.` },
+        { label: "Perpendicular", set: { b: [-0.4, 1.2] }, step: 3, html: `Score {sum}: p = <b class="s-pred">{result}</b>. “No idea”: the loss is {loss1} for either label (ln 2 ≈ 0.69).` },
+        { label: "A word with itself", set: { sameAsA: true }, step: 3, html: `v · v = ‖v‖² = {sum}, always positive: p = <b class="s-pred">{result}</b>.` },
+      ],
+      whatIfReset: "Back to v and u",
+      why: [
+        `<b>Why a dot product and no layers?</b> The only thing worth learning here is the vectors. Any extra weights would soak up knowledge that should end up in the table.`,
+        `<b>Why σ and not softmax?</b> Softmax would need a score for all 50,000 words per pair. A yes/no question needs one.`,
+        `<b>Why −ln?</b> It punishes “sure and wrong” very hard, and its gradient is the simple (p − y) of the next formula.`,
+      ],
+      again: [
+        { href: "../02-classic-ml/02-04-logistic-regression.html", label: "02-04 · Logistic regression", note: "the same σ and the same loss; there the features were fixed, here they are learned." },
+        { href: "../05-transformers/05-01-attention.html", label: "05-01 · Attention", note: "q · k: again a dot product decides how much two tokens have to do with each other." },
+        { href: "../06-using-llms/06-05-semantic-search-and-rag.html", label: "06-05 · Semantic search", note: "contrastive training of sentence embeddings is this idea, scaled up." },
+      ],
+    });
+
+    /* 3. the update: v ← v − η (p − y) u */
+    const step = (v, u, y, eta) => { const p = sigma(v[0] * u[0] + v[1] * u[1]); return { a: v, b: [-eta * (p - y) * u[0], -eta * (p - y) * u[1]] }; };
+    const SV = [2, -0.5], SU = [0.5, 2];
+    AiLab.explain($("sgd-formula"), {
+      says: `The gradient for one vector is <b>the other vector</b>, scaled by how wrong the prediction was. So a real pair pulls the two vectors together and a fake pair pushes them apart.`,
+      readAloud: [
+        [{ say: "the slope of L with respect to v", key: "dv" }, "equals", { say: "p minus y", key: "err" }, "times", { say: "u", key: "u" }],
+        [{ say: "the slope of L with respect to u", key: "du" }, "equals", { say: "p minus y", key: "err" }, "times", { say: "v", key: "v" }],
+        [{ say: "v", key: "v" }, "becomes", { say: "v", key: "v" }, "minus", { say: "eta", key: "eta" }, "times", { say: "p minus y", key: "err" }, "times", { say: "u", key: "u" }],
+      ],
+      symbols: [
+        { symbol: span("grad", "∂L/∂v"), name: "gradient", say: "the slope of L with respect to v", key: "dv", means: "How L changes when each number of v changes. A vector, same size as v.", example: `<a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">01-05</a>` },
+        { symbol: `(${P} − ${Y})`, name: "the error", say: "p minus y", key: "err", means: "Prediction minus truth. Between −1 and 1.", example: "p = 0.5, y = 1 → −0.5" },
+        { symbol: "←", name: "assignment", say: "becomes", means: "Overwrite the left side with the right side.", example: "<code>v -= lr * (p - y) * u</code>" },
+        { symbol: ETA, name: "learning rate", say: "eta", key: "eta", means: "Step size. A setting you pick.", example: "0.05 in the lab" },
+        { symbol: U, name: "the other vector", say: "u", key: "u", means: "The direction v moves along.", example: "v moves toward u, or away from it" },
+      ],
+      symbolsRule: `<b>Reading rule:</b> ∂L/∂v tells you where the loss goes <b>up</b>. The update subtracts it, so the loss goes down.`,
+      parts: [
+        { key: "err", fig: "b", means: "Sign = direction (pull or push). Size = how hard.", depends: "p and y. Zero when the model is already right" },
+        { key: "u", fig: "b", means: "The direction of v's step.", depends: "the other word's row" },
+        { key: "eta", fig: "b", means: "Scales the step.", depends: "you" },
+        { key: "v", fig: "a result", means: "The center word's row, before and after.", depends: "all the steps so far" },
+        { key: "dv", fig: "b", means: "The uphill direction for v.", depends: "the error and u" },
+        { key: "du", means: "The same story for u, with v as the direction: both rows move.", depends: "the error and v" },
+      ],
+      buildSteps: [
+        { math: `${L} → ${P} → z = ${V} · ${U} → ${V}`, caption: "A chain (01-05): the loss depends on p, p on the score z, z on v." },
+        { math: `∂${L}/∂z = ${P} − ${Y}`, caption: "Sigmoid and cross-entropy together collapse to this (02-04). The same p − y as softmax in 01-06.", key: "err" },
+        { math: `∂z/∂${V} = ${U}`, caption: "z = v · u = v₁u₁ + v₂u₂. Nudge v₁ and z moves by u₁. So the slope of z with respect to v is u.", key: "u" },
+        { math: `${span("grad", "∂L/∂v")} = (${P} − ${Y}) ${U}`, caption: "Chain rule: multiply the two.", step: 1, key: "dv" },
+        { math: `${V} ← ${V} − ${ETA} (${P} − ${Y}) ${U}`, caption: "Gradient descent: step against the gradient.", step: 2, key: "v" },
+      ],
+      figure: { kind: "arrows", op: "add", data: () => step(SV, SU, 1, 1), aLabel: "v", bLabel: "step", aKind: "param", bKind: "grad", resultKind: "pred", grid: { xMin: -1, xMax: 4, yMin: -2, yMax: 3, unit: 60 }, digits: 2,
+        label: "The update of v as arrows: the step is a scaled copy of u, added to v", results: [{ token: "r1", label: "new v₁", kind: "param" }, { token: "r2", label: "new v₂", kind: "param" }] },
+      steps: [
+        { stage: "vectors", title: `${V} and its step`, html: `v = [{a1}, {a2}], u = [0.5, 2], a real pair (y = 1), η = 1. v · u = 0, so p = 0.5. The step is −η (p − y) u = +0.5 · u = [{b1}, {b2}]: it points <b>along u</b>.` },
+        { stage: "slide", title: "Put the step on the tip of v", html: `Adding vectors = walking one after the other (01-01).` },
+        { stage: "sum", title: `The new ${V}`, html: `v becomes [{r1}, {r2}]. It turned toward u. Next time v · u is larger and p is higher.` },
+        { stage: "slots", title: "Slot by slot", html: `{a1} + {b1} = {r1} and {a2} + {b2} = {r2}. Each number of v moves by the matching number of u.` },
+      ],
+      whatIf: [
+        { label: "A negative sample (y = 0)", set: { fn: () => step(SV, SU, 0, 1) }, step: 2, html: `p − y = 0.5 − 0 is positive, so the step is −0.5 · u = [{b1}, {b2}]: <b>away</b> from u. New v = [{r1}, {r2}].` },
+        { label: "Already right (v close to u)", set: { fn: () => step([1, 2.2], SU, 1, 1) }, step: 2, html: `v · u is large, p ≈ 1, so p − y ≈ 0. The step is tiny: [{b1}, {b2}]. Confident, correct pairs are left alone.` },
+        { label: "η ten times smaller", set: { fn: () => step(SV, SU, 1, 0.1) }, step: 2, html: `Same direction, a tenth of the length: [{b1}, {b2}]. Real training takes many small steps over millions of pairs.` },
+        { label: "u twice as long", set: { fn: () => step(SV, [1, 4], 1, 1) }, step: 2, html: `The step is a copy of u, so it doubles too: [{b1}, {b2}].` },
+      ],
+      whatIfReset: "Back to the real pair",
+      why: [
+        `<b>Why does v move along u?</b> The score v · u grows fastest when v gets more of u's direction. To raise p, add u. To lower it, subtract u.`,
+        `<b>Why do clusters appear?</b> Words with the same neighbors are pulled toward the same vectors, so they end up near each other, even if they never met.`,
+      ],
+      again: [
+        { href: "#train", label: "Section 5", note: "this step, run on every pair, a few hundred times." },
+        { href: "../02-classic-ml/02-04-logistic-regression.html", label: "02-04 · Logistic regression", note: "(p − y) · x: the same gradient with fixed features x." },
+        { href: "../03-neural-networks/03-04-backpropagation.html", label: "03-04 · Backprop", note: "the chain rule that produced it." },
+      ],
+    });
+
+    /* 4. cosine */
+    const CA = [3, 1], CB = [1.5, 2.5];
+    const DOT = `${span("data", "a")} · ${span("vec2", "b")}`, LENS = `‖${span("data", "a")}‖ ‖${span("vec2", "b")}‖`;
+    AiLab.explain($("cos-formula"), {
+      says: `Take the dot product, then <b>divide out both lengths</b>. What is left depends only on the angle between the two vectors.`,
+      readAloud: [{ say: "cosine theta", key: "cos" }, "equals", { say: "a dot b", key: "dot" }, "over", { say: "the length of a times the length of b", key: "lens" }],
+      symbols: [
+        { symbol: span("pred", "cos θ"), name: "cosine similarity", say: "cosine theta", key: "cos", means: "A score from −1 to 1. Higher = more alike.", example: "<code>F.cosine_similarity(a, b)</code>" },
+        { symbol: "θ", name: "theta", say: "theta", key: "cos", means: "The angle between the two arrows.", example: "0° → cos = 1 · 90° → 0 · 180° → −1" },
+        { symbol: DOT, name: "dot product", say: "a dot b", key: "dot", means: "a₁b₁ + a₂b₂ + … Mixes angle and lengths.", example: "[3, 1] · [1.5, 2.5] = 4.5 + 2.5 = 7" },
+        { symbol: `‖${span("data", "a")}‖`, name: "length (norm)", say: "the length of a", key: "lens", means: "√(a₁² + a₂² + …): Pythagoras.", example: "‖[3, 1]‖ = √10 ≈ 3.16" },
+        { symbol: frac("▫", "▫"), name: "fraction", say: "over", means: "Divide the top by the bottom.", example: "Like a rate: count ÷ total." },
+      ],
+      symbolsRule: `<b>Reading rule:</b> double bars ‖ ‖ around a vector = its length, one plain number.`,
+      parts: [
+        { key: "dot", fig: "a b", means: "How much the two agree, in raw units.", depends: "the angle and both lengths" },
+        { key: "lens", fig: "len circle", means: "Removes the lengths, so only direction is left.", depends: "each vector on its own" },
+        { key: "cos", fig: "shadow angle", means: "The similarity score.", depends: "only the angle" },
+      ],
+      buildSteps: [
+        { math: `${DOT} = ‖a‖ ‖b‖ cos θ`, caption: "The dot product, written with the angle (01-02). It grows when the vectors grow.", step: 0, key: "dot" },
+        { math: `cos θ = ${frac(DOT, LENS)}`, caption: "A frequent word has a long vector. That should not make it “more similar”. Divide both lengths out.", step: 1, key: "lens" },
+        { math: `= â · b̂`, caption: "Same thing: shrink both to length 1 first, then take the dot product.", step: 2, key: "cos" },
+      ],
+      figure: { kind: "arrows", op: "cos", data: () => ({ a: CA, b: CB }), aLabel: "a", bLabel: "b", aKind: "data", bKind: "vec2", label: "Cosine similarity: both arrows shrunk to length 1, then the shadow of one on the other",
+        results: [{ token: "cos", label: "cos θ" }, { token: "dot", label: "a · b", kind: "neutral" }] },
+      steps: [
+        { stage: "vectors", title: "Two word vectors", html: `‖a‖ = {la}, ‖b‖ = {lb}, angle {deg}°. Dot product: {dot}.` },
+        { stage: "unit", title: "Divide the lengths out", html: `{dot} ÷ ({la} × {lb}) = <b class="s-pred">{cos}</b>. Both arrows now end on the circle of length 1.` },
+        { stage: "shadow", title: "The shadow is the score", html: `With length 1, the dot product is the shadow of one arrow on the other: <b class="s-pred">{cos}</b>.` },
+      ],
+      whatIf: [
+        { label: "a three times longer", set: { scaleA: 3 }, step: 2, html: `Dot product: {dot.before} → {dot}. Cosine: still <b class="s-pred">{cos}</b>. A word that is 3× more “confident” is not 3× more similar.` },
+        { label: "Same direction", set: { angle: 0 }, step: 2, html: `cos = <b class="s-pred">{cos}</b>: the top of every “nearest” list. In the book's GloVe output, king with itself: 1.0.` },
+        { label: "Right angle", set: { angle: 90 }, step: 2, html: `cos = <b class="s-pred">{cos}</b>: unrelated. Any two different one-hot vectors score this (section 2).` },
+        { label: "Opposite", set: { angle: 180 }, step: 2, html: `cos = <b class="s-pred">{cos}</b>: the lowest possible score.` },
+      ],
+      whatIfReset: "Back to a and b",
+      why: [
+        `<b>Why not plain distance?</b> Vector length often tracks word frequency, not meaning. The angle is the cleaner signal.`,
+        `<b>Why is a fixed range useful?</b> 0.82 means the same for any pair, in 50 or 3,072 dimensions.`,
+      ],
+      again: [
+        { href: "#pretrained", label: "The gensim output below", note: "<code>most_similar</code> returns exactly these numbers." },
+        { href: "04-03-from-bag-of-words-to-contextual-embeddings.html#sentence", label: "04-03 · Sentence vectors", note: "the same score between whole sentences." },
+        { href: "../06-using-llms/06-05-semantic-search-and-rag.html", label: "06-05 · Semantic search", note: "rank documents by cosine with the query." },
+      ],
+    });
+
+    /* 5. king − man + woman ≈ queen */
+    const W = { man: [1, 1], woman: [1.3, 3.1], king: [4.1, 1.3], queen: [4.3, 3.3], uncle: [2.3, 0.7], aunt: [2.7, 2.9] };
+    const an = (a, b, c) => ({ a: W[a], b: [W[c][0] - W[b][0], W[c][1] - W[b][1]] });
+    AiLab.explain($("an-formula"), {
+      says: `Take the arrow that leads from “man” to “woman”. Start at “king” and <b>walk the same arrow</b>. You land next to “queen”.`,
+      readAloud: [{ say: "king", key: "king" }, "minus", { say: "man", key: "man" }, "plus", { say: "woman", key: "woman" }, "is approximately", { say: "queen", key: "queen" }],
+      symbols: [
+        { symbol: span("data", "king"), name: "a word's vector", say: "king", key: "king", means: "The row of E for that word. A point, or an arrow from the origin.", example: "[4.1, 1.3] in this toy" },
+        { symbol: "−", name: "vector subtraction", say: "minus", means: "Slot by slot. b − a is the arrow that leads <b>from a to b</b>.", example: "woman − man = [0.3, 2.1]" },
+        { symbol: "+", name: "vector addition", say: "plus", means: "Slot by slot. Walk one arrow, then the other.", example: `<a href="../01-math-toolkit/01-01-vectors.html">01-01</a>` },
+        { symbol: "≈", name: "approximately", say: "is approximately", means: "Lands near, not on. The answer is the nearest word to that spot.", example: "a nearest-neighbor search" },
+      ],
+      symbolsRule: `<b>Reading rule:</b> reorder it as king + (woman − man). The bracket is one arrow: a direction with a meaning.`,
+      parts: [
+        { key: "king", fig: "a", means: "Where you start.", depends: "the trained table" },
+        { key: "man", fig: "b", means: "The start of the “gender” arrow.", depends: "the trained table" },
+        { key: "woman", fig: "b", means: "The end of the “gender” arrow.", depends: "the trained table" },
+        { key: "queen", fig: "result", means: "The word nearest to where you land.", depends: "all four vectors, and on every other word not being nearer" },
+      ],
+      buildSteps: [
+        { math: `woman − man`, caption: "The difference between two words that differ in one way. In this toy: [0.3, 2.1], almost straight up.", step: 0, key: "woman" },
+        { math: `king + (woman − man)`, caption: "Apply that same change to another word.", step: 2, key: "king" },
+        { math: `≈ ${span("pred", "queen")}`, caption: "Look up the nearest word to the landing spot (leaving out the three input words).", step: 2, key: "queen" },
+      ],
+      figure: { kind: "arrows", op: "add", data: () => an("king", "man", "woman"), aLabel: "king", bLabel: "woman − man", aKind: "data", bKind: "vec2", resultKind: "pred", grid: { xMin: 0, xMax: 6, yMin: 0, yMax: 4, unit: 70 }, digits: 1,
+        label: "The analogy as arrows: the woman-minus-man arrow, moved to the tip of king",
+        results: [{ token: "r1", label: "lands at x", kind: "pred" }, { token: "r2", label: "y", kind: "pred" }] },
+      steps: [
+        { stage: "vectors", title: "king, and the arrow woman − man", html: `king = [{a1}, {a2}]. woman − man = [1.3 − 1, 3.1 − 1] = [{b1}, {b2}].` },
+        { stage: "slide", title: "Move the arrow to king", html: `An arrow is a direction and a length. It can start anywhere.` },
+        { stage: "sum", title: "Where do we land?", html: `[{r1}, {r2}]. The toy's queen sits at [4.3, 3.3]: 0.1 away in each direction. Close, not exact: <b>≈</b>.` },
+      ],
+      whatIf: [
+        { label: "uncle − man + woman", set: { fn: () => an("uncle", "man", "woman") }, step: 2, html: `Start at uncle: land at [{r1}, {r2}]. aunt is at [2.7, 2.9]. The <b>same arrow</b> works for another pair: that is what “a direction has a meaning” says.` },
+        { label: "queen − woman + man", set: { fn: () => an("queen", "woman", "man") }, step: 2, html: `The arrow flipped: man − woman = [{b1}, {b2}]. From queen you land at [{r1}, {r2}], next to king [4.1, 1.3].` },
+        { label: "king − man + man", set: { fn: () => an("king", "man", "man") }, step: 2, html: `The arrow has length 0. You stay at king. (Why libraries leave the input words out of the answer: “king” is often the nearest word anyway.)` },
+      ],
+      whatIfReset: "Back to king − man + woman",
+      why: [
+        `<b>Why would this work at all?</b> “king” and “queen” share most neighbors (throne, crown) and differ in a few (he, she). “man” and “woman” differ in the same few. Training turns shared differences into shared directions.`,
+        `<b>Why only ≈?</b> Nothing forces the arrows to be exactly parallel. It is a side effect of training, not a rule.`,
+      ],
+      again: [
+        { href: "#pretrained", label: "gensim", note: "<code>model.most_similar(positive=['king', 'woman'], negative=['man'])</code> is this formula." },
+        { href: "../01-math-toolkit/01-01-vectors.html", label: "01-01 · Vectors", note: "adding and subtracting arrows." },
+      ],
+    });
+  }
+
+  AiLab.wireAnimations();
+</script>
+</body>
+</html>

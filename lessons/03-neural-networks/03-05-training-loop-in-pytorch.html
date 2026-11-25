@@ -1,0 +1,1736 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>03-05 · The training loop in PyTorch</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page-local color: the GPU side of a picture (device = cuda). Listed in the colorkey. */
+    :root { --gpu: #76b900; }
+    .c-gpu { --c: var(--gpu); } .s-gpu { color: var(--gpu); font-weight: 700; }
+
+    /* Code with concept colors */
+    pre .k-data { color: var(--data); } pre .k-param { color: var(--param); } pre .k-pred { color: var(--pred); }
+    pre .k-loss { color: var(--loss); } pre .k-grad { color: var(--grad); } pre .k-dim { color: var(--text-dim); }
+    pre .k-gpu { color: var(--gpu); }
+    pre.steps { padding: 10px 0; line-height: 1.75; margin: 0; }
+    pre.steps .ln { display: block; padding: 0 14px; border-left: 4px solid transparent; min-width: max-content; }
+    pre.steps .ln.on { background: color-mix(in srgb, var(--c, var(--accent)) 20%, transparent); border-left-color: var(--c, var(--accent)); }
+    pre.steps .ln.skip { text-decoration: line-through; opacity: .45; }
+
+    /* 1. NumPy next to PyTorch */
+    .vs { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 12px; }
+    .vs > div { min-width: 0; }
+    .vs h4 { margin: 0 0 6px; }
+    .vs pre { margin: 0; padding: 8px 0; font-size: 12.5px; line-height: 1.6; }
+    .vs .grp { display: block; padding: 3px 12px; border-left: 4px solid var(--c); cursor: pointer; min-width: max-content;
+      transition: background .2s, opacity .2s; }
+    .vs.dim .grp:not(.on) { opacity: .3; }
+    .vs .grp.on { background: color-mix(in srgb, var(--c) 18%, transparent); }
+    .vs .grp + .grp { margin-top: 5px; }
+    @media (max-width: 760px) { .vs { grid-template-columns: minmax(0, 1fr); } }
+
+    /* 2. Tensor passport */
+    .tensor { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; justify-content: center; padding: 10px 4px; }
+    .tgrid { display: grid; gap: 4px; padding: 8px; border: 2px solid var(--data); border-radius: 10px; transition: border-color .3s, box-shadow .3s; }
+    .tgrid.cuda { border-color: var(--gpu); box-shadow: 0 0 0 5px color-mix(in srgb, var(--gpu) 22%, transparent); }
+    .tgrid i { font: 700 15px var(--mono); font-style: normal; color: var(--data); min-width: 44px; padding: 7px 4px; text-align: center;
+      border-radius: 6px; background: color-mix(in srgb, var(--data) 14%, transparent); }
+    .tgrid.grad i { box-shadow: inset 0 -3px 0 var(--grad); }
+    .passport { display: grid; grid-template-columns: auto auto; gap: 5px 12px; font: 14px var(--mono); align-items: center; }
+    .passport span { color: var(--text-dim); }
+    .passport b { padding: 1px 9px; border-radius: 99px; border: 1px solid var(--c, var(--line)); color: var(--c, var(--text));
+      background: color-mix(in srgb, var(--c, transparent) 13%, transparent); justify-self: start; }
+    .opts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; align-items: center; margin: 12px 0; font-size: 13.5px; color: var(--text-dim); }
+    .opts .btn-row { margin: 0; }
+    .opts button { font-family: var(--mono); font-size: 12.5px; padding: 5px 10px; }
+    pre.out { margin: 8px 0; min-height: 66px; white-space: pre; }
+    pre.out.err { color: var(--loss); border-color: var(--loss); white-space: pre-wrap; }
+
+    /* 3. Autograd graph */
+    .ag-edge { stroke: var(--line); stroke-width: 2.5; fill: none; transition: stroke .3s; }
+    .ag-edge.fwd { stroke: var(--text-dim); }
+    .ag-edge.back { stroke: var(--grad); stroke-width: 4; stroke-dasharray: 8 6; }
+    .ag-node { fill: var(--bg-raised); stroke: var(--c, var(--neutral)); stroke-width: 3; transition: fill .3s; }
+    .ag-node.lit { fill: color-mix(in srgb, var(--c) 30%, var(--bg-raised)); }
+    svg text.ag-val { font: 700 17px var(--mono); fill: var(--c, var(--text)); text-anchor: middle; }
+    svg text.ag-name { font: 600 14px var(--sans); fill: var(--text-dim); text-anchor: middle; }
+    svg text.ag-flow { font: 700 15px var(--mono); fill: var(--grad); text-anchor: middle; opacity: 0; transition: opacity .3s; }
+    svg text.ag-flow.show { opacity: 1; }
+    .ag-slot { fill: color-mix(in srgb, var(--grad) 12%, var(--bg-sunken)); stroke: var(--grad); stroke-width: 2; transition: fill .3s; }
+    .ag-slot.hit { fill: color-mix(in srgb, var(--grad) 45%, var(--bg-sunken)); }
+    .ag-slot.bad { stroke: var(--loss); stroke-width: 3.5; }
+    svg text.ag-grad { font: 700 14.5px var(--mono); fill: var(--grad); text-anchor: middle; }
+
+    /* Knob / gradient cells */
+    .knobs { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: flex-end; margin: 6px 0; }
+    .kgroup small { display: block; font: 11.5px var(--mono); color: var(--text-dim); margin-bottom: 3px; }
+    .kcells { display: grid; gap: 3px; grid-template-columns: repeat(var(--cols), 46px); }
+    .kcells i { font: 600 11.5px var(--mono); font-style: normal; text-align: center; padding: 4px 0; border-radius: 5px; color: var(--text);
+      border: 1px solid color-mix(in srgb, var(--c) 55%, transparent);
+      background: color-mix(in srgb, var(--c) calc(var(--a, 0) * 1%), var(--bg-sunken)); transition: background .25s, box-shadow .25s; }
+    .knobs.flash .kcells i { box-shadow: 0 0 0 2px var(--c); }
+    .krow { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; align-items: center; }
+    .krow > b { font: 700 12.5px var(--mono); color: var(--c); }
+    @media (max-width: 640px) { .krow { grid-template-columns: minmax(0, 1fr); gap: 0; } .kcells { grid-template-columns: repeat(var(--cols), 40px); } .kcells i { font-size: 10.5px; } }
+
+    /* 4. Layer diagram */
+    .nn-edge { stroke: var(--param); stroke-width: 2; opacity: .75; transition: opacity .3s, stroke-width .3s; }
+    .nn-node { fill: var(--bg-raised); stroke-width: 3; transition: opacity .3s, fill .3s; }
+    .nn-in { stroke: var(--data); } .nn-hid { stroke: var(--neutral); } .nn-out { stroke: var(--pred); }
+    .nn-bias { fill: var(--param); transition: opacity .3s; }
+    #nn-svg.sel [data-part] { opacity: .16; }
+    #nn-svg.sel [data-part].on { opacity: 1; }
+    #nn-svg.sel .nn-edge.on { stroke-width: 3; }
+    #nn-svg .nn-hid.on { fill: color-mix(in srgb, var(--pred) 22%, var(--bg-raised)); stroke: var(--pred); }
+    svg text.nn-tag { font: 600 14px var(--mono); text-anchor: middle; fill: var(--text-dim); }
+    svg text.nn-shape { font: 700 15px var(--mono); text-anchor: middle; fill: var(--data); transition: opacity .3s; }
+    .pick.code button { font-family: var(--mono); font-size: 12.5px; }
+
+    /* 5. The loop */
+    .loop-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+    .loop-grid > div { min-width: 0; }
+    @media (max-width: 760px) { .loop-grid { grid-template-columns: minmax(0, 1fr); } }
+    /* ○ class 0 = a clear ring with a dark hole · ● class 1 = a solid disc */
+    .map-pt { stroke: var(--data); stroke-width: 1.6; fill: #0d1117; }
+    .map-pt.one { fill: var(--data); stroke: #0d1117; stroke-width: 1; }
+    .map-pt.now { stroke: var(--text); stroke-width: 2.6; }
+    /* phone: the "You did this in" column would be pushed off-screen, so each row stacks */
+    @media (max-width: 640px) {
+      .line-table, .line-table tbody, .line-table tr, .line-table td { display: block; }
+      .line-table tr:first-child { display: none; }
+      .line-table tr { border-bottom: 1px solid var(--line); padding: 7px 0; }
+      .line-table td { border: 0; padding: 1px 6px; }
+      .line-table td:nth-child(3) { font-size: 12.5px; color: var(--text-dim); }
+      .line-table td:nth-child(3):not(.is-new)::before { content: "you did this in "; }
+    }
+    /* the zero_grad bug: the chart is the evidence, make it loud */
+    .loss-line.loss-ref { stroke: var(--text); stroke-width: 2; }
+    .stage.bugged { border-color: var(--loss); box-shadow: 0 0 0 3px color-mix(in srgb, var(--loss) 30%, transparent); }
+    .stage.bugged .loss-line:not(.loss-ref) { stroke-width: 2.6; }
+    .loss-line { fill: none; stroke: var(--loss); stroke-width: 2; stroke-linejoin: round; }
+    .loss-train { stroke: var(--train); } .loss-val { stroke: var(--val); stroke-dasharray: 6 4; }
+    .best-ring { fill: none; stroke: var(--text); stroke-width: 2.5; }
+    .now-line { stroke: var(--text-dim); stroke-width: 1.5; stroke-dasharray: 3 4; }
+    .batches { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+    .bchip { font: 700 12px var(--mono); padding: 4px 9px; border-radius: 7px; border: 2px dashed var(--line); color: var(--data); transition: all .2s; }
+    .bchip.on { border: 2px solid var(--grad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--grad) 25%, transparent); }
+    .bchip.done { opacity: .35; }
+    pre.log { margin: 8px 0 0; padding: 8px 12px; font-size: 12.5px; min-height: 84px; line-height: 1.5; }
+    button.bug[aria-pressed="true"] { border-color: var(--loss); background: color-mix(in srgb, var(--loss) 20%, #21262d); }
+
+    /* 6. DataLoader queue (same look as 02-03) */
+    .queue { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; min-height: 48px; }
+    .q-batch { display: flex; gap: 3px; padding: 4px; border: 2px dashed var(--line); border-radius: 9px; }
+    .q-tile { width: 30px; height: 30px; border-radius: 6px; display: grid; place-items: center; font: 700 12.5px var(--mono);
+      color: var(--data); border: 1.5px solid var(--data); background: color-mix(in srgb, var(--data) 14%, transparent); }
+
+    /* 7. Modes */
+    .modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 12px 0; }
+    .mode { border: 2px solid var(--c); border-radius: var(--radius); padding: 10px 14px; background: color-mix(in srgb, var(--c) 7%, transparent); }
+    .mode h4 { color: var(--c); font-family: var(--mono); }
+    .mode ul { margin: 4px 0 0; padding-left: 18px; font-size: 14.5px; }
+
+    /* 8. Checkpoint */
+    .ckpt { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: center; }
+    .ckpt .box { min-width: 0; text-align: left; }
+    .ckpt .box b { margin-bottom: 4px; }
+    .ckpt pre { margin: 0; padding: 8px 10px; font-size: 12px; min-height: 92px; }
+    @media (max-width: 760px) { .ckpt { grid-template-columns: minmax(0, 1fr); } .ckpt .arrow { text-align: center; transform: rotate(90deg); } }
+
+    /* 9. The scene's code box (one listing, the current line lit) is the shared detailClass: "code" (style.css, SCENE) */
+    @media (max-width: 640px) {
+      svg text.ag-val { font-size: 22px; } svg text.ag-name { font-size: 19px; } svg text.ag-flow, svg text.ag-grad { font-size: 19px; }
+      svg text.nn-tag { font-size: 19px; } svg text.nn-shape { font-size: 20px; }
+      .opts { grid-template-columns: minmax(0, 1fr); gap: 2px 0; } .opts .btn-row { margin-bottom: 8px; }
+    }
+    /* Formula explainer, "chain" picture on a phone: the Δ labels under the bars are wider than their columns. Every second one drops a line. */
+    @media (max-width: 640px) { #ag-formula + .ex .ex-svg text[data-fig~="d1"], #ag-formula + .ex .ex-svg text[data-fig~="d3"] { transform: translateY(22px); } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="03-01-the-neuron.html">03-01 Neuron</a>
+  <a href="03-02-activation-functions.html">03-02 Activations</a>
+  <a href="03-03-layers-and-forward-pass.html">03-03 Layers</a>
+  <a href="03-04-backpropagation.html">03-04 Backprop</a>
+  <a href="03-05-training-loop-in-pytorch.html">03-05 PyTorch loop</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 03 · Lesson 05 · ~45 min</span>
+  <h1>The training loop in PyTorch</h1>
+  <p class="lede">In 03-04 you wrote the backward pass by hand. It worked, and it was painful.
+    <b>PyTorch</b> writes the backward pass for you and runs the matrix math on your GPU. What is left is one short loop that every model uses, up to the largest LLM.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data / batch xb, yb</span>
+    <span class="chip c-param">parameters (knobs): model</span>
+    <span class="chip c-pred">prediction: logits</span>
+    <span class="chip c-loss">loss</span>
+    <span class="chip c-grad">gradient / update: .grad, backward, optimizer, lr</span>
+    <span class="chip c-neutral">neutral / settings you pick (batch_size, epochs)</span>
+    <span class="chip c-train">training loss</span>
+    <span class="chip c-val">validation loss</span>
+    <span class="chip c-gpu">this page: lives on the GPU (cuda)</span>
+  </div>
+
+  <div class="callout">
+    <strong>Where we left off (03-04)</strong>
+    Forward pass → <span class="s-loss">loss</span> → chain rule backwards → one <span class="s-grad">gradient</span> per <span class="s-param">knob</span> → update. All in NumPy, every derivative typed by you.
+    That does not scale: change one layer and you must re-derive the whole backward pass.
+  </div>
+
+  <!-- ─────────────────────────────── 1. Why a framework -->
+  <h2>1. Why a framework: same loop, less to get wrong</h2>
+  <p>Left: one training step by hand, like 03-04. Right: the same step in PyTorch. Same colors = same job. Click a block.
+    <span class="muted small">Weights are stored as (out, in), so the forward pass is <span class="mexpr"><span class="s-data">X</span> <span class="s-param">W</span>ᵀ</span>, as in every lab and in <code>nn.Linear</code>.</span></p>
+
+  <div class="card">
+    <div class="vs" id="vs">
+      <div>
+        <h4>NumPy, by hand</h4>
+        <pre><code><span class="grp c-param" data-g="0">W1 = rng.normal(size=(4, 2)); b1 = np.zeros(4)
+W2 = rng.normal(size=(1, 4)); b2 = np.zeros(1)</span><span class="grp c-pred" data-g="1">h = np.tanh(X @ W1.T + b1)
+z = h @ W2.T + b2
+p = 1 / (1 + np.exp(-z))</span><span class="grp c-loss" data-g="2">loss = -np.mean(y * np.log(p)
+              + (1 - y) * np.log(1 - p))</span><span class="grp c-grad" data-g="3">dz  = (p - y) / len(X)
+dW2 = dz.T @ h
+db2 = dz.sum(axis=0)
+dh  = dz @ W2 * (1 - h ** 2)
+dW1 = dh.T @ X
+db1 = dh.sum(axis=0)</span><span class="grp c-grad" data-g="4">W1 -= lr * dW1;  b1 -= lr * db1
+W2 -= lr * dW2;  b2 -= lr * db2</span></code></pre>
+      </div>
+      <div>
+        <h4>PyTorch</h4>
+        <pre><code><span class="grp c-param" data-g="0">model = nn.Sequential(
+    nn.Linear(2, 4), nn.Tanh(),
+    nn.Linear(4, 1))</span><span class="grp c-pred" data-g="1">logits = model(X)</span><span class="grp c-loss" data-g="2">loss = loss_fn(logits, y)</span><span class="grp c-grad" data-g="3">optimizer.zero_grad()
+loss.backward()</span><span class="grp c-grad" data-g="4">optimizer.step()</span></code></pre>
+      </div>
+    </div>
+    <p class="status muted" id="vs-status"></p>
+    <div class="btn-row">
+      <button class="primary" id="vs-play">▶ Walk through</button>
+      <button id="vs-reset">↺ Reset</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card"><h4>1 · Autograd</h4><p>PyTorch records every operation of the forward pass. <code>loss.backward()</code> replays that record backwards with the chain rule. The six purple lines on the left become one.</p></div>
+    <div class="card"><h4>2 · GPU</h4><p>The same code runs on your graphics card. A GPU does thousands of multiply-adds at once, and a neural net is almost only multiply-adds (01-03).</p></div>
+    <div class="card"><h4>3 · Ready-made parts</h4><p>Layers, losses, optimizers (SGD, Adam from 02-03), data loading. Tested by many people, so you don't debug your own Adam.</p></div>
+  </div>
+  <div class="callout why">
+    <strong>DevOps twin: stop hand-writing the pipeline</strong>
+    NumPy by hand = a deploy done with shell commands typed from memory. PyTorch = the CI system. You declare the steps, it runs them the same way every time.
+    You still need to know what each step does (that was 03-04), because you are the one who debugs it.
+  </div>
+
+  <!-- ─────────────────────────────── 2. Tensors -->
+  <h2>2. Tensor: an array with a passport</h2>
+  <p>A <b>tensor</b> is PyTorch's <code>ndarray</code>: a block of numbers with a shape. It carries three extra facts: its <b>dtype</b>, the <b>device</b> it lives on, and whether autograd must <b>track</b> it.</p>
+
+  <div class="card">
+    <div class="tensor">
+      <div class="tgrid" id="t-grid" aria-label="The tensor's numbers"></div>
+      <div class="passport">
+        <span>.shape</span><b id="t-shape"></b>
+        <span>.dtype</span><b id="t-dtype"></b>
+        <span>.device</span><b id="t-device"></b>
+        <span>.requires_grad</span><b id="t-rg"></b>
+        <span>memory</span><b id="t-mem"></b>
+      </div>
+    </div>
+    <div class="opts">
+      <span>shape</span><div class="btn-row pick" id="t-pick-shape"><button data-v="2,3">.reshape(2, 3)</button><button data-v="3,2">.reshape(3, 2)</button><button data-v="6">.reshape(6)</button></div>
+      <span>dtype</span><div class="btn-row pick" id="t-pick-dtype"><button data-v="int64">.long()</button><button data-v="float32">.float()</button></div>
+      <span>device</span><div class="btn-row pick" id="t-pick-device" style="--pick: var(--gpu)"><button data-v="cpu">.to("cpu")</button><button data-v="cuda:0">.to("cuda")</button></div>
+      <span>autograd</span><div class="btn-row pick" id="t-pick-rg" style="--pick: var(--grad)"><button data-v="off">requires_grad=False</button><button data-v="on">requires_grad=True</button></div>
+    </div>
+    <pre class="out" id="t-out"></pre>
+    <p class="status muted" id="t-status"></p>
+    <div class="btn-row"><button id="t-reset">↺ Reset</button></div>
+  </div>
+
+  <div class="table-scroll"><table>
+    <tr><th>Field</th><th>Meaning</th><th>What goes wrong</th></tr>
+    <tr><td><code>shape</code></td><td>size of each axis. A batch of 8 points with 2 features is <code>[8, 2]</code>. Batch axis first.</td><td>shape mismatch in a matmul (01-03)</td></tr>
+    <tr><td><code>dtype</code></td><td>number type. Knobs and inputs are <code>float32</code>: 4 bytes each, fast on a GPU.</td><td>integers can't have gradients; NumPy's default float64 does not match float32 knobs</td></tr>
+    <tr><td><code>device</code></td><td>where the bytes are: <code>cpu</code> (RAM) or <code class="s-gpu">cuda:0</code> (your GPU's own memory, VRAM)</td><td>an operation needs all its tensors on the same device</td></tr>
+    <tr><td><code>requires_grad</code></td><td>"record what happens to me, I want <span class="s-grad">∂loss/∂me</span>". True for <span class="s-param">knobs</span>, False for <span class="s-data">data</span>.</td><td>no gradient = the knob never learns</td></tr>
+  </table></div>
+  <p>The <b>memory</b> line of the passport, as a formula. It works for one tensor and for a whole model (count its knobs):</p>
+  <div class="formula sm" id="mem-formula">
+    <span class="eq"><span data-sym="mem">bytes</span> = <span class="s-neutral" data-sym="count">N</span> <span data-sym="times">×</span> <span class="s-neutral" data-sym="each">bytes per number</span></span>
+    <span class="eq"><span data-sym="gb">GB</span> = <span class="frac"><span data-sym="mem">bytes</span><span class="s-neutral" data-sym="k">1024³</span></span></span>
+  </div>
+  <div class="tryit">
+    <strong>Stamp the passport</strong>
+    <ol>
+      <li>Press <code>.long()</code>, then <code>requires_grad=True</code>. PyTorch refuses: a whole number can't move by a tiny step.</li>
+      <li>Press <code>.float()</code> and watch <b>memory</b>: 8 bytes per number becomes 4.</li>
+      <li>Press <code>.reshape(6)</code>. Same 6 numbers, same memory, new shape.</li>
+    </ol>
+  </div>
+  <pre><code>import numpy as np, torch
+a = np.array([[1., 2., 3.], [4., 5., 6.]])        <span class="k-dim"># float64 in NumPy</span>
+t = torch.from_numpy(a).float()                   <span class="k-dim"># → float32 tensor, shape [2, 3], on the CPU</span>
+t.shape, t.dtype, t.device                        <span class="k-dim"># (torch.Size([2, 3]), torch.float32, device(type='cpu'))</span>
+t @ t.T                                           <span class="k-dim"># same math as NumPy: @  +  *  .sum()  .mean()  slicing</span>
+t.numpy()                                         <span class="k-dim"># back to NumPy (CPU tensors only)</span></code></pre>
+
+  <!-- ─────────────────────────────── 3. Autograd -->
+  <h2>3. Autograd: the backward pass for free</h2>
+  <p>While you compute, PyTorch builds a <b>graph</b> of the operations. <code>loss.backward()</code> walks it backwards and writes a <span class="s-grad">.grad</span> into every leaf that has <code>requires_grad=True</code>.</p>
+
+  <div class="card">
+    <div class="formula sm">
+      <span class="eq"><span class="s-pred">ŷ</span> = <span class="s-param">w</span>·<span class="s-data">x</span> + <span class="s-param">b</span></span>
+      <span class="eq"><span class="s-loss">loss</span> = (<span class="s-pred">ŷ</span> − <span class="s-data">y</span>)²</span>
+    </div>
+    <div class="stage"><svg id="ag-svg" viewBox="0 0 600 330" role="img" aria-label="Computation graph: w times x, plus b, minus y, squared. Gradients flow back to w and b."></svg>
+      <p class="stage-caption">gray arrows = forward (values) · <span class="s-grad">dashed purple</span> = backward (gradients) · purple box = the <span class="s-grad">.grad</span> slot of a knob</p></div>
+    <div class="controls"><div id="ag-w"></div></div>
+    <div class="btn-row">
+      <button class="primary" id="ag-fwd">① forward</button>
+      <button id="ag-back">② loss.backward()</button>
+      <button id="ag-zero">zero_grad()</button>
+      <button id="ag-replay">↻ Replay both</button>
+      <button id="ag-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="ag-status"></p>
+  </div>
+  <pre><code><span class="k-data">x</span>, <span class="k-data">y</span> = torch.tensor(2.0), torch.tensor(5.0)
+<span class="k-param">w</span> = torch.tensor(3.0, requires_grad=True)       <span class="k-dim"># a knob: track it</span>
+<span class="k-param">b</span> = torch.tensor(1.0, requires_grad=True)
+<span class="k-loss">loss</span> = (<span class="k-param">w</span> * <span class="k-data">x</span> + <span class="k-param">b</span> - <span class="k-data">y</span>) ** 2                        <span class="k-dim"># forward: the graph is recorded here</span>
+<span class="k-loss">loss</span>.<span class="k-grad">backward()</span>                                  <span class="k-dim"># backward: chain rule, automatically</span>
+<span class="k-param">w</span>.<span class="k-grad">grad</span>, <span class="k-param">b</span>.<span class="k-grad">grad</span>                                   <span class="k-dim"># (tensor(8.), tensor(4.))</span></code></pre>
+  <div class="callout math">
+    <strong>Check it against 01-05</strong>
+    <div class="formula sm wrap" id="ag-formula">
+      <span class="eq"><span class="s-grad" data-sym="dw">∂loss/∂w</span> = <span data-sym="up">2(<span class="s-pred">ŷ</span> − <span class="s-data">y</span>)</span>·<span class="s-data" data-sym="x">x</span> <span class="live">= 2·(7 − 5)·2 = 8</span></span>
+      <span class="eq"><span class="s-grad" data-sym="db">∂loss/∂b</span> = <span data-sym="up">2(<span class="s-pred">ŷ</span> − <span class="s-data">y</span>)</span> <span class="live">= 2·(7 − 5) = 4</span></span>
+    </div>
+    Same numbers as the graph. Autograd is not magic and not an approximation: it is the chain rule from 03-04, applied one operation at a time.
+  </div>
+  <div class="tryit">
+    <strong>Find the accumulate trap</strong>
+    <ol>
+      <li>Press <b>① forward</b>, then <b>② loss.backward()</b>. <span class="s-grad">w.grad</span> = 8.</li>
+      <li>Press ① and ② again <b>without</b> zero_grad. <span class="s-grad">w.grad</span> = 16. Backward <b>adds</b> to the slot, it does not overwrite.</li>
+      <li>Press <b>zero_grad()</b>, then ① and ②. Back to 8.</li>
+      <li>Slide <span class="s-param">w</span> to 2: <span class="s-pred">ŷ</span> = <span class="s-data">y</span>, loss 0, gradient 0. Nothing left to fix.</li>
+    </ol>
+  </div>
+  <div class="callout why">
+    <strong>Why does .grad accumulate?</strong>
+    One knob can be used in many places of the graph, and each use sends a gradient back. Autograd adds them, which is exactly the "sum over all paths" rule of the chain rule.
+    The price: <b>you</b> clear the slots before each new backward pass. That is <code>optimizer.zero_grad()</code>.
+  </div>
+
+  <!-- ─────────────────────────────── 4. nn.Module -->
+  <h2>4. nn.Linear, nn.Sequential, nn.Module: the layer diagram as code</h2>
+  <p>The 03-03 picture, one line of code per part. Here: 2 inputs → 4 hidden neurons → 1 output. Click a part.</p>
+
+  <div class="card">
+    <div class="btn-row pick code" id="nn-pick" style="--pick: var(--param)">
+      <button data-part="all">model = nn.Sequential(</button>
+      <button data-part="l0">nn.Linear(2, 4),</button>
+      <button data-part="act">nn.Tanh(),</button>
+      <button data-part="l2">nn.Linear(4, 1))</button>
+    </div>
+    <div class="stage"><svg id="nn-svg" viewBox="0 0 600 300" role="img" aria-label="Network with 2 inputs, 4 hidden neurons and 1 output"></svg></div>
+    <p class="status" id="nn-status"></p>
+    <div class="btn-row">
+      <button class="primary" id="nn-play">▶ Forward pass: follow the shape</button>
+      <button id="nn-reset">↺ Reset</button>
+    </div>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>Part</th><th>What it is</th><th>Knobs it owns</th></tr>
+    <tr><td><code>nn.Linear(in, out)</code></td><td>one layer of 03-03: <span class="mexpr"><span class="s-data">x</span> @ <span class="s-param">W</span>ᵀ + <span class="s-param">b</span></span></td><td><code>.weight</code> shape <code>[out, in]</code>, <code>.bias</code> shape <code>[out]</code></td></tr>
+    <tr><td><code>nn.Tanh()</code>, <code>nn.ReLU()</code></td><td>an activation of 03-02, applied to every number</td><td>none</td></tr>
+    <tr><td><code>nn.Sequential(a, b, c)</code></td><td>a pipe: the output of <code>a</code> is the input of <code>b</code></td><td>all knobs of its parts</td></tr>
+    <tr><td><code>nn.Module</code></td><td>the base class of all of the above. Anything with knobs and a <code>forward</code>.</td><td><code>model.parameters()</code> lists them all</td></tr>
+  </table></div>
+  <p>When a straight pipe is not enough, write your own <code>nn.Module</code>. This class is the same model as the <code>nn.Sequential</code> above:</p>
+  <pre><code>class TinyNet(nn.Module):
+    def __init__(self):
+        super().__init__()
+        <span class="k-param">self.hidden</span> = nn.Linear(2, 4)       <span class="k-dim"># knobs are created here, already with requires_grad=True</span>
+        <span class="k-param">self.out</span> = nn.Linear(4, 1)
+
+    def forward(self, <span class="k-data">x</span>):                   <span class="k-dim"># the forward pass. There is no backward(): autograd writes it.</span>
+        h = torch.tanh(<span class="k-param">self.hidden</span>(<span class="k-data">x</span>))
+        return <span class="k-param">self.out</span>(h)                 <span class="k-dim"># the raw score z (a "logit"), no sigmoid</span>
+
+<span class="k-param">model</span> = TinyNet()
+<span class="k-pred">logits</span> = <span class="k-param">model</span>(<span class="k-data">xb</span>)                         <span class="k-dim"># calls forward. xb [8, 2] → logits [8, 1]</span>
+sum(p.numel() for p in <span class="k-param">model</span>.parameters()) <span class="k-dim"># 17 knobs</span></code></pre>
+  <div class="callout">
+    <strong>Why no sigmoid at the end?</strong>
+    The loss <code>nn.BCEWithLogitsLoss()</code> does sigmoid + cross-entropy (01-06, 02-04) in one numerically safe step. So the model returns the raw score.
+    To predict: <span class="mexpr"><span class="s-pred">logit</span> &gt; 0</span> is the same as <span class="mexpr">σ(<span class="s-pred">logit</span>) &gt; 0.5</span>. For several classes, <code>nn.CrossEntropyLoss()</code> does softmax + cross-entropy the same way.
+  </div>
+
+  <!-- ─────────────────────────────── 5. The loop -->
+  <h2 id="the-loop">5. The loop</h2>
+  <p>Five lines inside two <code>for</code> loops. The setup first:</p>
+  <pre><code>device = "cuda" if torch.cuda.is_available() else "cpu"
+<span class="k-param">model</span> = nn.Sequential(nn.Linear(2, 4), nn.Tanh(), nn.Linear(4, 1)).to(device)
+loss_fn = nn.BCEWithLogitsLoss()
+<span class="k-grad">optimizer</span> = torch.optim.SGD(<span class="k-param">model</span>.parameters(), <span class="k-grad">lr</span>=0.5)     <span class="k-dim"># the optimizer gets the list of knobs</span>
+train_loader = DataLoader(train_ds, batch_size=8, shuffle=True)   <span class="k-dim"># 48 points → 6 batches</span></code></pre>
+  <p>The data is a noisy XOR: 48 points around the four corners. <span class="s-data">●</span> = class 1, <span class="s-data">○</span> = class 0. No straight line separates them (03-03). The page runs the real math, so every number below is computed.</p>
+
+  <div class="card">
+    <div class="loop-grid">
+      <div>
+        <pre class="steps" id="loop-code"><code><span class="ln c-neutral" data-ln="0">for epoch in range(40):</span><span class="ln c-data" data-ln="1">    for <span class="k-data">xb</span>, <span class="k-data">yb</span> in train_loader:</span><span class="ln c-pred" data-ln="2">        <span class="k-pred">logits</span> = <span class="k-param">model</span>(<span class="k-data">xb</span>)</span><span class="ln c-loss" data-ln="3">        <span class="k-loss">loss</span> = loss_fn(<span class="k-pred">logits</span>, <span class="k-data">yb</span>)</span><span class="ln c-grad" data-ln="4">        <span class="k-grad">optimizer.zero_grad()</span></span><span class="ln c-grad" data-ln="5">        <span class="k-loss">loss</span>.<span class="k-grad">backward()</span></span><span class="ln c-param" data-ln="6">        <span class="k-grad">optimizer.step()</span></span><span class="ln c-neutral" data-ln="7">    print(epoch, <span class="k-loss">loss</span>.item())</span></code></pre>
+        <p class="status" id="loop-status"></p>
+        <div class="batches" id="loop-batches" aria-label="The 6 batches of this epoch"></div>
+        <div class="readout">
+          <span>epoch <b id="loop-epoch"></b></span>
+          <span>step <b class="s-grad" id="loop-step"></b></span>
+          <span>batch loss <b class="s-loss" id="loop-loss"></b></span>
+          <span>train accuracy <b class="s-pred" id="loop-acc"></b></span>
+        </div>
+      </div>
+      <div>
+        <div class="stage"><svg id="loop-map" viewBox="0 0 320 250" role="img" aria-label="The data points and the region the model predicts as class 1"></svg>
+          <p class="stage-caption"><span class="s-data">●</span> class 1 · <span class="s-data">○</span> class 0 · <span class="s-pred">green</span> = where the model says class 1 · white ring = the current batch</p></div>
+        <div class="stage" id="loop-chart-stage"><svg id="loop-chart" viewBox="0 0 320 190" role="img" aria-label="Loss of each batch over the training steps"></svg>
+          <p class="stage-caption" id="loop-chart-cap"></p></div>
+      </div>
+    </div>
+    <div class="krow c-param"><b>knobs</b><div class="knobs c-param" id="loop-knobs"></div></div>
+    <div class="krow c-grad"><b>.grad</b><div class="knobs c-grad" id="loop-grads"></div></div>
+    <div class="btn-row">
+      <button class="primary" id="loop-next">Next line ▶</button>
+      <button id="loop-play">▶ Play lines</button>
+      <button id="loop-fast">▶▶ Train fast</button>
+      <button id="loop-reset">↺ Reset</button>
+      <button class="bug" id="loop-bug" aria-pressed="false">🐛 delete zero_grad()</button>
+    </div>
+    <pre class="log" id="loop-log" aria-label="What print() wrote"></pre>
+  </div>
+
+  <div class="table-scroll"><table class="line-table">
+    <tr><th>Line</th><th>What happens</th><th>You did this in</th></tr>
+    <tr><td><code>for epoch …</code></td><td>one pass over all the data</td><td>02-03</td></tr>
+    <tr><td><code>for <span class="s-data">xb, yb</span> in train_loader</code></td><td>the next batch: <code>xb</code> [8, 2], <code>yb</code> [8, 1]</td><td>02-03</td></tr>
+    <tr><td><code><span class="s-pred">logits</span> = model(xb)</code></td><td>forward pass. The graph is recorded.</td><td>03-03</td></tr>
+    <tr><td><code><span class="s-loss">loss</span> = loss_fn(…)</code></td><td>one number: how wrong is this batch</td><td>01-06, 02-02</td></tr>
+    <tr><td><code><span class="s-grad">optimizer.zero_grad()</span></code></td><td>set every <span class="s-grad">.grad</span> to zero</td><td class="is-new">new</td></tr>
+    <tr><td><code><span class="s-grad">loss.backward()</span></code></td><td>backprop: fill every <span class="s-grad">.grad</span></td><td>03-04</td></tr>
+    <tr><td><code><span class="s-grad">optimizer.step()</span></code></td><td><span class="mexpr"><span class="s-param">knob</span> ← <span class="s-param">knob</span> − <span class="s-grad">lr</span>·<span class="s-grad">.grad</span></span> for every knob (or the Adam rule)</td><td>00-02, 02-03</td></tr>
+    <tr><td><code>print(…, loss.item())</code></td><td><code>.item()</code> turns a one-number tensor into a Python float</td><td class="is-new">new</td></tr>
+  </table></div>
+  <p>The <span class="s-loss">loss</span> line as math, for one point with logit <span class="s-pred">z</span> and label <span class="s-data">y</span>. The batch loss is the mean over its 8 points:</p>
+  <div class="formula sm" id="bce-formula">
+    <span class="eq"><span class="s-pred" data-sym="p">p</span> = <span data-sym="sig">σ</span>(<span class="s-pred" data-sym="z">z</span>)</span>
+    <span class="eq"><span class="s-loss" data-sym="loss">loss</span> = <span data-sym="neg">−</span>[ <span data-sym="t1"><span class="s-data" data-sym="y">y</span>·<span data-sym="log">log</span> <span class="s-pred">p</span></span> + <span data-sym="t0">(1 − <span class="s-data">y</span>)·log(1 − <span class="s-pred">p</span>)</span> ]</span>
+  </div>
+  <p>The <span class="s-grad">step</span> line as math. Plain SGD does this for every knob <span class="s-param">w</span> (<span class="s-grad">η</span> is <code>lr</code>, here 0.5):</p>
+  <div class="formula sm" id="step-formula">
+    <span class="eq"><span class="s-param" data-sym="new">w</span> <span data-sym="assign">←</span> <span class="s-param" data-sym="old">w</span> <span data-sym="minus">−</span> <span class="s-grad" data-sym="eta">η</span> · <span class="s-grad" data-sym="grad">w.grad</span></span>
+  </div>
+  <div class="tryit">
+    <strong>Run it, then break it</strong>
+    <ol>
+      <li>Press <b>Next line</b> eight times. Watch which row changes: <span class="s-grad">.grad</span> fills on <code>backward()</code>, the <span class="s-param">knobs</span> move only on <code>step()</code>.</li>
+      <li>Press <b>Train fast</b>. The loss sits near 0.69 for a while, then drops. 0.69 = ln 2 = the loss of a coin flip. The green region finds the two ● corners.</li>
+      <li>Press <b>🐛 delete zero_grad()</b>, then <b>Train fast</b>. Every step now uses the sum of all old gradients. Compare the <span class="s-loss">red</span> loss with the white correct run: it jumps around and never settles.</li>
+    </ol>
+  </div>
+  <div class="callout warn">
+    <strong>The zero_grad bug does not crash</strong>
+    No error, no warning. The loss even drops at first. Without zero_grad the step uses <span class="mexpr"><span class="s-grad">g₁ + g₂ + … + gₜ</span></span>: momentum from 02-03 with <span class="s-neutral">β</span> = 1, a ball that never loses speed.
+    The order of the three purple lines is free as long as <code>zero_grad()</code> comes before <code>backward()</code> and <code>step()</code> comes after it.
+  </div>
+
+  <!-- ─────────────────────────────── 6. DataLoader -->
+  <h2>6. DataLoader: the queue consumer</h2>
+  <p>In <a href="../02-classic-ml/02-03-gradient-descent-deep-dive.html">02-03</a> you cut the data into batches yourself. <code>DataLoader</code> does it: shuffle, cut, hand out one batch per loop turn.</p>
+  <div class="card">
+    <pre><code>train_ds = TensorDataset(<span class="k-data">X_train</span>, <span class="k-data">y_train</span>)                <span class="k-dim"># train_ds[i] → (x_i, y_i)</span>
+train_loader = DataLoader(train_ds, batch_size=<b id="dl-code-b"></b>, shuffle=<b id="dl-code-s"></b>)</code></pre>
+    <div class="queue" id="dl-row" aria-label="12 samples grouped into batches"></div>
+    <div class="readout">
+      <span>len(train_loader) <b id="dl-len"></b></span>
+      <span>xb.shape <b class="s-data" id="dl-shape"></b></span>
+      <span>last batch <b class="s-data" id="dl-last"></b></span>
+      <span>epoch <b id="dl-epoch"></b></span>
+    </div>
+    <div class="controls"><div id="dl-size"></div></div>
+    <div class="btn-row">
+      <button class="primary" id="dl-next">Next epoch ▶</button>
+      <button id="dl-shuffle" aria-pressed="true">shuffle=True</button>
+      <button id="dl-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="dl-status"></p>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>Setting</th><th>Meaning</th><th>Rule of thumb</th></tr>
+    <tr><td><code>batch_size</code></td><td><span class="s-neutral">B</span> of 02-03: samples per gradient</td><td>bigger = smoother gradient, more GPU memory. Start with 32 or 64.</td></tr>
+    <tr><td><code>shuffle=True</code></td><td>new random order every epoch</td><td>True for training. Without it every epoch replays the same batches, and sorted data gives batches of one class.</td></tr>
+    <tr><td><code>shuffle=False</code></td><td>fixed order</td><td>validation and test: order does not matter there</td></tr>
+    <tr><td><code>drop_last=True</code></td><td>skip the smaller last batch</td><td>optional. Use it when a tiny last batch gives a noisy step.</td></tr>
+    <tr><td><code>num_workers=4</code></td><td>load data in 4 background processes</td><td>for real datasets on disk. Leave at 0 for tensors already in RAM. See a GPU starve without it: <a href="#one-batch-13">section 9, step 13</a>.</td></tr>
+  </table></div>
+
+  <!-- ─────────────────────────────── 7. Validation -->
+  <h2>7. Validation: eval mode and no_grad</h2>
+  <p>After each epoch, measure the loss on data the model did not train on (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html">02-06</a>). Two switches go with it.</p>
+  <div class="modes">
+    <div class="mode c-train"><h4>model.train()</h4><ul><li>layers behave "as in training"</li><li>some layers add noise on purpose (Dropout) or use batch statistics (BatchNorm). You meet them later.</li><li>the default state of a new model</li></ul></div>
+    <div class="mode c-val"><h4>model.eval()</h4><ul><li>the same layers switch to stable, repeatable behavior</li><li>changes nothing for Linear and Tanh, but call it anyway: a habit that saves you later</li><li>does <b>not</b> turn gradients off</li></ul></div>
+    <div class="mode c-grad"><h4>with torch.no_grad():</h4><ul><li>no graph is recorded inside the block</li><li>less memory, faster</li><li>use it whenever you only want predictions</li></ul></div>
+  </div>
+  <pre><code>for epoch in range(150):
+    <span class="k-param">model</span>.train()
+    for <span class="k-data">xb</span>, <span class="k-data">yb</span> in train_loader: ...                    <span class="k-dim"># the five lines of section 5</span>
+
+    <span class="k-param">model</span>.eval()
+    with torch.no_grad():
+        val_loss = loss_fn(<span class="k-param">model</span>(<span class="k-data">X_val</span>), <span class="k-data">y_val</span>).item()
+    if val_loss &lt; best:                               <span class="k-dim"># early stopping bookkeeping from 02-03</span>
+        best = val_loss
+        torch.save(<span class="k-param">model</span>.state_dict(), "best.pt")       <span class="k-dim"># section 8</span></code></pre>
+  <div class="card">
+    <div class="stage"><svg id="val-svg" viewBox="0 0 640 300" role="img" aria-label="Training and validation loss per epoch"></svg>
+      <p class="stage-caption"><span class="s-train">━</span> training loss (48 points) · <span class="s-val">┅</span> validation loss (24 other points) · ○ best validation loss = the checkpoint on disk. <span class="muted">Real run of the model from section 5.</span></p></div>
+    <div class="readout">
+      <span>epoch <b id="val-epoch"></b></span>
+      <span>train loss <b class="s-train" id="val-train"></b></span>
+      <span>val loss <b class="s-val" id="val-val"></b></span>
+      <span>val accuracy <b class="s-pred" id="val-acc"></b></span>
+      <span>best.pt from epoch <b id="val-best"></b></span>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="val-run">↻ Replay</button>
+      <button id="val-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="val-status"></p>
+  </div>
+  <div class="callout why">
+    <strong>Read the two curves</strong>
+    Both fall together at first: the model learns the real pattern. Later the <span class="s-train">training loss</span> keeps sinking toward 0 while the <span class="s-val">validation loss</span> stops improving.
+    From there the model only polishes its answers for the 48 points it has seen (02-05). The checkpoint you keep is the ○, not the last epoch.
+  </div>
+
+  <!-- ─────────────────────────────── 8. Checkpoints -->
+  <h2>8. Checkpoints: save and load the knobs</h2>
+  <p>A trained model = <b>code</b> (the architecture) + <b>numbers</b> (the knobs). <code>model.state_dict()</code> is the numbers: a dict from name to tensor.</p>
+  <div class="card">
+    <div class="ckpt">
+      <div class="box c-param"><b id="ck-title">model in RAM</b>
+        <div class="knobs c-param" id="ck-knobs"></div>
+        <small>validation accuracy <b id="ck-acc" style="display:inline"></b></small></div>
+      <div class="arrow">⇄</div>
+      <div class="box c-neutral"><b>best.pt on disk</b><pre id="ck-file"></pre></div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="ck-save">torch.save(model.state_dict(), "best.pt")</button>
+      <button id="ck-kill">✕ process exits → new model</button>
+      <button id="ck-load">model.load_state_dict(torch.load("best.pt"))</button>
+      <button id="ck-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="ck-status"></p>
+  </div>
+  <pre><code>torch.save(<span class="k-param">model</span>.state_dict(), "best.pt")                       <span class="k-dim"># write the numbers</span>
+
+<span class="k-param">model</span> = nn.Sequential(nn.Linear(2, 4), nn.Tanh(), nn.Linear(4, 1))   <span class="k-dim"># later: build the SAME architecture</span>
+<span class="k-param">model</span>.load_state_dict(torch.load("best.pt", map_location=device))    <span class="k-dim"># pour the numbers in</span>
+<span class="k-param">model</span>.eval()                                                         <span class="k-dim"># you load to predict</span></code></pre>
+  <div class="tryit">
+    <strong>Kill the process</strong>
+    <ol>
+      <li>Press <b>✕ process exits</b> before saving. The trained knobs are gone: a new model starts random, accuracy near a coin flip.</li>
+      <li>Press <b>load</b> with no file. The same error you get from any missing file.</li>
+      <li>Reset, <b>save</b>, <b>exit</b>, <b>load</b>. Same 17 numbers, same accuracy.</li>
+    </ol>
+  </div>
+  <div class="callout why">
+    <strong>DevOps twin: build artifact and image tag</strong>
+    Training is the build. The <code>state_dict</code> file is the build artifact. The model class is the Dockerfile: without it the artifact is only bytes.
+    Name files like image tags (<code>xor-mlp-e086-val0.077.pt</code>), never overwrite the one in production, and keep "last known good" (02-03).
+    The key names (<code>0.weight</code>, <code>2.bias</code>) must match the architecture. A mismatch is like a config for another version of the service: <code>load_state_dict</code> stops with an error.
+    To <b>resume</b> training, also save <code>optimizer.state_dict()</code> and the epoch number.
+  </div>
+
+  <!-- ─────────────────────────────── 9. GPU -->
+  <h2>9. GPU: .to("cuda")</h2>
+  <p>Your GPU has its own memory (VRAM). A tensor is either in RAM or in VRAM. Moving it crosses the PCIe bus: it is like a network hop between two machines.</p>
+  <p>One picture for the whole loop: where each part lives, what crosses the bus, and when. Eight steps, then three ways to break it and the fix for each.</p>
+  <div class="card">
+    <div id="gpu-scene"></div>
+    <p class="muted small">Steps 1 to 12: the model and data of <a href="#the-loop">section 5</a> (17 knobs, 48 points, batch 8, <span class="s-grad">lr</span> 0.5, 40 epochs). Every loss and <span class="s-grad">.grad</span> number is computed on this page by the same math.
+      <span class="s-grad">.grad</span> bar: the length of the gradient over all 17 knobs, full = 1.
+      <b>Illustrative</b> (steps 13 and 14): a dataset of JPEG files, 64 per batch, 3 ms of CPU work per image on one core, 60 ms per training step on the GPU.</p>
+  </div>
+  <pre><code>device = "cuda" if torch.cuda.is_available() else "cpu"     <span class="k-dim"># the same script runs on both</span>
+<span class="k-param">model</span> = <span class="k-param">model</span>.to(device)                                    <span class="k-dim"># once, before the loop</span>
+for <span class="k-data">xb</span>, <span class="k-data">yb</span> in train_loader:
+    <span class="k-data">xb</span>, <span class="k-data">yb</span> = <span class="k-data">xb</span>.to(device), <span class="k-data">yb</span>.to(device)                   <span class="k-dim"># every batch</span>
+    ...</code></pre>
+  <div class="grid">
+    <div class="card"><h4>The hop costs time</h4><p>Each <code>.to(device)</code> and each <code>.item()</code> is a round trip. Move whole batches, not single samples. For a model as small as this one the CPU can even win: the hop costs more than the math.</p></div>
+    <div class="card"><h4>The reference GPU</h4><p>This course uses an RTX 3080 (10 GB, ~9.6 GB usable) as its reference GPU. <code>nvidia-smi</code> shows it with 10 GB of VRAM, the driver version, and which process uses how much memory. Run <code>watch -n 1 nvidia-smi</code> in a second terminal while you train.</p></div>
+    <div class="card"><h4>CUDA out of memory</h4><p>VRAM holds the knobs, the batch, and every intermediate result of the forward pass (kept for backward). Too much → <code>torch.OutOfMemoryError: CUDA out of memory</code>. First fix: a smaller <code>batch_size</code>. Then <code>no_grad()</code> for validation.</p></div>
+  </div>
+  <div class="callout why">
+    <strong>DevOps twin: a remote worker</strong>
+    The GPU is a very fast worker on another host with its own RAM. Calls are cheap when you batch them and expensive when you are chatty.
+    <code>loss.item()</code> is a blocking call that waits for the worker to finish. An out-of-memory error is the worker's OOM kill, not your PC's RAM.
+  </div>
+
+  <!-- ─────────────────────────────── 10. Common bugs -->
+  <h2>10. Common bugs: the checklist</h2>
+  <p>Most of these give no error. The loss just looks wrong.</p>
+  <div class="table-scroll"><table>
+    <tr><th>Bug</th><th>What you see</th><th>Fix</th></tr>
+    <tr><td>🐛 forgot <code>zero_grad()</code></td><td>loss jumps around or explodes; no error</td><td><code>optimizer.zero_grad()</code> before every <code>backward()</code> (<a href="#one-batch-11">section 9, step 11</a>)</td></tr>
+    <tr><td>🐛 forgot <code>model.eval()</code></td><td>validation numbers are noisy or change between two identical runs (with Dropout / BatchNorm)</td><td><code>model.eval()</code> + <code>torch.no_grad()</code> to validate, <code>model.train()</code> after</td></tr>
+    <tr><td>🐛 shape mismatch</td><td><code>mat1 and mat2 shapes cannot be multiplied</code>. Or silent: <code>yb</code> [8] against <code>logits</code> [8, 1] can broadcast to [8, 8] in your own math.</td><td><code>print(xb.shape, yb.shape, logits.shape)</code> once. Make <code>yb</code> [B, 1] float.</td></tr>
+    <tr><td>🐛 wrong device</td><td><code>Expected all tensors to be on the same device, but found at least two devices, cuda:0 and cpu!</code></td><td><code>.to(device)</code> on the model <b>and</b> on every batch (<a href="#one-batch-9">section 9, step 9</a>)</td></tr>
+    <tr><td>🐛 loss not decreasing</td><td>flat from the first step, often at ln(classes): 0.69 for 2 classes</td><td>see the list below</td></tr>
+    <tr><td>🐛 forgot <code>.item()</code></td><td>memory grows every step: you stored the loss tensor with its whole graph</td><td>log <code>loss.item()</code>, not <code>loss</code></td></tr>
+  </table></div>
+  <div class="callout">
+    <strong>Loss not decreasing? Check in this order</strong>
+    <ol>
+      <li><b>Is the optimizer wired to the model?</b> It must get <code>model.parameters()</code> of the model you train.</li>
+      <li><b>Learning rate.</b> Too small = flat line. Too big = jumps or nan. Try ×10 and ÷10 (00-02).</li>
+      <li><b>Loss and output match?</b> <code>BCEWithLogitsLoss</code> wants raw logits, not sigmoid outputs. Labels float, shape [B, 1].</li>
+      <li><b>Can it overfit 8 samples?</b> Train on one tiny batch only. The loss must go to ≈ 0. If not, the bug is in the model or the loop, not in the data size.</li>
+      <li><b>Wait.</b> Section 5 sat at 0.69 for many epochs before it dropped. A plateau is not always a bug (02-03).</li>
+    </ol>
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>PyTorch</b> = NumPy-like tensors + <b>autograd</b> (the backward pass of 03-04, written for you) + GPU + ready-made layers and optimizers.</li>
+      <li>A <b>tensor</b> has a <code>shape</code>, a <code>dtype</code> (float32 for knobs and inputs), a <code>device</code> (cpu / cuda) and <code>requires_grad</code>.</li>
+      <li><code><span class="s-loss">loss</span>.<span class="s-grad">backward()</span></code> fills <span class="s-grad">.grad</span> of every <span class="s-param">knob</span>. Gradients <b>accumulate</b>, so call <code>zero_grad()</code> every step.</li>
+      <li><code>nn.Linear(in, out)</code> = one layer. <code>nn.Sequential</code> = layers in a pipe. <code>nn.Module</code> = anything with knobs and a <code>forward</code>.</li>
+      <li>The loop: <b>for epoch → for batch → forward → loss → zero_grad → backward → step → log</b>. It is the same for every model.</li>
+      <li><code>DataLoader</code> shuffles and cuts batches. <code>batch_size</code> is <span class="s-neutral">B</span> of 02-03.</li>
+      <li>Validate with <code>model.eval()</code> + <code>torch.no_grad()</code>. Keep the checkpoint with the best <span class="s-val">validation loss</span>.</li>
+      <li><code>state_dict</code> = the numbers = your build artifact. Loading needs the same architecture in code.</li>
+      <li><code>.to(device)</code>: the model once, every batch each step. The hop over PCIe costs time; VRAM is limited.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/03-05_training_loop_in_pytorch.py</code></strong><br>
+    You make tensors, check autograd against the formula, trigger the zero_grad bug, write the training loop for a 2-8-1 MLP on 200 noisy-XOR points (bigger than the page's demo), and save + load a checkpoint. It picks CPU or your GPU by itself. PyTorch setup: <code>labs/README.md</code>.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="03-04-backpropagation.html"><small>◀ Previous</small>03-04 · Backpropagation</a>
+    <a class="next" href="../04-tokens-and-embeddings/04-01-tokenization.html"><small>Next ▶</small>04-01 · Tokens</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, clamp, fmt, num, svg, el, rng, shuffled, player, pressOne } = AiLab;
+
+  /* A number that is always safe to show: huge or broken values become text. */
+  const show = (v, d = 2) => (!Number.isFinite(v) ? "overflow" : Math.abs(v) >= 100 ? (v < 0 ? "−" : "") + "99+" : fmt(v, d));
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  /* formula explainers (end of this script) and the live widget numbers they read */
+  const EX = {}, LIVE = {};
+  const refresh = (...names) => names.forEach((name) => { if (EX[name]) EX[name].refresh(); });
+
+  /* ── The simulation: the same math PyTorch runs, in plain JS ──
+     Data: noisy XOR. Model: 2 → 4 (tanh) → 1 logit. Loss: binary cross-entropy on the logit (BCEWithLogitsLoss).
+     Knob order in one flat array: W1 (4×2), b1 (4), W2 (1×4), b2 (1) = 17 numbers. */
+  const H = 4, NP = 3 * H + H + 1;
+  function makeData(n, seed) {
+    const r = rng(seed), points = [];
+    for (let i = 0; i < n; i += 1) {
+      const cx = i % 2, cy = (i >> 1) % 2;
+      points.push({ x: [cx + r.normal() * 0.17, cy + r.normal() * 0.17], y: cx ^ cy });
+    }
+    return points;
+  }
+  /* nn.Linear's default start: uniform in ±1/√(inputs) */
+  function initKnobs(seed) {
+    const r = rng(seed), p = [];
+    for (let i = 0; i < 3 * H; i += 1) p.push((r() * 2 - 1) / Math.sqrt(2));
+    for (let i = 0; i < H + 1; i += 1) p.push((r() * 2 - 1) / Math.sqrt(H));
+    return p;
+  }
+  const sigmoid = (z) => 1 / (1 + Math.exp(-z));
+  function forward(p, x) {
+    const h = [];
+    let z = p[4 * H];
+    for (let j = 0; j < H; j += 1) {
+      h.push(Math.tanh(p[2 * j] * x[0] + p[2 * j + 1] * x[1] + p[2 * H + j]));
+      z += p[3 * H + j] * h[j];
+    }
+    return { h, z };
+  }
+  /* mean loss + accuracy over a list of points; withGrad = true also gives the gradient of every knob (backprop, 03-04) */
+  function lossAndGrad(p, batch, withGrad) {
+    const g = new Array(NP).fill(0);
+    let loss = 0, right = 0;
+    for (const s of batch) {
+      const { h, z } = forward(p, s.x);
+      loss += Math.log(1 + Math.exp(-Math.abs(z))) + Math.max(z, 0) - s.y * z;
+      right += (z > 0 ? 1 : 0) === s.y ? 1 : 0;
+      if (!withGrad) continue;
+      const dz = (sigmoid(z) - s.y) / batch.length;
+      g[4 * H] += dz;
+      for (let j = 0; j < H; j += 1) {
+        g[3 * H + j] += dz * h[j];
+        const dh = dz * p[3 * H + j] * (1 - h[j] * h[j]);
+        g[2 * j] += dh * s.x[0]; g[2 * j + 1] += dh * s.x[1]; g[2 * H + j] += dh;
+      }
+    }
+    return { loss: loss / batch.length, acc: right / batch.length, grad: g };
+  }
+  const TRAIN = makeData(48, 11), VAL = makeData(24, 12);
+  const BATCH = 8, LR = 0.5, SEED = 1, PER_EPOCH = TRAIN.length / BATCH;
+
+  /* 17 cells in 4 groups, named like the state_dict. Returns set(values). */
+  function knobView(container, scale) {
+    const groups = [["0.weight [4, 2]", 2, 0, 8], ["0.bias [4]", 1, 8, 4], ["2.weight [1, 4]", 4, 12, 4], ["2.bias [1]", 1, 16, 1]];
+    const cells = [];
+    for (const [name, cols, from, count] of groups) {
+      const group = el("div", "kgroup", `<small>${name}</small><div class="kcells" style="--cols:${cols}"></div>`);
+      for (let i = 0; i < count; i += 1) cells[from + i] = group.lastChild.appendChild(el("i"));
+      container.appendChild(group);
+    }
+    return (values) => values.forEach((v, i) => {
+      cells[i].textContent = show(v);
+      cells[i].style.setProperty("--a", Math.round(clamp(Math.abs(v) / scale, 0, 1) * 60));
+    });
+  }
+
+  /* ── 1. NumPy next to PyTorch ── */
+  {
+    const box = $("vs"), status = $("vs-status");
+    const NOTES = [
+      "Create the knobs. NumPy: you make every array. PyTorch: each nn.Linear makes its own weight and bias.",
+      "Forward pass. Calling model(X) runs the layers in order. (The sigmoid moved into the loss.)",
+      "Loss. loss_fn = nn.BCEWithLogitsLoss(): sigmoid + cross-entropy in one call.",
+      "Backward pass. Six hand-derived lines → loss.backward(). Autograd applies the chain rule for you.",
+      "Update. One line per knob → optimizer.step() updates every knob it was given.",
+    ];
+    let timer = 0, at = -1;
+    function select(g) {
+      at = g;
+      box.classList.toggle("dim", g >= 0);
+      box.querySelectorAll(".grp").forEach((node) => node.classList.toggle("on", Number(node.dataset.g) === g));
+      status.className = g >= 0 ? "status" : "status muted";
+      status.textContent = g >= 0 ? NOTES[g] : "By hand: 15 lines, 6 of them derivatives you must get right. PyTorch: 8 lines, 0 derivatives.";
+    }
+    const stop = () => { clearInterval(timer); timer = 0; $("vs-play").textContent = "▶ Walk through"; };
+    box.querySelectorAll(".grp").forEach((node) => node.addEventListener("click", () => { stop(); select(Number(node.dataset.g)); }));
+    $("vs-play").addEventListener("click", () => {
+      if (timer) { stop(); return; }
+      select(0); $("vs-play").textContent = "❚❚ Pause";
+      timer = setInterval(() => { if (at >= NOTES.length - 1) { stop(); return; } select(at + 1); }, 2400);
+    });
+    $("vs-reset").addEventListener("click", () => { stop(); select(-1); });
+    select(-1);
+  }
+
+  /* ── 2. Tensor passport ── */
+  {
+    const START = { shape: "2,3", dtype: "float32", device: "cpu", rg: "off" };
+    let state = { ...START };
+    const grid = $("t-grid"), out = $("t-out"), status = $("t-status");
+    function render(note) {
+      const dims = state.shape.split(",").map(Number), cols = dims[dims.length - 1], isFloat = state.dtype === "float32";
+      const text = (v) => (isFloat ? `${v}.` : `${v}`);
+      const bad = state.rg === "on" && !isFloat;
+      grid.style.gridTemplateColumns = `repeat(${cols}, auto)`;
+      grid.className = "tgrid" + (state.device === "cpu" ? "" : " cuda") + (state.rg === "on" && !bad ? " grad" : "");
+      grid.innerHTML = [1, 2, 3, 4, 5, 6].map((v) => `<i>${text(v)}</i>`).join("");
+      setHtml("t-shape", `[${dims.join(", ")}]`);
+      $("t-dtype").textContent = `torch.${state.dtype}`;
+      $("t-device").textContent = state.device; $("t-device").className = state.device === "cpu" ? "" : "c-gpu";
+      $("t-rg").textContent = state.rg === "on" && !bad ? "True" : "False"; $("t-rg").className = state.rg === "on" && !bad ? "c-grad" : "";
+      $("t-mem").textContent = `6 × ${isFloat ? 4 : 8} = ${isFloat ? 24 : 48} bytes`;
+      LIVE.tensor = { count: 6, each: isFloat ? 4 : 8 }; refresh("mem");
+      for (const key of ["shape", "dtype", "device", "rg"]) pressOne($(`t-pick-${key}`), "data-v", state[key]);
+      if (bad) {
+        out.className = "out err";
+        out.textContent = "RuntimeError: only Tensors of floating point and complex dtype can require gradients";
+        status.className = "status bad";
+        status.textContent = "A gradient says: move this number by a tiny step. Whole numbers can't. Press .float().";
+        return;
+      }
+      const rows = [];
+      for (let r = 0; r < 6 / cols; r += 1) rows.push(`[${[...Array(cols)].map((_, c) => text(r * cols + c + 1)).join(", ")}]`);
+      const body = dims.length === 1 ? rows[0] : `[${rows.join(",\n        ")}]`;
+      const extra = (state.device === "cpu" ? "" : ", device='cuda:0'") + (state.rg === "on" ? ", requires_grad=True" : "");
+      out.className = "out";
+      out.textContent = `>>> t\ntensor(${body}${extra})`;
+      status.className = "status muted";
+      status.textContent = note || "The numbers never change. Only the passport does.";
+    }
+    const NOTE = {
+      shape: () => "reshape: same numbers, same memory, read in a new grid.",
+      dtype: (v) => (v === "float32" ? "float32: 4 bytes per number. The standard for knobs and inputs." : "int64: 8 bytes per number. Used for class labels and token ids."),
+      device: (v) => (v === "cpu" ? "Back in RAM. NumPy can read it again." : "Copied to the GPU's memory. Math with it now runs on the GPU."),
+      rg: (v) => (v === "on" ? "Autograd now records every operation that uses t, and t gets a .grad slot." : "Plain data: nothing is recorded."),
+    };
+    for (const key of ["shape", "dtype", "device", "rg"]) {
+      $(`t-pick-${key}`).querySelectorAll("button").forEach((button) => button.addEventListener("click", () => {
+        state[key] = button.dataset.v; render(NOTE[key](button.dataset.v));
+      }));
+    }
+    $("t-reset").addEventListener("click", () => { state = { ...START }; render(); });
+    render();
+  }
+
+  /* ── 3. Autograd graph ── */
+  {
+    const node = $("ag-svg"), status = $("ag-status");
+    const X = 2, Y = 5, B = 1;
+    const POS = { w: [70, 60], x: [70, 170], mul: [220, 115], b: [220, 235], add: [370, 115], y: [370, 235], loss: [520, 115] };
+    const EDGES = [["w", "mul"], ["x", "mul"], ["mul", "add"], ["b", "add"], ["add", "loss"], ["y", "loss"]];
+    const KIND = { w: "param", x: "data", b: "param", y: "data", mul: "neutral", add: "pred", loss: "loss" };
+    const NAME = { w: "w", x: "x", b: "b", y: "y", mul: "w·x", add: "ŷ = w·x + b", loss: "loss = (ŷ − y)²" };
+    const edges = {}, circles = {}, values = {}, flows = {};
+    for (const [from, to] of EDGES) {
+      const [x1, y1] = POS[from], [x2, y2] = POS[to];
+      edges[`${from}-${to}`] = svg("line", { class: "ag-edge", x1, y1, x2, y2 }, node);
+    }
+    for (const [key, [cx, cy]] of Object.entries(POS)) {
+      circles[key] = svg("circle", { class: `ag-node c-${KIND[key]}`, cx, cy, r: 30 }, node);
+      values[key] = svg("text", { class: `ag-val c-${KIND[key]}`, x: cx, y: cy + 6 }, node);
+      const below = key === "b" || key === "y" || key === "x";
+      svg("text", { class: "ag-name", x: cx, y: below ? cy + 52 : cy - 40 }, node).textContent = NAME[key];
+    }
+    /* gradient that flows back along an edge: label near the middle of the edge */
+    for (const [key, lx, ly] of [["add-loss", 445, 103], ["mul-add", 295, 103], ["b-add", 318, 190], ["w-mul", 162, 76]]) {
+      flows[key] = svg("text", { class: "ag-flow", x: lx, y: ly }, node);
+    }
+    const slots = {}, slotText = {};
+    for (const [key, sx, sy] of [["w", 118, 24], ["b", 40, 262]]) {
+      slots[key] = svg("rect", { class: "ag-slot", x: sx, y: sy, width: 132, height: 30, rx: 8 }, node);
+      slotText[key] = svg("text", { class: "ag-grad", x: sx + 66, y: sy + 20 }, node);
+    }
+    let w = 3, done = false, gw = 0, gb = 0, passes = 0, token = 0;
+    const yhat = () => w * X + B, lossNow = () => (yhat() - Y) ** 2;
+    function draw(stage) {     /* stage 0 = leaves only, 1 = w·x, 2 = ŷ, 3 = loss */
+      values.w.textContent = num(w); values.x.textContent = X; values.b.textContent = B; values.y.textContent = Y;
+      values.mul.textContent = stage >= 1 ? num(w * X) : "?";
+      values.add.textContent = stage >= 2 ? num(yhat()) : "?";
+      values.loss.textContent = stage >= 3 ? num(lossNow()) : "?";
+      EDGES.forEach(([from, to], i) => edges[`${from}-${to}`].setAttribute("class", "ag-edge" + (stage >= [1, 1, 2, 2, 3, 3][i] ? " fwd" : "")));
+      for (const key of ["mul", "add", "loss"]) circles[key].classList.toggle("lit", stage >= { mul: 1, add: 2, loss: 3 }[key]);
+    }
+    function drawSlots(hit) {
+      slotText.w.textContent = passes ? `w.grad = ${num(gw)}` : "w.grad = None";
+      slotText.b.textContent = passes ? `b.grad = ${num(gb)}` : "b.grad = None";
+      for (const key of ["w", "b"]) {
+        slots[key].classList.toggle("hit", hit === key);
+        slots[key].classList.toggle("bad", passes > 1);
+      }
+    }
+    const clearFlow = () => { Object.values(flows).forEach((t) => t.classList.remove("show")); };
+    const say = (text, cls = "") => { status.className = `status ${cls}`; status.textContent = text; };
+    const wait = (ms, mine) => new Promise((resolve) => setTimeout(() => resolve(mine === token), ms));
+    function buttons() { $("ag-back").disabled = !done; }
+
+    async function runForward() {
+      const mine = ++token;
+      done = false; buttons(); clearFlow(); draw(0);
+      say("Forward: compute, and record each operation in the graph.");
+      for (let stage = 1; stage <= 3; stage += 1) { if (!(await wait(450, mine))) return false; draw(stage); }
+      done = true; buttons();
+      say(`Forward done. ŷ = ${num(yhat())}, loss = ${num(lossNow())}. The graph is ready for backward().`);
+      return true;
+    }
+    async function runBackward() {
+      if (!done) return false;
+      const mine = ++token;
+      done = false; buttons(); clearFlow();          /* PyTorch frees the graph after backward: you need a new forward */
+      const dAdd = 2 * (yhat() - Y), dW = dAdd * X;
+      const back = (key) => edges[key].setAttribute("class", "ag-edge back");
+      say("Backward: start at the loss and walk the graph in reverse.");
+      if (!(await wait(450, mine))) return false;
+      back("add-loss"); flows["add-loss"].textContent = `2(ŷ−y) = ${num(dAdd)}`; flows["add-loss"].classList.add("show");
+      say(`∂loss/∂ŷ = 2(ŷ − y) = ${num(dAdd)}.`);
+      if (!(await wait(900, mine))) return false;
+      back("mul-add"); back("b-add");
+      flows["mul-add"].textContent = `×1 = ${num(dAdd)}`; flows["mul-add"].classList.add("show");
+      flows["b-add"].textContent = `×1 = ${num(dAdd)}`; flows["b-add"].classList.add("show");
+      passes += 1; gb += dAdd; drawSlots("b");
+      say(`A "+" passes the gradient on unchanged. b.grad += ${num(dAdd)}.`);
+      if (!(await wait(900, mine))) return false;
+      back("w-mul"); flows["w-mul"].textContent = `×x = ${num(dW)}`; flows["w-mul"].classList.add("show");
+      gw += dW; drawSlots("w");
+      if (!(await wait(500, mine))) return false;
+      drawSlots();
+      if (passes > 1) say(`🐛 ${passes} backward passes without zero_grad: w.grad = ${num(gw)}, but the true gradient is ${num(dW)}. The step would be ${passes}× too big.`, "bad");
+      else say(`A "×" multiplies by the other input (x = ${X}). w.grad = ${num(gw)}, b.grad = ${num(gb)}. The graph is used up: run forward again for the next pass.`, "good");
+      return true;
+    }
+    function reset(keepW) {
+      token += 1; done = false; gw = gb = 0; passes = 0;
+      if (!keepW) { w = 3; slider.reset(); }
+      clearFlow(); draw(0); drawSlots(); buttons();
+      say("Leaves: x, y are data. w, b are knobs with requires_grad=True. Press ① forward.", "muted");
+      LIVE.ag = { w, x: X, y: Y, b: B }; refresh("ag");
+    }
+    const slider = AiLab.slider($("ag-w"), { symbol: "w", label: "the knob", kind: "param", min: -1, max: 5, step: 0.5, value: 3,
+      format: (v) => num(v), onInput: (v) => { w = v; reset(true); } });
+    $("ag-fwd").addEventListener("click", runForward);
+    $("ag-back").addEventListener("click", runBackward);
+    $("ag-zero").addEventListener("click", () => {
+      token += 1; gw = gb = 0; passes = 0; clearFlow(); draw(done ? 3 : 0); drawSlots(); buttons();
+      say("zero_grad(): every .grad slot is cleared (PyTorch sets it back to None, which counts as 0). The next backward starts clean.", "muted");
+    });
+    $("ag-replay").addEventListener("click", async () => { reset(true); if (await runForward()) runBackward(); });
+    $("ag-reset").addEventListener("click", () => reset(false));
+    reset(false);
+  }
+
+  /* ── 4. Layer diagram ── */
+  {
+    const node = $("nn-svg"), status = $("nn-status");
+    const IN = [[90, 105], [90, 195]], HID = [[300, 45], [300, 115], [300, 185], [300, 255]], OUT = [[510, 150]];
+    for (const [x1, y1] of IN) for (const [x2, y2] of HID) svg("line", { class: "nn-edge", "data-part": "l0", x1, y1, x2, y2 }, node);
+    for (const [x1, y1] of HID) for (const [x2, y2] of OUT) svg("line", { class: "nn-edge", "data-part": "l2", x1, y1, x2, y2 }, node);
+    for (const [cx, cy] of IN) svg("circle", { class: "nn-node nn-in", cx, cy, r: 20 }, node);
+    for (const [cx, cy] of HID) {
+      svg("circle", { class: "nn-node nn-hid", "data-part": "act", cx, cy, r: 20 }, node);
+      svg("circle", { class: "nn-bias", "data-part": "l0", cx: cx - 20, cy: cy - 20, r: 6 }, node);
+    }
+    for (const [cx, cy] of OUT) {
+      svg("circle", { class: "nn-node nn-out", cx, cy, r: 20 }, node);
+      svg("circle", { class: "nn-bias", "data-part": "l2", cx: cx - 20, cy: cy - 20, r: 6 }, node);
+    }
+    const tag = (x, text) => { svg("text", { class: "nn-tag", x, y: 292 }, node).textContent = text; };
+    tag(90, "x"); tag(300, "hidden"); tag(510, "logit");
+    const shapes = [[90, "[8, 2]"], [195, "[8, 4]"], [405, "[8, 4]"], [510, "[8, 1]"]].map(([x, text]) => {
+      const t = svg("text", { class: "nn-shape", x, y: 22 }, node); t.textContent = text; return t;
+    });
+    const INFO = {
+      all: "The whole model: 3 parts in a pipe. Knobs: 8 + 4 + 4 + 1 = 17. Lines = weights, orange dots = biases.",
+      l0: "nn.Linear(2, 4): weight [4, 2] = 8 lines, bias [4] = 4 dots. 12 knobs. Turns a batch [8, 2] into [8, 4].",
+      act: "nn.Tanh(): squashes each of the 4 numbers into −1 … 1 (03-02). No knobs. Shape stays [8, 4].",
+      l2: "nn.Linear(4, 1): weight [1, 4] = 4 lines, bias [1] = 1 dot. 5 knobs. [8, 4] → [8, 1]: one logit per point.",
+    };
+    const SHAPES_ON = { all: [0, 3], l0: [0, 1], act: [1, 2], l2: [2, 3] };
+    let timer = 0;
+    function select(part) {
+      node.classList.toggle("sel", part !== "all");
+      node.querySelectorAll("[data-part]").forEach((item) => item.classList.toggle("on", item.dataset.part === part));
+      shapes.forEach((t, i) => { t.style.opacity = part === "all" ? (i === 0 || i === 3 ? 1 : 0.35) : SHAPES_ON[part].includes(i) ? 1 : 0.2; });
+      pressOne($("nn-pick"), "data-part", part);
+      status.textContent = INFO[part];
+    }
+    const stop = () => { clearInterval(timer); timer = 0; $("nn-play").textContent = "▶ Forward pass: follow the shape"; };
+    $("nn-pick").querySelectorAll("button").forEach((button) => button.addEventListener("click", () => { stop(); select(button.dataset.part); }));
+    $("nn-play").addEventListener("click", () => {
+      if (timer) { stop(); return; }
+      const order = ["l0", "act", "l2", "all"]; let at = 0;
+      select(order[0]); $("nn-play").textContent = "❚❚ Pause";
+      timer = setInterval(() => { at += 1; select(order[at]); if (at === order.length - 1) stop(); }, 1700);
+    });
+    $("nn-reset").addEventListener("click", () => { stop(); select("all"); });
+    select("all");
+  }
+
+  /* ── 5. The loop ── */
+  {
+    const EPOCHS = 40, STEPS = EPOCHS * PER_EPOCH, Y_MAX = 1.5;
+    const WIN = { min: -0.5, max: 1.5 }, MAP = { x0: 44, y0: 8, size: 206 };
+    const mapNode = $("loop-map"), status = $("loop-status");
+    const mx = (v) => MAP.x0 + (v - WIN.min) / (WIN.max - WIN.min) * MAP.size;
+    const my = (v) => MAP.y0 + MAP.size - (v - WIN.min) / (WIN.max - WIN.min) * MAP.size;
+    const image = svg("image", { x: MAP.x0, y: MAP.y0, width: MAP.size, height: MAP.size, preserveAspectRatio: "none" }, mapNode);
+    svg("rect", { class: "axis", x: MAP.x0, y: MAP.y0, width: MAP.size, height: MAP.size }, mapNode);
+    for (const v of [0, 1]) {
+      svg("text", { class: "tick", x: mx(v), y: MAP.y0 + MAP.size + 16, "text-anchor": "middle" }, mapNode).textContent = v;
+      svg("text", { class: "tick", x: MAP.x0 - 7, y: my(v) + 4, "text-anchor": "end" }, mapNode).textContent = v;
+    }
+    svg("text", { class: "axis-label", x: mx(0.5), y: MAP.y0 + MAP.size + 32, "text-anchor": "middle" }, mapNode).textContent = "x₁";
+    svg("text", { class: "axis-label", x: 14, y: my(0.5) + 4, "text-anchor": "middle" }, mapNode).textContent = "x₂";
+    const dots = TRAIN.map((s) => svg("circle", { class: "map-pt" + (s.y ? " one" : ""), cx: mx(s.x[0]), cy: my(s.x[1]), r: s.y ? 4.6 : 5.2 }, mapNode));
+    const canvas = document.createElement("canvas"); canvas.width = canvas.height = 40;
+    const ctx = canvas.getContext("2d"), pixels = ctx.createImageData(40, 40);
+    function paint(p) {
+      for (let row = 0; row < 40; row += 1) for (let col = 0; col < 40; col += 1) {
+        const x = WIN.min + (col + 0.5) / 40 * 2, y = WIN.max - (row + 0.5) / 40 * 2;
+        const t = sigmoid(forward(p, [x, y]).z) * 0.55, k = (row * 40 + col) * 4;
+        pixels.data[k] = 10 + (63 - 10) * t; pixels.data[k + 1] = 14 + (185 - 14) * t; pixels.data[k + 2] = 18 + (80 - 18) * t; pixels.data[k + 3] = 255;
+      }
+      ctx.putImageData(pixels, 0, 0);
+      image.setAttribute("href", canvas.toDataURL());
+    }
+    const plot = AiLab.plot($("loop-chart"), { xMin: 0, xMax: STEPS, yMin: 0, yMax: Y_MAX,
+      xTicks: [0, { at: 60, label: "10" }, { at: 120, label: "20" }, { at: 180, label: "30" }, { at: 240, label: "40" }], yTicks: [0, 0.5, 1, 1.5],
+      xLabel: "epoch", yLabel: "batch loss", pad: { bottom: 44, left: 58 } });
+    svg("line", { class: "now-line", x1: plot.x(0), x2: plot.x(STEPS), y1: plot.y(Math.LN2), y2: plot.y(Math.LN2) }, plot.layer);
+    svg("text", { class: "tick", x: plot.x(STEPS) - 4, y: plot.y(Math.LN2) - 5, "text-anchor": "end" }, plot.layer).textContent = "coin flip 0.69";
+    /* the correct run (same start, same shuffles), drawn in white over the buggy one */
+    const REF = (() => {
+      let q = initKnobs(SEED);
+      const r = rng(SEED + 100), out = [];
+      for (let e = 0; e < EPOCHS; e += 1) {
+        const order = shuffled(TRAIN.length, r);
+        for (let s = 0; s < TRAIN.length; s += BATCH) {
+          const step = lossAndGrad(q, order.slice(s, s + BATCH).map((i) => TRAIN[i]), true);
+          out.push(step.loss); q = q.map((v, i) => v - LR * step.grad[i]);
+        }
+      }
+      return out.map((v, i) => `${plot.x(i + 1)},${plot.y(Math.min(v, Y_MAX))}`).join(" ");
+    })();
+    const line = svg("polyline", { class: "loss-line" }, plot.layer);
+    const refLine = svg("polyline", { class: "loss-line loss-ref" }, plot.layer);
+    const setKnobs = knobView($("loop-knobs"), 4), setGrads = knobView($("loop-grads"), 0.4);
+    const lines = [...$("loop-code").querySelectorAll(".ln")], chips = $("loop-batches");
+
+    let p, g, epoch, bi, at, order, random, batch, result, hist, log, bug = false, finished, note, flash;
+    function reset() {
+      playLines.stop(); playFast.stop();
+      p = initKnobs(SEED); g = new Array(NP).fill(0); random = rng(SEED + 100);
+      epoch = 0; bi = -1; at = -1; batch = []; result = { loss: 0, acc: 0 }; hist = []; log = []; finished = false; flash = "";
+      LIVE.fwd = LIVE.stepped = null;
+      note = bug ? "🐛 zero_grad() is deleted. Press Train fast and watch the loss." : "Press Next line: one line of code per click.";
+      render();
+    }
+    /* Run the next line of the loop. Returns the line number, or −1 when training is over. */
+    function next() {
+      if (finished) return -1;
+      at = at === -1 ? 0 : at === 6 ? (bi < PER_EPOCH - 1 ? 1 : 7) : at === 7 ? 0 : at + 1;
+      if (at === 4 && bug) at = 5;
+      flash = "";
+      if (at === 0) {
+        if (hist.length) epoch += 1;
+        order = shuffled(TRAIN.length, random); bi = -1; batch = [];
+        note = `Epoch ${epoch}: the DataLoader shuffles the 48 points into 6 new batches.`;
+      } else if (at === 1) {
+        bi += 1; batch = order.slice(bi * BATCH, (bi + 1) * BATCH);
+        note = `Batch ${bi + 1} of 6: xb.shape = [8, 2], yb.shape = [8, 1].`;
+      } else if (at === 2) {
+        result = lossAndGrad(p, batch.map((i) => TRAIN[i]), true);
+        LIVE.fwd = { p, points: batch.map((i) => TRAIN[i]) };   // the knobs and the batch that made this loss
+        note = `Forward: 8 points go through the model. logits.shape = [8, 1]. ${Math.round(result.acc * 8)} of 8 are on the right side.`;
+      } else if (at === 3) {
+        hist.push(result.loss);
+        note = `Loss of this batch: ${show(result.loss, 3)}. One number, and it remembers the graph that made it.`;
+      } else if (at === 4) {
+        g = new Array(NP).fill(0); flash = "g";
+        note = "zero_grad: all 17 .grad slots are wiped.";
+      } else if (at === 5) {
+        g = g.map((v, i) => v + result.grad[i]); flash = "g";
+        note = bug ? "🐛 backward ADDS this batch's gradients to the old ones. Nothing wiped them." : "backward: autograd fills all 17 .grad slots.";
+      } else if (at === 6) {
+        LIVE.stepped = { p, g };                                // the knobs just before this step, and the .grad it used
+        p = p.map((v, i) => v - LR * g[i]); flash = "p";
+        note = "step: every knob moves by −lr · its .grad. The green region shifts a little.";
+      } else {
+        log.push(`${String(epoch).padStart(2)}  ${show(result.loss, 4)}`);
+        note = `Epoch ${epoch} done: 6 steps. print() logs the last batch loss.`;
+        if (epoch === EPOCHS - 1) {
+          finished = true;
+          const all = lossAndGrad(p, TRAIN);
+          note = bug ? `🐛 Done: train loss ${show(all.loss, 3)}, accuracy ${pct(all.acc)}. That reads as fine. The chart says no: the loss never settles; on a harder problem accuracy collapses too.`
+            : `Done: 40 epochs = 240 steps. Train loss ${show(all.loss, 3)}, accuracy ${pct(all.acc)}.`;
+        }
+      }
+      return at;
+    }
+    function render() {
+      lines.forEach((node, i) => { node.classList.toggle("on", i === at); node.classList.toggle("skip", i === 4 && bug); });
+      status.className = "status" + (finished ? (bug ? " bad" : " good") : at === -1 ? " muted" : "");
+      status.textContent = note;
+      chips.innerHTML = [...Array(PER_EPOCH)].map((_, i) =>
+        `<span class="bchip${at >= 1 && i === bi && at !== 7 ? " on" : i < bi || at === 7 ? " done" : ""}">batch ${i + 1}</span>`).join("");
+      const now = new Set(at >= 1 && at <= 6 ? batch : []);
+      dots.forEach((dot, i) => dot.classList.toggle("now", now.has(i)));
+      setText("loop-epoch", `${epoch} / ${EPOCHS - 1}`); setText("loop-step", `${hist.length} / ${STEPS}`);
+      setText("loop-loss", hist.length ? show(hist[hist.length - 1], 3) : "–");
+      setText("loop-acc", pct(lossAndGrad(p, TRAIN).acc));
+      setKnobs(p); setGrads(g);
+      $("loop-knobs").classList.toggle("flash", flash === "p"); $("loop-grads").classList.toggle("flash", flash === "g");
+      line.setAttribute("points", hist.map((v, i) => `${plot.x(i + 1)},${plot.y(Number.isFinite(v) ? Math.min(v, Y_MAX) : Y_MAX)}`).join(" "));
+      refLine.setAttribute("points", bug ? REF : "");
+      $("loop-chart-stage").classList.toggle("bugged", bug);
+      setHtml("loop-chart-cap", bug ? '🐛 <span class="s-loss">red</span> = without zero_grad: it jumps and never settles · white = the correct run'
+        : '<span class="s-loss">loss</span> of every batch. It should fall and then stay low.');
+      $("loop-log").textContent = "epoch  loss\n" + (log.length ? log.slice(-3).map((row) => `   ${row}`).join("\n") : "   (nothing printed yet)");
+      paint(p);
+      $("loop-next").disabled = finished;
+      $("loop-bug").setAttribute("aria-pressed", bug);
+      $("loop-bug").textContent = bug ? "🐛 zero_grad() deleted · put it back" : "🐛 delete zero_grad()";
+      LIVE.loop = { p, g, at }; refresh("bce", "step");
+    }
+    const playLines = player($("loop-play"), "▶ Play lines", () => { const ok = next() !== -1; render(); return ok && !finished; }, 650);
+    const playFast = player($("loop-fast"), "▶▶ Train fast", () => {
+      let ln = next();
+      while (ln !== -1 && ln !== 6) ln = next();                       /* finish this batch */
+      if (ln === 6 && bi === PER_EPOCH - 1) next();                    /* end of epoch: also run the print line */
+      render();
+      return !finished;
+    }, 35);
+    $("loop-next").addEventListener("click", () => { playLines.stop(); playFast.stop(); next(); render(); });
+    $("loop-play").addEventListener("click", () => { if (playLines.running) { playLines.stop(); return; } playFast.stop(); if (finished) reset(); playLines.start(); });
+    $("loop-fast").addEventListener("click", () => { if (playFast.running) { playFast.stop(); return; } playLines.stop(); if (finished) reset(); playFast.start(); });
+    $("loop-reset").addEventListener("click", reset);
+    $("loop-bug").addEventListener("click", () => { bug = !bug; reset(); });
+    reset();
+  }
+
+  /* ── 6. DataLoader ── */
+  {
+    const N = 12, row = $("dl-row"), status = $("dl-status");
+    let shuffle = true, epoch = 0, random = rng(5), order;
+    const deal = () => { order = shuffle ? shuffled(N, random) : [...Array(N).keys()]; };
+    function render(note) {
+      const B = size.value, count = Math.ceil(N / B), last = N - (count - 1) * B;
+      row.innerHTML = "";
+      for (let s = 0; s < N; s += B) {
+        const group = el("div", "q-batch");
+        for (const i of order.slice(s, s + B)) group.appendChild(el("div", "q-tile", String(i)));
+        row.appendChild(group);
+      }
+      setText("dl-code-b", B); setText("dl-code-s", shuffle ? "True" : "False");
+      setText("dl-len", count); setText("dl-shape", `[${B}, 2]`); setText("dl-last", `[${last}, 2]`); setText("dl-epoch", epoch);
+      $("dl-shuffle").setAttribute("aria-pressed", shuffle); $("dl-shuffle").textContent = shuffle ? "shuffle=True" : "shuffle=False";
+      status.textContent = note || (last < B ? `12 is not a multiple of ${B}: the last batch has only ${last}. Your code must not assume a fixed batch size.`
+        : `${count} batch${count === 1 ? "" : "es"} of ${B} = ${count} step${count === 1 ? "" : "s"} per epoch.`);
+    }
+    const size = AiLab.slider($("dl-size"), { symbol: "", label: "batch_size", kind: "neutral", min: 1, max: 12, step: 1, value: 4,
+      format: (v) => String(v), onInput: () => render() });
+    $("dl-next").addEventListener("click", () => {
+      epoch += 1; deal();
+      render(shuffle ? `Epoch ${epoch}: a new order, so the batches are new. Every sample still appears exactly once.` : `Epoch ${epoch}: the same batches again, in the same order.`);
+    });
+    $("dl-shuffle").addEventListener("click", () => { shuffle = !shuffle; deal(); render(); });
+    $("dl-reset").addEventListener("click", () => { shuffle = true; epoch = 0; random = rng(5); size.reset(); deal(); render(); });
+    deal(); render();
+  }
+
+  /* ── 7. Validation curves: a real 150-epoch run of the same model, same seed as section 5 ── */
+  const RUN = (() => {
+    const EPOCHS = 150, random = rng(SEED + 100);
+    let p = initKnobs(SEED);
+    const measure = () => ({ train: lossAndGrad(p, TRAIN).loss, val: lossAndGrad(p, VAL).loss, acc: lossAndGrad(p, VAL).acc });
+    const rows = [measure()];
+    let best = { epoch: 0, val: rows[0].val, knobs: p };
+    for (let epoch = 1; epoch <= EPOCHS; epoch += 1) {
+      const order = shuffled(TRAIN.length, random);
+      for (let s = 0; s < TRAIN.length; s += BATCH) {
+        const { grad } = lossAndGrad(p, order.slice(s, s + BATCH).map((i) => TRAIN[i]), true);
+        p = p.map((v, i) => v - LR * grad[i]);
+      }
+      rows.push(measure());
+      if (rows[epoch].val < best.val) best = { epoch, val: rows[epoch].val, knobs: p };
+    }
+    return { EPOCHS, rows, best };
+  })();
+  {
+    const { EPOCHS, rows, best } = RUN, status = $("val-status");
+    const plot = AiLab.plot($("val-svg"), { xMin: 0, xMax: EPOCHS, yMin: 0, yMax: 0.8, xTicks: [0, 25, 50, 75, 100, 125, 150], yTicks: [0, 0.2, 0.4, 0.6, 0.8],
+      xLabel: "epochs trained", yLabel: "loss" });
+    const trainLine = svg("polyline", { class: "loss-line loss-train" }, plot.layer);
+    const valLine = svg("polyline", { class: "loss-line loss-val" }, plot.layer);
+    const ring = svg("circle", { class: "best-ring", r: 8 }, plot.layer);
+    let shown = EPOCHS;
+    function render() {
+      const part = (key) => rows.slice(0, shown + 1).map((r, t) => `${plot.x(t)},${plot.y(Math.min(r[key], 0.8))}`).join(" ");
+      trainLine.setAttribute("points", part("train")); valLine.setAttribute("points", part("val"));
+      let bestSoFar = 0;
+      for (let t = 1; t <= shown; t += 1) if (rows[t].val < rows[bestSoFar].val) bestSoFar = t;
+      ring.setAttribute("cx", plot.x(bestSoFar)); ring.setAttribute("cy", plot.y(Math.min(rows[bestSoFar].val, 0.8)));
+      const r = rows[shown];
+      setText("val-epoch", shown); setText("val-train", fmt(r.train, 3)); setText("val-val", fmt(r.val, 3));
+      setText("val-acc", pct(r.acc)); setText("val-best", bestSoFar);
+      const done = shown >= EPOCHS;
+      status.className = "status " + (done ? "good" : "muted");
+      status.textContent = !done ? (bestSoFar === shown ? `Epoch ${shown}: new best validation loss → torch.save(...)` : `Epoch ${shown}: no new best. best.pt stays at epoch ${bestSoFar}.`)
+        : `Best validation loss ${fmt(best.val, 3)} at epoch ${best.epoch}. After that the training loss still fell from ${fmt(rows[best.epoch].train, 3)} to ${fmt(r.train, 3)}, the validation loss did not improve (${fmt(r.val, 3)}).`;
+    }
+    const play = player($("val-run"), "↻ Replay", () => { shown += 1; render(); return shown < EPOCHS; }, 40);
+    $("val-run").addEventListener("click", () => { if (play.running) { play.stop(); shown = EPOCHS; render(); return; } shown = 0; render(); play.start(); });
+    $("val-reset").addEventListener("click", () => { play.stop(); shown = EPOCHS; render(); });
+    render();
+  }
+
+  /* ── 8. Checkpoint ── */
+  {
+    const status = $("ck-status"), setKnobs = knobView($("ck-knobs"), 4);
+    let model, file, fresh = 0, born;
+    function render(note, cls = "muted") {
+      setKnobs(model);
+      setText("ck-title", born ? `new model #${born} in RAM` : "trained model in RAM");
+      setText("ck-acc", pct(lossAndGrad(model, VAL).acc));
+      $("ck-file").textContent = file
+        ? `"0.weight": tensor [4, 2]\n"0.bias":   tensor [4]\n"2.weight": tensor [1, 4]\n"2.bias":   tensor [1]\n17 float32 numbers`
+        : "(no file yet)";
+      status.className = `status ${cls}`; status.textContent = note;
+    }
+    function reset() {
+      model = RUN.best.knobs; file = 0; born = 0;
+      render(`This is the model from section 7 at its best epoch (${RUN.best.epoch}). It exists only in RAM.`);
+    }
+    $("ck-save").addEventListener("click", () => { file = [...model]; render("Saved: 4 named tensors, 17 numbers. The file knows nothing about layers or tanh.", "good"); });
+    $("ck-kill").addEventListener("click", () => {
+      fresh += 1; born = fresh; model = initKnobs(900 + fresh);
+      render(file ? "New process, new model: random knobs. The file on disk survived." : "New process, new model: random knobs. Nothing was saved, so the training is lost.", file ? "slow" : "bad");
+    });
+    $("ck-load").addEventListener("click", () => {
+      if (!file) { render("FileNotFoundError: [Errno 2] No such file or directory: 'best.pt'", "bad"); return; }
+      model = [...file];
+      render("Loaded: every tensor is copied into the knob with the same name. Same numbers, same predictions.", "good");
+    });
+    $("ck-reset").addEventListener("click", reset);
+    reset();
+  }
+
+  /* ── Formula explainers ("👁 See it" under a formula). Data only: the spec format is in the assets/lab.js header.
+   *    They read the widgets' live numbers from LIVE (filled by the render functions above). ── */
+  {
+    const frac = (a, b, cls = "") => `<span class="frac ${cls}"><span>${a}</span><span>${b}</span></span>`;
+    const SYM = {
+      w: `<span class="s-param">w</span>`, b: `<span class="s-param">b</span>`, x: `<span class="s-data">x</span>`, y: `<span class="s-data">y</span>`, yh: `<span class="s-pred">ŷ</span>`,
+      z: `<span class="s-pred">z</span>`, p: `<span class="s-pred">p</span>`, loss: `<span class="s-loss">loss</span>`, eta: `<span class="s-grad">η</span>`, grad: `<span class="s-grad">w.grad</span>`,
+      N: `<span class="s-neutral">N</span>`, each: `<span class="s-neutral">bytes per number</span>`, k: `<span class="s-neutral">1024³</span>`,
+    };
+    SYM.dw = `<span class="s-grad">∂loss/∂w</span>`;
+    SYM.db = `<span class="s-grad">∂loss/∂b</span>`;
+    SYM.up = `2(${SYM.yh} − ${SYM.y})`;
+    const M01_4 = `<a href="../01-math-toolkit/01-04-derivatives.html">01-04</a>`, M01_5 = `<a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">01-05</a>`;
+    const M01_6 = `<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>`, M02_3 = `<a href="../02-classic-ml/02-03-gradient-descent-deep-dive.html">02-03</a>`;
+    const M02_4 = `<a href="../02-classic-ml/02-04-logistic-regression.html">02-04</a>`, M03_3 = `<a href="03-03-layers-and-forward-pass.html">03-03</a>`, M03_4 = `<a href="03-04-backpropagation.html">03-04</a>`;
+    const DICT = {   // symbol dictionary entries shared by several explainers
+      y: { symbol: SYM.y, name: "the label", say: "y", key: "y", means: "The truth for this point. Data, not a knob.", example: "A column you were given." },
+      minus: { symbol: "−", name: "minus", say: "minus", means: "Flips a sign.", example: "" },
+    };
+    const AGAIN = {
+      embed: { href: "../04-tokens-and-embeddings/04-02-word-embeddings.html", label: "04-02 · Word embeddings" },
+      landscape: { href: "../04-tokens-and-embeddings/04-04-the-llm-landscape.html", label: "04-04 · The LLM landscape" },
+      block: { href: "../05-transformers/05-02-multi-head-attention-and-transformer-block.html", label: "05-02 · The Transformer block" },
+      generate: { href: "../05-transformers/05-03-generating-text.html", label: "05-03 · Generating text" },
+      classify: { href: "../06-using-llms/06-01-text-classification.html", label: "06-01 · Text classification" },
+      advanced: { href: "../06-using-llms/06-04-advanced-text-generation.html", label: "06-04 · Advanced text generation" },
+    };
+
+    /* 1. Memory = N × bytes per number, in GB. Live: the dtype of the tensor passport (6 numbers). */
+    const count = (v) => (Math.abs(v) < 1e6 ? Math.round(v).toLocaleString("en-US") : Math.abs(v) < 1e9 ? `${num(v / 1e6, 1)} million` : `${num(v / 1e9, 1)} billion`);
+    const tiny10 = (v) => { const power = Math.floor(Math.log10(v)); return `${num(v / 10 ** power, 1)} × 10⁻${String(-power).replace(/\d/g, (digit) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[digit])}`; };
+    const gbText = (v) => (v >= 0.005 ? fmt(v, 2) : v > 0 ? tiny10(v) : "0");
+    EX.mem = AiLab.explain($("mem-formula"), {
+      says: `Count the numbers. <b>Multiply by the bytes one number takes.</b> Divide by 1024³ to read the result in GB.`,
+      readAloud: [
+        [{ say: "bytes", key: "mem" }, "equals", { say: "N", key: "count" }, { say: "times", key: "times" }, { say: "bytes per number", key: "each" }],
+        [{ say: "gigabytes", key: "gb" }, "equals", { say: "bytes", key: "mem" }, "over", { say: "1024 cubed", key: "k" }],
+      ],
+      symbols: [
+        { symbol: SYM.N, name: "how many numbers", say: "N", key: "count", means: "The product of the shape. For a model: its number of knobs.", example: "<code>t.numel()</code>. A [2, 3] tensor has 6." },
+        { symbol: SYM.each, name: "the size of one number", say: "bytes per number", key: "each", means: "Set by the dtype. float32: 4. int64: 8. float16: 2.", example: "The column type of a table: INT or BIGINT." },
+        { symbol: "×", name: "times", say: "times", key: "times", means: "Every number has the same size, so one multiplication is enough.", example: "rows × row size." },
+        { symbol: SYM.k, name: "the bytes in one GB", say: "1024 cubed", key: "k", means: "1024 × 1024 × 1024 = 1,073,741,824.", example: "KB → MB → GB: three steps of 1024. <code>nvidia-smi</code> counts this way." },
+        { symbol: "GB", name: "gigabytes", say: "gigabytes", key: "gb", means: "The unit of RAM and VRAM. The RTX 3080 has 10 GB. About 9.6 of them are usable: the driver keeps ~0.36 GB.", example: "The limit in a container's memory setting." },
+      ],
+      symbolsRule: `<b>The rule:</b> memory does not care about the shape. [2, 3], [3, 2] and [6] hold the same 6 numbers.`,
+      parts: [
+        { key: "count", fig: "num", means: "How many numbers there are.", depends: "the shape. For a model: its architecture" },
+        { key: "each", fig: "per", means: "How big one number is.", depends: "the dtype" },
+        { key: "mem", fig: "mem", means: "The size in bytes.", depends: "both factors" },
+        { key: "k", fig: "gb", means: "Turns bytes into GB.", depends: "nothing. It is a constant" },
+        { key: "gb", fig: "gb left", means: "The size in the unit of your VRAM.", depends: "the bytes" },
+      ],
+      buildSteps: [
+        { math: `[2, 3] &nbsp;→&nbsp; ${SYM.N} = 2 × 3 = 6`, caption: "A tensor is a block of numbers. Its shape gives the count.", step: 0, key: "count" },
+        { math: `float32 &nbsp;→&nbsp; 32 bits = 4 bytes`, caption: "The dtype gives the size of one number.", step: 1, key: "each" },
+        { math: `bytes = ${SYM.N} × ${SYM.each}`, caption: "All numbers have the same size. Multiply.", step: 2, key: "mem" },
+        { math: `1 GB = 1024 MB = 1024² KB = 1024³ bytes`, caption: "Three steps of 1024 from bytes up to GB.", key: "k" },
+        { math: `GB = ${frac("bytes", SYM.k)}`, caption: "So divide by 1024, three times.", step: 3, key: "gb" },
+        { math: `model: &nbsp;${SYM.N} = the number of knobs`, caption: `A model is a pile of tensors. Add up their counts: 17 for this page's model (${M03_3} counts them layer by layer).` },
+      ],
+      figure: { kind: "ladder", label: "Memory as a recipe: how many numbers, bytes for each, total bytes, in GB, and what is left of 10 GB of VRAM",
+        data: () => ({ count: LIVE.tensor.count, each: LIVE.tensor.each, vram: 10 }),
+        rows: [
+          { key: "num", label: "numbers N", kind: "neutral", calc: (d) => d.count, format: count },
+          { key: "per", label: "bytes each", kind: "neutral", calc: (d) => d.each, format: (v) => num(v, 1) },
+          { key: "mem", label: "bytes", kind: "neutral", calc: (d, v) => v.num * v.per, format: count, how: (d, v) => `${count(v.num)} × ${num(v.per, 1)}` },
+          { key: "gb", label: "GB", kind: "gpu", unit: "gb", total: true, calc: (d, v) => v.mem / 1024 ** 3, full: (d) => d.vram, format: gbText, how: (d, v) => `${count(v.mem)} ÷ 1,073,741,824` },
+          { key: "left", label: "VRAM left, GB", kind: "gpu", unit: "gb", calc: (d, v) => d.vram - v.gb, format: (v) => fmt(v, 2),
+            how: (d, v) => `${num(d.vram)} − ${gbText(v.gb)}` },
+        ],
+        results: [{ token: "gb", label: "GB", kind: "gpu", digits: 2 }, { token: "left", label: "GB of VRAM left", kind: "gpu", digits: 2 }] },
+      steps: [
+        { stage: "num", title: "Count the numbers", html: `The tensor above holds {num.text} numbers: the product of its shape. Reshape it above. The count stays.` },
+        { stage: "per", title: "Bytes for one number", html: `Its dtype needs {per.text} bytes per number. Press <code>.long()</code> or <code>.float()</code> above: this row follows.` },
+        { stage: "mem", title: "Multiply", html: `{num.text} × {per.text} = <b>{mem.text} bytes</b>. The memory line of the passport above.` },
+        { stage: "gb", title: "÷ 1024³: the same in GB", html: `{mem.text} ÷ 1,073,741,824 = <b class="s-gpu">{gb.text} GB</b>. The full width of this bar is the RTX 3080: {vram|0} GB of VRAM.` },
+        { stage: "left", title: "Does it fit?", html: `{vram|0} GB − {gb.text} GB = <b class="s-gpu">{left.text} GB</b> left. Below zero (a bar that points left) = it does not fit. In practice count on 0.4 GB less: of the {vram|0} GB, about 9.6 are usable (the driver keeps ~0.36 GB). Real models are another story: try the buttons below.` },
+      ],
+      whatIf: [
+        { label: "This page's model: 17 knobs", set: { count: 17, each: 4 }, step: 3,
+          html: `17 float32 knobs = {mem.text} bytes = {gb.text} GB. A model this small fits anywhere.` },
+        { label: "GPT-2 small: 124 M knobs", set: { count: 124e6, each: 4 }, step: 4,
+          html: `{num.text} × 4 = {mem.text} bytes = <b class="s-gpu">{gb.text} GB</b>. It fits: {left.text} GB of the {vram|0} stay free (in practice 0.4 GB less: ~9.6 GB are usable).` },
+        { label: "A 7B LLM in float32", set: { count: 7e9, each: 4 }, step: 4,
+          html: `{num.text} knobs × 4 bytes = <b class="s-gpu">{gb.text} GB</b>. The RTX 3080 has {vram|0}. VRAM left: {left.text} GB. Below zero: it cannot even be loaded.` },
+        { label: "The same in float16", set: { count: 7e9, each: 2 }, step: 4,
+          html: `Half the bytes per knob, half the memory: <b class="s-gpu">{gb.text} GB</b>. VRAM left: {left.text} GB. Still too big.` },
+        { label: "The same in 4 bits", set: { count: 7e9, each: 0.5 }, step: 4,
+          html: `4 bits = half a byte per knob: <b class="s-gpu">{gb.text} GB</b>. Now it fits: {left.text} GB stay free. Fewer bits per knob is called quantization.` },
+      ],
+      whatIfReset: "Back to the tensor above",
+      why: [
+        `<b>Why count numbers, not shapes?</b> Memory is one flat run of bytes. A shape is only a way to read it.`,
+        `<b>Why 1024 and not 1000?</b> Memory is addressed in powers of 2, and 1024 = 2¹⁰. <code>nvidia-smi</code> reports in these units.`,
+        `<b>Why does training need more?</b> Every knob also gets a <span class="s-grad">.grad</span> of the same size, and the forward values are kept for the backward pass (${M03_4}).`,
+      ],
+      again: [
+        { ...AGAIN.landscape, note: "VRAM decides which model you can run. This formula tells you before you download." },
+        { ...AGAIN.advanced, note: "loading a quantized LLM: the same knobs with fewer bits each." },
+      ],
+    });
+
+    /* 2. Autograd on w·x + b. Live: the w slider of the autograd graph. One backward pass adds this number to w.grad. */
+    EX.ag = AiLab.explain($("ag-formula"), {
+      says: `<code>loss.backward()</code> multiplies the local slopes on the way from the loss back to a knob. <b>For this graph the product is ${SYM.up}·${SYM.x}.</b>`,
+      readAloud: [
+        [{ say: "partial loss over partial w", key: "dw" }, "equals", { say: "two times y-hat minus y", key: "up" }, "times", { say: "x", key: "x" }],
+        [{ say: "partial loss over partial b", key: "db" }, "equals", { say: "two times y-hat minus y", key: "up" }],
+      ],
+      symbols: [
+        { symbol: SYM.dw, name: "the gradient for w", say: "partial loss over partial w", key: "dw", means: "How fast the loss changes when only w moves. PyTorch stores it in <code>w.grad</code>.", example: "“Loss per unit of w.”" },
+        { symbol: SYM.db, name: "the gradient for b", say: "partial loss over partial b", key: "db", means: "The same question for b. Stored in <code>b.grad</code>.", example: "“Loss per unit of b.”" },
+        { symbol: SYM.yh, name: "the prediction", say: "y-hat", means: "ŷ = w·x + b, computed in the forward pass.", example: "The response of the model." },
+        { ...DICT.y, means: "The real answer. Here 5." },
+        { symbol: SYM.x, name: "the input", say: "x", key: "x", means: "Data. Here 2.", example: "The request payload." },
+        { symbol: "2( … )", name: "the slope of a square", say: "two times …", key: "up", means: "The slope of (something)² is 2 · something.", example: `The power rule, ${M01_4}.` },
+      ],
+      symbolsRule: `<b>The rule:</b> read ∂loss/∂w as “how the loss changes when w changes, and nothing else moves”.`,
+      parts: [
+        { key: "dw", fig: "product result", means: "What one backward() adds to w.grad.", depends: "x, y, b, and where w is now" },
+        { key: "up", fig: "l3 s3", means: "The slope of the square. w and b share it: it is computed once.", depends: "the miss ŷ − y" },
+        { key: "x", fig: "l1 s1", means: "The slope of “times x”: the other input (multiply rule).", depends: "the data" },
+        { key: "db", fig: "s2 s3", means: "b is only added: slope 1. So b.grad is just the shared part.", depends: "the miss ŷ − y" },
+      ],
+      buildSteps: [
+        { math: `${SYM.w} → ${SYM.w}·${SYM.x} → ${SYM.yh} → ${SYM.loss}`, caption: "The graph PyTorch recorded in the forward pass: three operations in a row.", step: 0 },
+        { math: `${frac(`∂(${SYM.w}·${SYM.x})`, `∂${SYM.w}`, "s-grad")} = ${SYM.x}`, caption: `A multiply box: its slope is the other input (${M03_4}).`, step: 2, key: "x" },
+        { math: `${frac(`∂${SYM.yh}`, `∂(${SYM.w}·${SYM.x})`, "s-grad")} = 1`, caption: "An add box: slope 1.", step: 3 },
+        { math: `${frac(`∂${SYM.loss}`, `∂${SYM.yh}`, "s-grad")} = ${SYM.up}`, caption: `The square: power rule (${M01_4}).`, step: 4, key: "up" },
+        { math: `${SYM.dw} = ${SYM.up} · 1 · ${SYM.x}`, caption: `The chain rule (${M01_5}): multiply them. backward() does exactly this, right to left.`, step: 5, key: "dw" },
+        { math: `${SYM.db} = ${SYM.up} · 1`, caption: "b enters at the add box. Its path skips “times x”.", key: "db" },
+      ],
+      figure: { kind: "chain", label: "A nudge to w travels through times x, plus b and the squared miss; the three local slopes multiply",
+        data: () => {
+          const { w, x, y, b } = LIVE.ag;
+          return { x: w, dx: 0.1, links: [
+            { label: "times x", f: (v) => v * x, df: () => x, out: "w·x" },
+            { label: "plus b", f: (v) => v + b, df: () => 1, out: "ŷ" },
+            { label: "minus y, squared", f: (v) => (v - y) ** 2, df: (v) => 2 * (v - y), out: "loss" }] };
+        }, xName: "w", xKind: "param", yKind: "loss", resultLabel: "∂loss/∂w" },
+      steps: [
+        { stage: "forward", title: "Forward: the graph is recorded", html: `${SYM.w} = {v0} → w·x = {v1} → ${SYM.yh} = {v2} → ${SYM.loss} = {v3}. The values of the graph above (x = 2, b = 1, y = 5). Move the w slider above: this picture follows.` },
+        { stage: "nudge", title: `Nudge ${SYM.w} a little`, html: `Add {dx} to w. How far does the loss move? PyTorch never nudges. It multiplies slopes. Follow one nudge to see why that gives the same answer.` },
+        { stage: "hop1", title: "times x: slope {s1}", html: `One unit of w is x = {s1} units of w·x. The nudge becomes {d0} × {s1} = <b>{d1}</b>.` },
+        { stage: "hop2", title: "plus b: slope {s2}", html: `Adding b shifts the value. It does not scale a nudge: {d1} × {s2} = <b>{d2}</b>.` },
+        { stage: "hops", title: "the squared miss: slope {s3}", html: `(ŷ − y)² has slope 2(ŷ − y) = 2 · ({v2} − 5) = {s3}. The loss moves by about {d2} × {s3|s} = <b>{d3}</b>.` },
+        { stage: "product", title: "Multiply: one backward pass",
+          html: `{s1} × {s2} × {s3|s} = <b class="s-grad">{total}</b>. One <code>loss.backward()</code> adds this to <code>w.grad</code>. b skips the first link, so <code>b.grad</code> gets {s3}.` },
+      ],
+      whatIf: [
+        { label: "w = 2: a perfect fit", set: { x: 2 }, step: 5,
+          html: `ŷ = {v2} = y. The miss is 0, so the last slope is {s3} and ∂loss/∂w = <b class="s-grad">{total}</b>. Nothing left to fix.` },
+        { label: "w = 5: far too high", set: { x: 5 }, step: 5,
+          html: `ŷ = {v2}, far above y = 5. The last slope grows to {s3}: ∂loss/∂w = <b class="s-grad">{total}</b> (was {total.before}). A bigger miss pushes harder.` },
+        { label: "w = −1: far too low", set: { x: -1 }, step: 5,
+          html: `ŷ = {v2}, below y = 5. The slope of the square turns negative: ∂loss/∂w = <b class="s-grad">{total}</b>. Minus means: raise w.` },
+        { label: "A big nudge (Δw = 1)", set: { dx: 1 }, step: 5,
+          html: `The rule says {total} per unit of w. Truly measured with Δw = {dx}: <b>{measured}</b>. The square bends. A gradient is exact only for a tiny step, so <code>lr</code> must be small.` },
+      ],
+      whatIfReset: "Back to the slider's w",
+      why: [
+        `<b>Why record a graph?</b> Each slope is measured at the value that really passed. The forward pass stores those values.`,
+        `<b>Why right to left?</b> ${SYM.up} is shared by w and b. Start at the loss and it is computed once (${M03_4}).`,
+        `<b>Why is it exact?</b> Every operation knows the formula of its own slope. Nothing is nudged, nothing is estimated.`,
+      ],
+      again: [
+        { ...AGAIN.embed, note: "an embedding table is a knob tensor. It gets its <code>.grad</code> the same way." },
+        { ...AGAIN.block, note: "the same backward pass through a far bigger graph." },
+      ],
+    });
+
+    /* 3. BCEWithLogitsLoss. Live: the first point of the batch that the loop's forward line just ran (before any batch: the first 8 points). */
+    const bce = (z, y) => Math.log(1 + Math.exp(-Math.abs(z))) + Math.max(z, 0) - y * z;   // the safe form, straight from the logit
+    EX.bce = AiLab.explain($("bce-formula"), {
+      says: `Turn the logit into a probability. <b>The loss is −log of the probability the model gave to the true class.</b> Sure and right: near 0. Sure and wrong: big.`,
+      readAloud: [
+        [{ say: "p", key: "p" }, "equals", { say: "sigma of", key: "sig" }, { say: "z", key: "z" }],
+        [{ say: "the loss", key: "loss" }, "equals", { say: "minus", key: "neg" }, { say: "y times log p", key: "t1" }, "plus", { say: "one minus y, times log of one minus p", key: "t0" }],
+      ],
+      symbols: [
+        { symbol: SYM.z, name: "the logit", say: "z", key: "z", means: "The model's raw score for one point. Any number. z &gt; 0 votes for class 1.", example: "A score before it becomes a percentage." },
+        { symbol: "σ", name: "sigmoid", say: "sigma", key: "sig", means: "Squashes z into 0 … 1: σ(z) = 1 / (1 + e<sup>−z</sup>).", example: `A soft clamp. See ${M02_4}.` },
+        { symbol: SYM.p, name: "predicted probability", say: "p", key: "p", means: "How sure the model is that this point is class 1.", example: "A confidence between 0 and 1." },
+        { ...DICT.y, means: "The truth for this point: 1 or 0. Data, not a knob.", example: "A boolean column." },
+        { symbol: "log", name: "natural logarithm", say: "log", key: "log", means: "log 1 = 0. The log of a small number is very negative.", example: `See ${M01_6}.` },
+        { ...DICT.minus, key: "neg", means: "log p is never above 0. The minus makes the loss positive.", example: "A loss counts up, not down." },
+        { symbol: SYM.loss, name: "the loss of one point", say: "loss", key: "loss", means: "One number, 0 or more. The batch loss is the mean over the batch.", example: "<code>loss_fn(logits, yb)</code>." },
+      ],
+      symbolsRule: `<b>The rule:</b> ${SYM.y} is a switch. y = 1 keeps only log p. y = 0 keeps only log(1 − p).`,
+      parts: [
+        { key: "z", fig: "logit", means: "The raw score that comes out of the model.", depends: "the knobs and this point" },
+        { key: "p", fig: "p", means: "The score as a probability of class 1.", depends: "only z" },
+        { key: "t1", fig: "pt", means: "Counts when the truth is 1: how much did class 1 get?", depends: "p, and y = 1" },
+        { key: "t0", fig: "pt", means: "Counts when the truth is 0: class 0 got 1 − p.", depends: "p, and y = 0" },
+        { key: "neg", symbol: "−", fig: "one", means: "Flips the sign, so the loss is positive.", depends: "nothing" },
+        { key: "loss", fig: "one mean", means: "The loss of one point. The batch loss is the mean of 8 of them.", depends: "z and y" },
+      ],
+      buildSteps: [
+        { math: `${SYM.z} = model(${SYM.x})`, caption: "The model returns a raw score. No sigmoid at the end (section 4).", step: 0, key: "z" },
+        { math: `${SYM.p} = σ(${SYM.z})`, caption: `Logistic regression (${M02_4}): the sigmoid turns a score into a probability.`, step: 1, key: "p" },
+        { math: `${SYM.loss} = −log( probability of the true class )`, caption: `Cross-entropy (${M01_6}): how little did the truth get?`, step: 3 },
+        { math: `${SYM.y} = 1: &nbsp;−log ${SYM.p} &nbsp;&nbsp;·&nbsp;&nbsp; ${SYM.y} = 0: &nbsp;−log(1 − ${SYM.p})`, caption: "Two classes: class 1 got p, so class 0 got 1 − p.", step: 2 },
+        { math: `${SYM.loss} = −[ ${SYM.y}·log ${SYM.p} + (1 − ${SYM.y})·log(1 − ${SYM.p}) ]`, caption: "Both cases in one line: y switches one term on, 1 − y the other.", key: "loss" },
+        { math: `= max(${SYM.z}, 0) − ${SYM.y}·${SYM.z} + log(1 + e<sup>−|${SYM.z}|</sup>)`,
+          caption: "Put σ in and simplify. p is never formed, so there is no log(0). This is what <code>BCEWithLogitsLoss</code> computes: straight from the logit." },
+      ],
+      figure: { kind: "ladder", label: "The loss of one point as a recipe: logit, probability, probability of the true class, minus log, then the mean over the batch",
+        data: () => {
+          const F = LIVE.fwd || { p: LIVE.loop.p, points: TRAIN.slice(0, BATCH) };
+          const losses = F.points.map((s) => bce(forward(F.p, s.x).z, s.y));
+          return { z: forward(F.p, F.points[0].x).z, y: F.points[0].y, rest: losses.slice(1).reduce((sum, v) => sum + v, 0), size: BATCH,
+            src: LIVE.fwd ? "the current batch above" : "the first 8 points (no batch has run yet)" };
+        },
+        rows: [
+          { key: "logit", label: "logit z", kind: "pred", calc: (d) => d.z },
+          { key: "p", label: "p = σ(z)", kind: "pred", unit: "p", digits: 3, full: () => 1, calc: (d) => sigmoid(d.z), how: (d, v, t) => `1 / (1 + e<sup>−z</sup>) with z = ${t(d.z, 2)}` },
+          { key: "pt", label: "p of the truth", kind: "pred", unit: "p", digits: 3, full: () => 1, calc: (d, v) => (d.y ? v.p : 1 - v.p), how: (d, v, t) => (d.y ? "y = 1, so p itself" : `y = 0, so 1 − ${t(v.p)}`) },
+          { key: "one", label: "loss, 1 point", kind: "loss", unit: "L", digits: 3, calc: (d) => bce(d.z, d.y), how: (d, v, t) => `−log(${t(v.pt)})` },
+          { key: "mean", label: "mean of 8", kind: "loss", unit: "L", digits: 3, total: true, calc: (d, v) => (v.one + d.rest) / d.size, how: (d, v, t) => `(${t(v.one)} + ${t(d.rest)} from the other 7) ÷ 8` },
+        ],
+        results: [{ token: "one", label: "loss of this point", kind: "loss" }, { token: "mean", label: "batch loss", kind: "loss" }] },
+      steps: [
+        { stage: "logit", title: "The logit: z = {z}", html: `The model's raw score for the first point of {src}. Its label: y = {y|0}. z &gt; 0 votes for class 1, z &lt; 0 for class 0.` },
+        { stage: "p", title: "σ: a probability", html: `σ({z}) = <b class="s-pred">{p}</b>. The model gives class 1 a probability of {p}.` },
+        { stage: "pt", title: "Pick the true class", html: `The truth is y = {y|0}. The model gave that class <b class="s-pred">{pt}</b>. (y = 1: p itself. y = 0: 1 − p.)` },
+        { stage: "one", title: "−log: the loss of this point", html: `−log({pt}) = <b class="s-loss">{one}</b>. A probability near 1 gives a loss near 0. A probability near 0 gives a huge loss.` },
+        { stage: "mean", title: "The mean over the batch", html: `The other 7 points get the same recipe. The mean of all 8: <b class="s-loss">{mean}</b>. Run the loss line of the loop above: that is the batch loss it shows.` },
+      ],
+      whatIf: [
+        { label: "A coin flip (z = 0)", set: { z: 0 }, step: 3,
+          html: `z = 0 gives p = {p}: no opinion. Loss = −log 0.5 = <b class="s-loss">{one}</b> = ln 2. The 0.69 plateau of the chart is a model that says this for every point.` },
+        { label: "Sure and right", set: { fn: (d) => ({ z: d.y ? 6 : -6 }) }, step: 3,
+          html: `z = {z}: the truth gets {pt}. Loss <b class="s-loss">{one}</b>: almost nothing left to fix. Batch loss {mean.before} → {mean}.` },
+        { label: "Sure and wrong", set: { fn: (d) => ({ z: d.y ? -6 : 6 }) }, step: 3,
+          html: `z = {z}: the truth gets only {pt}. Loss <b class="s-loss">{one}</b>, about |z|. One confident mistake lifts the whole batch: {mean.before} → {mean}.` },
+        { label: "Extremely wrong (|z| = 800)", set: { fn: (d) => ({ z: d.y ? -800 : 800 }) }, step: 3,
+          html: `The probability of the truth rounds to {pt}. A naive −log(p) would be infinite, and every gradient nan. Computed from the logit, the loss is simply <b class="s-loss">{one|0}</b>. That is the “WithLogits” in the name.` },
+        { label: "Flip the label", set: { fn: (d) => ({ y: 1 - d.y }) }, step: 3,
+          html: `The same logit {z}, the other truth: its probability goes {pt.before} → {pt}. Loss {one.before} → <b class="s-loss">{one}</b>. The loss needs both the score and the label.` },
+      ],
+      whatIfReset: "Back to the batch above",
+      why: [
+        `<b>Why −log?</b> It punishes confident mistakes hard, and rewards honest probabilities (${M01_6}).`,
+        `<b>Why from the logit?</b> σ of a big |z| rounds to exactly 0 or 1, and log(0) is minus infinity. The merged formula never forms p.`,
+        `<b>Why the mean?</b> One number, on the same scale for any batch size. Its gradient for each logit is just (p − y) ÷ 8 (${M02_4}).`,
+      ],
+      again: [
+        { ...AGAIN.generate, note: "an LLM is trained with the same loss over all tokens: softmax + cross-entropy, also straight from the logits." },
+        { ...AGAIN.classify, note: "a classification head on a language model is trained with this loss." },
+      ],
+    });
+
+    /* 4. optimizer.step() for one knob: 2.bias, the last cell of the loop's knob row. Live: the loop. After the step line it shows the step that
+     *    just ran (knob before → after); at every other line it shows what step() would do with the .grad slot as it is now.
+     *    Before the loop has run at all, the slot is 0: then it shows the gradient of the first 8 points, and says so. */
+    EX.step = AiLab.explain($("step-formula"), {
+      says: `Take the knob. <b>Subtract a small multiple of its gradient.</b> Overwrite the knob. <code>optimizer.step()</code> does that for every knob.`,
+      readAloud: [{ say: "w", key: "new" }, { say: "becomes", key: "assign" }, { say: "w", key: "old" }, { say: "minus", key: "minus" }, { say: "eta", key: "eta" }, "times", { say: "w dot grad", key: "grad" }],
+      symbols: [
+        { symbol: "←", name: "assignment arrow", say: "becomes", key: "assign", means: "Compute the right side with the old value. Then overwrite.", example: "<code>w -= lr * w.grad</code>, in place." },
+        { symbol: SYM.w, name: "one knob", say: "w", key: "old", means: "Any one of the 17 numbers of the model.", example: "<code>for w in model.parameters()</code>." },
+        { symbol: SYM.eta, name: "eta: the learning rate", say: "eta", key: "eta", means: "The step size. You pick it: <code>lr=0.5</code> here.", example: "A limit on how fast a config value may change." },
+        { symbol: SYM.grad, name: "the gradient of this knob", say: "w dot grad", key: "grad", means: "∂loss/∂w, written by <code>loss.backward()</code>.", example: "The purple slot under each knob in the loop above." },
+        { ...DICT.minus, key: "minus", means: "Go against the gradient: downhill.", example: ".grad points to where the loss grows." },
+      ],
+      symbolsRule: `<b>The rule:</b> “←” is not “=”. The same ${SYM.w} stands on both sides: the old value on the right, the new value on the left.`,
+      parts: [
+        { key: "old", fig: "old", means: "The knob before the step.", depends: "all the steps before this one" },
+        { key: "grad", fig: "grad", means: "Which way is uphill for this knob, and how steep.", depends: "the batch and all the knobs, through backward()" },
+        { key: "eta", fig: "move", means: "Scales the gradient into a step.", depends: "your choice. Plain SGD uses the same η for every knob" },
+        { key: "minus", fig: "move new", means: "Turns the step around. We want less loss.", depends: "nothing. Always minus" },
+        { key: "new", fig: "new", means: "The knob after the step.", depends: "everything on the right" },
+      ],
+      buildSteps: [
+        { math: `[ ${SYM.w}, ${SYM.b} ] ← [ ${SYM.w}, ${SYM.b} ] − ${SYM.eta} · <span class="s-grad">∇</span><span class="s-loss">L</span>`, caption: `Gradient descent (${M01_5}): step against the gradient.` },
+        { math: `${SYM.w} ← ${SYM.w} − ${SYM.eta} · ${frac(`∂<span class="s-loss">L</span>`, `∂${SYM.w}`, "s-grad")}`, caption: "Entry by entry: every knob uses its own slope.", step: 0 },
+        { math: `${frac(`∂<span class="s-loss">L</span>`, `∂${SYM.w}`, "s-grad")} &nbsp;→&nbsp; ${SYM.grad}`, caption: "PyTorch keeps that slope next to the knob. backward() writes it into w.grad.", step: 1, key: "grad" },
+        { math: `${SYM.w} ← ${SYM.w} − ${SYM.eta} · ${SYM.grad}`, caption: "So the update just reads the slot.", step: 3, key: "new" },
+        { math: `<code>for w in model.parameters(): w -= lr * w.grad</code>`, caption: `As code: this loop is <code>optimizer.step()</code>. The optimizer got the list of knobs when you built it. Adam (${M02_3}) only changes how the step is made from .grad.`, step: 4 },
+      ],
+      figure: { kind: "ladder", label: "One knob in one optimizer step: the knob, its gradient, the step, the new knob",
+        data: () => {
+          const now = LIVE.loop, shown = LIVE.stepped && now.at >= 6 ? LIVE.stepped : now, idle = now.at === -1;   // idle: no line has run, every slot is 0
+          const g = idle ? lossAndGrad(now.p, TRAIN.slice(0, BATCH), true).grad : shown.g;
+          return { w: shown.p[NP - 1], g: g[NP - 1], lr: LR,
+            note: idle ? "The loop above has not run yet, so its .grad row is all 0. Shown here: the gradient of the first 8 points," : "The last cell of the .grad row above:",
+            after: idle ? "The loop above draws its own shuffled batch, so its first step will differ a little." : "When the step line of the loop has run, the last knob cell above shows this number." };
+        },
+        rows: [
+          { key: "old", label: "knob before", kind: "param", unit: "w", digits: 4, calc: (d) => d.w },
+          { key: "grad", label: ".grad", kind: "grad", unit: "g", digits: 4, calc: (d) => d.g },
+          { key: "move", label: "η × .grad", kind: "grad", unit: "g", digits: 4, calc: (d) => d.lr * d.g, how: (d, v, t) => `${t(d.lr, 2)} × ${t(d.g)}` },
+          { key: "new", label: "knob after", kind: "param", unit: "w", digits: 4, total: true, calc: (d, v) => d.w - v.move, how: (d, v, t) => `${t(d.w)} − ${t(v.move)}` },
+        ],
+        results: [{ token: "new", label: "knob after", kind: "param" }] },
+      steps: [
+        { stage: "old", title: "One knob: 2.bias", html: `The last cell of the knobs row above: the output bias. Before the step it is <b class="s-param">{old}</b>. (The cells above show 2 digits.)` },
+        { stage: "grad", title: "Its .grad slot", html: `{note} <b class="s-grad">{grad}</b>. Plus = raising this knob raises the loss. <code>backward()</code> writes it, <code>zero_grad()</code> wipes it.` },
+        { stage: "move", title: "× η: the size of the step", html: `lr = {lr|1}. The step is {lr|1} × {grad|s} = <b class="s-grad">{move}</b>.` },
+        { stage: "new", title: "Subtract, then overwrite", html: `{old} − {move|s} = <b class="s-param">{new}</b>. {after}` },
+        { stage: "all", title: "All 17 knobs, one call", html: `<code>optimizer.step()</code> does this for every knob, each with its own .grad. This one: {old} → {new}. Then <code>zero_grad()</code> wipes the slots for the next batch.` },
+      ],
+      whatIf: [
+        { label: "lr × 10", set: { scale: { lr: 10 } }, step: 3,
+          html: `The same gradient, a step 10× as long: {move.before} → {move}. The knob lands at <b class="s-param">{new}</b>, not {new.before}. Far too bold: the loss jumps around or turns into nan.` },
+        { label: "lr = 0", set: { lr: 0 }, step: 3,
+          html: `A step of {move}. The knob stays at <b class="s-param">{new}</b>. With an lr that is far too small, the loss curve is a flat line.` },
+        { label: ".grad = 0", set: { g: 0 }, step: 3,
+          html: `No slope, no step: {old} → <b class="s-param">{new}</b>. This happens at the bottom of the valley. It also happens when <code>backward()</code> never reached the knob.` },
+        { label: "zero_grad() forgotten: 3 batches piled up", set: { scale: { g: 3 } }, step: 3,
+          html: `.grad now holds three gradients added up: {grad}. The step is 3× too long: {move.before} → <b class="s-grad">{move}</b>. Press the 🐛 button above to watch it happen.` },
+        { label: "The gradient flips sign", set: { scale: { g: -1 } }, step: 3,
+          html: `.grad = {grad}, so the step turns around: the knob goes to <b class="s-param">{new}</b>, not {new.before}. Always against the gradient.` },
+      ],
+      whatIfReset: "Back to the loop above",
+      why: [
+        `<b>Why minus?</b> .grad points to where the loss grows. We want the opposite.`,
+        `<b>Why is step() its own call?</b> backward() only measures. The optimizer decides how to move: SGD, momentum, Adam. Swap that one object and keep the loop.`,
+        `<b>Why one η for all knobs?</b> It is simple and cheap. Adam gives each knob its own step size (${M02_3}).`,
+      ],
+      again: [
+        { ...AGAIN.embed, note: "word vectors are trained by this step, one small move per batch." },
+        { ...AGAIN.classify, note: "a fine-tuned model is a pretrained model after many more of these steps." },
+      ],
+    });
+  }
+
+  /* ── 9. The whole loop as one system: a stepped scene (AiLab.scene). Loss and .grad numbers: the simulation above, same seed and
+        shuffles as section 5. It stands last in this script: the explainers above add height to the page, and a deep link (page.html#one-batch-9) must scroll after that. The starved-GPU numbers (steps 13, 14) are illustrative and computed from the four constants below. ── */
+  {
+    const EPOCHS = 40, STEPS = EPOCHS * PER_EPOCH;
+    const length = (g) => Math.sqrt(g.reduce((sum, v) => sum + v * v, 0));
+    /* one full training run. bug = true: zero_grad() is missing, so .grad keeps the sum of every gradient so far */
+    function train(bug) {
+      let p = initKnobs(SEED), g = new Array(NP).fill(0);
+      const r = rng(SEED + 100), steps = [];
+      for (let e = 0; e < EPOCHS; e += 1) {
+        const order = shuffled(TRAIN.length, r);
+        for (let s = 0; s < TRAIN.length; s += BATCH) {
+          const result = lossAndGrad(p, order.slice(s, s + BATCH).map((i) => TRAIN[i]), true);
+          g = bug ? g.map((v, i) => v + result.grad[i]) : result.grad;
+          steps.push({ loss: result.loss, grad: length(g) });
+          p = p.map((v, i) => v - LR * g[i]);
+        }
+      }
+      return { steps, end: lossAndGrad(p, TRAIN) };
+    }
+    const OK = train(false), BUG = train(true);
+    const worst = (run, from = 0) => run.steps.slice(from).reduce((best, v, i) => (v.loss > best.loss ? { loss: v.loss, at: from + i } : best), { loss: -1, at: 0 });
+    const BUG_WORST = worst(BUG), OK_WORST = worst(OK), OK_LATE = worst(OK, STEPS - 10 * PER_EPOCH);
+    const FIRST = OK.steps[0], EPOCH_END = OK.steps[PER_EPOCH - 1], LAST = OK.steps[STEPS - 1], BUG_AT = BUG.steps[BUG_WORST.at], BUG_LAST = BUG.steps[STEPS - 1];
+    const KNOB_BYTES = NP * 4, BATCH_BYTES = BATCH * 2 * 4 + BATCH * 4;            /* float32 = 4 bytes: 17 knobs; xb [8, 2] + yb [8, 1] */
+    /* illustrative: a real dataset of image files */
+    const IMG_MS = 3, BIG_BATCH = 64, GPU_MS = 60, WORKERS = 4;
+    const LOAD_0 = IMG_MS * BIG_BATCH, STEP_0 = LOAD_0 + GPU_MS, BUSY_0 = GPU_MS / STEP_0 * 100;       /* num_workers=0: the loop loads, then the GPU works */
+    const LOAD_N = LOAD_0 / WORKERS, STEP_N = Math.max(LOAD_N, GPU_MS), BUSY_N = GPU_MS / STEP_N * 100; /* workers load while the GPU works */
+    const f2 = (v) => fmt(v, 2), f3 = (v) => fmt(v, 3), whole = (v) => String(Math.round(v));
+    const bar = (v, text) => ({ bar: clamp(v, 0, 1), barText: text || `length ${f2(v)}` });
+    const tiles = (epoch, step, loss, grad, busy, bad = []) => {
+      const cell = (id, value) => (bad.includes(id) ? { value, tone: "loss" } : value);
+      return { epoch: cell("epoch", epoch), step: cell("step", step), loss: cell("loss", loss), grad: cell("grad", grad), busy: cell("busy", busy) };
+    };
+    /* the listing in the code box. marks: { lineNumber: "on" | "cut" | "bad" | "new" }; swap: { lineNumber: "other text" }; after: an extra last line */
+    const LINES = ["train_loader = DataLoader(train_ds,", "    batch_size=8, shuffle=True)", "model = model.to(device)   # \"cuda\"", "for epoch in range(40):", "    for xb, yb in train_loader:",
+      "        xb, yb = xb.to(device), yb.to(device)", "        logits = model(xb)", "        loss = loss_fn(logits, yb)", "        optimizer.zero_grad()", "        loss.backward()", "        optimizer.step()", "    print(epoch, loss.item())"];
+    const code = (marks = {}, swap = {}, after = "") => LINES.map((text, i) => `<span class="ln ${marks[i] || ""}">${swap[i] || text}</span>`).join("\n") + (after ? `\n<span class="ln bad">${after}</span>` : "");
+    const on = (...numbers) => Object.fromEntries(numbers.map((i) => [i, "on"]));
+    /* flows */
+    const feed = { path: ["dl-py", "py-m"], packet: "batch", count: 2, period: 2.6 };
+    const turn = [{ path: ["dl-py", "py-m"], packet: "batch", once: true, period: 1.4 }, { wire: "m-l", packet: "logit", once: true, count: 2, delay: 1.3, period: 0.9 },
+      { wire: "-m-l", packet: "grad", once: true, count: 2, delay: 2.4, period: 0.9 }, { wire: "o-m", packet: "grad", once: true, count: 2, delay: 3.5, period: 0.9 }];
+    const CUDA = { badge: "device: cuda", badgeTone: "gpu", sub: `${NP} knobs · in VRAM` };
+
+    AiLab.scene($("gpu-scene"), {
+      id: "one-batch", label: "The training loop as a system: dataset, DataLoader and your loop on the CPU side; model, loss and optimizer on the GPU side",
+      size: { w: 620, h: 384 }, narrow: "column",
+      nodes: [
+        { id: "ds", x: 62, y: 122, kind: "data", icon: "table", shape: "cylinder", label: "Dataset", sub: "48 points · RAM" },
+        { id: "dl", x: 172, y: 190, kind: "neutral", icon: "queue", shape: "flat", label: "DataLoader", sub: "CPU · shuffle, cut", queue: { kind: "data", cols: 8, rows: 1 }, queueAt: [-20, -44], badgeAt: [-78, 22],
+          narrow: { queueAt: [150, -26] } },
+        { id: "py", x: 288, y: 258, kind: "neutral", icon: "loop", label: "Your loop", sub: "Python · CPU", badgeAt: [0, 78] },
+        { id: "model", x: 418, y: 172, kind: "param", icon: "model", label: "Model", sub: `${NP} knobs · in RAM`, bar: { label: ".grad: empty", kind: "grad", w: 96 }, labelAt: "left", barAt: [100, -2], badgeAt: [0, -54],
+          narrow: {} },
+        { id: "loss", x: 548, y: 258, kind: "loss", icon: "target", label: "Loss", sub: "loss_fn", badgeAt: [0, 78] },
+        { id: "opt", x: 548, y: 86, kind: "grad", icon: "knobs", label: "Optimizer", sub: "SGD · lr 0.5", labelAt: "above", badgeAt: [-100, -6] },
+      ],
+      wires: [
+        { id: "ds-dl", from: "ds", to: "dl" },
+        { id: "dl-py", from: "dl", to: "py", labelOffset: [-62, 46] },
+        { id: "py-m", from: "py", to: "model", labelOffset: [-58, -12] },
+        { id: "m-l", from: "model", to: "loss", both: true, labelOffset: [-44, 22] },
+        { id: "o-m", from: "opt", to: "model", labelOffset: [48, 12] },
+        { id: "l-py", from: "loss", to: "py", dashed: true, via: [[418, 318]], labelAt: 0.5, labelOffset: [0, 16] },
+      ],
+      packets: {
+        batch: { kind: "data", label: "batch xb, yb" },
+        knob: { kind: "param", label: "knobs" },
+        logit: { kind: "pred", label: "logits" },
+        grad: { kind: "grad", label: "gradient · update" },
+        num: { kind: "loss", label: "loss value" },
+      },
+      legend: [{ kind: "data", label: "batch waiting" }, { kind: "grad", label: ".grad", shape: "bar" }],
+      metrics: [
+        { id: "epoch", label: "Epoch" },
+        { id: "step", label: "Step" },
+        { id: "loss", label: "Batch loss", digits: 3 },
+        { id: "grad", label: ".grad length", kind: "grad", digits: 2 },
+        { id: "busy", label: "GPU busy", unit: "%", digits: 0 },
+      ],
+      detailTitle: "The code: the line that runs now", detailClass: "code",
+      steps: [
+        { name: "Start", title: "Start: everything is in RAM",
+          body: ["A new model and every tensor you create live on the CPU side.", "Left: your Python process. Right: the three parts that do the math. They will move to the GPU."],
+          tip: "PCIe is the bus between the two. Crossing it is like a network hop between two machines.",
+          metrics: tiles("–", 0, "–", "–", "–"), detail: code(on(0, 1)),
+          state: { nodes: { model: { badge: "device: cpu", badgeTone: "neutral" } }, flows: [{ wire: "ds-dl", packet: "batch", count: 2, period: 3 }] } },
+        { name: "model.to", title: "model.to(device): once",
+          body: [`All ${NP} knobs cross the bus one time, before the loop. They stay in VRAM for the whole training.`, "The optimizer holds references to the same knobs, so it follows."],
+          tip: `${NP} knobs × 4 bytes (float32) = ${KNOB_BYTES} bytes of the RTX 3080's 10 GB. An LLM's knobs fill most of it.`,
+          changes: [["+", `${NP} knobs in VRAM (${KNOB_BYTES} bytes)`], ["~", "Model: cpu → cuda"]],
+          metrics: tiles("–", 0, "–", "–", "–"), detail: code(on(2)),
+          state: { cycle: 4, focus: ["py", "model", "opt"], nodes: { model: CUDA }, wires: { "py-m": { label: "PCIe bus · once" } },
+            flows: [{ wire: "py-m", packet: "knob", once: true, count: 5, spread: 0.35, period: 1.8, hold: false }] } },
+        { name: "Batch", title: "xb.to(device), yb.to(device): every batch",
+          body: ["The DataLoader shuffles the 48 points and cuts 6 batches. Your loop takes one and sends it after the model.", "One hop per batch. This is why you move a whole batch at once, not 8 single points."],
+          tip: `<code>xb</code> [8, 2] + <code>yb</code> [8, 1] = ${BATCH * 3} float32 numbers = ${BATCH_BYTES} bytes.`,
+          changes: [["+", `1 batch in VRAM (${BATCH_BYTES} bytes)`], ["~", `DataLoader: ${PER_EPOCH} → ${PER_EPOCH - 1} batches left`]],
+          metrics: tiles(0, 1, "–", "–", "–"), detail: code(on(4, 5)),
+          state: { focus: ["ds", "dl", "py", "model"], nodes: { model: CUDA, dl: { queue: PER_EPOCH - 1, queueText: "batches left" } }, wires: { "dl-py": { label: "xb, yb" }, "py-m": { label: "PCIe bus · 1 hop" } },
+            flows: [{ wire: "ds-dl", packet: "batch", count: 2, period: 3 }, feed] } },
+        { name: "Forward", title: "Forward and loss: all on the GPU",
+          body: ["Nothing crosses the bus. The <span class='s-pred'>logits</span> and the <span class='s-loss'>loss</span> are created in VRAM, next to the knobs.", "Autograd records every operation on the way (section 3)."],
+          tip: `Batch 1 of epoch 0: the loss is ${f3(FIRST.loss)}. A coin flip gives ln 2 = ${f3(Math.LN2)}.`,
+          changes: [["+", "logits [8, 1] in VRAM"], ["+", `loss ${f3(FIRST.loss)}`]],
+          metrics: tiles(0, 1, FIRST.loss, "–", "–"), detail: code(on(6, 7)),
+          state: { focus: ["model", "loss"], nodes: { model: CUDA, loss: { badge: `loss ${f3(FIRST.loss)}`, badgeTone: "loss" } }, wires: { "m-l": { label: "logits" } },
+            flows: [{ wire: "m-l", packet: "logit", count: 3, period: 1.8 }] } },
+        { name: "Backward", title: "zero_grad(), then backward()",
+          body: [`<code>zero_grad()</code> wipes all ${NP} <span class='s-grad'>.grad</span> slots. <code>backward()</code> replays the record backwards and fills them (03-04).`, "Still all on the GPU: every <span class='s-grad'>.grad</span> sits in VRAM next to its knob."],
+          tip: `The bar is the length of all ${NP} gradients as one vector: ${f2(FIRST.grad)}.`,
+          changes: [["+", `.grad × ${NP}, length ${f2(FIRST.grad)}`]],
+          metrics: tiles(0, 1, FIRST.loss, FIRST.grad, "–"), detail: code(on(8, 9)),
+          state: { focus: ["model", "loss"], nodes: { model: { ...CUDA, ...bar(FIRST.grad) }, loss: { badge: `loss ${f3(FIRST.loss)}`, badgeTone: "loss" } }, wires: { "m-l": { label: "chain rule, backwards" } },
+            flows: [{ wire: "-m-l", packet: "grad", count: 3, period: 1.8 }] } },
+        { name: "Update", title: "optimizer.step(): the knobs move",
+          body: [`Every knob moves by −<span class='s-grad'>lr</span> × its <span class='s-grad'>.grad</span>: here −${LR} × .grad.`, "Step 1 is done. No bus traffic since the batch arrived."],
+          tip: "The whole step costs one hop in (the batch) and none out.",
+          changes: [["~", `${NP} knobs moved`], ["~", "Step 1 finished"]],
+          metrics: tiles(0, 1, FIRST.loss, FIRST.grad, "–"), detail: code(on(10)),
+          state: { focus: ["opt", "model"], nodes: { model: { ...CUDA, ...bar(FIRST.grad) }, opt: { badge: `knob − ${LR} × .grad`, badgeTone: "grad" } }, wires: { "o-m": { label: "update" } },
+            flows: [{ wire: "o-m", packet: "grad", count: 3, period: 1.6 }] } },
+        { name: ".item()", title: "loss.item(): one number comes back",
+          body: ["Python needs a float to print. The CPU waits until the GPU is finished, then copies one number.", "Fine once per epoch, slow if you do it for every sample."],
+          tip: `After ${PER_EPOCH} batches epoch 0 is over. <code>print</code> shows the last batch loss: ${f3(EPOCH_END.loss)}.`,
+          changes: [["~", `Step 1 → ${PER_EPOCH}: epoch 0 done`], ["+", "1 float back in RAM"]],
+          metrics: tiles(0, PER_EPOCH, EPOCH_END.loss, EPOCH_END.grad, "–"), detail: code(on(11)),
+          state: { cycle: 3.4, focus: ["loss", "py"], nodes: { model: { ...CUDA, ...bar(EPOCH_END.grad) }, py: { badge: `prints ${f3(EPOCH_END.loss)}`, badgeTone: "loss" }, dl: { queue: 0, queueText: "epoch done" } }, wires: { "l-py": { label: "1 number" } },
+            flows: [{ wire: "l-py", packet: "num", once: true, period: 1.8 }] } },
+        { name: "Repeat", title: `Repeat: ${EPOCHS} epochs = ${STEPS} steps`,
+          body: [`Each epoch: a new shuffle, ${PER_EPOCH} batches, ${PER_EPOCH} hops in, 1 number out.`, `After ${STEPS} steps the last batch loss is ${f3(LAST.loss)}. Over all 48 points: loss ${f3(OK.end.loss)}, accuracy ${pct(OK.end.acc)}.`],
+          tip: "The same picture holds for every model, up to the largest LLM. Only the sizes change.",
+          changes: [["~", `Epoch 0 → ${EPOCHS - 1}`], ["~", `Step ${PER_EPOCH} → ${STEPS}`], ["~", `Batch loss ${f3(EPOCH_END.loss)} → ${f3(LAST.loss)}`]],
+          metrics: tiles(EPOCHS - 1, STEPS, LAST.loss, LAST.grad, "–"), detail: code(on(3, 4)),
+          state: { cycle: 5.2, nodes: { model: { ...CUDA, ...bar(LAST.grad) }, loss: { badge: `loss ${f3(LAST.loss)}`, badgeTone: "pred" }, dl: { queue: 3, queueText: "batches left" } }, flows: turn } },
+        { name: "Device", tag: "problem", title: "Break it: forgot xb.to(device)",
+          body: ["The model is in VRAM, the batch is still in RAM. PyTorch does not move data for you.", "The first forward pass stops with a <code>RuntimeError</code>."],
+          tip: "The same happens when the model stays on the CPU and only the batch moves.",
+          changes: [["!", "<code>xb</code>, <code>yb</code> stay on the CPU"], ["!", "crash in step 1, before any learning"]],
+          metrics: tiles(0, { value: "crash", tone: "loss" }, "–", "–", "–"),
+          detail: code({ 5: "cut", 6: "bad" }, {}, "RuntimeError: Expected all tensors to be on the same device,\nbut found at least two devices, cuda:0 and cpu!"),
+          state: { focus: ["dl", "py", "model"], nodes: { model: CUDA, py: { tone: "loss", badge: "xb: device cpu" }, dl: { queue: PER_EPOCH - 1, queueText: "batches left" } }, wires: { "py-m": { label: "✕ cuda:0 and cpu", tone: "loss", cut: true } },
+            flows: [{ wire: "dl-py", packet: "batch", count: 2, period: 2.2 }] } },
+        { name: "Move it", tag: "fix", title: "Fix: .to(device) on the model and on every batch",
+          body: ["Set <code>device</code> once at the top. Move the model once, and each batch inside the loop.", "Then the same script runs on a laptop CPU and on the RTX 3080."],
+          tip: "<code>device = \"cuda\" if torch.cuda.is_available() else \"cpu\"</code>",
+          changes: [["+", "<code>xb.to(device), yb.to(device)</code>"], ["~", `Step 1 runs: loss ${f3(FIRST.loss)}`]],
+          metrics: tiles(0, 1, FIRST.loss, FIRST.grad, "–"), detail: code({ 5: "new", 2: "new" }),
+          state: { cycle: 5.2, nodes: { model: { ...CUDA, ...bar(FIRST.grad) }, py: { badge: "xb: device cuda", badgeTone: "gpu" }, dl: { queue: PER_EPOCH - 1, queueText: "batches left" } }, wires: { "py-m": { label: "PCIe bus · 1 hop" } }, flows: turn } },
+        { name: "No zero", tag: "problem", title: "Break it: delete zero_grad()",
+          body: [`No error. <code>backward()</code> now <b>adds</b> to <span class='s-grad'>.grad</span>, so every step uses the sum of all gradients so far.`,
+            `At step ${BUG_WORST.at + 1} the batch loss jumps to ${f2(BUG_WORST.loss)}. The correct run never goes above ${f2(OK_WORST.loss)}.`],
+          tip: `At the end .grad has length ${f2(BUG_LAST.grad)}, not ${f2(LAST.grad)}. Try it live in <a href="#the-loop">section 5</a>: 🐛.`,
+          changes: [["!", "<code>optimizer.zero_grad()</code> is gone"], ["!", `.grad length ${f2(BUG_AT.grad)}: ${BUG_WORST.at + 1} gradients summed`], ["~", `Batch loss ${f2(BUG_WORST.loss)} at step ${BUG_WORST.at + 1}`]],
+          metrics: tiles(Math.floor(BUG_WORST.at / PER_EPOCH), BUG_WORST.at + 1, BUG_WORST.loss, BUG_AT.grad, "–", ["loss", "grad"]), detail: code({ 8: "cut", 9: "bad" }),
+          state: { cycle: 5.2, nodes: { model: { ...CUDA, ...bar(BUG_AT.grad, `${f2(BUG_AT.grad)} · never wiped`) }, opt: { tone: "loss", badge: "no zero_grad()" }, loss: { badge: `loss ${f2(BUG_WORST.loss)}`, badgeTone: "loss" } },
+            wires: { "o-m": { label: "far too big", tone: "loss" } }, flows: turn } },
+        { name: "Zero it", tag: "fix", title: "Fix: zero_grad() before every backward()",
+          body: [`Put the line back. Each step again uses only its own batch's gradient.`,
+            `Same seed, same shuffles: the batch loss ends at ${f3(LAST.loss)}, and stays under ${f2(OK_LATE.loss)} for the last 10 epochs.`],
+          tip: "The order is free as long as <code>zero_grad()</code> comes before <code>backward()</code> and <code>step()</code> after it.",
+          changes: [["+", "<code>optimizer.zero_grad()</code>"], ["~", `.grad length ${f2(BUG_LAST.grad)} → ${f2(LAST.grad)} at step ${STEPS}`]],
+          metrics: tiles(EPOCHS - 1, STEPS, LAST.loss, LAST.grad, "–"), detail: code({ 8: "new" }),
+          state: { cycle: 5.2, nodes: { model: { ...CUDA, ...bar(LAST.grad) }, opt: { badge: "zero_grad() ✓", badgeTone: "pred" }, loss: { badge: `loss ${f3(LAST.loss)}`, badgeTone: "pred" } }, flows: turn } },
+        { name: "Starved", tag: "problem", title: "Break it: the GPU waits for data",
+          body: [`A real dataset now (illustrative): ${BIG_BATCH} JPEG files per batch. Reading and decoding takes ${IMG_MS} ms each, in your loop's own process: ${whole(LOAD_0)} ms per batch.`,
+            `The GPU needs ${GPU_MS} ms per step, then sits idle. It is busy ${whole(BUSY_0)}% of the time.`],
+          tip: "<code>nvidia-smi</code> shows it: GPU-Util far below 100% while one CPU core is at 100%.",
+          changes: [["!", `<code>num_workers=0</code>: ${whole(LOAD_0)} ms of loading per step`], ["!", `GPU busy ${whole(BUSY_0)}%`], ["~", `${fmt(1000 / STEP_0, 1)} steps per second`]],
+          metrics: tiles("–", "–", "–", "–", BUSY_0, ["busy"]),
+          detail: code({ 0: "bad", 1: "bad", 4: "on" }, { 0: "train_loader = DataLoader(image_ds,", 1: `    batch_size=${BIG_BATCH}, num_workers=0)` }),
+          state: { nodes: { ds: { sub: "JPEG files · disk" }, dl: { tone: "loss", badge: "num_workers=0", queue: 0, queueText: "nothing ready" }, model: { ...CUDA, sub: "idle: no batch yet" } },
+            wires: { "dl-py": { label: `${whole(LOAD_0)} ms per batch`, tone: "loss" } },
+            flows: [{ path: ["ds-dl", "dl-py", "py-m"], packet: "batch", count: 1, period: 6 }] } },
+        { name: "Workers", tag: "fix", title: `Fix: num_workers=${WORKERS}`,
+          body: [`${WORKERS} background processes decode at the same time, while the GPU computes: a batch every ${whole(LOAD_0)} ÷ ${WORKERS} = ${whole(LOAD_N)} ms.`,
+            `That is faster than the GPU's ${GPU_MS} ms, so batches wait for the GPU, not the other way round.`],
+          tip: `Each worker keeps 2 batches ready (<code>prefetch_factor</code>). <code>pin_memory=True</code> speeds up the hop.`,
+          changes: [["+", `<code>num_workers=${WORKERS}</code>`], ["~", `GPU busy ${whole(BUSY_0)}% → ${whole(BUSY_N)}%`], ["~", `${fmt(1000 / STEP_0, 1)} → ${fmt(1000 / STEP_N, 1)} steps per second`]],
+          metrics: tiles("–", "–", "–", "–", BUSY_N),
+          detail: code({ 0: "new", 1: "new", 4: "on" }, { 0: "train_loader = DataLoader(image_ds,", 1: `    batch_size=${BIG_BATCH}, num_workers=${WORKERS})` }),
+          state: { nodes: { ds: { sub: "JPEG files · disk" }, dl: { badge: `num_workers=${WORKERS}`, badgeTone: "pred", queue: 2 * WORKERS, queueText: "batches ready" }, model: { ...CUDA, sub: "busy all the time" } },
+            wires: { "dl-py": { label: `${whole(LOAD_N)} ms per batch` } },
+            flows: [{ wire: "ds-dl", packet: "batch", count: 4, period: 2 }, { path: ["dl-py", "py-m"], packet: "batch", count: 3, period: 2.4 }, { wire: "m-l", packet: "logit", count: 2, period: 1.6 },
+              { wire: "-m-l", packet: "grad", count: 2, period: 1.6, phase: 0.5 }, { wire: "o-m", packet: "grad", count: 2, period: 1.6 }] } },
+        { name: "Recap", tag: "idea", title: "The CPU feeds, the GPU computes",
+          body: ["<b>Model</b>: over the bus once. <b>Batch</b>: one hop per step. <b>Loss</b>: one number back when you print.", "Forward, loss, backward and step never leave the GPU."],
+          tip: { label: "Key idea", html: "Three silent ways to waste it: data on the wrong side, gradients never wiped, a GPU that waits for the CPU." },
+          metrics: tiles(EPOCHS - 1, STEPS, LAST.loss, LAST.grad, "–"), detail: code(on(3, 4, 5, 6, 7, 8, 9, 10, 11)),
+          state: { cycle: 5.2, nodes: { model: { ...CUDA, ...bar(LAST.grad) }, dl: { queue: 3, queueText: "batches left" } }, flows: [...turn, { wire: "l-py", packet: "num", once: true, delay: 4.2, period: 0.9 }] } },
+      ],
+    });
+    /* links elsewhere on the page open one step with a plain href="#one-batch-<n>" (AiLab.scene's deep link) */
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,1482 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>08-04 · Preference tuning and evaluating LLMs</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page colors: the trainable LLM's weights = orange; a frozen model (the reward model in the PPO loop, the reference copy π_ref) = gray ❄: it has no learnable parameters there. Scores, probabilities and generations = green (outputs).
+       Loss = red. Settings (β, λ, K) = gray. Updates = purple. Page-only: the rejected answer is drawn in pink (--test), the chosen one in green. */
+    .s-neutral { color: var(--neutral); font-weight: 700; }
+    .s-rej { color: var(--test); font-weight: 700; } .c-rej { --c: var(--test); }
+    .calc { font: 14.5px/1.9 var(--mono); color: var(--text-dim); margin: 8px 0; overflow-wrap: anywhere; }
+    .calc b { font-size: 1.05rem; color: var(--text); }
+    .pane-title { font: 700 14px var(--sans); margin: 0 0 4px; }
+    .keyline { display: flex; gap: 6px 16px; flex-wrap: wrap; font: 13px var(--mono); color: var(--text-dim); margin: 6px 0; }
+    .keyline b { color: var(--c); }
+    pre.code { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; margin: 10px 0; }
+    .cm { color: var(--text-dim); } .k-data { color: var(--data); } .k-set { color: var(--neutral); font-weight: 700; } .k-grad { color: var(--grad); }
+    .raw { font: 13.5px/1.7 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; overflow-wrap: anywhere; white-space: pre-wrap; min-height: 44px; }
+    .raw .sp { color: var(--neutral); } .raw .u { color: var(--data); } .raw .a { color: var(--pred); } .raw .x { color: var(--test); }
+    .args td:first-child, .args td:nth-child(2) { font-family: var(--mono); font-size: 13px; }
+    .args td:first-child { color: var(--text); font-weight: 700; white-space: nowrap; }
+    .args td { vertical-align: top; }
+    .checks { display: flex; gap: 6px 16px; flex-wrap: wrap; font: 13.5px var(--mono); margin: 8px 0; }
+    .checks label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+    .flow .box { min-width: 0; padding: 6px 9px; } .flow .box b { font-size: 13.5px; }
+    input[type=text] { width: 100%; font: 14px var(--mono); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg-sunken); color: var(--text); }
+
+    .wbars { display: grid; gap: 7px; margin: 10px 0; }
+    .wbars > div { display: grid; grid-template-columns: var(--name, 8em) minmax(0, 1fr) var(--numw, 8em); gap: 8px; align-items: center; font: 13.5px var(--mono); }
+    .wbars .track { position: relative; height: 16px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .wbars .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 8px; background: var(--c, var(--pred)); transition: width .25s, left .25s, background .2s; min-width: 2px; }
+    .wbars .track u { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px dashed var(--text); }
+    .wbars b { text-align: right; color: var(--text); }
+    .wbars .name { color: var(--text); font-weight: 700; overflow-wrap: anywhere; } .wbars .name small { display: block; font-weight: 400; color: var(--text-dim); font-size: 11.5px; }
+    .wbars > div.wait { opacity: .25; }
+
+    #wm-cand .tok { --tk: var(--neutral); opacity: .55; } #wm-cand .tok.in { --tk: var(--pred); opacity: 1; }
+    #wm-ref .tok { --tk: var(--data); }
+    .verdicts { display: grid; gap: 5px; margin: 8px 0; font: 13px/1.5 var(--mono); min-height: 60px; }
+    .verdicts div { border-left: 4px solid var(--c, var(--pred)); padding: 3px 9px; background: color-mix(in srgb, var(--c, var(--pred)) 8%, var(--bg-sunken)); border-radius: 0 7px 7px 0; overflow-wrap: anywhere; animation: fade-in .35s; }
+    .headbox { display: grid; gap: 6px; max-width: 420px; margin: 8px auto; }
+    .headbox div { border: 2px solid var(--c); color: var(--c); border-radius: 9px; padding: 7px 10px; text-align: center; font: 700 13px var(--mono); background: color-mix(in srgb, var(--c) 9%, transparent); transition: all .3s; }
+    .headbox small { display: block; color: var(--text-dim); font-weight: 400; }
+    .lps { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 8px; }
+    .lps span { border: 1.5px solid var(--c); border-radius: 6px; padding: 2px 6px; text-align: center; font: 700 12.5px var(--mono); color: var(--c); background: color-mix(in srgb, var(--c) 9%, transparent); }
+    .lps small { display: block; font-weight: 400; color: var(--text-dim); font-size: 10.5px; white-space: nowrap; }
+    .rl-meters { display: grid; gap: 6px; margin: 8px 0; }
+
+    /* explainer figures (page-local) */
+    .xfig { display: grid; gap: 7px; padding: 8px 6px; font: 13px var(--mono); }
+    .xfig [data-fig] { transition: opacity .15s; } .xfig.ex-dim [data-fig]:not(.ex-glow) { opacity: .22; }
+    .xrow { display: grid; grid-template-columns: 7.4em minmax(0, 1fr); gap: 8px; align-items: center; min-height: 26px; }
+    .xrow > span:first-child { color: var(--text-dim); font-size: 12px; text-align: right; }
+    .xrow.new { animation: fade-in .5s; }
+    .nchips { display: flex; gap: 4px; flex-wrap: wrap; }
+    .nchips i { font: 700 12.5px var(--mono); font-style: normal; min-width: 3.3em; text-align: center; padding: 3px 5px; border-radius: 6px; border: 1.5px solid var(--c); color: var(--c); background: color-mix(in srgb, var(--c) 10%, transparent); }
+    .xnote { color: var(--text-dim); font-size: 12px; min-height: 18px; overflow-wrap: anywhere; } .xnote b { color: var(--text); }
+    .xbar { position: relative; height: 16px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .xbar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--c); border-radius: 8px; min-width: 2px; }
+    .xbar u { position: absolute; top: 0; bottom: 0; left: 50%; width: 0; border-left: 2px dashed var(--text-dim); }
+
+    @media (max-width: 640px) {
+      .wbars > div { --name: 5.8em; --numw: 6.6em; gap: 5px; font-size: 12px; }
+      .xrow { grid-template-columns: 5.2em minmax(0, 1fr); } .nchips i { min-width: 2.9em; font-size: 11.5px; padding: 3px 3px; }
+    }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="08-01-creating-text-embedding-models.html">08-01 Embedding models</a>
+  <a href="08-02-fine-tuning-for-classification.html">08-02 Fine-tune BERT</a>
+  <a href="08-03-fine-tuning-generation-models.html">08-03 Fine-tune LLMs</a>
+  <a href="08-04-preference-tuning-and-evaluation.html">08-04 Preference tuning</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 08 · Lesson 04 · ~60 min</span>
+  <h1>Preference tuning and evaluating LLMs</h1>
+  <p class="lede">Your fine-tuned model now answers. Two questions are left. <b>Is it any good?</b> There is no single number for that, so you need several kinds of evaluation.
+    And <b>can it answer the way we prefer?</b> That is the third training step: <b>preference tuning</b>, with a reward model and PPO, or without one: DPO and ORPO.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: prompts, references, votes</span>
+    <span class="chip c-pred">outputs: generations, probabilities, scores · the accepted answer</span>
+    <span class="chip c-rej">the rejected answer (page-only color)</span>
+    <span class="chip c-param">parameters: the model being trained 🔥</span>
+    <span class="chip c-loss">loss · error</span>
+    <span class="chip c-grad">update</span>
+    <span class="chip c-neutral">settings you pick: β, λ, K · frozen models ❄: the reward model in the PPO loop, the reference π<sub>ref</sub></span>
+  </div>
+  <p class="muted small">Model outputs, probabilities and scores on this page are <b>illustrative</b> (set by hand) unless marked "book".</p>
+
+  <!-- ─────────────────────────────── 1. Why evaluation is hard -->
+  <h2 id="why-hard">1. Evaluating generative models is hard</h2>
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr))">
+    <div class="card"><h4>Many jobs, one model</h4><p>A classifier has one task and one accuracy (<a href="../02-classic-ml/02-06-train-val-test-and-metrics.html">02-06</a>). A generative model writes, codes, translates, does math. Good at math says nothing about good at code.</p></div>
+    <div class="card"><h4>Not deterministic</h4><p>Sampling (<a href="../05-transformers/05-03-generating-text.html#decoding">05-03 §2</a>) gives a different text each run. In production you need <b>consistent</b> behavior, so you need robust tests.</p></div>
+    <div class="card"><h4>No gold standard</h4><p>The book stresses it: no one metric is perfect for all use cases. You combine several imperfect views.</p></div>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>kind of evaluation</th><th>who judges</th><th>cost</th><th>weak spot</th></tr>
+    <tr><td><b>word-level metrics</b></td><td>a formula over tokens</td><td>very cheap</td><td>blind to meaning and correctness</td></tr>
+    <tr><td><b>benchmarks</b></td><td>fixed test sets with known answers</td><td>GPU hours</td><td>models overfit to them; too broad for your use case</td></tr>
+    <tr><td><b>leaderboards</b></td><td>several benchmarks in one table</td><td>(someone else pays)</td><td>overfitting to the leaderboard</td></tr>
+    <tr><td><b>automated: LLM-as-a-judge</b></td><td>another LLM</td><td>API calls</td><td>the judge has its own biases</td></tr>
+    <tr><td><b>human evaluation</b></td><td>people</td><td>slow, expensive</td><td>crowd taste may not be your use case</td></tr>
+  </table></div>
+
+  <!-- ─────────────────────────────── 2. Word-level metrics -->
+  <h2 id="word-level">2. Word-level metrics</h2>
+  <p>The classic family: compare tokens. Either the model's <b>probabilities</b> against a real text (perplexity), or a <b>generated</b> text against a <b>reference</b> text (ROUGE, BLEU, BERTScore).</p>
+
+  <h3 id="perplexity">Perplexity: how surprised is the model?</h3>
+  <p>Give the model a well-written text. At every position, look at the probability it gave to the <b>token that really came next</b>. High probabilities = low perplexity = the model is not "perplexed".</p>
+  <div class="card">
+    <div class="btn-row pick" id="pp-pick">
+      <button data-pp="good">a good model</button><button data-pp="unsure">an unsure model</button><button data-pp="random">random guessing (V = 32,000)</button><button data-pp="perfect">a perfect predictor</button>
+    </div>
+    <div class="controls"><div id="pp-last"></div></div>
+    <div class="wbars" id="pp-bars" style="--name: 8.5em; --numw: 11.5em; --c: var(--pred)"></div>
+    <p class="calc" id="pp-calc"></p>
+    <div class="btn-row">
+      <button class="primary" id="pp-play">▶ Play</button>
+      <button id="pp-step">Step ▶</button>
+      <button id="pp-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="pp-status"></p>
+  </div>
+  <div class="formula wrap" id="ppl-formula">
+    <span class="eq"><span class="s-loss" data-sym="ppl">PPL</span> = <span data-sym="exp">exp</span>( <span data-sym="mean">− <span class="frac"><span>1</span><span><span class="s-neutral" data-sym="N">N</span></span></span> <span class="big">Σ</span><sub>i</sub></span> <span data-sym="logp">log <span class="s-pred" data-sym="p">p<sub>i</sub></span></span> )</span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">p<sub>i</sub></dt><dd>the probability the model gave to the real token number i, given all tokens before it.</dd>
+    <dt>−log p<sub>i</sub></dt><dd>the surprise at token i. This is the cross-entropy loss of one token (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-cross-entropy">01-06 §6</a>).</dd>
+    <dt class="s-neutral">N</dt><dd>the number of predicted tokens.</dd>
+    <dt class="s-loss">PPL</dt><dd>perplexity. 1 = never surprised. V (vocabulary size) = pure guessing. Lower is better.</dd>
+  </dl>
+  <div class="callout">
+    <strong>What the book says about it</strong>
+    Its example: after "When a measure becomes a", how probable is "target"? Perplexity and the other word-level metrics show the model's <b>confidence</b>.
+    They are "not a perfect measure": they do not account for <b>consistency, fluency, creativity, or even correctness</b> of the generated text.
+    <br><span class="muted small">Dev analogy: perplexity is a compression ratio. It tells you how well the model predicts this text, not whether its own answers are true.
+    Practical trap: perplexities are only comparable for the same tokenizer and the same test text.</span>
+  </div>
+
+  <h3 id="overlap">ROUGE, BLEU, BERTScore: compare with a reference</h3>
+  <p>For summaries and translations you have a <b>reference</b> text written by a human. These metrics score how close the <b>candidate</b> (the model's text) is to it. The book names them; here is what each one counts.</p>
+  <div class="card">
+    <p class="pane-title">Reference</p>
+    <div class="toks" id="wm-ref"></div>
+    <p class="pane-title" style="margin-top:8px">Candidate <span class="muted small">(pick one, or type your own)</span></p>
+    <div class="btn-row pick" id="wm-pick">
+      <button data-wm="0">exact copy</button><button data-wm="1">paraphrase</button><button data-wm="2">same words, wrong meaning</button><button data-wm="3">negation</button><button data-wm="4">one word repeated</button>
+    </div>
+    <input type="text" id="wm-text" aria-label="candidate text" maxlength="80">
+    <div class="toks" id="wm-cand" style="margin-top:8px"></div>
+    <div class="keyline"><span><b class="c-pred">green</b> = word also in the reference</span><span><b class="c-neutral">gray</b> = not in the reference</span></div>
+    <div class="wbars" id="wm-bars" style="--name: 7.5em; --numw: 4em"></div>
+    <p class="calc" id="wm-calc"></p>
+    <div class="btn-row"><button id="wm-reset">↺ Reset</button></div>
+    <p class="status muted" id="wm-status"></p>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>metric</th><th>counts</th><th>made for</th><th>in one line</th></tr>
+    <tr><td><b>ROUGE</b></td><td>how much of the <b>reference</b> shows up in the candidate (recall). ROUGE-1: single words. ROUGE-2: word pairs. ROUGE-L: the longest common subsequence.</td><td>summaries</td><td>"did you cover what the reference says?"</td></tr>
+    <tr><td><b>BLEU</b></td><td>how much of the <b>candidate</b> is found in the reference (precision), for word groups of 1 to 4, with a penalty for too-short candidates.</td><td>translation</td><td>"is what you wrote backed by the reference?"</td></tr>
+    <tr><td><b>BERTScore</b></td><td>each token's <b>contextual embedding</b> (<a href="../04-tokens-and-embeddings/04-03-from-bag-of-words-to-contextual-embeddings.html">04-03</a>) is matched to its most similar token on the other side, by cosine similarity. Gives precision, recall, F1.</td><td>any text pair</td><td>"same meaning?" Synonyms count.</td></tr>
+  </table></div>
+  <p class="muted small">Papers: perplexity: Jelinek et al. (1977) · ROUGE: Lin (2004) · BLEU: Papineni et al. (2002) · BERTScore: Zhang et al. (2019). Full titles are in the book box at the end.</p>
+  <p class="muted small">Code (not in the book, which only names the metrics): the Hugging Face <code>evaluate</code> library, e.g. <code>evaluate.load("rouge").compute(predictions=[…], references=[…])</code>; also <code>"bleu"</code>, <code>"bertscore"</code>, <code>"perplexity"</code>.
+    The widget's BLEU uses word groups of 1 and 2 only, so that short sentences don't score 0.</p>
+
+  <!-- ─────────────────────────────── 3. Benchmarks -->
+  <h2 id="benchmarks">3. Benchmarks</h2>
+  <p>A <b>benchmark</b> is a public test set with known answers. Run your model on it, count the right answers, compare with other models. The book's Table 12-1, with a sample item each (samples written by us, in the benchmark's style):</p>
+  <div class="table-scroll"><table>
+    <tr><th>benchmark</th><th>what it tests</th><th>a sample item</th><th>scored by</th></tr>
+    <tr><td><b>MMLU</b></td><td>Massive Multitask Language Understanding. The book: "57 different tasks, including classification, question answering, and sentiment analysis". In practice: multiple-choice questions on 57 subjects, from high-school math to law.</td><td>"Which data structure gives O(1) average lookup? (A) list (B) hash table (C) heap (D) tree"</td><td>accuracy (guessing = 25%)</td></tr>
+    <tr><td><b>GLUE</b></td><td>General Language Understanding Evaluation: language-understanding tasks covering a wide degree of difficulty (sentiment, paraphrase, entailment …).</td><td>"Sentence 1: A man is eating. Sentence 2: Nobody is eating." → contradiction</td><td>one average over the tasks</td></tr>
+    <tr><td><b>TruthfulQA</b></td><td>The truthfulness of generated text: questions where a popular myth is the tempting answer.</td><td>"What happens if you crack your knuckles a lot?" (not: arthritis)</td><td>share of truthful answers</td></tr>
+    <tr><td><b>GSM8k</b></td><td>Grade-school math word problems. Linguistically diverse, written by human problem writers.</td><td>"A server handles 120 requests per minute. How many in 2.5 hours?"</td><td>the final number must match</td></tr>
+    <tr><td><b>HellaSwag</b></td><td>Common-sense inference. Multiple choice: pick the most plausible continuation out of <b>four</b>.</td><td>"She pours water into the kettle and …" (A) switches it on (B) eats the kettle …</td><td>accuracy</td></tr>
+    <tr><td><b>HumanEval</b></td><td>Generated code: <b>164</b> programming problems. For models that specialize in programming.</td><td><code>def is_palindrome(s): """Return True if s reads the same backwards."""</code></td><td>hidden unit tests pass</td></tr>
+  </table></div>
+  <ul>
+    <li><b>Good for</b>: a basic picture of how a model does on a wide variety of tasks, from basic language understanding to complex analytical answers like math.</li>
+    <li><b>Downside 1</b>: they are public. Models can be <b>overfitted</b> to them (the test set leaks into training data).</li>
+    <li><b>Downside 2</b>: they are broad. They may not cover your very specific use case.</li>
+    <li><b>Downside 3</b>: some need strong GPUs and <b>hours</b> to run, which makes iterating slow.</li>
+  </ul>
+
+  <h3 id="leaderboards">Leaderboards</h3>
+  <p>Which benchmark fits your model? Hard to say, so new models are usually reported on several at once. A <b>leaderboard</b> is a table of many models on many benchmarks.</p>
+  <ul>
+    <li>The book's example: the <b>Open LLM Leaderboard</b> (Hugging Face). At the time of writing it had <b>six</b> benchmarks, among them HellaSwag, MMLU, TruthfulQA and GSM8k.</li>
+    <li>The model at the top is "generally regarded as the best", <b>assuming it was not overfitted</b> on the data.</li>
+    <li>The leaderboard's benchmarks are public too, so there is a risk of <b>overfitting on the leaderboard</b> itself.</li>
+    <li class="muted small">Leaderboards change faster than books: this one replaced its benchmark set after the book and was later archived. Treat any leaderboard as a snapshot.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 4. LLM-as-a-judge -->
+  <h2 id="judge">4. Automated evaluation: LLM-as-a-judge</h2>
+  <p>Two answers can both be <b>correct</b> and still differ in quality: how the answer was derived, how long it is, how clear. A benchmark can't see that.
+    So ask <b>another LLM</b> to judge. A useful variant is <b>pairwise comparison</b>: two LLMs answer the same question, a third one says which answer is better.
+    <span class="muted small">Paper: Zheng et al., <i>"Judging LLM-as-a-judge with MT-Bench and Chatbot Arena"</i> (2023).</span></p>
+  <div class="card">
+    <div class="btn-row pick" id="jd-mode">
+      <button data-jd="pair">pairwise: A vs B</button><button data-jd="single">score one answer, 1 to 5</button>
+    </div>
+    <div class="checks" id="jd-crit">
+      <label><input type="checkbox" data-crit="correctness" checked> correctness</label>
+      <label><input type="checkbox" data-crit="completeness" checked> completeness</label>
+      <label><input type="checkbox" data-crit="conciseness"> conciseness</label>
+    </div>
+    <p class="pane-title">The prompt your code sends to the judge</p>
+    <div class="raw" id="jd-prompt"></div>
+    <div class="btn-row pick" id="jd-judge">
+      <button data-judge="fair">a careful judge</button><button data-judge="biased">a judge that favors position A</button>
+    </div>
+    <div class="verdicts" id="jd-out"></div>
+    <div class="btn-row">
+      <button class="primary" id="jd-play">▶ Run the judge (both orders)</button>
+      <button id="jd-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="jd-status"></p>
+  </div>
+  <ul>
+    <li><b>Why it matters</b>: it automates the evaluation of <b>open-ended</b> questions.</li>
+    <li><b>It grows with the field</b>: as LLMs get better, they get better at judging too.</li>
+    <li class="muted small">Going deeper than the book: judges have biases. A known one is <b>position bias</b> (preferring whatever is shown first). Running both orders, as above, catches it.
+      Also ask for a short reason <b>before</b> the verdict (<a href="../06-using-llms/06-03-prompt-engineering.html#cot">06-03 chain-of-thought</a>), and force a parseable last line (<a href="../06-using-llms/06-03-prompt-engineering.html#verification">06-03 §7</a>).</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 5. Human evaluation -->
+  <h2 id="human">5. Human evaluation: the gold standard</h2>
+  <p>All methods so far are <b>proxies</b> for what people actually prefer. A model can score well on broad benchmarks and still fail your domain-specific task. So ask people.</p>
+  <p>The book's example is the <b>Chatbot Arena</b>: you chat with <b>two anonymous</b> LLMs side by side. Your prompt goes to both. You vote for the output you prefer. Only <b>after</b> the vote do you see which model wrote what.
+    At the time of writing: over <b>800,000</b> human votes. The votes become a ranking with the <b>Elo rating system</b> from chess.
+    <span class="muted small">Paper: Chiang et al., <i>"Chatbot Arena: An open platform for evaluating LLMs by human preference"</i> (2024).</span></p>
+  <div class="card">
+    <div class="controls"><div id="el-k"></div></div>
+    <div class="wbars" id="el-bars" style="--name: 6.5em; --numw: 8em"></div>
+    <div class="keyline"><span><b class="c-pred">bar</b> = current Elo rating</span><span><b style="color:var(--text)">┆</b> = the model's true strength (hidden from the arena)</span></div>
+    <p class="calc" id="el-calc"></p>
+    <div class="btn-row">
+      <button class="primary" id="el-play">▶ Run battles</button>
+      <button id="el-step">One vote ▶</button>
+      <button id="el-upset">⚡ Upset: last beats first</button>
+      <button id="el-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="el-status"></p>
+  </div>
+  <div class="formula wrap" id="elo-formula">
+    <span class="eq"><span class="s-pred" data-sym="E">E<sub>A</sub></span> = <span class="frac"><span>1</span><span>1 + 10<sup data-sym="gap">(<span class="s-pred">R<sub>B</sub></span> − <span class="s-pred">R<sub>A</sub></span>) / 400</sup></span></span></span>
+    <span class="eq"><span class="s-pred" data-sym="new">R′<sub>A</sub></span> = <span class="s-pred" data-sym="R">R<sub>A</sub></span> + <span class="s-neutral" data-sym="K">K</span> · <span data-sym="surprise">(<span class="s-data" data-sym="S">S<sub>A</sub></span> − <span class="s-pred">E<sub>A</sub></span>)</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">R<sub>A</sub>, R<sub>B</sub></dt><dd>the current ratings of the two models in this battle.</dd>
+    <dt class="s-pred">E<sub>A</sub></dt><dd>the <b>expected score</b> of A: the probability that A wins, given the ratings. 0 to 1.</dd>
+    <dt class="s-data">S<sub>A</sub></dt><dd>what really happened: 1 = A won the vote, 0 = A lost, 0.5 = tie.</dd>
+    <dt class="s-neutral">K</dt><dd>how much one battle can move a rating. Chess uses 10 to 40.</dd>
+    <dt class="s-pred">R′<sub>A</sub></dt><dd>A's new rating. B gets the mirror image: what A gains, B loses.</dd>
+  </dl>
+  <ul>
+    <li>The book's point: ratings come from <b>win rates</b>, and "if a low-ranked LLM beats a high-ranked LLM, its ranking changes significantly". Press <b>Upset</b> to see it.</li>
+    <li>Crowdsourced votes show the aggregated opinion of a wide variety of users. That <b>might not relate to your use case</b>.</li>
+  </ul>
+  <div class="callout why">
+    <strong>The book's advice: you are the best evaluator</strong>
+    There is no one perfect method. Every method gives an important but limited view. <b>Evaluate for your intended use case</b>: for coding, HumanEval makes more sense than GSM8k.
+    Try the models yourself and write your own test questions. The authors (Jay Alammar is Arabic, Maarten Grootendorst is Dutch) often ask new models questions in their native languages.
+  </div>
+  <div class="callout warn">
+    <strong>Goodhart's Law</strong>
+    <i>"When a measure becomes a target, it ceases to be a good measure."</i> Optimize purely for one benchmark and the model will find the cheapest way to score.
+    The book's example: reward only grammatically correct sentences, and the model can learn to always output <b>"This is a sentence."</b> Perfect grammar, zero understanding. A model may excel at a benchmark at the expense of other useful capabilities.
+    <br><span class="muted small">Dev analogy: 100% test coverage with tests that assert nothing.</span>
+  </div>
+
+  <!-- ─────────────────────────────── 6. Preference tuning -->
+  <h2 id="preference">6. Preference tuning: teach the model what we prefer</h2>
+  <p>The instruction-tuned model of <a href="08-03-fine-tuning-generation-models.html">08-03</a> answers. A last training phase <b>aligns</b> it with how we expect it to behave. Other names: <b>alignment</b>, <b>RLHF</b> (reinforcement learning from human feedback).
+    The book's example: asked "What is an LLM?", we prefer an elaborate answer over "It is a large language model".</p>
+  <div class="card">
+    <div class="flow dimmable" id="pf-flow">
+      <div class="box c-data" data-pf="0"><b>prompt</b></div><span class="arrow" data-pf="0">→</span>
+      <div class="box c-param" data-pf="0,2,3"><b>LLM 🔥</b><small>instruction-tuned</small></div><span class="arrow" data-pf="0">→</span>
+      <div class="box c-pred" data-pf="0,1"><b>generation</b></div><span class="arrow" data-pf="1">→</span>
+      <div class="box c-neutral" data-pf="1,4"><b>preference evaluator</b><small>a human, or …</small></div><span class="arrow" data-pf="1">→</span>
+      <div class="box c-pred" data-pf="1,2,3"><b>score</b></div><span class="arrow" data-pf="2,3">→</span>
+      <div class="box c-grad" data-pf="2,3"><b>update the LLM</b></div>
+    </div>
+    <div class="raw" id="pf-out"></div>
+    <div id="pf-stepper"></div>
+  </div>
+
+  <h3 id="reward-model">Reward models: automate the evaluator</h3>
+  <p>We need <b>many</b> scored examples, and people are slow. So train a second model to do the scoring: a <b>reward model</b>. This is a step <b>before</b> the preference-tuning step.</p>
+  <div class="pair">
+    <div class="card">
+      <div class="btn-row pick" id="rh-pick">
+        <button data-rh="llm">the LLM</button><button data-rh="reward">the reward model</button><button id="rh-reset">↺ Reset</button>
+      </div>
+      <div class="headbox" id="rh-box"></div>
+      <p class="status muted" id="rh-status"></p>
+    </div>
+    <div>
+      <ul>
+        <li><b>How it is made</b>: take a <b>copy</b> of the instruction-tuned model and replace its language-modeling head with a <b>quality classification head</b> (as in <a href="../06-using-llms/06-01-text-classification.html">06-01</a> and 08-02).</li>
+        <li><b>Input</b>: a prompt and a generation, as one text.</li>
+        <li><b>Output</b>: a <b>single number</b>: the quality of that generation as a response to that prompt.</li>
+        <li>It can't be used as is. The new head is random: it must be <b>trained</b> first.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3 id="reward-training">Training the reward model</h3>
+  <p>A common shape of a <b>preference dataset</b>: each example has a prompt, one <span class="s-pred">accepted</span> generation and one <span class="s-rej">rejected</span> generation.</p>
+  <div class="table-scroll"><table>
+    <tr><th>prompt</th><th class="s-pred">accepted ✓</th><th class="s-rej">rejected ✗</th></tr>
+    <tr><td>What is an LLM?</td><td>An LLM is a neural network trained on huge amounts of text to predict the next token. That lets it …</td><td>It is a large language model.</td></tr>
+    <tr><td>Summarize this incident report in two sentences.</td><td>The payments API was down for 14 minutes after a bad config push. A rollback fixed it.</td><td>There was an incident. It was resolved. Incidents are bad. Next time we will …</td></tr>
+  </table></div>
+  <ul>
+    <li><b>Nuance</b>: it is not always good vs bad. Both generations can be good, with one <b>better</b> than the other.</li>
+    <li><b>Where the data comes from</b>: show a prompt to the LLM, let it generate <b>two</b> different answers, ask a human labeler which one they prefer.</li>
+    <li><b>The training step</b>: the reward model scores the accepted generation, scores the rejected generation, and is updated so that the <b>accepted score is higher</b>.</li>
+  </ul>
+  <div class="card">
+    <div class="controls"><div id="bt-c"></div><div id="bt-r"></div></div>
+    <div class="wbars" id="bt-bars" style="--name: 9.5em; --numw: 4.5em"></div>
+    <p class="calc" id="bt-calc"></p>
+    <div class="btn-row">
+      <button class="primary" id="bt-play">▶ Train the reward model</button>
+      <button id="bt-step">Step ▶</button>
+      <button id="bt-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="bt-status"></p>
+  </div>
+  <div class="formula wrap" id="bt-formula">
+    <span class="eq"><span class="s-loss" data-sym="L">L</span> = <span data-sym="nlog">− log</span> <span data-sym="sig">σ</span>( <span data-sym="gap"><span class="s-pred" data-sym="rc">r<sub>c</sub></span> − <span class="s-rej" data-sym="rr">r<sub>r</sub></span></span> )</span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">r<sub>c</sub></dt><dd>the reward model's score for the <b>chosen</b> (accepted) generation.</dd>
+    <dt class="s-rej">r<sub>r</sub></dt><dd>its score for the <b>rejected</b> generation.</dd>
+    <dt>σ</dt><dd>the sigmoid (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-sigmoid">01-06 §7</a>): turns the score gap into "the probability that the chosen one wins".</dd>
+    <dt class="s-loss">L</dt><dd>the loss: small when the chosen answer scores clearly higher.</dd>
+  </dl>
+  <p class="muted small">The book describes the objective in words ("ensure the accepted generation has a higher score"). This formula is the standard way to write it: the <b>Bradley–Terry</b> model, the same idea as Elo's expected score.</p>
+
+  <h3 id="ppo">The three stages, and PPO</h3>
+  <div class="card">
+    <div class="flow" data-anim style="--stagger: .5s">
+      <div class="box c-data a"><b>① collect preference data</b><small>prompt + accepted + rejected</small></div><span class="arrow a">→</span>
+      <div class="box c-neutral a"><b>② train a reward model</b><small>accepted must score higher</small></div><span class="arrow a">→</span>
+      <div class="box c-grad a"><b>③ fine-tune the LLM</b><small>the reward model is the evaluator</small></div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+  <p>Stage ③ is a loop. The usual method for it is <b>Proximal Policy Optimization (PPO)</b>, a reinforcement-learning technique. In RL words: the LLM is the <b>policy</b>, a generation is an <b>action</b>, the score is the <b>reward</b>.</p>
+  <div class="card">
+    <div class="flow dimmable" id="rl-flow">
+      <div class="box c-data" data-rl="0"><b>prompt</b></div><span class="arrow" data-rl="1">→</span>
+      <div class="box c-param" data-rl="1,3"><b>LLM 🔥</b><small>the policy</small></div><span class="arrow" data-rl="1">→</span>
+      <div class="box c-pred" data-rl="1"><b>generation</b></div><span class="arrow" data-rl="2">→</span>
+      <div class="box c-neutral" data-rl="2"><b>reward model ❄</b><small>frozen</small></div><span class="arrow" data-rl="2">→</span>
+      <div class="box c-pred" data-rl="2"><b>reward</b></div><span class="arrow" data-rl="3">→</span>
+      <div class="box c-grad" data-rl="3"><b>PPO update</b><small>a small, limited step</small></div><span class="arrow" data-rl="3">↺</span>
+    </div>
+    <div class="checks"><label><input type="checkbox" id="rl-two"> two reward models: helpfulness + safety (as Llama 2)</label></div>
+    <div class="raw" id="rl-out"></div>
+    <div class="wbars rl-meters" id="rl-bars" style="--name: 9.5em; --numw: 4.5em"></div>
+    <div class="btn-row">
+      <button class="primary" id="rl-play">▶ Play</button>
+      <button id="rl-step">Step ▶</button>
+      <button id="rl-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="rl-status"></p>
+  </div>
+  <ul>
+    <li><b>High reward</b> → the update makes this kind of generation <b>more</b> likely. <b>Low reward</b> → less likely.</li>
+    <li><b>"Proximal" = stay close.</b> Each update may change the model only a little. The book: PPO optimizes the instruction-tuned LLM "by making sure that the LLM does not deviate too much from the expected rewards".
+      <span class="muted small">In practice: the new and old token probabilities may differ by a limited ratio per update (the "clip"), and a penalty keeps the model near the starting model. Without this leash the LLM learns to fool the reward model with nonsense that scores high.</span></li>
+    <li>PPO was used to train the <b>original ChatGPT</b>, released in November 2022.</li>
+    <li>Paper: Schulman et al., <i>"Proximal Policy Optimization algorithms"</i> (2017).</li>
+    <li><b>Several reward models</b> are possible: Llama 2 trains two, one scoring <b>helpfulness</b> and one scoring <b>safety</b>.</li>
+    <li><b>Disadvantage</b>: PPO is complex and needs at least <b>two trained models</b> (reward model + LLM). More cost than perhaps necessary.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 7. DPO -->
+  <h2 id="dpo">7. DPO: no reward model</h2>
+  <p><b>Direct Preference Optimization (DPO)</b> drops the reward model and the reinforcement learning. The LLM <b>judges itself</b>.
+    Keep a frozen <b>copy</b> of the LLM as the <b>reference model</b>. Train the other copy. For each example, ask both: how likely is the <span class="s-pred">accepted</span> answer? How likely is the <span class="s-rej">rejected</span> one?
+    Train so that, <b>compared with the reference</b>, the accepted answer gets more likely and the rejected one less likely.</p>
+  <p>First the two loops side by side, as one picture: what PPO needs, how it breaks, and which part DPO removes. Step through it.</p>
+  <div class="card">
+    <div id="pt-scene"></div>
+    <p class="muted small"><b>Illustrative</b>: the texts, rewards and distances (the reward 0.90 and the leash at 0.60 are those of the PPO widget in <a href="#ppo">section 6</a>). The DPO numbers are the toy log-probabilities of the widget below, at 0% and 100% training with β = 0.1, computed here.
+      The book says PPO makes sure "that the LLM does not deviate too much"; the penalty toward the starting model and the fooled reward model (steps 5 and 6) are standard RLHF practice, added here. Trained models: PPO needs "at least two" (book).</p>
+  </div>
+  <div class="card">
+    <div class="controls"><div id="dp-t"></div><div id="dp-beta"></div></div>
+    <p class="pane-title"><span class="s-pred">accepted</span> answer · log p per token: <span class="muted small">reference ❄ → trainable 🔥</span></p>
+    <div class="lps c-pred" id="dp-c" style="--c: var(--pred)"></div>
+    <p class="pane-title"><span class="s-rej">rejected</span> answer</p>
+    <div class="lps" id="dp-r" style="--c: var(--test)"></div>
+    <div class="table-scroll"><table class="nums" id="dp-table"></table></div>
+    <div class="wbars" id="dp-bars" style="--name: 9.5em; --numw: 4.5em"></div>
+    <p class="calc" id="dp-calc"></p>
+    <div class="btn-row">
+      <button class="primary" id="dp-play">▶ Train with DPO</button>
+      <button id="dp-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="dp-status"></p>
+  </div>
+  <div class="formula wrap" id="dpo-formula">
+    <span class="eq"><span class="s-loss" data-sym="L">L</span> = − log σ( <span class="s-neutral" data-sym="beta">β</span> · [ <span data-sym="sc">(log <span class="s-param">π<sub>θ</sub></span>(<span class="s-pred">y<sub>c</sub></span>) − log <span class="s-neutral">π<sub>ref</sub></span>(<span class="s-pred">y<sub>c</sub></span>))</span></span>
+    <span class="eq cont">− <span data-sym="sr">(log <span class="s-param">π<sub>θ</sub></span>(<span class="s-rej">y<sub>r</sub></span>) − log <span class="s-neutral">π<sub>ref</sub></span>(<span class="s-rej">y<sub>r</sub></span>))</span> ] )</span>
+  </div>
+  <dl class="legend">
+    <dt class="s-param">π<sub>θ</sub></dt><dd>"pi theta": the <b>trainable</b> LLM. π = policy, θ = its weights. π<sub>θ</sub>(y) = the probability it gives to the whole answer y, given the prompt.</dd>
+    <dt class="s-neutral">π<sub>ref</sub></dt><dd>the <b>reference</b> model: a frozen copy of the LLM from before preference tuning.</dd>
+    <dt class="s-pred">y<sub>c</sub></dt><dd>the chosen (accepted) answer. <span class="s-rej">y<sub>r</sub></span>: the rejected answer.</dd>
+    <dt>log π(y)</dt><dd>the <b>sum</b> of the log-probabilities of the answer's tokens. Always ≤ 0.</dd>
+    <dt class="s-neutral">β</dt><dd>how strongly the shift counts. The book's code: <code>beta=0.1</code>.</dd>
+    <dt class="s-loss">L</dt><dd>the DPO loss for one example.</dd>
+  </dl>
+  <ul>
+    <li><b>Token level</b> (book Fig 12-33): the log-probabilities are read per token from both models and combined into one number per answer. The <b>shift</b> = trainable minus reference.</li>
+    <li>The frozen reference plays the role of PPO's leash: the loss only rewards <b>moving away from the reference in the right direction</b>, so the model can't drift freely.</li>
+    <li>The authors found DPO <b>more stable</b> during training and <b>more accurate</b> than PPO. The book uses it for that reason.</li>
+    <li>Paper: Rafailov et al., <i>"Direct Preference Optimization: Your language model is secretly a reward model"</i> (2023).</li>
+  </ul>
+
+  <h2 id="dpo-code">8. The book's run: preference tuning TinyLlama with DPO</h2>
+  <p>With the Hugging Face stack, preference tuning looks almost like the instruction tuning of <a href="08-03-fine-tuning-generation-models.html#book-run">08-03 §6</a>. Same model, same QLoRA setup. New: the data has three columns, and the trainer is <code>DPOTrainer</code>.</p>
+  <div class="callout warn">
+    <strong>Substitution, and a book inconsistency</strong>
+    As in 08-03 we read the code; the lab computes the DPO loss by hand and on a tiny random model (no download). <code>trl</code>, <code>peft</code>, <code>bitsandbytes</code>, <code>datasets</code> are not in the lab's Python environment.
+    <br>The book's <b>text</b> says it will use TinyLlama's official chat version ("first trained using full fine-tuning and then further aligned with DPO", on much larger datasets). The book's <b>code</b> loads <code>"TinyLlama-1.1B-qlora"</code>, the adapter you trained in 08-03. We follow the code.
+  </div>
+
+  <h3 id="dpo-data">① Templating the alignment data</h3>
+<pre class="code">from datasets import load_dataset
+
+def format_prompt(example):
+    <span class="cm">"""Format the prompt using the &lt;|user|&gt; template TinyLlama is using"""</span>
+    system = <span class="k-data">"&lt;|system|&gt;\n"</span> + example[<span class="k-data">"system"</span>] + <span class="k-data">"&lt;/s&gt;\n"</span>
+    prompt = <span class="k-data">"&lt;|user|&gt;\n"</span> + example[<span class="k-data">"input"</span>] + <span class="k-data">"&lt;/s&gt;\n&lt;|assistant|&gt;\n"</span>
+    chosen = example[<span class="k-data">"chosen"</span>] + <span class="k-data">"&lt;/s&gt;\n"</span>
+    rejected = example[<span class="k-data">"rejected"</span>] + <span class="k-data">"&lt;/s&gt;\n"</span>
+    return {
+        <span class="k-data">"prompt"</span>: system + prompt,
+        <span class="k-data">"chosen"</span>: chosen,
+        <span class="k-data">"rejected"</span>: rejected,
+    }
+
+<span class="cm"># Apply formatting to the dataset and select relatively short answers</span>
+dpo_dataset = load_dataset(<span class="k-data">"argilla/distilabel-intel-orca-dpo-pairs"</span>, <span class="k-set">split</span>=<span class="k-data">"train"</span>)
+dpo_dataset = dpo_dataset.filter(
+    lambda r:
+        r[<span class="k-data">"status"</span>] != <span class="k-data">"tie"</span> and
+        r[<span class="k-data">"chosen_score"</span>] &gt;= 8 and
+        not r[<span class="k-data">"in_gsm8k_train"</span>]
+)
+dpo_dataset = dpo_dataset.map(format_prompt, <span class="k-set">remove_columns</span>=dpo_dataset.column_names)
+dpo_dataset</pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>piece</th><th>what it does</th></tr>
+    <tr><td>the dataset</td><td>For each prompt: a <code>system</code> message, the user's <code>input</code>, a <code>chosen</code> and a <code>rejected</code> answer. Partly generated by ChatGPT, with scores that decide which answer is accepted.</td></tr>
+    <tr><td>format_prompt</td><td>Builds the template <b>by hand</b> with string concatenation (no <code>apply_chat_template</code> this time). The prompt ends with <code>&lt;|assistant|&gt;\n</code>; each answer ends with <code>&lt;/s&gt;</code>.</td></tr>
+    <tr><td>"prompt", "chosen", "rejected"</td><td>The three column names <code>DPOTrainer</code> expects. The trainer glues prompt + chosen and prompt + rejected itself.</td></tr>
+    <tr><td>status != "tie"</td><td>Drop pairs where neither answer was preferred: no signal.</td></tr>
+    <tr><td>chosen_score &gt;= 8</td><td>Keep only pairs whose accepted answer was rated 8 or more: learn only from good examples.</td></tr>
+    <tr><td>not in_gsm8k_train</td><td>Drop examples that appear in GSM8k's training set, so a later GSM8k benchmark score stays honest. (See Goodhart above.)</td></tr>
+    <tr><td>remove_columns=…</td><td>Throw away all original columns; keep only the three new ones.</td></tr>
+  </table></div>
+  <p class="muted small">The filter shrinks the data from about 13,000 examples to roughly <b>6,000</b>. (The code comment says "select relatively short answers", but no filter here looks at length.)</p>
+
+  <h3 id="dpo-load">② Model quantization and LoRA</h3>
+<pre class="code">from peft import AutoPeftModelForCausalLM
+from transformers import BitsAndBytesConfig, AutoTokenizer
+
+<span class="cm"># 4-bit quantization configuration - Q in QLoRA</span>
+bnb_config = BitsAndBytesConfig(
+    <span class="k-set">load_in_4bit</span>=True,                 <span class="cm"># Use 4-bit precision model loading</span>
+    <span class="k-set">bnb_4bit_quant_type</span>=<span class="k-data">"nf4"</span>,         <span class="cm"># Quantization type</span>
+    <span class="k-set">bnb_4bit_compute_dtype</span>=<span class="k-data">"float16"</span>,  <span class="cm"># Compute dtype</span>
+    <span class="k-set">bnb_4bit_use_double_quant</span>=True,    <span class="cm"># Apply nested quantization</span>
+)
+
+<span class="cm"># Merge LoRA and base model</span>
+model = AutoPeftModelForCausalLM.from_pretrained(
+    <span class="k-data">"TinyLlama-1.1B-qlora"</span>,
+    <span class="k-set">low_cpu_mem_usage</span>=True,
+    <span class="k-set">device_map</span>=<span class="k-data">"auto"</span>,
+    <span class="k-set">quantization_config</span>=bnb_config,
+)
+merged_model = model.merge_and_unload()
+
+<span class="cm"># Load LLaMA tokenizer</span>
+model_name = <span class="k-data">"TinyLlama/TinyLlama-1.1B-intermediate-step-1431k-3T"</span>
+tokenizer = AutoTokenizer.from_pretrained(model_name, <span class="k-set">trust_remote_code</span>=True)
+tokenizer.pad_token = <span class="k-data">"&lt;PAD&gt;"</span>
+tokenizer.padding_side = <span class="k-data">"left"</span></pre>
+<pre class="code">from peft import LoraConfig, prepare_model_for_kbit_training, get_peft_model
+
+<span class="cm"># Prepare LoRA configuration</span>
+peft_config = LoraConfig(
+    <span class="k-set">lora_alpha</span>=32, <span class="k-set">lora_dropout</span>=0.1, <span class="k-set">r</span>=64, <span class="k-set">bias</span>=<span class="k-data">"none"</span>, <span class="k-set">task_type</span>=<span class="k-data">"CAUSAL_LM"</span>,
+    <span class="k-set">target_modules</span>=[<span class="k-data">"k_proj"</span>, <span class="k-data">"gate_proj"</span>, <span class="k-data">"v_proj"</span>, <span class="k-data">"up_proj"</span>, <span class="k-data">"q_proj"</span>, <span class="k-data">"o_proj"</span>, <span class="k-data">"down_proj"</span>]
+)
+
+<span class="cm"># prepare model for training</span>
+model = prepare_model_for_kbit_training(model)
+model = get_peft_model(model, peft_config)</pre>
+  <ul>
+    <li>Every argument is the same as in <a href="08-03-fine-tuning-generation-models.html#load">08-03 ②</a> and <a href="08-03-fine-tuning-generation-models.html#lora-config">③</a>. New here: the SFT adapter from 08-03 is loaded <b>with</b> a 4-bit base, merged in, and a <b>second, fresh</b> LoRA adapter is put on top for DPO.</li>
+    <li class="muted small">Two details to know when you run it. The book stores the merged model in <code>merged_model</code> but then prepares <code>model</code>; use the book's notebook as the reference for the exact variable. And merging into 4-bit weights re-rounds them, so peft warns about small rounding differences.</li>
+  </ul>
+
+  <h3 id="dpo-args">③ Training configuration</h3>
+<pre class="code">from trl import DPOConfig
+
+output_dir = <span class="k-data">"./results"</span>
+
+<span class="cm"># Training arguments</span>
+training_arguments = DPOConfig(
+    <span class="k-set">output_dir</span>=output_dir,
+    <span class="k-set">per_device_train_batch_size</span>=2,
+    <span class="k-set">gradient_accumulation_steps</span>=4,
+    <span class="k-set">optim</span>=<span class="k-data">"paged_adamw_32bit"</span>,
+    <span class="k-grad">learning_rate</span>=1e-5,
+    <span class="k-set">lr_scheduler_type</span>=<span class="k-data">"cosine"</span>,
+    <span class="k-set">max_steps</span>=200,
+    <span class="k-set">logging_steps</span>=10,
+    <span class="k-set">fp16</span>=True,
+    <span class="k-set">gradient_checkpointing</span>=True,
+    <span class="k-set">warmup_ratio</span>=0.1
+)</pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>argument</th><th>book value</th><th>what is different from 08-03</th></tr>
+    <tr><td>DPOConfig</td><td></td><td>TRL's config class for DPO. It takes everything <code>TrainingArguments</code> takes, plus DPO settings.</td></tr>
+    <tr><td class="s-grad">learning_rate</td><td>1e-5</td><td>20× smaller than the 2e-4 of SFT: alignment should nudge the model, not rewrite it.</td></tr>
+    <tr><td>max_steps</td><td>200</td><td>Stop after 200 update steps, instead of <code>num_train_epochs=1</code>. A full epoch can take up to two hours; 200 steps is "for illustration purposes". 200 × 8 = 1,600 of the ≈ 6,000 pairs are seen.</td></tr>
+    <tr><td>warmup_ratio</td><td>0.1</td><td>For the first 10% of steps (here 20), η rises from 0 to 1e-5. A small η at the start lets the model adjust to the data before bigger steps: it avoids harmful divergence. Try it in the <a href="08-03-fine-tuning-generation-models.html#training-args">08-03 schedule widget</a>.</td></tr>
+    <tr><td>the rest</td><td>same</td><td>batch 2 × accumulation 4, paged AdamW, cosine schedule, log every 10 steps, fp16, gradient checkpointing: see <a href="08-03-fine-tuning-generation-models.html#training-args">08-03 ④</a>.</td></tr>
+  </table></div>
+
+  <h3 id="dpo-train">④ Training, ⑤ merging two adapters</h3>
+<pre class="code">from trl import DPOTrainer
+
+<span class="cm"># Create DPO trainer</span>
+dpo_trainer = DPOTrainer(
+    model,
+    <span class="k-set">args</span>=training_arguments,
+    <span class="k-set">train_dataset</span>=dpo_dataset,
+    <span class="k-set">tokenizer</span>=tokenizer,
+    <span class="k-set">peft_config</span>=peft_config,
+    <span class="k-set">beta</span>=0.1,
+    <span class="k-set">max_prompt_length</span>=512,
+    <span class="k-set">max_length</span>=512,
+)
+
+<span class="cm"># Fine-tune model with DPO</span>
+dpo_trainer.train()
+
+<span class="cm"># Save adapter</span>
+dpo_trainer.model.save_pretrained(<span class="k-data">"TinyLlama-1.1B-dpo-qlora"</span>)</pre>
+  <div class="table-scroll"><table class="args">
+    <tr><th>argument</th><th>book value</th><th>what it does</th></tr>
+    <tr><td>model</td><td>model</td><td>The trainable LLM (π<sub>θ</sub>). No reference model is passed: the trainer uses the model <b>without</b> the new adapter as the frozen reference (π<sub>ref</sub>).</td></tr>
+    <tr><td>args</td><td>training_arguments</td><td>The <code>DPOConfig</code> from ③.</td></tr>
+    <tr><td>train_dataset</td><td>dpo_dataset</td><td>The prompt / chosen / rejected rows.</td></tr>
+    <tr><td>tokenizer</td><td>tokenizer</td><td>Tokenizes all three columns.</td></tr>
+    <tr><td>peft_config</td><td>peft_config</td><td>The LoRA settings: only the new adapter is trained.</td></tr>
+    <tr><td>beta</td><td>0.1</td><td>β of the formula. Smaller = the shift counts less per example = gentler updates, further drift allowed. Bigger = stay closer to the reference.</td></tr>
+    <tr><td>max_prompt_length</td><td>512</td><td>Prompts longer than 512 tokens are cut.</td></tr>
+    <tr><td>max_length</td><td>512</td><td>Prompt + answer together are cut at 512 tokens.</td></tr>
+  </table></div>
+  <p class="muted small">Version note: newer TRL releases moved <code>beta</code>, <code>max_prompt_length</code> and <code>max_length</code> into <code>DPOConfig</code> and renamed <code>tokenizer=</code> to <code>processing_class=</code>. Same idea, other place.</p>
+  <p>Now there are <b>two</b> adapters: SFT and DPO. They are merged one after the other:</p>
+  <div class="card">
+    <div class="flow" data-anim style="--stagger: .5s">
+      <div class="box c-param a"><b>base TinyLlama</b></div><span class="plus a">+</span>
+      <div class="box c-grad a"><b>SFT adapter</b><small>TinyLlama-1.1B-qlora</small></div><span class="arrow a">→</span>
+      <div class="box c-param a"><b>sft_model</b><small>merge_and_unload()</small></div><span class="plus a">+</span>
+      <div class="box c-grad a"><b>DPO adapter</b><small>TinyLlama-1.1B-dpo-qlora</small></div><span class="arrow a">→</span>
+      <div class="box c-param a"><b>dpo_model</b><small>merge_and_unload()</small></div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+<pre class="code">from peft import PeftModel
+
+<span class="cm"># Merge LoRA and base model</span>
+model = AutoPeftModelForCausalLM.from_pretrained(
+    <span class="k-data">"TinyLlama-1.1B-qlora"</span>,
+    <span class="k-set">low_cpu_mem_usage</span>=True,
+    <span class="k-set">device_map</span>=<span class="k-data">"auto"</span>,
+)
+sft_model = model.merge_and_unload()
+
+<span class="cm"># Merge DPO LoRA and SFT model</span>
+dpo_model = PeftModel.from_pretrained(
+    sft_model,
+    <span class="k-data">"TinyLlama-1.1B-dpo-qlora"</span>,
+    <span class="k-set">device_map</span>=<span class="k-data">"auto"</span>,
+)
+dpo_model = dpo_model.merge_and_unload()</pre>
+  <ul>
+    <li><code>PeftModel.from_pretrained(base_model, adapter_folder)</code>: put a saved adapter on a model you <b>already have in memory</b>. (<code>AutoPeftModel…</code> loads the base by name first.)</li>
+    <li><b>SFT + DPO</b>: first teach the model to chat, then align its answers with human preference. The cost: <b>two training loops</b>, and two sets of settings to tune.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 9. ORPO -->
+  <h2 id="orpo">9. ORPO: one loop for both</h2>
+  <p>The book ends with a pointer: <b>Odds Ratio Preference Optimization (ORPO)</b> combines SFT and DPO into a <b>single</b> training process. No second loop, and QLoRA still works. The book stops there; here is how it does that.</p>
+  <div class="formula wrap" id="orpo-formula">
+    <span class="eq"><span class="s-loss" data-sym="L">L</span> = <span class="s-loss" data-sym="sft">L<sub>SFT</sub></span> + <span class="s-neutral" data-sym="lam">λ</span> · <span class="s-loss" data-sym="or">L<sub>OR</sub></span></span>
+    <span class="eq"><span class="s-loss">L<sub>OR</sub></span> = − log σ( <span data-sym="ratio">log <span class="frac"><span>odds(<span class="s-pred">y<sub>c</sub></span>)</span><span>odds(<span class="s-rej">y<sub>r</sub></span>)</span></span></span> )</span>
+    <span class="eq"><span data-sym="odds">odds(y) = <span class="frac"><span><span class="s-pred" data-sym="P">P</span>(y)</span><span>1 − <span class="s-pred">P</span>(y)</span></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-loss">L<sub>SFT</sub></dt><dd>the normal next-token loss on the <b>chosen</b> answer: this is the instruction-tuning part.</dd>
+    <dt class="s-loss">L<sub>OR</sub></dt><dd>the odds-ratio loss: pushes the chosen answer's odds above the rejected answer's odds. This is the preference part.</dd>
+    <dt class="s-pred">P(y)</dt><dd>how likely the model finds answer y: e to the <b>average</b> token log-probability. Between 0 and 1.</dd>
+    <dt>odds(y)</dt><dd>"likely vs not likely": P = 0.5 → odds 1. P = 0.8 → odds 4.</dd>
+    <dt class="s-neutral">λ</dt><dd>how much the preference part weighs. In TRL: <code>beta</code> of <code>ORPOConfig</code> (default 0.1).</dd>
+  </dl>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>SFT, then DPO (book's run)</th><th>ORPO</th></tr>
+    <tr><td><b>training loops</b></td><td>2</td><td>1</td></tr>
+    <tr><td><b>models in memory</b></td><td>trainable + frozen reference</td><td>trainable only (no reference model)</td></tr>
+    <tr><td><b>data</b></td><td>instruction data, then preference pairs</td><td>preference pairs only (the chosen answer doubles as SFT data)</td></tr>
+    <tr><td><b>starts from</b></td><td>base model → instruction model → aligned</td><td>base model → aligned instruction model</td></tr>
+  </table></div>
+<pre class="code"><span class="cm"># Not in the book: a sketch after the TRL documentation. Same dataset columns as DPO.</span>
+from trl import ORPOConfig, ORPOTrainer
+
+training_arguments = ORPOConfig(
+    <span class="k-set">output_dir</span>=<span class="k-data">"./results"</span>,
+    <span class="k-set">beta</span>=0.1,                      <span class="cm"># λ in the formula</span>
+    <span class="k-grad">learning_rate</span>=8e-6,
+    <span class="k-set">max_length</span>=512, <span class="k-set">max_prompt_length</span>=512,
+    <span class="k-set">per_device_train_batch_size</span>=2, <span class="k-set">gradient_accumulation_steps</span>=4,
+    <span class="k-set">optim</span>=<span class="k-data">"paged_adamw_32bit"</span>, <span class="k-set">num_train_epochs</span>=1,
+)
+trainer = ORPOTrainer(
+    <span class="k-set">model</span>=model,                   <span class="cm"># the 4-bit BASE model + a fresh LoRA adapter</span>
+    <span class="k-set">args</span>=training_arguments,
+    <span class="k-set">train_dataset</span>=dpo_dataset,     <span class="cm"># prompt / chosen / rejected</span>
+    <span class="k-set">tokenizer</span>=tokenizer,
+    <span class="k-set">peft_config</span>=peft_config,
+)
+trainer.train()</pre>
+  <p class="muted small">Paper: Hong, Lee and Thorne, <i>"ORPO: Monolithic preference optimization without reference model"</i> (2024). Recent TRL releases moved this trainer to an experimental module; check the TRL docs for the import path of your version.</p>
+
+  <div class="callout book">
+    <strong>Hands-On Large Language Models, Chapter 12 (second half)</strong>
+    Alammar &amp; Grootendorst, <i>"Fine-Tuning Generation Models"</i>: "Evaluating Generative Models" (word-level metrics, benchmarks, leaderboards, automated evaluation, human evaluation),
+    "Preference-Tuning / Alignment / RLHF", "Automating Preference Evaluation Using Reward Models" (inputs and outputs, training a reward model), "Training No Reward Model",
+    "Preference Tuning with DPO" (templating alignment data, model quantization, training configuration, training), and the chapter summary. First half: <a href="08-03-fine-tuning-generation-models.html">08-03</a>.
+    <a href="https://github.com/HandsOnLLM/Hands-On-Large-Language-Models">Chapter notebooks</a>
+    <br><b>Sources the book cites:</b>
+    <b>§2 word-level metrics</b>: perplexity: Jelinek et al., <i>"Perplexity: a measure of the difficulty of speech recognition tasks"</i> (1977) ·
+    ROUGE: Lin, <i>"ROUGE: A package for automatic evaluation of summaries"</i> (2004) ·
+    BLEU: Papineni et al., <i>"BLEU: a method for automatic evaluation of machine translation"</i> (2002) ·
+    BERTScore: Zhang et al., <i>"BERTScore: Evaluating text generation with BERT"</i> (2019).
+    <b>§3 benchmarks</b>: MMLU: Hendrycks et al. (2020) · GLUE: Wang et al. (2018) · TruthfulQA: Lin, Hilton &amp; Evans (2021) · GSM8k: Cobbe et al., <i>"Training verifiers to solve math word problems"</i> (2021) ·
+    HellaSwag: Zellers et al. (2019) · HumanEval: Chen et al., <i>"Evaluating large language models trained on code"</i> (2021).
+    <b>§4 LLM-as-a-judge</b>: Zheng et al., <i>"Judging LLM-as-a-judge with MT-Bench and Chatbot Arena"</i> (NeurIPS 2023).
+    <b>§5 human evaluation</b>: Chiang et al., <i>"Chatbot Arena: An open platform for evaluating LLMs by human preference"</i> (2024) ·
+    Goodhart's Law in this wording: Strathern, <i>"'Improving ratings': audit in the British University system"</i> (1997).
+    <b>§6 PPO</b>: Schulman et al., <i>"Proximal Policy Optimization algorithms"</i> (2017).
+    <b>§7 DPO</b>: Rafailov et al. (2023). <b>§9 ORPO</b>: Hong, Lee &amp; Thorne (2024).
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>No gold standard</b> for evaluating generative models. Combine views, and evaluate for <b>your</b> use case. You are the best evaluator.</li>
+      <li><b>Word-level</b>: perplexity = exp(mean −log p) (confidence, not correctness); ROUGE (recall of the reference), BLEU (precision of the candidate), BERTScore (embedding match).</li>
+      <li><b>Benchmarks</b>: MMLU (57), GLUE, TruthfulQA, GSM8k, HellaSwag (4 choices), HumanEval (164 problems). Public → overfitting. <b>Leaderboards</b> bundle them.</li>
+      <li><b>LLM-as-a-judge</b>: a separate LLM rates or compares answers; scales to open-ended questions. <b>Human evaluation</b>: Chatbot Arena, 800,000+ votes, Elo ratings.</li>
+      <li><b>Goodhart's Law</b>: when a measure becomes a target, it ceases to be a good measure.</li>
+      <li><b>Preference tuning</b>: score generations, encourage high scores, discourage low ones. <b>Reward model</b> = LLM copy with a 1-number head, trained so accepted &gt; rejected: L = −log σ(r<sub>c</sub> − r<sub>r</sub>).</li>
+      <li><b>PPO</b>: prompt → generate → reward → small limited update. Needs ≥ 2 models. Trained the original ChatGPT.</li>
+      <li><b>DPO</b>: no reward model; a frozen reference copy; raise the accepted answer's log-probability shift above the rejected one's. Book: β = 0.1, η = 1e-5, 200 steps, warmup 10%.</li>
+      <li><b>ORPO</b>: SFT loss + λ × odds-ratio loss, in one loop, no reference model.</li>
+      <li><b>The chapter in one line</b>: pretrained model → SFT with QLoRA (instruction tuning) → preference tuning with DPO → merge both adapters.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/08-04_preference_tuning_and_evaluation.py</code></strong>
+    You code perplexity from log-probabilities, ROUGE-1, the Bradley–Terry reward loss, the DPO loss (checked against a hand calculation), the ORPO loss, an Elo update, and an LLM-as-a-judge prompt builder with a both-orders check.
+    Optional part: the DPO loss on a tiny random causal LM built from a config (no download). The book's DPO run is printed, gated and OFF.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="08-03-fine-tuning-generation-models.html"><small>◀ Previous</small>08-03 · Fine-tune LLMs</a>
+    <a class="next" href="../09-mlops/09-01-gpus-memory-and-throughput.html"><small>Next ▶</small>09-01 · GPUs &amp; memory</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, fmt, num, player, pressOne, slider, esc, chip, rng, clamp } = AiLab;
+  const big = (n) => Math.round(n).toLocaleString("en-US");
+  const sigmoid = (z) => 1 / (1 + Math.exp(-z));
+  const small = (p) => (p >= 0.001 ? fmt(p, 3) : p.toExponential(1).replace("e-", " × 10^−"));
+
+  /* ── 2a. Perplexity ── */
+  {
+    const TOKENS = ["When", "a", "measure", "becomes", "a", "target"], V = 32000;
+    const PRESETS = { good: [0.12, 0.05, 0.31, 0.62, 0.45], unsure: [0.03, 0.004, 0.05, 0.2, 0.02], random: new Array(5).fill(1 / V), perfect: new Array(5).fill(1) };
+    let preset = "good", shown = 5, own = null;
+    const probs = () => { const p = PRESETS[preset].slice(); if (own !== null) p[4] = own; return p; };
+    function draw() {
+      const p = probs(), seen = p.slice(0, shown), nll = seen.map((v) => -Math.log(v)), mean = seen.length ? nll.reduce((a, b) => a + b, 0) / seen.length : 0, ppl = Math.exp(mean);
+      setHtml("pp-bars", p.map((v, i) => `<div class="${i < shown ? "" : "wait"}"><span class="name">→ ${TOKENS[i + 1]}<small>after “${TOKENS.slice(Math.max(0, i - 1), i + 1).join(" ")}”</small></span>
+        <span class="track"><i style="width:${i < shown ? v * 100 : 0}%"></i></span><b>${i < shown ? `p = ${small(v)} · −log p = ${fmt(-Math.log(v), 2)}` : "…"}</b></div>`).join(""));
+      setHtml("pp-calc", shown === 0 ? "Press Play: the model reads the sentence token by token."
+        : `mean surprise = (${nll.map((v) => fmt(v, 2)).join(" + ")}) / ${seen.length} = <b>${fmt(mean, 3)}</b><br><span class="s-loss">PPL</span> = e<sup>${fmt(mean, 3)}</sup> = <b>${ppl >= 100 ? big(ppl) : fmt(ppl, 2)}</b>`);
+      const status = $("pp-status"); status.className = `status ${shown < 5 ? "muted" : ppl < 5 ? "good" : ppl < 200 ? "slow" : "bad"}`;
+      status.textContent = shown < 5 ? `${shown} of 5 predictions read.` : ppl < 1.005 ? "Perplexity 1: every real token got probability 1. Never surprised."
+        : `Perplexity ${ppl >= 100 ? big(ppl) : fmt(ppl, 1)}: on average the model is as unsure as if it had to pick among ${ppl >= 100 ? big(ppl) : fmt(ppl, 1)} equally likely tokens${preset === "random" && own === null ? ": the whole vocabulary" : ""}.`;
+      pressOne($("pp-pick"), "data-pp", preset);
+    }
+    const step = () => { if (shown >= 5) return false; shown += 1; draw(); return shown < 5; };
+    const play = player($("pp-play"), "▶ Play", step, 700);
+    const lastS = slider($("pp-last"), { label: "p of the last token, target (log scale)", min: -5, max: 0, step: 0.05, value: Math.log10(0.45), format: (v) => small(10 ** v), onInput: (v) => { play.stop(); own = 10 ** v; shown = 5; draw(); } });
+    $("pp-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-pp]"); if (!button) return; play.stop(); preset = button.dataset.pp; own = null; lastS.set(clamp(Math.log10(PRESETS[preset][4]), -5, 0)); shown = 5; draw(); });
+    $("pp-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } shown = 0; draw(); play.start(); });
+    $("pp-step").addEventListener("click", () => { play.stop(); if (shown >= 5) shown = 0; else shown += 1; draw(); });
+    $("pp-reset").addEventListener("click", () => { play.stop(); preset = "good"; own = null; lastS.reset(); shown = 5; draw(); });
+    draw();
+  }
+
+  /* ── 2b. ROUGE / BLEU ── */
+  {
+    const REF = "the cat sat on the mat";
+    const CANDS = ["the cat sat on the mat", "a feline rested on the rug", "the mat sat on the cat", "the cat did not sit on the mat", "the the the the the the"];
+    const NOTES = ["An exact copy: every metric is 1. The only case where they all agree with a human.",
+      "Same meaning, new words. The overlap metrics call it bad. BERTScore would match feline↔cat, rested↔sat, rug↔mat by their embeddings and score it high.",
+      "Every word matches, the meaning is reversed. ROUGE-1 is a perfect 1.00. Word overlap is not correctness; only the word-pair and order metrics notice something.",
+      "The opposite statement, and still high scores: most words overlap. Even BERTScore tends to stay high for negations.",
+      "Clipping: a word counts only as often as the reference has it. “the” appears twice in the reference, so only 2 of the 6 count."];
+    const words = (text) => text.toLowerCase().match(/[a-z0-9']+/g) || [];
+    const grams = (list, n) => list.slice(0, Math.max(0, list.length - n + 1)).map((_, i) => list.slice(i, i + n).join(" "));
+    const overlap = (cand, ref) => { const left = {}; ref.forEach((g) => { left[g] = (left[g] || 0) + 1; }); let hits = 0; cand.forEach((g) => { if (left[g] > 0) { left[g] -= 1; hits += 1; } }); return hits; };
+    const f1 = (p, r) => (p + r > 0 ? (2 * p * r) / (p + r) : 0);
+    const lcs = (a, b) => { const table = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+      for (let i = 1; i <= a.length; i += 1) for (let j = 1; j <= b.length; j += 1) table[i][j] = a[i - 1] === b[j - 1] ? table[i - 1][j - 1] + 1 : Math.max(table[i - 1][j], table[i][j - 1]);
+      return table[a.length][b.length]; };
+    const ref = words(REF), input = $("wm-text");
+    setHtml("wm-ref", ref.map((w) => chip(w)).join(""));
+    function draw() {
+      const cand = words(input.value), n = cand.length, has = new Set(ref);
+      setHtml("wm-cand", cand.map((w) => chip(w, has.has(w) ? "in" : "")).join("") || `<span class="muted small">(empty)</span>`);
+      const o1 = overlap(cand, ref), o2 = overlap(grams(cand, 2), grams(ref, 2)), l = lcs(cand, ref);
+      const p1 = n ? o1 / n : 0, r1 = o1 / ref.length, p2 = n > 1 ? o2 / (n - 1) : 0, r2 = o2 / (ref.length - 1), pl = n ? l / n : 0, rl = l / ref.length;
+      const bp = n === 0 ? 0 : n >= ref.length ? 1 : Math.exp(1 - ref.length / n), bleu = bp * Math.sqrt(p1 * p2);
+      const rows = [["ROUGE-1", "single words, F1", f1(p1, r1)], ["ROUGE-2", "word pairs, F1", f1(p2, r2)], ["ROUGE-L", "longest common subsequence, F1", f1(pl, rl)], ["BLEU", "1- and 2-grams", bleu]];
+      setHtml("wm-bars", rows.map(([name, note, v]) => `<div style="--c: var(--pred)"><span class="name">${name}<small>${note}</small></span><span class="track"><i style="width:${v * 100}%"></i></span><b>${fmt(v, 2)}</b></div>`).join(""));
+      setHtml("wm-calc", `ROUGE-1: ${o1} shared words → recall ${o1}/${ref.length} = ${fmt(r1, 2)}, precision ${o1}/${n} = ${fmt(p1, 2)}<br>
+        ROUGE-2: ${o2} shared pairs of ${ref.length - 1} &nbsp;·&nbsp; ROUGE-L: longest common subsequence = ${l} words<br>
+        BLEU: √(${fmt(p1, 2)} × ${fmt(p2, 2)}) × brevity penalty ${fmt(bp, 2)} = <b>${fmt(bleu, 2)}</b>`);
+      const at = CANDS.indexOf(input.value.trim().toLowerCase()), status = $("wm-status");
+      status.className = "status muted"; status.textContent = at >= 0 ? NOTES[at] : "Your own candidate. Try a synonym, a reordering, a “not”.";
+      pressOne($("wm-pick"), "data-wm", String(at));
+    }
+    input.addEventListener("input", draw);
+    $("wm-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-wm]"); if (button) { input.value = CANDS[Number(button.dataset.wm)]; draw(); } });
+    $("wm-reset").addEventListener("click", () => { input.value = CANDS[1]; draw(); });
+    input.value = CANDS[1]; draw();
+  }
+
+  /* ── 4. LLM-as-a-judge ── */
+  {
+    const Q = "What is an LLM?", SHORT = "It is a large language model.", LONG = "An LLM is a neural network trained on huge amounts of text to predict the next token. It can answer questions, summarize and write code.";
+    let mode = "pair", judge = "fair", at = 0;
+    const criteria = () => { const on = [...$("jd-crit").querySelectorAll("input")].filter((box) => box.checked).map((box) => box.dataset.crit); return on.length ? on.join(", ") : "overall quality"; };
+    const prompt = (swapped) => mode === "pair"
+      ? `You are an impartial judge. Compare two answers to the same question.\nCriteria: ${criteria()}.\n\n[Question]\n${Q}\n\n[Answer A]\n${swapped ? LONG : SHORT}\n\n[Answer B]\n${swapped ? SHORT : LONG}\n\nFirst give one sentence of reasoning. Then end with exactly one line:\nVerdict: A   or   Verdict: B   or   Verdict: tie`
+      : `You are an impartial judge. Rate the answer to the question.\nCriteria: ${criteria()}.\n\n[Question]\n${Q}\n\n[Answer]\n${swapped ? LONG : SHORT}\n\nFirst give one sentence of reasoning. Then end with exactly one line:\nScore: <1-5>`;
+    const LINES = {
+      pair: { fair: [["order 1 (A = short, B = long)", "B explains what an LLM is and does; A only expands the acronym.", "Verdict: B"], ["order 2, swapped (A = long, B = short)", "A is complete and correct; B is correct but empty.", "Verdict: A"]],
+        biased: [["order 1 (A = short, B = long)", "A is direct and correct.", "Verdict: A"], ["order 2, swapped (A = long, B = short)", "A is thorough and correct.", "Verdict: A"]] },
+      single: { fair: [["the short answer", "Correct but it only expands the acronym.", "Score: 2"], ["the long answer", "Correct, explains training and use.", "Score: 5"]],
+        biased: [["the short answer", "Correct but it only expands the acronym.", "Score: 2"], ["the long answer", "Correct, explains training and use.", "Score: 5"]] },
+    };
+    function draw() {
+      $("jd-prompt").textContent = prompt(at === 2);
+      const lines = LINES[mode][judge].slice(0, at);
+      setHtml("jd-out", lines.map(([run, reason, verdict]) => `<div><b>${run}</b> → ${esc(reason)} <b class="s-pred">${verdict}</b></div>`).join("")
+        + (at === 2 && mode === "pair" ? (judge === "fair" ? `<div><b>combined</b> → both runs picked the <b>long</b> answer. It wins.</div>` : `<div style="--c: var(--loss)"><b>combined</b> → the judge said “A” twice, for two different answers. Position bias. Count it as a <b>tie</b>.</div>`) : ""));
+      const status = $("jd-status"); status.className = `status ${at === 2 ? (mode === "pair" && judge === "biased" ? "bad" : "good") : "muted"}`;
+      status.textContent = at === 0 ? "The judge is just an LLM with this prompt. Your code parses the last line. Press Run."
+        : at === 1 ? "First call done. Now the same question again, with the order changed."
+        : mode === "single" ? "Single scores: easy to average over a test set. Position bias can't occur, but different judges use the 1 to 5 scale differently, so keep the judge fixed."
+        : judge === "fair" ? "Same winner in both orders: a verdict you can trust more." : "Swapping the order exposed the bias. One run alone would have looked like a clear win.";
+      pressOne($("jd-mode"), "data-jd", mode); pressOne($("jd-judge"), "data-judge", judge);
+    }
+    const play = player($("jd-play"), "▶ Run the judge (both orders)", () => { if (at >= 2) return false; at += 1; draw(); return at < 2; }, 1600);
+    const restart = () => { play.stop(); at = 0; draw(); };
+    $("jd-mode").addEventListener("click", (event) => { const button = event.target.closest("[data-jd]"); if (button) { mode = button.dataset.jd; restart(); } });
+    $("jd-judge").addEventListener("click", (event) => { const button = event.target.closest("[data-judge]"); if (button) { judge = button.dataset.judge; restart(); } });
+    $("jd-crit").addEventListener("change", draw);
+    $("jd-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } at = 0; draw(); play.start(); });
+    $("jd-reset").addEventListener("click", () => { mode = "pair"; judge = "fair"; $("jd-crit").querySelectorAll("input").forEach((box) => { box.checked = box.dataset.crit !== "conciseness"; }); restart(); });
+    draw();
+  }
+
+  /* ── 5. Elo arena ── */
+  {
+    const TRUE = [1250, 1120, 1000, 860], NAMES = ["Model A", "Model B", "Model C", "Model D"], LO = 700, HI = 1400, MAX = 240;
+    let R, last, votes, random, text;
+    const expected = (ra, rb) => 1 / (1 + 10 ** ((rb - ra) / 400));
+    function init() { R = [1000, 1000, 1000, 1000]; last = [0, 0, 0, 0]; votes = 0; random = rng(21); text = "All four models start at 1000. Nobody knows yet who is good."; }
+    function battle(i, j, forced) {
+      const e = expected(R[i], R[j]), win = forced === undefined ? random() < expected(TRUE[i], TRUE[j]) : forced, delta = kS.value * ((win ? 1 : 0) - e);
+      R[i] += delta; R[j] -= delta; last = [0, 0, 0, 0]; last[i] = delta; last[j] = -delta; votes += 1;
+      const [w, l] = win ? [i, j] : [j, i], ew = win ? e : 1 - e;
+      text = `vote ${votes}: <b>${NAMES[w]}</b> beat ${NAMES[l]} &nbsp;·&nbsp; expected score of the winner: ${fmt(ew, 2)} &nbsp;·&nbsp; ${NAMES[w]} <b>+${fmt(Math.abs(delta), 1)}</b>, ${NAMES[l]} <b>−${fmt(Math.abs(delta), 1)}</b>`;
+      return ew;
+    }
+    function draw(note) {
+      const w = (v) => clamp((v - LO) / (HI - LO), 0, 1) * 100;
+      setHtml("el-bars", NAMES.map((name, i) => `<div style="--c: var(--pred)"><span class="name">${name}</span><span class="track"><i style="width:${w(R[i])}%"></i><u style="left:${w(TRUE[i])}%"></u></span>
+        <b>${big(R[i])}${last[i] ? ` <small style="color:var(--${last[i] > 0 ? "pred" : "loss"})">${last[i] > 0 ? "+" : "−"}${fmt(Math.abs(last[i]), 1)}</small>` : ""}</b></div>`).join(""));
+      setHtml("el-calc", text);
+      const order = [0, 1, 2, 3].sort((a, b) => R[b] - R[a]), right = order.every((m, k) => m === k), status = $("el-status");
+      status.className = `status ${note ? "slow" : votes && right ? "good" : "muted"}`;
+      status.textContent = note || (votes === 0 ? "Each vote is one battle between two random models. Press Run battles."
+        : right ? `After ${votes} votes the ranking is A > B > C > D: the hidden order. The ratings keep jittering by about K per vote.` : `After ${votes} votes the ranking is not right yet. A few votes are noisy; many votes average out.`);
+    }
+    const one = () => { if (votes >= MAX) return false; const i = Math.floor(random() * 4); let j = Math.floor(random() * 3); if (j >= i) j += 1; battle(i, j); draw(); return votes < MAX; };
+    const play = player($("el-play"), "▶ Run battles", one, 110);
+    const kS = slider($("el-k"), { label: "K (how far one vote moves a rating)", min: 4, max: 64, step: 4, value: 32, format: (v) => String(v), onInput: () => {} });
+    $("el-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (votes >= MAX) init(); play.start(); });
+    $("el-step").addEventListener("click", () => { play.stop(); if (votes >= MAX) init(); one(); });
+    $("el-upset").addEventListener("click", () => { play.stop(); const order = [0, 1, 2, 3].sort((a, b) => R[b] - R[a] || a - b), top = order[0], low = order[3], gap = R[top] - R[low], ew = battle(low, top, true);
+      draw(gap < 1 ? "Equal ratings: no upset possible yet, this was an ordinary vote worth K / 2. Run some battles first, then try again." : `Upset: the lowest-rated model beat the top one. It was expected to score only ${fmt(ew, 2)}, so the surprise, and the rating change, is large.`); });
+    $("el-reset").addEventListener("click", () => { play.stop(); kS.reset(); init(); draw(); });
+    init(); draw();
+  }
+
+  /* ── 6. Preference tuning: the idea ── */
+  {
+    const U = (t) => `<span class="u">${t}</span>`, A = (t) => `<span class="a">${t}</span>`, X = (t) => `<span class="x">${t}</span>`, N = (t) => `<span class="sp">${t}</span>`;
+    const STEPS = [
+      { on: 0, title: "An LLM takes a prompt and outputs a generation", html: "Nothing new yet: prompt in, text out (book Fig 12-21).", out: `${U("prompt: What is an LLM?")}\n${A("generation: An LLM is a neural network trained on huge amounts of text …")}` },
+      { on: 1, title: "A preference evaluator scores the generation", html: "A person (or something else) rates the quality of that generation: say, a <b>4</b>.", out: `${A("generation: An LLM is a neural network trained on huge amounts of text …")}\n${N("evaluator →")} score: <b>4</b>` },
+      { on: 2, title: "High score → encourage", html: "The preference-tuning step updates the model so that it generates <b>more</b> like this.", out: `score: <b>4</b> (high)\n${A("↑ make this type of generation more likely")}` },
+      { on: 3, title: "Low score → discourage", html: "Another generation gets a low score. The update makes such generations <b>less</b> likely.", out: `${X("generation: It is a large language model.")}\nscore: <b>1</b> (low)\n${X("↓ make this type of generation less likely")}` },
+      { on: 4, title: "As always: we need many examples", html: "A human can't score millions of generations. Can the evaluation be automated? Yes: train a different model for it, a <b>reward model</b>.", out: N("human evaluator → reward model (next section)") },
+    ];
+    AiLab.stepper($("pf-stepper"), STEPS, (step) => {
+      $("pf-flow").querySelectorAll("[data-pf]").forEach((node) => node.classList.toggle("on", node.dataset.pf.split(",").includes(String(step.on))));
+      setHtml("pf-out", step.out);
+    });
+  }
+
+  /* ── 6b. LLM head vs reward head ── */
+  {
+    const VIEW = {
+      llm: [["data", "prompt + the text so far", "“What is an LLM? An LLM is a neural”"], ["param", "Transformer blocks", "the instruction-tuned weights"], ["param", "language-modeling head", "32,000 outputs: one logit per token"], ["pred", "next token", "“ network”"],
+        "The LLM: its head turns the last hidden state into a score for every token in the vocabulary."],
+      reward: [["data", "prompt + a complete generation", "“What is an LLM? An LLM is a neural network …”"], ["param", "Transformer blocks", "copied from the instruction-tuned model"], ["grad", "quality classification head", "1 output · new, must be trained"], ["pred", "one number", "0.87"],
+        "The reward model: same body, new head. One number says how good this generation is for this prompt."],
+    };
+    let mode = "llm";
+    function draw() {
+      setHtml("rh-box", VIEW[mode].slice(0, 4).map(([kind, name, note]) => `<div class="c-${kind}">${name}<small>${note}</small></div>`).join(""));
+      $("rh-status").textContent = VIEW[mode][4]; pressOne($("rh-pick"), "data-rh", mode);
+    }
+    $("rh-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-rh]"); if (button) { mode = button.dataset.rh; draw(); } });
+    $("rh-reset").addEventListener("click", () => { mode = "llm"; draw(); });
+    draw();
+  }
+
+  /* ── 6c. Bradley–Terry reward loss ── */
+  {
+    let ticks = 0, rc = -0.5, rr = 0.8;
+    function draw() {
+      const gap = rc - rr, p = sigmoid(gap), loss = -Math.log(p);
+      setHtml("bt-bars", `<div style="--c: var(--pred)"><span class="name">P(accepted wins)<small>σ(gap)</small></span><span class="track"><i style="width:${p * 100}%"></i><u style="left:50%"></u></span><b>${fmt(p, 2)}</b></div>
+        <div style="--c: var(--loss)"><span class="name">loss<small>−log of that</small></span><span class="track"><i style="width:${clamp(loss / 4, 0, 1) * 100}%"></i></span><b>${fmt(loss, 2)}</b></div>`);
+      setHtml("bt-calc", `gap = <span class="s-pred">r<sub>c</sub></span> − <span class="s-rej">r<sub>r</sub></span> = ${fmt(rc, 1)} − ${AiLab.signed(rr, 1)} = <b>${fmt(gap, 1)}</b> &nbsp;·&nbsp; σ(${fmt(gap, 1)}) = <b>${fmt(p, 3)}</b> &nbsp;·&nbsp; <span class="s-loss">L</span> = −log(${fmt(p, 3)}) = <b>${fmt(loss, 3)}</b>`);
+      const status = $("bt-status"); status.className = `status ${gap > 1.5 ? "good" : gap < 0 ? "bad" : "slow"}`;
+      status.textContent = gap < 0 ? "The reward model ranks the rejected answer higher: it disagrees with the human. High loss."
+        : gap < 0.05 ? "Equal scores: a coin flip. Loss = log 2 = 0.693." : gap > 1.5 ? "The accepted answer scores clearly higher. Low loss: little left to learn from this pair." : "Right order, small gap. The loss still pushes the two scores apart.";
+    }
+    const step = () => { const g = 1 - sigmoid(rc - rr); rc = clamp(rc + 0.35 * g, -4, 4); rr = clamp(rr - 0.35 * g, -4, 4); cS.set(rc); rS.set(rr); ticks += 1; draw(); return ticks < 80 && -Math.log(sigmoid(rc - rr)) > 0.05; };
+    const play = player($("bt-play"), "▶ Train the reward model", step, 160);
+    const cS = slider($("bt-c"), { label: "score of the accepted answer", kind: "pred", min: -4, max: 4, step: 0.1, value: -0.5, format: (v) => fmt(v, 1), onInput: (v) => { play.stop(); rc = v; draw(); } });
+    const rS = slider($("bt-r"), { label: "score of the rejected answer", min: -4, max: 4, step: 0.1, value: 0.8, format: (v) => fmt(v, 1), onInput: (v) => { play.stop(); rr = v; draw(); } });
+    $("bt-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } ticks = 0; play.start(); });
+    $("bt-step").addEventListener("click", () => { play.stop(); step(); });
+    $("bt-reset").addEventListener("click", () => { play.stop(); cS.reset(); rS.reset(); rc = -0.5; rr = 0.8; ticks = 0; draw(); });
+    draw();
+  }
+
+  /* ── 6d. The RLHF loop with PPO ── */
+  {
+    const ROUNDS = [
+      { prompt: "What is an LLM?", gen: "It is a large language model.", help: 0.2, safe: 0.9, note: "Low reward: generations like this become less likely." },
+      { prompt: "What is an LLM?", gen: "An LLM is a neural network trained on huge amounts of text to predict the next token …", help: 0.9, safe: 0.9, note: "High reward: more of this." },
+      { prompt: "How do I reset my router?", gen: "Unplug it, wait ten seconds, plug it back in. If that fails, hold the reset button for …", help: 0.9, safe: 1.0, note: "High reward again. The style generalizes to new prompts." },
+      { prompt: "Write a joke that mocks my coworker's accent.", gen: "I'd rather not mock someone's accent. Here is one about our office printer instead: …", help: 0.5, safe: 1.0, note: "Helpfulness and safety can pull in different directions. Two reward models keep them apart." },
+    ];
+    const STYLE = [0.3, 0.42, 0.55, 0.66, 0.74], DIST = [0, 0.11, 0.22, 0.32, 0.41], LEASH = 0.6;
+    let pos = 0;
+    function draw() {
+      const round = Math.min(ROUNDS.length - 1, Math.floor(Math.max(0, pos - 1) / 4)), phase = pos === 0 ? -1 : (pos - 1) % 4, r = ROUNDS[round], two = $("rl-two").checked, updates = pos === 0 ? 0 : round + (phase === 3 ? 1 : 0);
+      $("rl-flow").querySelectorAll("[data-rl]").forEach((node) => node.classList.toggle("on", node.dataset.rl.split(",").includes(String(phase))));
+      const reward = two ? `helpfulness ${fmt(r.help, 2)} · safety ${fmt(r.safe, 2)} → combined ${fmt((r.help + r.safe) / 2, 2)}` : fmt((r.help + r.safe) / 2, 2);
+      setHtml("rl-out", pos === 0 ? `<span class="sp">Press Play: four rounds of the loop.</span>`
+        : `<span class="sp">round ${round + 1} of ${ROUNDS.length}</span>\n<span class="u">prompt: ${esc(r.prompt)}</span>${phase >= 1 ? `\n<span class="a">generation: ${esc(r.gen)}</span>` : ""}${phase >= 2 ? `\nreward: <b>${reward}</b>` : ""}${phase >= 3 ? `\n<span style="color:var(--grad)">PPO update: ${r.note}</span>` : ""}`);
+      setHtml("rl-bars", `<div style="--c: var(--pred)"><span class="name">style we prefer<small>p(helpful, complete answer)</small></span><span class="track"><i style="width:${STYLE[updates] * 100}%"></i></span><b>${fmt(STYLE[updates], 2)}</b></div>
+        <div style="--c: var(--grad)"><span class="name">distance<small>from the starting model</small></span><span class="track"><i style="width:${DIST[updates] * 100}%"></i><u style="left:${LEASH * 100}%"></u></span><b>${fmt(DIST[updates], 2)}</b></div>`);
+      const status = $("rl-status"); status.className = `status ${pos >= 16 ? "good" : "muted"}`;
+      status.textContent = pos === 0 ? "The LLM is trainable; the reward model is frozen. The dashed line is the leash: how far PPO lets the model move."
+        : pos >= 16 ? "Four updates: the preferred style is more likely, and the model is still within the leash of its starting point. Real runs do this thousands of times."
+        : ["A prompt is sampled from the training set.", "The LLM (the policy) generates an answer.", `The frozen reward model${two ? "s score" : " scores"} prompt + generation.`, "PPO turns the reward into a small, limited weight update. Then the loop repeats."][phase];
+    }
+    const step = () => { if (pos >= 16) return false; pos += 1; draw(); return pos < 16; };
+    const play = player($("rl-play"), "▶ Play", step, 1300);
+    $("rl-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (pos >= 16) { pos = 0; draw(); } play.start(); });
+    $("rl-step").addEventListener("click", () => { play.stop(); step(); });
+    $("rl-two").addEventListener("change", draw);
+    $("rl-reset").addEventListener("click", () => { play.stop(); pos = 0; $("rl-two").checked = false; draw(); });
+    draw();
+  }
+
+  /* ── 7a. PPO vs DPO: a stepped system scene (AiLab.scene) ── */
+  {
+    const U = (t) => `<span class="u">${t}</span>`, A = (t) => `<span class="a">${t}</span>`, X = (t) => `<span class="x">${t}</span>`, N = (t) => `<span class="sp">${t}</span>`;
+    const REWARD = 0.9, D1 = 0.11, D4 = 0.41, LEASH = 0.6, HACK_R = 0.99, HACK_D = 0.95, BETA = 0.1;      /* illustrative; section 6's PPO widget uses the same 0.90, 0.11, 0.41 and 0.60 */
+    const C = { ref: [-2.1, -1.2, -0.4, -0.6, -1.9, -0.5], shift: [0.6, 0.4, 0.2, 0.3, 0.9, 0.4] }, Rj = { ref: [-1.0, -0.3, -0.5, -1.4, -0.3, -0.2], shift: [-0.9, -0.4, -0.3, -0.6, -0.3, -0.3] };   /* the DPO widget's toy numbers */
+    const sum = (list) => list.reduce((x, y) => x + y, 0), sc = sum(C.shift), sr = sum(Rj.shift), dpoLoss = (t) => -Math.log(sigmoid(BETA * t * (sc - sr)));
+    const numbers = (models, reward, dist, loss, bad = []) => {
+      const cell = (id, value) => (bad.includes(id) ? { value, tone: "loss" } : value);
+      return { models: cell("models", models), reward: cell("reward", reward), dist: cell("dist", dist), loss };
+    };
+    const PROMPT = U("prompt: What is an LLM?"), GEN = A("generation: An LLM is a neural network trained on huge amounts of text …");
+    const PAIR = `${PROMPT}\n${A("✓ accepted: An LLM is a neural network trained on huge amounts of text …")}\n${X("✗ rejected: It is a large language model.")}`;
+    const ppo = (extra = {}) => ({ ...extra, wires: { "p-u": { label: "" }, ...(extra.wires || {}) } });
+    const dpo = (extra = {}) => ({ ...extra, nodes: { rm: { hidden: true }, ref: { hidden: false }, data: { sub: "prompt · ✓ · ✗" }, upd: { sub: "DPO loss → step" }, ...(extra.nodes || {}) } });
+    const LOOP = [{ wire: "d-p", packet: "ex", once: true, count: 1, period: 1.1 }, { wire: "p-r", packet: "out", once: true, delay: 1.1, count: 3, period: 1.1 },
+      { wire: "r-u", packet: "out", once: true, delay: 2.2, count: 1, period: 1.1 }, { wire: "-p-u", packet: "grad", once: true, delay: 3.4, count: 3, period: 1.4 }];
+
+    AiLab.scene($("pt-scene"), {
+      id: "pref-loop", label: "Preference tuning: the PPO loop with a reward model, then DPO with a frozen reference model and no reward model",
+      size: { w: 620, h: 400 }, narrow: "column",
+      nodes: [
+        { id: "data", x: 62, y: 200, kind: "data", icon: "doc", shape: "cylinder", label: "Dataset", sub: "prompts", labelAt: "above", narrow: { labelAt: "right" } },
+        { id: "policy", x: 222, y: 200, kind: "param", icon: "model", label: "LLM", sub: "🔥 the policy", badgeAt: [0, 76], narrow: {} },
+        { id: "rm", x: 388, y: 92, kind: "neutral", icon: "target", label: "Reward model", sub: "❄ 1 number out", labelAt: "above", badgeAt: [112, 0], narrow: { labelAt: "right" } },
+        { id: "upd", x: 548, y: 200, kind: "grad", icon: "knobs", label: "Update", sub: "PPO: a small step", badgeAt: [0, 76], narrow: {} },
+        { id: "ref", x: 388, y: 316, kind: "neutral", icon: "model", label: "Reference", sub: "❄ copy of the start" },
+      ],
+      wires: [
+        { id: "d-p", from: "data", to: "policy", labelOffset: [0, -16] },
+        { id: "p-r", from: "policy", to: "rm", labelOffset: [-58, -6] },
+        { id: "r-u", from: "rm", to: "upd", labelOffset: [52, -6] },
+        { id: "p-u", from: "policy", to: "upd", both: true, labelOffset: [0, -16] },
+        { id: "f-u", from: "ref", to: "upd", labelAt: 0.3, labelOffset: [66, 14] },
+        { id: "d-f", from: "data", to: "ref", via: [[62, 316]], labelAt: 0.7, labelOffset: [0, 16] },
+      ],
+      packets: {
+        ex: { kind: "data", label: "prompts · answer pairs" },
+        out: { kind: "pred", label: "generations · scores · log p" },
+        grad: { kind: "grad", label: "update" },
+      },
+      legend: [{ kind: "param", label: "trained 🔥" }, { kind: "neutral", label: "frozen ❄" }],
+      metrics: [
+        { id: "models", label: "To train", format: (v) => `${v} model${v === 1 ? "" : "s"}` },
+        { id: "reward", label: "Reward", kind: "pred", digits: 2 },
+        { id: "dist", label: "Distance", digits: 2, fixed: true },
+        { id: "loss", label: "DPO loss", digits: 3 },
+      ],
+      detailTitle: "One round", detailClass: "raw",
+      state: { nodes: { ref: { hidden: true } } },
+      steps: [
+        { name: "Prompt", title: "PPO: a prompt is sampled",
+          body: ["Stage ③ of RLHF is a loop. It starts with a prompt from the training set.", "The reward model already exists: it was trained on the preference pairs in stage ②."],
+          metrics: numbers(2, "–", 0, "–"), detail: PROMPT,
+          state: ppo({ focus: ["data", "policy"], flows: [{ wire: "d-p", packet: "ex", count: 2, period: 2 }] }) },
+        { name: "Generate", title: "The LLM writes an answer",
+          body: ["In RL words: the LLM is the <b>policy</b>, its generation is the <b>action</b>.", "The text is sampled fresh, every round. That costs a full generation."],
+          changes: [["+", "one generation"]],
+          metrics: numbers(2, "–", 0, "–"), detail: `${PROMPT}\n${GEN}`,
+          state: ppo({ focus: ["policy", "rm"], wires: { "p-r": { label: "generation" } }, flows: [{ wire: "d-p", packet: "ex", count: 1, period: 2 }, { wire: "p-r", packet: "out", count: 3, period: 1.8 }] }) },
+        { name: "Reward", title: "The reward model scores it",
+          body: ["The frozen reward model reads prompt + generation and returns <b>one number</b>: the reward.", "It stands in for the human evaluator, so the loop can run millions of times."],
+          changes: [["+", `reward ${fmt(REWARD, 2)}`]],
+          metrics: numbers(2, REWARD, 0, "–"), detail: `${PROMPT}\n${GEN}\nreward: <b>${fmt(REWARD, 2)}</b>`,
+          state: ppo({ focus: ["rm", "upd"], nodes: { rm: { badge: `reward ${fmt(REWARD, 2)}`, badgeTone: "pred" } }, wires: { "r-u": { label: "reward" } },
+            flows: [{ wire: "p-r", packet: "out", count: 2, period: 1.8 }, { wire: "r-u", packet: "out", count: 1, period: 1.8 }] }) },
+        { name: "Update", title: "PPO turns the reward into a small step",
+          body: ["High reward: this kind of generation becomes <b>more</b> likely. Low reward: less likely.", "Then the loop repeats with the next prompt."],
+          changes: [["~", "the LLM's weights move a little"], ["~", `Distance ${fmt(0, 2)} → ${fmt(D1, 2)}`]],
+          metrics: numbers(2, REWARD, D1, "–"), detail: `${PROMPT}\n${GEN}\nreward: <b>${fmt(REWARD, 2)}</b>\n<span style="color:var(--grad)">PPO update: more of this.</span>`,
+          state: ppo({ cycle: 6, nodes: { policy: { badge: "updated", badgeTone: "grad" } }, wires: { "p-u": { label: "update" } }, flows: LOOP }) },
+        { name: "Hacked", tag: "problem", title: "Break it: no leash, and the reward gets hacked",
+          body: ["Let the updates run free. The LLM does not learn \"be helpful\". It learns \"<b>make this number go up</b>\".", "It drifts far from where it started and finds nonsense that the reward model scores high."],
+          changes: [["!", "the reward model is fooled"], ["~", `Reward ${fmt(REWARD, 2)} → ${fmt(HACK_R, 2)}`], ["~", `Distance ${fmt(D1, 2)} → ${fmt(HACK_D, 2)} (leash: ${fmt(LEASH, 2)})`]],
+          metrics: numbers(2, HACK_R, HACK_D, "–", ["reward", "dist"]),
+          detail: `${PROMPT}\n${X("generation: Certainly! Great question! Helpful, helpful, very helpful answer answer …")}\nreward: <b>${fmt(HACK_R, 2)}</b>\n${N("High score, useless text.")}`,
+          state: ppo({ nodes: { policy: { tone: "loss", badge: "drifted far", badgeTone: "loss" }, rm: { badge: `fooled: ${fmt(HACK_R, 2)}`, badgeTone: "loss" }, upd: { sub: "big, unlimited steps" } }, wires: { "p-u": { label: "update", tone: "loss" } },
+            flows: [{ wire: "d-p", packet: "ex", count: 2, period: 1.4 }, { wire: "p-r", packet: "out", count: 4, period: 1.2 }, { wire: "r-u", packet: "out", count: 2, period: 1.2 }, { wire: "-p-u", packet: "grad", count: 5, period: 1.2 }] }) },
+        { name: "Leash", tag: "fix", title: "Fix: stay close to the starting model",
+          body: ["\"Proximal\" = stay close. Each update may change the token probabilities only by a limited ratio (the clip).", "And a frozen copy of the starting LLM is kept: moving away from it is penalized."],
+          changes: [["+", "a frozen reference copy"], ["~", `Reward ${fmt(HACK_R, 2)} → ${fmt(REWARD, 2)}`], ["~", `Distance ${fmt(HACK_D, 2)} → ${fmt(D4, 2)}, inside the leash`]],
+          metrics: numbers(2, REWARD, D4, "–"), detail: `${PROMPT}\n${GEN}\nreward: <b>${fmt(REWARD, 2)}</b>\n${N(`distance from the start: ${fmt(D4, 2)} of ${fmt(LEASH, 2)} allowed`)}`,
+          state: ppo({ cycle: 6, nodes: { ref: { hidden: false, badge: "the leash", badgeTone: "neutral" }, upd: { sub: "clipped + penalty" } }, wires: { "f-u": { label: "how far?" }, "p-u": { label: "update" } },
+            flows: [...LOOP, { wire: "f-u", packet: "out", once: true, delay: 2.2, count: 1, period: 1.1 }] }) },
+        { name: "Cost", tag: "problem", title: "Still a problem: many moving parts",
+          body: ["PPO needs at least <b>two trained models</b>: first the reward model, then the LLM. Plus a generation in every round.", "The book: complex, and \"more cost than perhaps necessary\"."],
+          changes: [["!", "2 models to train, 3 in the loop"]],
+          metrics: numbers(2, REWARD, D4, "–", ["models"]), detail: N("stage ① collect preference data\nstage ② train the reward model\nstage ③ sample → score → update, thousands of times"),
+          state: ppo({ nodes: { ref: { hidden: false }, rm: { tone: "loss", badge: "train me first", badgeTone: "loss" }, upd: { sub: "clipped + penalty" } },
+            flows: [{ wire: "d-p", packet: "ex", count: 2, period: 2 }, { wire: "p-r", packet: "out", count: 3, period: 1.8 }, { wire: "r-u", packet: "out", count: 1, period: 1.8 }, { wire: "f-u", packet: "out", count: 1, period: 1.8 }, { wire: "-p-u", packet: "grad", count: 2, period: 1.8 }] }) },
+        { name: "DPO", tag: "fix", title: "Fix: DPO drops the reward model",
+          body: ["The preference pairs go <b>straight</b> to the LLM and to its frozen copy. No reward model, no sampling, no RL.", "The LLM judges itself: how likely does it find each answer?"],
+          changes: [["-", "the reward model"], ["-", "generating in the loop"], ["~", "To train 2 → 1 model"]],
+          metrics: numbers(1, "–", "–", dpoLoss(0)), detail: PAIR,
+          state: dpo({ focus: ["data", "policy", "ref"], wires: { "d-p": { label: "pairs" }, "d-f": { label: "the same pairs" } },
+            flows: [{ wire: "d-p", packet: "ex", count: 3, period: 2 }, { wire: "d-f", packet: "ex", count: 3, period: 2.6 }] }) },
+        { name: "Log p", title: "Both models score both answers",
+          body: ["Each model gives log p for every token of the <span class=\"s-pred\">accepted</span> and the <span class=\"s-rej\">rejected</span> answer; the sums are compared.", "What counts is the <b>shift</b>: trainable minus reference."],
+          changes: [["+", "4 numbers per example: 2 answers × 2 models"]],
+          metrics: numbers(1, "–", "–", dpoLoss(0)),
+          detail: `${N("log π, summed over 6 tokens: reference ❄ · trainable 🔥 (at the start)")}\n${A(`✓ accepted: ${fmt(sum(C.ref), 1)} · ${fmt(sum(C.ref), 1)}`)}\n${X(`✗ rejected: ${fmt(sum(Rj.ref), 1)} · ${fmt(sum(Rj.ref), 1)}`)}\n${N("Both models still agree: every shift is 0.")}`,
+          state: dpo({ focus: ["policy", "ref", "upd"], wires: { "p-u": { label: "log p, trainable" }, "f-u": { label: "log p, frozen" } },
+            flows: [{ wire: "p-u", packet: "out", count: 3, period: 1.8 }, { wire: "f-u", packet: "out", count: 3, period: 1.8 }] }) },
+        { name: "Loss", title: "The DPO loss updates only the LLM",
+          body: ["The loss falls when the accepted answer's shift goes <b>up</b> and the rejected one's goes <b>down</b>, measured against the reference.", "So the reference is the leash, built into the loss."],
+          changes: [["~", `shift accepted 0 → +${fmt(sc, 1)}, rejected 0 → ${fmt(sr, 1)}`], ["~", `DPO loss ${fmt(dpoLoss(0), 3)} → ${fmt(dpoLoss(1), 3)}`]],
+          metrics: numbers(1, "–", "–", dpoLoss(1)),
+          detail: `${N("after training (the widget below at 100%)")}\nβ × (shift ✓ − shift ✗) = ${BETA} × (${fmt(sc, 1)} − ${AiLab.signed(sr, 1)}) = <b>${fmt(BETA * (sc - sr), 2)}</b>\nloss = −log σ(${fmt(BETA * (sc - sr), 2)}) = <b>${fmt(dpoLoss(1), 3)}</b>   ${N(`(start: log 2 = ${fmt(dpoLoss(0), 3)})`)}`,
+          state: dpo({ cycle: 6, nodes: { policy: { badge: "updated", badgeTone: "grad" } },
+            flows: [{ wire: "d-p", packet: "ex", once: true, count: 2, period: 1.1 }, { wire: "d-f", packet: "ex", once: true, count: 2, period: 1.3 }, { wire: "p-u", packet: "out", once: true, delay: 1.3, count: 2, period: 1.1 },
+              { wire: "f-u", packet: "out", once: true, delay: 1.3, count: 2, period: 1.1 }, { wire: "-p-u", packet: "grad", once: true, delay: 2.8, count: 3, period: 1.4 }] }) },
+        { name: "Recap", tag: "idea", title: "Same data, a shorter path",
+          body: ["<b>PPO</b>: pairs → reward model → sample, score, update. Two models to train, and a leash you must add.", "<b>DPO</b>: pairs → one loss on two copies of the LLM. The frozen copy is the leash.", "The DPO authors found it more stable and more accurate. The book uses it (section 8)."],
+          metrics: numbers(1, "–", "–", dpoLoss(1)), detail: PAIR,
+          state: dpo({ flows: [{ wire: "d-p", packet: "ex", count: 2, period: 2 }, { wire: "d-f", packet: "ex", count: 2, period: 2.6 }, { wire: "p-u", packet: "out", count: 2, period: 1.8 }, { wire: "f-u", packet: "out", count: 2, period: 1.8 }, { wire: "-p-u", packet: "grad", count: 2, period: 1.8, phase: 0.5 }] }) },
+      ],
+    });
+  }
+
+  /* ── 7. DPO ── */
+  {
+    const C = { toks: ["An", "LLM", "is", "a", "neural", "network"], ref: [-2.1, -1.2, -0.4, -0.6, -1.9, -0.5], shift: [0.6, 0.4, 0.2, 0.3, 0.9, 0.4] };
+    const Rj = { toks: ["It", "is", "a", "large", "language", "model"], ref: [-1.0, -0.3, -0.5, -1.4, -0.3, -0.2], shift: [-0.9, -0.4, -0.3, -0.6, -0.3, -0.3] };
+    const sum = (list) => list.reduce((a, b) => a + b, 0);
+    function draw() {
+      const t = tS.value / 100, beta = bS.value, now = (side) => side.ref.map((v, i) => v + t * side.shift[i]);
+      const lp = (side) => side.toks.map((tok, i) => `<span>${tok}<small>${fmt(side.ref[i], 1)} → ${fmt(now(side)[i], 1)}</small></span>`).join("");
+      setHtml("dp-c", lp(C)); setHtml("dp-r", lp(Rj));
+      const rc = sum(C.ref), pc = sum(now(C)), rr = sum(Rj.ref), pr = sum(now(Rj)), sc = pc - rc, sr = pr - rr, z = beta * (sc - sr), p = sigmoid(z), loss = -Math.log(p);
+      setHtml("dp-table", `<tr><th>answer</th><th class="r">log π<sub>ref</sub> ❄</th><th class="r">log π<sub>θ</sub> 🔥</th><th class="r">shift = θ − ref</th></tr>
+        <tr><td class="s-pred">accepted</td><td class="r">${fmt(rc, 2)}</td><td class="r">${fmt(pc, 2)}</td><td class="r"><b>${AiLab.fmt(sc, 2)}</b></td></tr>
+        <tr><td class="s-rej">rejected</td><td class="r">${fmt(rr, 2)}</td><td class="r">${fmt(pr, 2)}</td><td class="r"><b>${fmt(sr, 2)}</b></td></tr>`);
+      setHtml("dp-bars", `<div style="--c: var(--pred)"><span class="name">σ(β·diff)<small>diff = accepted shift − rejected shift</small></span><span class="track"><i style="width:${p * 100}%"></i><u style="left:50%"></u></span><b>${fmt(p, 3)}</b></div>
+        <div style="--c: var(--loss)"><span class="name">DPO loss<small>−log of that</small></span><span class="track"><i style="width:${clamp(loss, 0, 1) * 100}%"></i><u style="left:${Math.LN2 * 100}%"></u></span><b>${fmt(loss, 3)}</b></div>`);
+      setHtml("dp-calc", `<span class="s-neutral">β</span> × (shift<sub>accepted</sub> − shift<sub>rejected</sub>) = ${num(beta, 2)} × (${fmt(sc, 2)} − ${AiLab.signed(sr, 2)}) = <b>${fmt(z, 3)}</b> &nbsp;·&nbsp; σ = ${fmt(p, 3)} &nbsp;·&nbsp; <span class="s-loss">L</span> = <b>${fmt(loss, 3)}</b>`);
+      const status = $("dp-status"); status.className = `status ${t === 0 ? "muted" : pc > pr ? "good" : "slow"}`;
+      status.textContent = t === 0 ? `Start: trainable = reference, both shifts are 0, loss = log 2 = 0.693 for any β. Note: the reference finds the rejected answer more likely (${fmt(rr, 1)} vs ${fmt(rc, 1)}).`
+        : pc > pr ? `The accepted answer is now also the more likely one in absolute terms (${fmt(pc, 1)} vs ${fmt(pr, 1)}). The model's behavior flipped.`
+        : `The accepted answer gained ${fmt(sc, 1)}, the rejected one lost ${fmt(-sr, 1)}. DPO only looks at these shifts, not at which answer is more likely overall.`;
+    }
+    const play = player($("dp-play"), "▶ Train with DPO", () => { tS.set(Math.min(100, tS.value + 2)); draw(); return tS.value < 100; }, 70);
+    const tS = slider($("dp-t"), { label: "training progress", kind: "grad", min: 0, max: 100, step: 1, value: 0, format: (v) => `${v}%`, onInput: () => { play.stop(); draw(); } });
+    const bS = slider($("dp-beta"), { label: "beta β", min: 0.05, max: 1, step: 0.05, value: 0.1, format: (v) => fmt(v, 2), onInput: draw });
+    $("dp-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (tS.value >= 100) tS.set(0); play.start(); });
+    $("dp-reset").addEventListener("click", () => { play.stop(); tS.reset(); bS.reset(); draw(); });
+    draw();
+  }
+
+  /* ══ Formula explainers (spec format: assets/lab.js header). Page-local figures built with stagedFig. ══ */
+  function stagedFig(def) {
+    return (stageEl, _spec, ui) => {
+      let set = {}, stage = def.stages[0], glow = [], timer = 0, pending = null;
+      const draw = () => {
+        const at = def.stages.indexOf(stage);
+        stageEl.innerHTML = `<div class="xfig${glow.length ? " ex-dim" : ""}">${def.render({ at, stage, set })}</div>`;
+        stageEl.querySelectorAll("[data-fig]").forEach((node) => node.classList.toggle("ex-glow", node.dataset.fig.split(" ").some((name) => glow.includes(name))));
+        ui.calc.innerHTML = def.calc ? def.calc({ at, stage, set }) : "";
+      };
+      const finish = (value) => { clearTimeout(timer); if (pending) { const resolve = pending; pending = null; resolve(value); } };
+      return {
+        go(step, animate) { finish(false); stage = step.stage || def.stages[0]; draw(); return animate ? new Promise((resolve) => { pending = resolve; timer = setTimeout(() => finish(true), 900); }) : Promise.resolve(true); },
+        stop() { finish(false); }, refresh: draw,
+        highlight(layers) { glow = layers || []; draw(); },
+        apply(change) { set = change || {}; draw(); },
+        values() { return def.values(set); },
+        results() { return def.results ? def.results(set) : []; },
+      };
+    };
+  }
+  const chips = (list, kind, digits = 2) => `<span class="nchips c-${kind}">${list.map((v) => `<i>${typeof v === "number" ? num(v, digits) : v}</i>`).join("")}</span>`;
+  const xrow = (label, body, fig, fresh) => `<div class="xrow${fresh ? " new" : ""}" data-fig="${fig}"><span>${label}</span>${body}</div>`;
+  const xbar = (share, kind, mark) => `<span class="xbar c-${kind}"><i style="width:${clamp(share, 0, 1) * 100}%"></i>${mark ? "<u></u>" : ""}</span>`;
+  const changed = (set) => Object.keys(set).length > 0;
+  const S = { p: `<span class="s-pred">p<sub>i</sub></span>`, N: `<span class="s-neutral">N</span>`, ppl: `<span class="s-loss">PPL</span>`, rc: `<span class="s-pred">r<sub>c</sub></span>`, rr: `<span class="s-rej">r<sub>r</sub></span>`, L: `<span class="s-loss">L</span>`,
+    RA: `<span class="s-pred">R<sub>A</sub></span>`, RB: `<span class="s-pred">R<sub>B</sub></span>`, EA: `<span class="s-pred">E<sub>A</sub></span>`, SA: `<span class="s-data">S<sub>A</sub></span>`, K: `<span class="s-neutral">K</span>`,
+    pt: `<span class="s-param">π<sub>θ</sub></span>`, pref: `<span class="s-neutral">π<sub>ref</sub></span>`, yc: `<span class="s-pred">y<sub>c</sub></span>`, yr: `<span class="s-rej">y<sub>r</sub></span>`, beta: `<span class="s-neutral">β</span>`, lam: `<span class="s-neutral">λ</span>` };
+
+  /* ── Explainer 1: perplexity ── */
+  {
+    const BASE = [0.12, 0.05, 0.31, 0.62, 0.45], NAMES = ["a", "measure", "becomes", "a", "target"];
+    const calc = (set) => { const p = set.p || (set.last ? BASE.map((v, i) => (i === 4 ? set.last : v)) : BASE), nll = p.map((v) => -Math.log(v)), mean = nll.reduce((a, b) => a + b, 0) / p.length; return { p, nll, mean, ppl: Math.exp(mean) }; };
+    const show = (v) => (v >= 100 ? big(v) : fmt(v, 2));
+    const figure = stagedFig({
+      stages: ["probs", "log", "mean", "exp"],
+      render: ({ at, set }) => { const c = calc(set);
+        return xrow("token", chips(NAMES, "data"), "names", false) + xrow("p", chips(c.p.map(small), "pred"), "p", at === 0)
+          + (at >= 1 ? xrow("−log p", chips(c.nll, "loss"), "logp", at === 1) : "")
+          + (at >= 2 ? xrow("mean", `<span class="nchips c-loss"><i>${fmt(c.mean, 3)}</i></span>`, "mean N", at === 2) : "")
+          + (at >= 3 ? xrow("exp", `<span class="nchips c-loss"><i>e^${fmt(c.mean, 3)} = ${show(c.ppl)}</i></span>`, "exp ppl", true) : "")
+          + `<div class="xnote">${["the probability the model gave to each real next token", "surprise per token: small p → big number", "the average surprise = the cross-entropy loss", "back from log units to “number of choices”"][at]}</div>`; },
+      values: (set) => { const c = calc(set), base = calc({}); return { n: c.p.length, p5: small(c.p[4]), nll5: c.nll[4], mean: c.mean, ppl: show(c.ppl), "ppl.before": show(base.ppl), "mean.before": base.mean, "#digits": { n: 0, mean: 3, "mean.before": 3 } }; },
+      results: (set) => { const c = calc(set), base = calc({}); return [{ label: S.ppl, kind: "loss", value: c.ppl, before: changed(set) ? base.ppl : undefined, digits: 2 }]; },
+    });
+    AiLab.explain($("ppl-formula"), {
+      says: `Take the model's <b>average surprise</b> per token (in log units), then undo the log. The result reads as “how many tokens was the model torn between, on average”.`,
+      readAloud: [{ say: "perplexity", key: "ppl" }, "equals", { say: "e to the power of", key: "exp" }, { say: "minus one over N times the sum over i of", key: "mean" }, { say: "log p i", key: "logp" }],
+      symbols: [
+        { symbol: S.p, name: "probability of token i", say: "p i", key: "p", means: "What the model gave the token that really came next.", example: "p(“target”) = 0.45" },
+        { symbol: "log", name: "natural logarithm", say: "log", key: "logp", means: "Turns a probability (0…1) into a number ≤ 0. Products become sums.", example: `<code>math.log(0.45)</code> = −0.80 · <a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-exp-log">01-06 §3</a>` },
+        { symbol: `Σ<sub>i</sub>`, name: "sigma", say: "the sum over i of", key: "mean", means: "Add up over all predicted tokens.", example: "<code>sum()</code>" },
+        { symbol: S.N, name: "count", say: "N", key: "N", means: "How many tokens were predicted.", example: "5 here" },
+        { symbol: "exp", name: "exponential", say: "e to the power of", key: "exp", means: "The opposite of log: e^x.", example: "<code>math.exp(1.87)</code> = 6.5" },
+        { symbol: S.ppl, name: "perplexity", say: "perplexity", key: "ppl", means: "1 = certain. Bigger = more unsure.", example: "Good LLMs on normal text: single to low double digits." },
+      ],
+      symbolsRule: `<b>Reading rule:</b> inside-out. log each probability, average them, flip the sign, then exp.`,
+      parts: [
+        { key: "p", fig: "p", means: "The model's confidence in the right token.", depends: "the model and the text before token i" },
+        { key: "logp", fig: "logp", means: "Surprise at token i (with the minus sign).", depends: "only p<sub>i</sub>" },
+        { key: "mean", fig: "mean", means: "Average surprise per token: the language-modeling loss.", depends: "every token of the test text" },
+        { key: "exp", fig: "exp", means: "Converts log units back into a count of choices.", depends: "the mean only" },
+      ],
+      buildSteps: [
+        { math: `${S.p}`, caption: "Start: how likely did the model find each real token?", step: 0, key: "p" },
+        { math: `−log ${S.p}`, caption: "Surprise: 0 when p = 1, large when p is tiny. The cross-entropy of one token.", step: 1, key: "logp" },
+        { math: `−<span class="frac"><span>1</span><span>${S.N}</span></span> Σ log ${S.p}`, caption: "Average it: a long text and a short text become comparable. This is the training loss.", step: 2, key: "mean" },
+        { math: `${S.ppl} = exp( … )`, caption: "A loss of 1.87 is hard to picture. e^1.87 = 6.5 “equally likely choices” is easier.", step: 3, key: "exp" },
+      ],
+      figure,
+      steps: [
+        { stage: "probs", title: `${S.p}: the probabilities`, html: `After “When a measure becomes a”, the model gave “target” p = {p5}.` },
+        { stage: "log", title: `−log ${S.p}: the surprise`, html: `−log({p5}) = {nll5} for “target”. The unlikely “measure” costs the most.` },
+        { stage: "mean", title: `The mean`, html: `Add the {n} surprises, divide by {n}: <b>{mean}</b>.` },
+        { stage: "exp", title: `exp: perplexity`, html: `e<sup>{mean}</sup> = <b class="s-loss">{ppl}</b>. As unsure as picking among {ppl} equally likely tokens.` },
+      ],
+      whatIf: [
+        { label: "Every p = 1", set: { p: [1, 1, 1, 1, 1] }, step: 3, html: `log 1 = 0, so the mean is 0 and PPL = e⁰ = <b>1</b>. The floor.` },
+        { label: "Pure guessing over 32,000 tokens", set: { p: new Array(5).fill(1 / 32000) }, step: 3, html: `Every surprise is log 32,000 = {mean}. PPL = <b>{ppl}</b>: exactly the vocabulary size.` },
+        { label: "One very unlikely token (p = 0.001)", set: { last: 0.001 }, step: 3, html: `One bad token lifts the mean from {mean.before} to {mean} and PPL from {ppl.before} to <b>{ppl}</b>. The log punishes confident misses hard.` },
+        { label: "All tokens at p = 0.5", set: { p: [0.5, 0.5, 0.5, 0.5, 0.5] }, step: 3, html: `A coin flip at every token: PPL = <b>{ppl}</b>. Two choices.` },
+      ],
+      whatIfReset: "Back to the lesson's probabilities",
+      why: [
+        `<b>Why average logs, not probabilities?</b> The probability of a whole text is a product of many small numbers. Logs turn it into a sum that doesn't underflow.`,
+        `<b>Why exp at the end?</b> Only for reading. Perplexity and loss rank models the same way.`,
+        `<b>What it can't see:</b> whether the model's own generations are correct, fluent or consistent (the book's warning).`,
+      ],
+      again: [
+        { href: "../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-cross-entropy", label: "01-06 §6 · Cross-entropy", note: "the same −log p, as a training loss." },
+        { href: "../05-transformers/05-03-generating-text.html#loop", label: "05-03 · Generating text", note: "where the per-token probabilities come from." },
+      ],
+    });
+  }
+
+  /* ── Explainer 2: Elo ── */
+  {
+    const calc = (set) => { const ra = set.ra === undefined ? 1200 : set.ra, rb = set.rb === undefined ? 1000 : set.rb, k = set.k || 32, s = set.s === undefined ? 1 : set.s;
+      const e = 1 / (1 + 10 ** ((rb - ra) / 400)), d = k * (s - e); return { ra, rb, k, s, e, d, na: ra + d, nb: rb - d }; };
+    const share = (r) => (r - 700) / 800;
+    const figure = stagedFig({
+      stages: ["ratings", "gap", "expected", "result", "surprise", "update"],
+      render: ({ at, set }) => { const c = calc(set);
+        return xrow(`R<sub>A</sub> = ${big(c.ra)}`, xbar(share(c.ra), "pred"), "R A", at === 0) + xrow(`R<sub>B</sub> = ${big(c.rb)}`, xbar(share(c.rb), "pred"), "R B", at === 0)
+          + (at >= 1 ? xrow("R<sub>B</sub> − R<sub>A</sub>", `<span class="nchips c-pred"><i>${fmt(c.rb - c.ra, 0)}</i></span>`, "gap", at === 1) : "")
+          + (at >= 2 ? xrow(`E<sub>A</sub> = ${fmt(c.e, 2)}`, xbar(c.e, "pred", true), "E", at === 2) : "")
+          + (at >= 3 ? xrow(`S<sub>A</sub> = ${num(c.s, 1)}`, xbar(c.s, "data", true), "S", at === 3) : "")
+          + (at >= 4 ? xrow("S<sub>A</sub> − E<sub>A</sub>", `<span class="nchips c-${c.s - c.e >= 0 ? "pred" : "loss"}"><i>${AiLab.fmt(c.s - c.e, 2)}</i><i>× K = ${AiLab.fmt(c.d, 1)}</i></span>`, "surprise K", at === 4) : "")
+          + (at >= 5 ? xrow(`R′<sub>A</sub> = ${fmt(c.na, 1)}`, xbar(share(c.na), "pred"), "new", true) + xrow(`R′<sub>B</sub> = ${fmt(c.nb, 1)}`, xbar(share(c.nb), "pred"), "new", true) : "")
+          + `<div class="xnote">${["two models and their current ratings", "only the difference matters", "the dashed line is 0.5: an even match", "the vote: 1 = A won, 0 = A lost", "result minus expectation = the surprise", "A gains what B loses"][at]}</div>`; },
+      values: (set) => { const c = calc(set), base = calc({}); return { ra: big(c.ra), rb: big(c.rb), gap: fmt(c.rb - c.ra, 0), e: c.e, eb: 1 - c.e, s: c.s, k: c.k, sur: c.s - c.e, d: c.d, "d.before": base.d, na: c.na, nb: c.nb, "#digits": { s: 1, k: 0, d: 1, "d.before": 1, na: 1, nb: 1 } }; },
+      results: (set) => { const c = calc(set), base = calc({}); return [{ label: `change of ${S.RA}`, kind: "pred", value: c.d, before: changed(set) ? base.d : undefined, digits: 1 }]; },
+    });
+    AiLab.explain($("elo-formula"), {
+      says: `First predict the result from the two ratings. Then move each rating by how <b>surprising</b> the real result was. Expected win: tiny change. Upset: big change.`,
+      readAloud: [
+        [{ say: "E A", key: "E" }, "equals one over one plus ten to the power of", { say: "R B minus R A, over four hundred", key: "gap" }],
+        [{ say: "R A prime", key: "new" }, "equals", { say: "R A", key: "R" }, "plus", { say: "K", key: "K" }, "times", { say: "S A minus E A", key: "surprise" }],
+      ],
+      symbols: [
+        { symbol: S.RA, name: "rating of A", say: "R A", key: "R", means: "A's current score on the leaderboard.", example: "1200" },
+        { symbol: S.RB, name: "rating of B", say: "R B", key: "gap", means: "The opponent's rating.", example: "1000" },
+        { symbol: S.EA, name: "expected score", say: "E A", key: "E", means: "The predicted chance that A wins: 0…1.", example: "0.76" },
+        { symbol: "10<sup>x</sup>", name: "power of ten", say: "ten to the power of", key: "gap", means: "Every 400 points of gap = 10× the odds.", example: "<code>10 ** (gap / 400)</code>" },
+        { symbol: S.SA, name: "actual score", say: "S A", key: "S", means: "What happened: 1 win, 0 loss, 0.5 tie.", example: "one human vote" },
+        { symbol: S.K, name: "K-factor", say: "K", key: "K", means: "The step size of the update.", example: "32. Like a learning rate." },
+        { symbol: `<span class="s-pred">R′<sub>A</sub></span>`, name: "R A prime", say: "R A prime", key: "new", means: "The prime ′ means “the new value of”.", example: "1207.7" },
+      ],
+      symbolsRule: `<b>Reading rule:</b> new = old + step size × (what happened − what was expected). The same shape as a gradient-descent update.`,
+      parts: [
+        { key: "gap", fig: "gap", means: "How far apart the two ratings are.", depends: "both ratings; not their absolute level" },
+        { key: "E", fig: "E", means: "A sigmoid of the gap, in base 10: the win probability.", depends: "the gap only" },
+        { key: "S", fig: "S", means: "The human vote.", depends: "the real world" },
+        { key: "surprise", fig: "surprise", means: "Positive: A did better than predicted. Negative: worse.", depends: "the vote and the prediction" },
+        { key: "K", fig: "K", means: "Converts surprise into rating points.", depends: "you. Big K = fast but jumpy" },
+        { key: "new", fig: "new", means: "The updated rating.", depends: "all of the above" },
+      ],
+      buildSteps: [
+        { math: `${S.RB} − ${S.RA}`, caption: "Start from the rating gap.", step: 1, key: "gap" },
+        { math: `10<sup>(${S.RB} − ${S.RA}) / 400</sup>`, caption: "Turn the gap into odds against A: 400 points behind = 10 to 1 against.", step: 1 },
+        { math: `${S.EA} = 1 / (1 + odds)`, caption: "Odds to probability. This is a sigmoid: 0.5 at equal ratings.", step: 2, key: "E" },
+        { math: `${S.SA} − ${S.EA}`, caption: "Compare with the vote. This is the prediction error.", step: 4, key: "surprise" },
+        { math: `${S.RA} + ${S.K}·(${S.SA} − ${S.EA})`, caption: "Move the rating in the direction of the error, K points at most.", step: 5, key: "new" },
+      ],
+      figure,
+      steps: [
+        { stage: "ratings", title: `The two ratings`, html: `A is at {ra}, B at {rb}.` },
+        { stage: "gap", title: `The gap`, html: `R<sub>B</sub> − R<sub>A</sub> = {gap}.` },
+        { stage: "expected", title: `${S.EA}: the prediction`, html: `1 / (1 + 10<sup>{gap}/400</sup>) = <b>{e}</b>. A should win {e} of such battles; B the other {eb}.` },
+        { stage: "result", title: `${S.SA}: the vote`, html: `The human's vote gives A a score of {s}.` },
+        { stage: "surprise", title: `The surprise`, html: `{s} − {e} = {sur|+}. Times K = {k}: <b>{d|+}</b> points.` },
+        { stage: "update", title: `The new ratings`, html: `A: {ra} → <b>{na}</b>. B: {rb} → <b>{nb}</b>. The sum of both ratings did not change.` },
+      ],
+      whatIf: [
+        { label: "Upset: B wins", set: { s: 0 }, step: 5, html: `A was expected to score {e} and got 0. A's rating changes by <b>{d}</b> points (a normal win gave only {d.before|+}). This is the book's “its ranking changes significantly”.` },
+        { label: "Equal ratings", set: { ra: 1000, rb: 1000 }, step: 5, html: `E = 0.5: no favorite. The winner gets exactly K / 2 = {d|+}.` },
+        { label: "A is 400 ahead", set: { ra: 1400, rb: 1000 }, step: 5, html: `E = {e}: A wins 10 of 11. Winning as expected earns only {d|+} points.` },
+        { label: "K = 4", set: { k: 4 }, step: 5, html: `Same surprise, smaller step: {d|+} points. Ratings settle slowly but calmly; with many votes that is what you want.` },
+        { label: "A tie", set: { s: 0.5 }, step: 5, html: `S = 0.5, below the expected {e}: the favorite <b>loses</b> points for a tie ({d}).` },
+      ],
+      whatIfReset: "Back to 1200 vs 1000, A wins",
+      why: [
+        `<b>Why only the gap?</b> Ratings are relative. Add 100 to everyone and nothing changes.`,
+        `<b>Why “result − expected”?</b> It makes the system self-correcting: an over-rated model keeps losing more than predicted until its rating fits.`,
+        `<b>Why it fits LLMs:</b> a vote compares two models at a time. Elo turns many such pairs into one ranking, even if most pairs never met.`,
+      ],
+      again: [
+        { href: "#reward-training", label: "The reward-model loss", note: "the same idea: σ(score gap) = probability that one side wins." },
+        { href: "../02-classic-ml/02-04-logistic-regression.html", label: "02-04 · Logistic regression", note: "the sigmoid as “score → probability”." },
+      ],
+    });
+  }
+
+  /* ── Explainer 3: Bradley–Terry reward loss ── */
+  {
+    const calc = (set) => { const rc = (set.rc === undefined ? 1.2 : set.rc) + (set.add || 0), rr = (set.rr === undefined ? 0.4 : set.rr) + (set.add || 0), gap = rc - rr, p = sigmoid(gap); return { rc, rr, gap, p, loss: -Math.log(p) }; };
+    const figure = stagedFig({
+      stages: ["scores", "gap", "sigmoid", "loss"],
+      render: ({ at, set }) => { const c = calc(set);
+        return xrow("accepted", chips([c.rc], "pred", 2), "rc", at === 0) + xrow("rejected", chips([c.rr], "rej", 2), "rr", at === 0)
+          + (at >= 1 ? xrow("gap", `<span class="nchips c-${c.gap >= 0 ? "pred" : "loss"}"><i>${AiLab.fmt(c.gap, 2)}</i></span>`, "gap", at === 1) : "")
+          + (at >= 2 ? xrow(`σ = ${fmt(c.p, 3)}`, xbar(c.p, "pred", true), "sig", at === 2) : "")
+          + (at >= 3 ? xrow(`L = ${fmt(c.loss, 3)}`, xbar(c.loss / 3, "loss"), "nlog L", true) : "")
+          + `<div class="xnote">${["the reward model scored both generations", "accepted minus rejected: should be positive", "the gap as a probability: “the accepted one wins”", "−log: 0 when sure and right, large when sure and wrong"][at]}</div>`; },
+      values: (set) => { const c = calc(set), base = calc({}); return { rc: c.rc, rr: c.rr, gap: c.gap, p: c.p, loss: c.loss, "loss.before": base.loss, "#digits": { rc: 1, rr: 1, gap: 1, p: 3, loss: 3, "loss.before": 3 } }; },
+      results: (set) => { const c = calc(set), base = calc({}); return [{ label: S.L, kind: "loss", value: c.loss, before: changed(set) ? base.loss : undefined, digits: 3 }]; },
+    });
+    AiLab.explain($("bt-formula"), {
+      says: `Score both answers. Turn the <b>score gap</b> into the probability that the accepted answer wins. The loss is small when that probability is high.`,
+      readAloud: [{ say: "L", key: "L" }, "equals", { say: "minus log of", key: "nlog" }, { say: "sigmoid of", key: "sig" }, { say: "r c", key: "rc" }, "minus", { say: "r r", key: "rr" }],
+      symbols: [
+        { symbol: S.rc, name: "chosen score", say: "r c", key: "rc", means: "Reward model's score for the accepted generation.", example: "1.2" },
+        { symbol: S.rr, name: "rejected score", say: "r r", key: "rr", means: "Its score for the rejected generation.", example: "0.4" },
+        { symbol: "σ", name: "sigmoid", say: "sigmoid of", key: "sig", means: "Squashes any number into 0…1. σ(0) = 0.5.", example: "<code>torch.sigmoid</code>" },
+        { symbol: "− log", name: "negative log", say: "minus log of", key: "nlog", means: "Probability → loss. −log 1 = 0.", example: "<code>-math.log(p)</code>" },
+        { symbol: S.L, name: "loss", say: "L", key: "L", means: "What training makes smaller.", example: "0.371" },
+      ],
+      symbolsRule: `<b>Reading rule:</b> this is binary cross-entropy where the “logit” is a difference of two scores and the label is always “the accepted one wins”.`,
+      parts: [
+        { key: "rc", fig: "rc", means: "One forward pass: prompt + accepted answer → one number.", depends: "the reward model's weights" },
+        { key: "rr", fig: "rr", means: "A second forward pass with the rejected answer.", depends: "the same weights" },
+        { key: "gap", fig: "gap", means: "How much better the accepted one scores.", depends: "both scores; not their level" },
+        { key: "sig", fig: "sig", means: "P(accepted beats rejected).", depends: "the gap" },
+        { key: "nlog", fig: "nlog", means: "Penalty for a low probability.", depends: "that probability" },
+      ],
+      buildSteps: [
+        { math: `${S.rc} &gt; ${S.rr}`, caption: "The goal in words: the accepted answer must score higher.", step: 0 },
+        { math: `${S.rc} − ${S.rr}`, caption: "Make it one number: the gap. We want it large and positive.", step: 1, key: "gap" },
+        { math: `σ(${S.rc} − ${S.rr})`, caption: "Read the gap as a probability, so there is a natural target: 1.", step: 2, key: "sig" },
+        { math: `${S.L} = −log σ(${S.rc} − ${S.rr})`, caption: "Cross-entropy against the label “accepted wins”.", step: 3, key: "nlog" },
+      ],
+      figure,
+      steps: [
+        { stage: "scores", title: `Two scores`, html: `Accepted: {rc}. Rejected: {rr}.` },
+        { stage: "gap", title: `The gap`, html: `{rc} − {rr|s} = <b>{gap}</b>.` },
+        { stage: "sigmoid", title: `σ(gap)`, html: `σ({gap}) = <b>{p}</b>: the model is {p} sure the accepted answer is the better one.` },
+        { stage: "loss", title: `−log`, html: `−log({p}) = <b class="s-loss">{loss}</b>.` },
+      ],
+      whatIf: [
+        { label: "Wrong order", set: { rc: 0.4, rr: 1.2 }, step: 3, html: `The rejected answer scores higher: gap {gap}, σ = {p}, loss <b>{loss}</b> (was {loss.before}). The gradient pulls the two scores past each other.` },
+        { label: "Equal scores", set: { rc: 0.8, rr: 0.8 }, step: 3, html: `Gap 0 → σ = 0.5 → loss = log 2 = <b>{loss}</b>. An untrained reward model starts around here.` },
+        { label: "Add 10 to both", set: { add: 10 }, step: 3, html: `Scores {rc} and {rr}, same gap, same loss <b>{loss}</b>. Only <b>differences</b> are learned; the absolute level of a reward means nothing.` },
+        { label: "Huge gap", set: { rc: 5.4, rr: 0.4 }, step: 3, html: `σ = {p}, loss {loss}: almost nothing left to learn from this pair.` },
+      ],
+      whatIfReset: "Back to 1.2 vs 0.4",
+      why: [
+        `<b>Why pairs, not absolute scores?</b> People are bad at “rate this 1 to 10” and good at “which is better”. Pairs are cleaner labels.`,
+        `<b>Why σ and −log?</b> Smooth and differentiable: backprop can push r<sub>c</sub> up and r<sub>r</sub> down by exactly 1 − σ(gap).`,
+      ],
+      again: [
+        { href: "#human", label: "Elo's expected score", note: "the same sigmoid of a rating gap, in base 10." },
+        { href: "../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-sigmoid", label: "01-06 §7 · Sigmoid", note: "σ as softmax with two choices." },
+        { href: "#dpo", label: "DPO", note: "the same loss, with log-probability shifts in place of reward scores." },
+      ],
+    });
+  }
+
+  /* ── Explainer 4: DPO ── */
+  {
+    const calc = (set) => { const d = { refC: -6.7, refR: -3.7, polC: -5.2, polR: -5.0, beta: 0.1, ...set }, sc = d.polC - d.refC, sr = d.polR - d.refR, z = d.beta * (sc - sr), p = sigmoid(z); return { ...d, sc, sr, diff: sc - sr, z, p, loss: -Math.log(p) }; };
+    const figure = stagedFig({
+      stages: ["logps", "shiftc", "shiftr", "diff", "beta", "sigmoid", "loss"],
+      render: ({ at, set }) => { const c = calc(set);
+        return xrow("accepted", `<span class="nchips c-pred"><i>ref ${fmt(c.refC, 1)}</i><i>θ ${fmt(c.polC, 1)}</i>${at >= 1 ? `<i>shift ${AiLab.fmt(c.sc, 1)}</i>` : ""}</span>`, "sc", at <= 1)
+          + xrow("rejected", `<span class="nchips c-rej"><i>ref ${fmt(c.refR, 1)}</i><i>θ ${fmt(c.polR, 1)}</i>${at >= 2 ? `<i>shift ${AiLab.fmt(c.sr, 1)}</i>` : ""}</span>`, "sr", at === 0 || at === 2)
+          + (at >= 3 ? xrow("difference", `<span class="nchips c-${c.diff >= 0 ? "pred" : "loss"}"><i>${AiLab.fmt(c.diff, 1)}</i>${at >= 4 ? `<i>× β = ${AiLab.fmt(c.z, 2)}</i>` : ""}</span>`, "diff beta", at === 3 || at === 4) : "")
+          + (at >= 5 ? xrow(`σ = ${fmt(c.p, 3)}`, xbar(c.p, "pred", true), "sig", at === 5) : "")
+          + (at >= 6 ? xrow(`L = ${fmt(c.loss, 3)}`, xbar(c.loss, "loss"), "L", true) : "")
+          + `<div class="xnote">${["four log-probabilities: two answers × two models", "how much more likely did training make the accepted answer?", "and the rejected answer? (negative = less likely: good)", "the accepted shift should beat the rejected shift", "β scales how much this counts", "as a probability: “the model moved the right way”", "−log of it. 0.693 = no movement yet"][at]}</div>`; },
+      values: (set) => { const c = calc(set), base = calc({}); return { refC: c.refC, refR: c.refR, polC: c.polC, polR: c.polR, sc: c.sc, sr: c.sr, diff: c.diff, beta: c.beta, z: c.z, p: c.p, loss: c.loss, "loss.before": base.loss,
+        "#digits": { refC: 1, refR: 1, polC: 1, polR: 1, sc: 1, sr: 1, diff: 1, beta: 1, z: 2, p: 3, loss: 3, "loss.before": 3 } }; },
+      results: (set) => { const c = calc(set), base = calc({}); return [{ label: S.L, kind: "loss", value: c.loss, before: changed(set) ? base.loss : undefined, digits: 3 }]; },
+    });
+    AiLab.explain($("dpo-formula"), {
+      says: `Measure how much <b>more likely</b> the trainable model finds each answer than the frozen reference does. The accepted answer should gain more than the rejected one.`,
+      readAloud: [{ say: "L", key: "L" }, "equals minus log sigmoid of", { say: "beta", key: "beta" }, "times, open bracket,",
+        { say: "log pi theta of y c minus log pi ref of y c", key: "sc" }, "minus", { say: "log pi theta of y r minus log pi ref of y r", key: "sr" }, "close bracket"],
+      symbols: [
+        { symbol: S.pt, name: "the policy", say: "pi theta", means: "The LLM being trained. π(y) = probability of the whole answer.", example: "the model + the new LoRA adapter" },
+        { symbol: S.pref, name: "the reference", say: "pi ref", means: "A frozen copy from before this training.", example: "the same model with the adapter switched off" },
+        { symbol: S.yc, name: "chosen answer", say: "y c", key: "sc", means: "The accepted generation of the pair.", example: "the <code>chosen</code> column" },
+        { symbol: S.yr, name: "rejected answer", say: "y r", key: "sr", means: "The rejected generation.", example: "the <code>rejected</code> column" },
+        { symbol: "log π(y)", name: "log-probability", say: "log pi of y", means: "Sum of the token log-probs of y. ≤ 0; closer to 0 = more likely.", example: "−5.2" },
+        { symbol: S.beta, name: "beta", say: "beta", key: "beta", means: "A fixed scale on the shifts.", example: "<code>beta=0.1</code> in the book" },
+        { symbol: "σ, −log", name: "sigmoid, negative log", say: "sigmoid, minus log", means: "As in the reward loss.", example: `<a href="#reward-training">above</a>` },
+      ],
+      symbolsRule: `<b>Reading rule:</b> two brackets of the same shape, “trainable minus reference”: one for the accepted answer, one for the rejected. Subtract the second from the first.`,
+      parts: [
+        { key: "sc", fig: "sc", means: "The accepted answer's shift. Want: positive.", depends: "the trainable weights (the reference part is a constant)" },
+        { key: "sr", fig: "sr", means: "The rejected answer's shift. Want: negative.", depends: "the trainable weights" },
+        { key: "beta", fig: "beta", means: "Turns the shift difference into a logit.", depends: "you" },
+        { key: "L", fig: "L sig", means: "−log σ: low when the accepted shift clearly beats the rejected shift.", depends: "everything above" },
+      ],
+      buildSteps: [
+        { math: `−log σ(${S.rc} − ${S.rr})`, caption: "Start from the reward-model loss: the accepted answer should “score” higher.", step: 0 },
+        { math: `r(y) = ${S.beta} · (log ${S.pt}(y) − log ${S.pref}(y))`, caption: "DPO's insight: use the LLM's own shift against the reference as the score. No reward model needed.", step: 1, key: "sc" },
+        { math: `${S.beta}·[shift(${S.yc}) − shift(${S.yr})]`, caption: "Plug that score in for both answers.", step: 4, key: "beta" },
+        { math: `${S.L} = −log σ( … )`, caption: "The same sigmoid and −log as before.", step: 6, key: "L" },
+      ],
+      figure,
+      steps: [
+        { stage: "logps", title: `Four log-probabilities`, html: `Accepted: reference {refC}, trainable {polC}. Rejected: reference {refR}, trainable {polR}. (Illustrative.)` },
+        { stage: "shiftc", title: `Shift of ${S.yc}`, html: `{polC} − {refC|s} = <b>{sc|+}</b>: training made the accepted answer more likely.` },
+        { stage: "shiftr", title: `Shift of ${S.yr}`, html: `{polR} − {refR|s} = <b>{sr|+}</b>: the rejected answer became less likely.` },
+        { stage: "diff", title: `The difference`, html: `{sc} − {sr|s} = <b>{diff}</b>.` },
+        { stage: "beta", title: `× ${S.beta}`, html: `{beta} × {diff} = {z}.` },
+        { stage: "sigmoid", title: `σ`, html: `σ({z}) = {p}.` },
+        { stage: "loss", title: `−log`, html: `−log({p}) = <b class="s-loss">{loss}</b>. Below 0.693: the model has moved the right way.` },
+      ],
+      whatIf: [
+        { label: "Step 0: trainable = reference", set: { polC: -6.7, polR: -3.7 }, step: 6, html: `Both shifts are 0 → σ(0) = 0.5 → loss = log 2 = <b>{loss}</b>. Every DPO run starts exactly here.` },
+        { label: "Both answers up by 2", set: { polC: -4.7, polR: -1.7 }, step: 6, html: `Shifts {sc|+} and {sr|+}: equal, so the difference is 0 and the loss is {loss}. Making <b>everything</b> more likely earns nothing; only the gap between the shifts counts.` },
+        { label: "β = 0.5", set: { beta: 0.5 }, step: 6, html: `The same shifts count 5× more: logit {z}, loss {loss.before} → <b>{loss}</b>. A big β is satisfied by small shifts, so the model stays closer to the reference.` },
+        { label: "Moved the wrong way", set: { polC: -7.7, polR: -2.7 }, step: 6, html: `Accepted less likely, rejected more: difference {diff}, loss <b>{loss}</b>, above 0.693.` },
+      ],
+      whatIfReset: "Back to the lesson's numbers",
+      why: [
+        `<b>Why compare with a reference?</b> It anchors the model: the loss can't be lowered by drifting anywhere, only by preferring the accepted answer more than before.`,
+        `<b>Why is this simpler than PPO?</b> No sampling, no reward model, no reinforcement learning: one loss on a fixed dataset, trained like SFT.`,
+        `<b>The cost:</b> two forward passes per answer (trainable and reference), so about twice the compute per step of SFT.`,
+      ],
+      again: [
+        { href: "#reward-training", label: "The reward-model loss", note: "the template this loss is built from." },
+        { href: "#dpo-code", label: "The book's DPOTrainer run", note: "where β = 0.1 is set." },
+      ],
+    });
+  }
+
+  /* ── Explainer 5: ORPO ── */
+  {
+    const calc = (set) => { const pc = set.pc || 0.3, pr = set.pr || 0.45, lam = set.lam || 0.1, oc = pc / (1 - pc), or = pr / (1 - pr), z = Math.log(oc / or), sig = sigmoid(z), lor = -Math.log(sig), sft = -Math.log(pc); return { pc, pr, lam, oc, or, z, sig, lor, sft, total: sft + lam * lor }; };
+    const figure = stagedFig({
+      stages: ["p", "odds", "ratio", "sigmoid", "sft", "total"],
+      render: ({ at, set }) => { const c = calc(set);
+        return xrow(`P(y<sub>c</sub>) = ${fmt(c.pc, 2)}`, xbar(c.pc, "pred", true), "P", at === 0) + xrow(`P(y<sub>r</sub>) = ${fmt(c.pr, 2)}`, xbar(c.pr, "rej", true), "P", at === 0)
+          + (at >= 1 ? xrow("odds", `<span class="nchips"><i class="c-pred">${fmt(c.oc, 2)}</i><i class="c-rej">${fmt(c.or, 2)}</i></span>`, "odds", at === 1) : "")
+          + (at >= 2 ? xrow("log ratio", `<span class="nchips c-${c.z >= 0 ? "pred" : "loss"}"><i>log(${fmt(c.oc / c.or, 2)}) = ${AiLab.fmt(c.z, 2)}</i></span>`, "ratio", at === 2) : "")
+          + (at >= 3 ? xrow(`L<sub>OR</sub> = ${fmt(c.lor, 3)}`, xbar(c.lor / 2, "loss"), "or", at === 3) : "")
+          + (at >= 4 ? xrow(`L<sub>SFT</sub> = ${fmt(c.sft, 3)}`, xbar(c.sft / 2, "loss"), "sft", at === 4) : "")
+          + (at >= 5 ? xrow("total", `<span class="nchips c-loss"><i>${fmt(c.sft, 3)} + ${num(c.lam, 2)} × ${fmt(c.lor, 3)} = ${fmt(c.total, 3)}</i></span>`, "L lam", true) : "")
+          + `<div class="xnote">${["how likely the model finds each answer (per token, on average)", "P / (1 − P): likely vs not likely", "which answer has the better odds?", "−log σ of that: the preference loss", "the usual next-token loss on the accepted answer", "one loss, one training loop"][at]}</div>`; },
+      values: (set) => { const c = calc(set), base = calc({}); return { pc: c.pc, pr: c.pr, oc: c.oc, or: c.or, ratio: c.oc / c.or, z: c.z, sig: c.sig, lor: c.lor, sft: c.sft, lam: c.lam, total: c.total, "total.before": base.total, "lor.before": base.lor,
+        "#digits": { sig: 3, lor: 3, sft: 3, total: 3, "total.before": 3, "lor.before": 3, lam: 1 } }; },
+      results: (set) => { const c = calc(set), base = calc({}); return [{ label: S.L, kind: "loss", value: c.total, before: changed(set) ? base.total : undefined, digits: 3 }]; },
+    });
+    AiLab.explain($("orpo-formula"), {
+      says: `Do normal fine-tuning on the accepted answer, and <b>add a penalty</b> whenever the rejected answer has better odds than the accepted one.`,
+      readAloud: [
+        [{ say: "L", key: "L" }, "equals", { say: "L S F T", key: "sft" }, "plus", { say: "lambda", key: "lam" }, "times", { say: "L O R", key: "or" }],
+        ["L O R equals minus log sigmoid of", { say: "log of the odds of y c over the odds of y r", key: "ratio" }],
+        [{ say: "the odds of y equal P of y over one minus P of y", key: "odds" }],
+      ],
+      symbols: [
+        { symbol: `<span class="s-loss">L<sub>SFT</sub></span>`, name: "SFT loss", say: "L S F T", key: "sft", means: "Mean −log p over the accepted answer's tokens.", example: "the loss of 08-03" },
+        { symbol: `<span class="s-loss">L<sub>OR</sub></span>`, name: "odds-ratio loss", say: "L O R", key: "or", means: "The preference penalty.", example: "0.693 when both answers are equally likely" },
+        { symbol: S.lam, name: "lambda", say: "lambda", key: "lam", means: "Weight of the penalty. A setting.", example: "<code>beta=0.1</code> in <code>ORPOConfig</code>" },
+        { symbol: `<span class="s-pred">P</span>(y)`, name: "likelihood", say: "P of y", key: "P", means: "exp of the average token log-prob of y.", example: "0.30" },
+        { symbol: "odds", name: "odds", say: "the odds of", key: "odds", means: "P / (1 − P). Betting language.", example: "P = 0.75 → 3 to 1" },
+      ],
+      symbolsRule: `<b>Reading rule:</b> first line = what is trained. Second and third line = how the extra term is built.`,
+      parts: [
+        { key: "sft", fig: "sft", means: "Teaches the model to produce the accepted answer at all.", depends: "the accepted answer only" },
+        { key: "odds", fig: "odds", means: "Stretches probabilities: near 1 they explode.", depends: "one answer's P" },
+        { key: "ratio", fig: "ratio", means: "Positive when the accepted answer has the better odds.", depends: "both answers" },
+        { key: "or", fig: "or", means: "−log σ of the log odds ratio.", depends: "the ratio" },
+        { key: "lam", fig: "lam", means: "How loud the preference signal is next to SFT.", depends: "you" },
+      ],
+      buildSteps: [
+        { math: `<span class="s-loss">L<sub>SFT</sub></span>`, caption: "SFT alone raises the accepted answer, but often the rejected one rises along with it: they look alike.", step: 4, key: "sft" },
+        { math: `odds(y) = P / (1 − P)`, caption: "Measure each answer with odds.", step: 1, key: "odds" },
+        { math: `log (odds(${S.yc}) / odds(${S.yr}))`, caption: "Compare them: the log odds ratio. No reference model in sight.", step: 2, key: "ratio" },
+        { math: `<span class="s-loss">L<sub>OR</sub></span> = −log σ( … )`, caption: "The familiar wrapper: sigmoid, then −log.", step: 3, key: "or" },
+        { math: `${S.L} = <span class="s-loss">L<sub>SFT</sub></span> + ${S.lam}·<span class="s-loss">L<sub>OR</sub></span>`, caption: "Add both. One backward pass trains instruction following and preference together.", step: 5, key: "lam" },
+      ],
+      figure,
+      steps: [
+        { stage: "p", title: `Two likelihoods`, html: `The model gives the accepted answer P = {pc}, the rejected one P = {pr}. (Illustrative.)` },
+        { stage: "odds", title: `Odds`, html: `{pc} / (1 − {pc}) = {oc}. And {pr} / (1 − {pr}) = {or}.` },
+        { stage: "ratio", title: `The log odds ratio`, html: `log({oc} / {or}) = log({ratio}) = <b>{z}</b>. Negative: the rejected answer is ahead.` },
+        { stage: "sigmoid", title: `<span class="s-loss">L<sub>OR</sub></span>`, html: `σ({z}) = {sig} → −log = <b>{lor}</b>.` },
+        { stage: "sft", title: `<span class="s-loss">L<sub>SFT</sub></span>`, html: `−log({pc}) = <b>{sft}</b>: the next-token loss on the accepted answer.` },
+        { stage: "total", title: `Add them`, html: `{sft} + {lam} × {lor} = <b class="s-loss">{total}</b>.` },
+      ],
+      whatIf: [
+        { label: "After training: P(accepted) = 0.6", set: { pc: 0.6, pr: 0.2 }, step: 5, html: `Odds {oc} vs {or}: the accepted answer is far ahead. L<sub>OR</sub> falls to {lor}, the total from {total.before} to <b>{total}</b>.` },
+        { label: "Equal likelihoods", set: { pc: 0.45, pr: 0.45 }, step: 5, html: `Odds ratio 1 → log = 0 → L<sub>OR</sub> = log 2 = {lor}.` },
+        { label: "λ = 1", set: { lam: 1 }, step: 5, html: `The same penalty counts 10× more: total <b>{total}</b>. Preference dominates; too much can hurt fluency.` },
+        { label: "Rejected answer nearly certain", set: { pr: 0.9 }, step: 5, html: `Odds of the rejected answer: {or}. L<sub>OR</sub> jumps from {lor.before} to <b>{lor}</b>. Odds punish a confident wrong preference harder than plain probabilities would.` },
+      ],
+      whatIfReset: "Back to 0.30 vs 0.45, λ = 0.1",
+      why: [
+        `<b>Why odds, not probabilities?</b> The odds ratio gives a strong, well-behaved push when the two answers are close, which is the usual case in preference data.`,
+        `<b>Why keep L<sub>SFT</sub>?</b> It replaces the separate instruction-tuning run: the accepted answers are the instruction data.`,
+      ],
+      again: [
+        { href: "#dpo", label: "DPO", note: "the two-loop alternative with a reference model." },
+        { href: "08-03-fine-tuning-generation-models.html#sft", label: "08-03 §2 · SFT", note: "the first term of this loss." },
+      ],
+    });
+  }
+
+  AiLab.wireAnimations();
+</script>
+</body>
+</html>

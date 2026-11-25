@@ -1,0 +1,1835 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>02-06 · Train / validation / test, and how to measure a model</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Which data set: the shared --train / --val / --test colors (style.css). */
+    .k-ok { color: var(--text); font-weight: 700; }      /* correct counts TP, TN: plain white */
+    .legendline { font-size: 13.5px; color: var(--text-dim); margin: 4px 6px; }
+    .readout.tight { gap: 4px 18px; }
+    .readout.tight b[id^="ratio-"] { font-size: 13.5px; }
+
+    /* 1. split */
+    .tile { transition: transform .7s cubic-bezier(.3,.8,.3,1); }
+    .tile rect { fill: color-mix(in srgb, var(--c, var(--neutral)) 16%, var(--bg-sunken)); stroke: var(--c, var(--line)); stroke-width: 1.5;
+      transition: fill .4s, stroke .4s; }
+    .tile circle { stroke: var(--data); stroke-width: 2.2; }
+    .tile .is1 { fill: var(--data); } .tile .is0 { fill: var(--bg-sunken); }
+    .ratio { display: flex; height: 16px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); margin: 10px 0;
+      font: 700 12.5px var(--mono); }
+    .ratio > span { display: flex; align-items: center; justify-content: center; color: #0d1117; background: var(--c);
+      transition: flex-basis .25s; overflow: hidden; white-space: nowrap; min-width: 0; }
+    .roles .card { border-top: 3px solid var(--c); margin: 0; }
+    .roles h4 { color: var(--c); }
+    .roles small { color: var(--text-dim); display: block; margin-top: 6px; }
+
+    /* 2. workflow bars */
+    .wf { display: grid; grid-template-columns: auto 1fr 1fr 1fr; gap: 6px 12px; align-items: center; font: 13px var(--mono); margin: 4px 0 12px; }
+    .wf .head { color: var(--text-dim); font-size: 12px; }
+    .wf .name { white-space: nowrap; padding: 2px 6px; border-radius: 6px; border: 1px solid transparent; }
+    .wf .name.win { border-color: var(--val); color: var(--val); font-weight: 700; }
+    .wf .bar { display: flex; align-items: center; gap: 6px; min-width: 0; transition: opacity .35s; }
+    .wf .bar i { display: block; height: 12px; border-radius: 6px; background: var(--c); min-width: 3px; flex: none; }
+    .wf .bar span { color: var(--c); font-weight: 700; }
+    .wf .bar.off { opacity: 0; }
+    .wf .locked { color: var(--text-dim); transition: opacity .35s; }
+
+    /* 3. leakage */
+    .leak { border: 1px solid var(--loss); border-left-width: 5px; border-radius: var(--radius); padding: 14px 18px; margin: 18px 0;
+      background: color-mix(in srgb, var(--loss) 8%, var(--bg-raised)); }
+    .leak > strong:first-child { display: block; color: var(--loss); font-size: 1.05rem; margin-bottom: 4px; }
+    .leak-list { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); margin: 14px 0; }
+    .leak-list .card { margin: 0; font-size: 14.5px; }
+    .leak-list .x { color: var(--loss); font-weight: 700; } .leak-list .v { color: var(--pred); font-weight: 700; }
+    .hbar { display: grid; grid-template-columns: minmax(0, 13em) 1fr 3.6em; gap: 6px 10px; align-items: center; font: 13.5px var(--sans); margin: 10px 0; }
+    .hbar .track { height: 18px; border-radius: 9px; background: var(--bg-sunken); border: 1px solid var(--line); position: relative; overflow: hidden; }
+    .hbar .track i { display: block; height: 100%; background: var(--c); border-radius: 9px; transition: width .25s; }
+    .hbar .track::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; border-left: 2px dashed var(--text-dim); }
+    .hbar b { font-family: var(--mono); color: var(--c); text-align: right; }
+    @media (max-width: 640px) {
+      .hbar { grid-template-columns: 1fr 3.6em; }
+      .hbar .track { grid-column: 1 / -1; }
+      .hbar > :nth-child(1) { order: 1; } .hbar > :nth-child(3) { order: 2; } .hbar > :nth-child(2) { order: 3; margin-bottom: 8px; }
+      .hbar > :nth-child(4) { order: 4; } .hbar > :nth-child(6) { order: 5; } .hbar > :nth-child(5) { order: 6; }
+    }
+
+    /* 4. k-fold */
+    .fold { transition: opacity .3s; }
+    .fold.wait { opacity: .22; }
+    .fold rect { stroke: var(--bg-sunken); stroke-width: 2; }
+    .fold .b-train { fill: var(--train); } .fold .b-val { fill: var(--val); }
+    .fold text { font: 13px var(--mono); fill: var(--text-dim); }
+    .fold .score { fill: var(--val); font-weight: 700; }
+    .fold.now .name { fill: var(--text); font-weight: 700; }
+    .lock rect { fill: color-mix(in srgb, var(--test) 25%, var(--bg-sunken)); stroke: var(--test); stroke-width: 2; }
+    .lock text { fill: var(--test); font: 700 13px var(--sans); }
+    @media (max-width: 640px) { .fold text, .lock text { font-size: 17px; } }
+
+    /* 5. scores + confusion matrix */
+    .drag-svg { touch-action: none; user-select: none; cursor: ew-resize; }
+    .yes-zone { fill: color-mix(in srgb, var(--pred) 13%, transparent); }
+    .thr-line { stroke: var(--text); stroke-width: 2.5; }
+    .handle { fill: var(--text); stroke: var(--bg-sunken); stroke-width: 2; cursor: grab; touch-action: none; }
+    .sc circle.p1 { fill: var(--data); stroke: var(--data); stroke-width: 2; }
+    .sc circle.p0 { fill: var(--bg-sunken); stroke: var(--data); stroke-width: 2; }
+    .sc .wrong { fill: none; stroke: var(--loss); stroke-width: 2.5; }
+    .lane-title { font: 600 13px var(--sans); fill: var(--data); }
+    .q-label { font: 700 14px var(--mono); fill: var(--text); }
+    .q-label.bad { fill: var(--loss); }
+    .says { font: 700 13px var(--sans); fill: var(--text-dim); }
+    .says.yes { fill: var(--pred); }
+    @media (max-width: 640px) { .lane-title, .says { font-size: 17px; } .q-label { font-size: 18px; } }
+
+    .cm { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px; margin: 10px 0; max-width: 420px; }
+    .cm-h { font: 600 12.5px var(--sans); color: var(--text-dim); align-self: center; text-align: center; padding: 2px 4px; }
+    .cm-h.act { color: var(--data); text-align: right; } .cm-h.prd { color: var(--pred); }
+    .cm-cell { border: 2px solid var(--line); border-radius: 10px; padding: 8px 6px; text-align: center; background: var(--bg-sunken);
+      transition: box-shadow .2s, transform .2s; }
+    .cm-cell b { display: block; font: 700 1.6rem var(--mono); line-height: 1.1; }
+    .cm-cell small { color: var(--text-dim); font-size: 12px; line-height: 1.25; display: block; }
+    .cm-cell.bad { border-color: var(--loss); } .cm-cell.bad b { color: var(--loss); }
+    .cm-cell.hl { box-shadow: 0 0 0 4px color-mix(in srgb, var(--text) 35%, transparent); transform: scale(1.03); }
+    .cm.dim .cm-cell:not(.hl) { opacity: .35; }
+
+    .metrics { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); margin: 14px 0; }
+    .metric { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; cursor: default; }
+    .metric:hover, .metric:focus { border-color: var(--accent); outline: none; }
+    .metric h4 { display: flex; justify-content: space-between; align-items: baseline; }
+    .metric h4 b { font: 700 1.25rem var(--mono); }
+    .metric p { margin: 2px 0 6px; font-size: 14px; color: var(--text-dim); }
+    .metric .formula { margin: 6px 0; }
+    .pr-line { fill: none; stroke: var(--text); stroke-width: 2.5; stroke-linejoin: round; }
+    .pr-line.r { stroke-dasharray: 9 6; }
+    .pr-line.f { stroke: var(--neutral); stroke-dasharray: 2 5; stroke-linecap: round; }
+    .cursor { stroke: var(--text); stroke-width: 1.5; opacity: .55; }
+
+    /* 6. ROC */
+    .roc-area { fill: color-mix(in srgb, var(--text) 13%, transparent); }
+    .roc-line { fill: none; stroke: var(--text); stroke-width: 2.5; stroke-linejoin: round; }
+    .roc-diag { stroke: var(--neutral); stroke-width: 1.5; stroke-dasharray: 5 6; }
+    .roc-dot { fill: var(--text); stroke: var(--bg-sunken); stroke-width: 2.5; }
+    .roc-text { font: 600 12.5px var(--sans); fill: var(--text-dim); }
+    .roc-auc { font: 700 22px var(--mono); fill: var(--text); }
+    @media (max-width: 640px) { .roc-text { font-size: 16px; } }
+
+    /* 7. accuracy trap */
+    .cell { fill: color-mix(in srgb, var(--data) 14%, var(--bg-sunken)); stroke: none; }
+    .cell.pos { fill: var(--data); }
+    .cell.yes { stroke: var(--pred); stroke-width: 2.5; }
+    .cell.err { stroke: var(--loss); stroke-width: 2.5; }
+    .big-num { font: 700 2rem var(--mono); line-height: 1.1; }
+    .trap-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 10px 0; }
+    .trap-grid > div { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+    .trap-grid small { display: block; color: var(--text-dim); font-size: 12.5px; }
+
+    /* 8. regression */
+    .res-line { stroke: var(--loss); stroke-width: 2.5; opacity: .9; }
+    .mean-line { stroke: var(--neutral); stroke-width: 1.8; stroke-dasharray: 6 6; }
+    .drag-pt { fill: var(--data); stroke: var(--bg-sunken); stroke-width: 2; cursor: ns-resize; touch-action: none; }
+    pre.report { font-size: 12.5px; line-height: 1.45; }
+
+    /* formula explainers: an open panel needs the full width (a metric card takes the whole row, the regression widget stacks) · the page-local AUC figure */
+    .metric:has(.ex-panel:not([hidden])) { grid-column: 1 / -1; }
+    .two-col:has(.ex-panel:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+    .two-col:has(.ex-panel:not([hidden])) > :first-child { max-width: 640px; }
+    .ex-svg .auc-col { fill: color-mix(in srgb, var(--text) 14%, transparent); stroke: var(--text); stroke-width: 1; }
+    .ex-svg .auc-col.ex-sel { fill: color-mix(in srgb, var(--text) 45%, transparent); stroke-width: 2.5; }
+    .ex-svg .auc-seg { fill: color-mix(in srgb, var(--text) 60%, var(--bg-sunken)); stroke: var(--bg-sunken); stroke-width: 1; }
+    .ex-svg .auc-seg.ex-sel { fill: var(--text); }
+    .ex-svg .auc-track { fill: color-mix(in srgb, var(--text) 8%, transparent); }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="02-01-linear-regression.html">02-01 Linear regression</a>
+  <a href="02-02-loss-functions.html">02-02 Loss functions</a>
+  <a href="02-03-gradient-descent-deep-dive.html">02-03 Gradient descent</a>
+  <a href="02-04-logistic-regression.html">02-04 Logistic regression</a>
+  <a href="02-05-overfitting-and-regularization.html">02-05 Overfitting</a>
+  <a href="02-06-train-val-test-and-metrics.html">02-06 Train/val/test</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 02 · Lesson 06 · ~45 min</span>
+  <h1>Train / validation / test, and how to measure a model</h1>
+  <p class="lede">Last lesson: only <b>unseen data</b> shows if a model learned. Now the discipline around that:
+    how to split data honestly, and which number to trust when you ask "is this model good?"</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data / true label y</span>
+    <span class="chip c-param">parameters (knobs)</span>
+    <span class="chip c-pred">prediction ŷ</span>
+    <span class="chip c-loss">error / wrong answers</span>
+    <span class="chip c-grad">gradient / update</span>
+    <span class="chip c-neutral">settings, threshold, structure</span>
+    <span class="chip c-train">this page: training set</span>
+    <span class="chip c-val">this page: validation set</span>
+    <span class="chip c-test">this page: test set</span>
+  </div>
+
+  <!-- ─────────────────────────────── 1. Split -->
+  <h2>1. Three piles of data, three jobs</h2>
+  <p>Before training, cut the data into three piles. Each pile has exactly one job.</p>
+  <div class="grid roles">
+    <div class="card c-train"><h4>Train · ~60–80%</h4>
+      Fits the <span class="s-param">knobs</span> (w, b). Gradient descent sees only this pile.
+      <small>Dev analogy: your dev environment.</small></div>
+    <div class="card c-val"><h4>Validation · ~10–20%</h4>
+      Picks the <b>settings</b> (hyperparameters): <span class="s-neutral">degree, λ</span>, <span class="s-grad">learning rate η</span>, when to stop.
+      <small>Dev analogy: staging. You look at it all the time.</small></div>
+    <div class="card c-test"><h4>Test · ~10–20%</h4>
+      The final exam. Touched <b>once</b>, at the very end, to report the real score.
+      <small>Dev analogy: production traffic. No peeking, no tuning.</small></div>
+  </div>
+
+  <div class="card">
+    <div class="stage"><svg id="split-svg" viewBox="0 0 600 176" role="img" aria-label="60 data points being shuffled and split into three sets"></svg>
+      <p class="legendline"><span class="s-data">●</span> label 1 · <span class="s-data">○</span> label 0 · tile color = which pile.
+        The file arrives sorted: all the ● first.</p></div>
+    <div class="ratio" id="split-ratio" aria-hidden="true">
+      <span class="c-train" id="bar-train"></span><span class="c-val" id="bar-val"></span><span class="c-test" id="bar-test"></span>
+    </div>
+    <div class="readout tight">
+      <b class="s-train" id="ratio-train"></b><b class="s-val" id="ratio-val"></b><b class="s-test" id="ratio-test"></b>
+    </div>
+    <div class="controls"><div id="split-train"></div><div id="split-val"></div></div>
+    <div class="btn-row">
+      <button class="primary" id="split-go">🔀 Shuffle, then split</button>
+      <button id="split-bad">✂ Split without shuffling</button>
+      <button id="split-reset">↺ Reset</button>
+    </div>
+    <p class="status" id="split-status"></p>
+  </div>
+  <div class="callout why">
+    <strong>Why shuffle first?</strong>
+    Files are often sorted (by class, by customer, by date). Cut a sorted file and the piles hold different kinds of data.
+    Press <b>Split without shuffling</b>: the test pile has only ○. Shuffling makes every pile a fair sample.
+    <span class="muted">Exception: time series. See leak 3 below.</span>
+  </div>
+
+  <h3>The honest workflow</h3>
+  <div class="card">
+    <div class="wf" id="wf">
+      <span class="head">candidate</span><span class="head s-train">train error</span><span class="head s-val">validation error</span><span class="head s-test">test error</span>
+    </div>
+    <div id="wf-stepper"></div>
+  </div>
+  <div class="callout why">
+    <strong>Why two held-out piles instead of one?</strong>
+    You pick the settings that score best on <span class="s-val">validation</span>. That choice is itself a bit of fitting:
+    the winner was partly lucky on those exact points. So the validation score is too optimistic.
+    The <span class="s-test">test</span> pile was never used for any decision. Its score is the honest one.
+  </div>
+
+  <!-- ─────────────────────────────── 2. Leakage -->
+  <h2>2. Data leakage: when the exam leaks</h2>
+  <div class="leak">
+    <strong>⚠ Leakage = information from validation/test data reaches training</strong>
+    The score looks great. In production the model fails. It is the most common way ML results are wrong,
+    and no error message warns you.
+  </div>
+  <div class="leak-list">
+    <div class="card"><h4>1 · Scaling before splitting</h4>
+      <span class="x">✗</span> Compute mean and σ on <b>all</b> rows, then split. The training data now "knows" the test rows.<br>
+      <span class="v">✓</span> Split first. Fit the scaler on <span class="s-train">train</span> only. Apply it to the other piles.</div>
+    <div class="card"><h4>2 · Twins in both piles</h4>
+      <span class="x">✗</span> Duplicates, or rows from the same user / host, land in train <b>and</b> test. The model just remembers them.<br>
+      <span class="v">✓</span> Split by group: a whole user goes to one pile.</div>
+    <div class="card"><h4>3 · Time travel</h4>
+      <span class="x">✗</span> Shuffle a time series. The model trains on Friday and is "tested" on Wednesday.<br>
+      <span class="v">✓</span> Split by time: train on the past, test on the future.</div>
+    <div class="card"><h4>4 · A feature that is the answer</h4>
+      <span class="x">✗</span> Predict "will this ticket escalate?" with the column <code>escalation_team</code>. It is only filled after escalation.<br>
+      <span class="v">✓</span> Use only what you know at prediction time.</div>
+  </div>
+  <h3>Leak 5 · Tuning on the test set</h3>
+  <p>Every "model" below is a <b>coin flip</b>. Real skill: 50%. Try many, keep the one with the best <span class="s-test">test</span> score.</p>
+  <div class="card">
+    <div class="controls"><div id="leak-k"></div></div>
+    <div class="hbar">
+      <span>score on the <span class="s-test">test set</span> you picked with</span><div class="track c-test"><i id="leak-bar-test"></i></div><b class="c-test" id="leak-test"></b>
+      <span>same model on fresh production data</span><div class="track c-data"><i id="leak-bar-prod"></i></div><b class="c-data" id="leak-prod"></b>
+    </div>
+    <p class="status" id="leak-status"></p>
+    <div class="btn-row"><button class="primary" id="leak-again">🎲 Run again</button><button id="leak-reset">↺ Reset</button></div>
+  </div>
+  <div class="callout why">
+    <strong>Same bug as tuning in the environment you report from</strong>
+    Tune a config against one benchmark run 200 times and report the best run: you measured your luck, not your service.
+    Pick on staging (<span class="s-val">validation</span>). Report from prod (<span class="s-test">test</span>). Touch the test set once.
+  </div>
+
+  <!-- ─────────────────────────────── 3. k-fold -->
+  <h2>3. k-fold cross-validation: every point gets a turn</h2>
+  <p>Small data → a small validation pile → a noisy score. Fix: rotate. Cut the non-test data into <span class="s-neutral">k</span> folds.
+    Train <span class="s-neutral">k</span> times; each time a different fold is the <span class="s-val">validation</span> pile.</p>
+  <div class="card">
+    <div class="stage"><svg id="kf-svg" viewBox="0 0 600 200" role="img" aria-label="k-fold cross-validation rows"></svg>
+      <p class="legendline"><span class="s-train">▮</span> train on these · <span class="s-val">▮</span> validate on this fold ·
+        <span class="s-test">▮</span> test set: locked away the whole time</p></div>
+    <div class="controls"><div id="kf-k"></div></div>
+    <div class="btn-row">
+      <button class="primary" id="kf-run">▶ Run the folds</button>
+      <button id="kf-reset">↺ Reset</button>
+    </div>
+    <div class="formula sm wrap">
+      <span class="eq"><span class="s-val">CV score</span> = <span class="frac s-neutral"><span>1</span><span><i>k</i></span></span>
+        <span class="big s-neutral">Σ</span> <span class="s-val">score<sub>fold</sub></span></span>
+      <span class="eq"><span class="live" id="kf-live"></span></span>
+    </div>
+    <p class="status" id="kf-status"></p>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">k</dt><dd>number of folds. 5 or 10 is usual. Cost: <span class="s-neutral">k</span> trainings instead of 1.</dd>
+    <dt class="s-val">mean</dt><dd>the score you use to compare settings. Every point was validated exactly once.</dd>
+    <dt class="s-val">± spread</dt><dd>how much the score depends on the split. Big spread = do not trust small differences.</dd>
+  </dl>
+  <p class="muted small">Like a benchmark: one run is an anecdote, k runs give a mean and a spread. Here the model is a straight line on 30 points and the score is MSE (lower is better).</p>
+
+  <!-- ─────────────────────────────── 4. Classification metrics -->
+  <h2>4. Measuring a classifier: the confusion matrix</h2>
+  <p>A classifier (<a href="02-04-logistic-regression.html">02-04</a>) gives each item a score from 0 to 1. A <span class="s-neutral">threshold</span> turns the score into yes/no.
+    Example: 40 alerts. <span class="s-data">●</span> = a real incident (y = 1). <span class="s-data">○</span> = noise (y = 0).</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg class="drag-svg" id="sc-svg" viewBox="0 0 600 326" role="img" aria-label="Scored points and a draggable threshold"></svg>
+          <p class="legendline"><span class="s-pred">green zone</span> = model says YES · <span class="s-loss">red ring</span> = wrong answer · drag the white line</p></div>
+        <div id="sc-thr"></div>
+        <div class="btn-row">
+          <button id="thr-low">threshold 0.2</button><button id="thr-mid">0.5</button><button id="thr-high">0.8</button>
+          <button id="sc-reset">↺ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="cm" id="cm">
+          <span></span><span class="cm-h prd">predicted NO</span><span class="cm-h prd">predicted YES</span>
+          <span class="cm-h act">actual NO<br>○</span>
+          <div class="cm-cell" data-cell="tn"><b id="cm-tn"></b><small>TN · true negative<br>correctly ignored</small></div>
+          <div class="cm-cell bad" data-cell="fp"><b id="cm-fp"></b><small>FP · false positive<br>false alarm</small></div>
+          <span class="cm-h act">actual YES<br>●</span>
+          <div class="cm-cell bad" data-cell="fn"><b id="cm-fn"></b><small>FN · false negative<br>missed it</small></div>
+          <div class="cm-cell" data-cell="tp"><b id="cm-tp"></b><small>TP · true positive<br>caught it</small></div>
+        </div>
+        <p class="muted small">Read the name backwards: <b>false positive</b> = said positive, and that was false.
+          Same layout as scikit-learn and lesson 02-04: rows = actual, columns = predicted, NO first.</p>
+      </div>
+    </div>
+
+    <div class="metrics">
+      <div class="metric" tabindex="0" data-cells="tp tn fp fn"><h4>Accuracy <b id="m-acc"></b></h4>
+        <p>Of all answers, how many are right?</p>
+        <div class="formula sm wrap" id="acc-formula"><span class="eq"><span class="frac"><span data-sym="right"><span class="k-ok" data-sym="tp">TP</span> + <span class="k-ok" data-sym="tn">TN</span></span><span class="s-neutral" data-sym="all">all</span></span></span>
+          <span class="eq"><span class="live" id="f-acc"></span></span></div>
+        <div class="meter"><i id="b-acc" style="background-color: var(--text)"></i></div></div>
+      <div class="metric" tabindex="0" data-cells="tp fp"><h4>Precision <b id="m-pre"></b></h4>
+        <p>When it says YES, how often is it right?</p>
+        <div class="formula sm wrap" id="pre-formula"><span class="eq"><span class="frac"><span class="k-ok" data-sym="tp">TP</span><span data-sym="said"><span class="k-ok" data-sym="tp">TP</span> + <span class="s-loss" data-sym="fp">FP</span></span></span></span>
+          <span class="eq"><span class="live" id="f-pre"></span></span></div>
+        <div class="meter"><i id="b-pre" style="background-color: var(--text)"></i></div></div>
+      <div class="metric" tabindex="0" data-cells="tp fn"><h4>Recall <b id="m-rec"></b></h4>
+        <p>Of all real positives, how many did it catch?</p>
+        <div class="formula sm wrap" id="rec-formula"><span class="eq"><span class="frac"><span class="k-ok" data-sym="tp">TP</span><span data-sym="real"><span class="k-ok" data-sym="tp">TP</span> + <span class="s-loss" data-sym="fn">FN</span></span></span></span>
+          <span class="eq"><span class="live" id="f-rec"></span></span></div>
+        <div class="meter"><i id="b-rec" style="background-color: var(--text)"></i></div></div>
+      <div class="metric" tabindex="0" data-cells="tp fp fn"><h4>F1 <b id="m-f1"></b></h4>
+        <p>One number for both. High only if precision <b>and</b> recall are high.</p>
+        <div class="formula sm wrap" id="f1-formula"><span class="eq"><span class="frac"><span data-sym="top">2 · <span data-sym="p">P</span> · <span data-sym="r">R</span></span><span data-sym="bot"><span data-sym="p">P</span> + <span data-sym="r">R</span></span></span></span>
+          <span class="eq"><span class="live" id="f-f1"></span></span></div>
+        <div class="meter"><i id="b-f1" style="background-color: var(--text)"></i></div></div>
+    </div>
+    <p class="muted small">Hover or tap a metric: the cells it uses light up. <span class="k-ok">White</span> = correct counts, <span class="s-loss">red</span> = wrong counts. P = precision, R = recall.</p>
+  </div>
+
+  <div class="tryit">
+    <strong>Move the threshold</strong>
+    <ol>
+      <li>Drag it <b>left</b> (0.2). The model says YES to almost everything. <b>Recall</b> ↑ (few misses), <b>precision</b> ↓ (many false alarms).</li>
+      <li>Drag it <b>right</b> (0.8). It says YES only when very sure. <b>Precision</b> ↑, <b>recall</b> ↓.</li>
+      <li>You cannot max both. Moving the threshold only trades <span class="s-loss">FP</span> for <span class="s-loss">FN</span>.</li>
+    </ol>
+  </div>
+
+  <h3>The precision–recall trade-off</h3>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="pr-svg" viewBox="0 0 560 300" role="img" aria-label="Precision, recall and F1 against the threshold"></svg>
+        <p class="legendline"><b>━</b> precision · <b>╍</b> recall · <span class="s-neutral">┈</span> F1 · vertical line = current threshold</p></div>
+      <div>
+        <div class="callout why" style="margin-top:0">
+          <strong>You tune this every day: alerting</strong>
+          Low threshold = page on everything. Nothing is missed (recall), but on-call drowns in false alarms (precision).
+          High threshold = quiet pager, missed outages.
+        </div>
+        <table>
+          <tr><th>A miss is expensive → favor recall</th><th>A false alarm is expensive → favor precision</th></tr>
+          <tr><td>disease screening, fraud, security alerts</td><td>spam filter, auto-ban, auto-rollback</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="callout math">
+    <strong>Why F1 uses this odd formula</strong>
+    It is the <b>harmonic mean</b>. A plain average of P = 1.0 and R = 0.0 gives 0.5: looks fine, is useless.
+    The harmonic mean gives 0. One bad number drags F1 down, so you cannot cheat with a lopsided model.
+  </div>
+
+  <!-- ─────────────────────────────── 5. ROC -->
+  <h2>5. ROC curve and AUC: every threshold at once</h2>
+  <p>The metrics above depend on <b>one</b> threshold. To judge the model itself, sweep the threshold from 1 to 0 and plot two rates.</p>
+  <div class="formula wrap" id="roc-formula">
+    <span class="eq"><span data-sym="tpr">TPR</span> = <span class="frac"><span class="k-ok" data-sym="tp">TP</span><span data-sym="pos"><span class="k-ok" data-sym="tp">TP</span> + <span class="s-loss" data-sym="fn">FN</span></span></span></span>
+    <span class="eq"><span data-sym="fpr">FPR</span> = <span class="frac"><span class="s-loss" data-sym="fp">FP</span><span data-sym="neg"><span class="s-loss" data-sym="fp">FP</span> + <span class="k-ok" data-sym="tn">TN</span></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt>TPR</dt><dd><b>true positive rate</b>. Share of real positives caught. Same as recall. Want it high.</dd>
+    <dt>FPR</dt><dd><b>false positive rate</b>. Share of real negatives that raise a false alarm. Want it low.</dd>
+    <dt>AUC</dt><dd><b>area under the curve</b>. 1.0 = perfect ranking. 0.5 = coin flip.
+      Meaning: the chance that a random ● gets a higher score than a random ○.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="roc-svg" viewBox="0 0 520 440" role="img" aria-label="ROC curve with the current threshold marked"></svg>
+        <p class="legendline"><b>━</b> ROC curve · <b>●</b> current threshold · shaded = AUC · <span class="s-neutral">┅</span> random guessing</p></div>
+      <div>
+        <div id="roc-thr"></div>
+        <div id="roc-sep" style="margin-top:10px"></div>
+        <div class="readout tight">
+          <span>TPR <b id="roc-tpr"></b></span><span>FPR <b id="roc-fpr"></b></span><span>AUC <b id="roc-auc"></b></span>
+        </div>
+        <p class="status" id="roc-status"></p>
+        <div class="stage"><svg id="roc-mini" viewBox="0 0 600 150" role="img" aria-label="The same scores as a strip"></svg>
+          <p class="legendline">the same 40 scores · top row ○ · bottom row ●</p></div>
+        <div class="btn-row">
+          <button class="primary" id="roc-sweep">▶ Sweep the threshold</button>
+          <button id="roc-reset">↺ Reset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p>AUC is the shaded area. Cut it into thin columns, one per step to the right, and add them up.</p>
+  <div class="formula wrap" id="auc-formula">
+    <span class="eq"><span data-sym="auc">AUC</span> = <span class="big s-neutral" data-sym="sum">Σ</span> <span data-sym="width">ΔFPR</span> · <span data-sym="height">TPR</span></span>
+    <span class="eq"><span class="live" id="auc-live"></span></span>
+  </div>
+  <div class="tryit">
+    <strong>Trace the curve</strong>
+    <ol>
+      <li>Press <b>Sweep</b>. Threshold 1 = bottom-left (says NO to all). Threshold 0 = top-right (says YES to all).</li>
+      <li>Each ● the line passes → the dot steps <b>up</b>. Each ○ → it steps <b>right</b>.</li>
+      <li>Drag <b>model quality</b> to 0: scores are random, the curve hugs the diagonal, AUC ≈ 0.5. Drag it up: the curve bulges to the top-left corner.</li>
+    </ol>
+  </div>
+
+  <!-- ─────────────────────────────── 6. Accuracy trap -->
+  <h2>6. The accuracy trap: imbalanced classes</h2>
+  <p>1000 transactions. Only a few are fraud (<span class="s-data">bright blue</span>). A "model" that always says <b>NO</b> never looks at the data.</p>
+  <div class="card">
+    <div class="btn-row" id="trap-models">
+      <span class="muted small">Model:</span>
+      <button data-model="no">Always say NO</button>
+      <button data-model="det">A real detector</button>
+      <button id="trap-reset">↺ Reset</button>
+    </div>
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="trap-svg" viewBox="0 0 600 316" role="img" aria-label="1000 transactions, a few are fraud"></svg>
+          <p class="legendline"><span class="s-data">■</span> fraud (y = 1) · dim = normal · <span class="s-pred">green border</span> = model said YES and was right ·
+            <span class="s-loss">red border</span> = wrong</p></div>
+        <div id="trap-rate"></div>
+      </div>
+      <div>
+        <div class="trap-grid">
+          <div><small>accuracy</small><span class="big-num" id="trap-acc"></span></div>
+          <div><small>recall (fraud caught)</small><span class="big-num" id="trap-rec"></span></div>
+          <div><small>precision</small><span class="big-num" id="trap-pre"></span></div>
+          <div><small>F1</small><span class="big-num" id="trap-f1"></span></div>
+        </div>
+        <p class="readout tight" id="trap-counts"></p>
+        <p class="status" id="trap-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="callout warn">
+    <strong>Accuracy lies when one class is rare</strong>
+    With 1% positives, "always NO" is 99% accurate and catches nothing. Always check <b>recall, precision and F1</b> for the rare class,
+    and compare with the dumbest baseline. A 99.9% uptime check that never fires is not a monitor.
+  </div>
+
+  <!-- ─────────────────────────────── 7. Regression metrics -->
+  <h2>7. Measuring a regressor: MAE, RMSE, R²</h2>
+  <p>Predicting a number (a price, a latency)? There is no right/wrong, only <b>how far off</b>. Three standard answers.
+    The 12 houses from lesson 00-02, with a trained <span class="s-pred">line</span>:</p>
+  <div class="card">
+    <div class="two-col">
+      <div>
+        <div class="stage"><svg id="reg-svg" viewBox="0 0 560 400" role="img" aria-label="Houses, a fitted line and draggable points"></svg>
+          <p class="legendline"><span class="s-data">●</span> real price y (drag up/down) · <span class="s-pred">━</span> model ŷ ·
+            <span class="s-loss">┃</span> error · <span class="s-neutral">┅</span> mean price ȳ (the dumbest model)</p></div>
+        <div class="btn-row">
+          <button class="primary" id="reg-outlier">💥 Add an outlier</button>
+          <button id="reg-reset">↺ Reset</button>
+        </div>
+        <p class="status" id="reg-status"></p>
+      </div>
+      <div>
+        <div class="formula sm wrap" id="mae-formula">
+          <span class="eq"><span class="s-loss" data-sym="mae">MAE</span> = <span class="frac s-neutral" data-sym="n"><span>1</span><span><i>n</i></span></span>
+            <span class="big s-neutral" data-sym="sum">Σ</span> <span data-sym="abs">| <span class="s-pred" data-sym="pred">ŷ</span> − <span class="s-data" data-sym="y">y</span> |</span></span>
+          <span class="eq"><span class="live" id="reg-mae"></span></span>
+        </div>
+        <div class="formula sm wrap" id="rmse-formula">
+          <span class="eq"><span class="s-loss" data-sym="rmse">RMSE</span> = <span data-sym="root">√</span>( <span class="frac s-neutral" data-sym="n"><span>1</span><span><i>n</i></span></span>
+            <span class="big s-neutral" data-sym="sum">Σ</span> <span data-sym="sq">( <span class="s-pred" data-sym="pred">ŷ</span> − <span class="s-data" data-sym="y">y</span> )²</span> )</span>
+          <span class="eq"><span class="live" id="reg-rmse"></span></span>
+        </div>
+        <div class="formula sm wrap" id="r2-formula">
+          <span class="eq"><span data-sym="r2">R²</span> = <span data-sym="one">1 −</span> <span class="frac" data-sym="share"><span data-sym="res"><span class="s-neutral">Σ</span> ( <span class="s-pred" data-sym="pred">ŷ</span> − <span class="s-data" data-sym="y">y</span> )²</span>
+            <span data-sym="tot"><span class="s-neutral">Σ</span> ( <span class="s-data" data-sym="ybar">ȳ</span> − <span class="s-data" data-sym="y">y</span> )²</span></span></span>
+          <span class="eq"><span class="live" id="reg-r2"></span></span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <dl class="legend">
+    <dt class="s-loss">MAE</dt><dd><b>mean absolute error</b>. "On average we are off by this much." Same unit as y. Calm about outliers.</dd>
+    <dt class="s-loss">RMSE</dt><dd><b>root mean squared error</b> = √MSE. Same unit as y. Squaring makes big misses count more, so one outlier moves it a lot.</dd>
+    <dt>R²</dt><dd><b>share of the variation explained</b>. Compares the model's squared error with the dumbest model: always predict the mean <span class="s-data">ȳ</span>.
+      1 = perfect. 0 = no better than the mean. Below 0 = worse than the mean. No unit.</dd>
+  </dl>
+  <div class="tryit">
+    <strong>Break it</strong>
+    <ol>
+      <li>Press <b>Add an outlier</b>. RMSE jumps much more than MAE.</li>
+      <li>Drag points far from the line until R² goes below 0. The mean line now beats the model.</li>
+    </ol>
+  </div>
+
+  <div class="callout book">
+    <strong>Alammar &amp; Grootendorst, ch 4 · Text classification</strong>
+    The book scores every classifier with precision, recall, F1 and accuracy, printed by scikit-learn's <code>classification_report</code>.
+    This is that report for the threshold you set in section 4:
+    <pre class="report" id="report"></pre>
+    <span class="muted small"><b>support</b> = how many real items of that class. <b>macro avg</b> = plain mean of the two rows.
+      <b>weighted avg</b> = mean weighted by support.</span>
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><span class="s-train">Train</span> fits the <span class="s-param">knobs</span>. <span class="s-val">Validation</span> picks the settings. <span class="s-test">Test</span> is the final exam: touch it once.</li>
+      <li>Shuffle before splitting (except time series: split by time).</li>
+      <li><span class="s-loss">Leakage</span> = test information reaches training. Split first, then preprocess. Never tune on the test set.</li>
+      <li><b>k-fold CV</b>: rotate the validation fold, report mean ± spread. Costs k trainings.</li>
+      <li>Confusion matrix: <span class="k-ok">TP</span>, <span class="k-ok">TN</span>, <span class="s-loss">FP</span> (false alarm), <span class="s-loss">FN</span> (miss).</li>
+      <li><b>Precision</b> = TP / (TP + FP). <b>Recall</b> = TP / (TP + FN). <b>F1</b> = their harmonic mean. The threshold trades one for the other.</li>
+      <li><b>ROC</b> = TPR vs FPR for every threshold. <b>AUC</b>: 1 = perfect, 0.5 = random.</li>
+      <li>Rare class → accuracy is misleading. Use recall, precision, F1 and a dumb baseline.</li>
+      <li>Regression: <b>MAE</b> (typical miss), <b>RMSE</b> (punishes big misses), <b>R²</b> (vs predicting the mean).</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/02-06_train_val_test_and_metrics.py</code></strong><br>
+    You code the split, k-fold, the confusion matrix, precision / recall / F1, ROC + AUC and MAE / RMSE / R², then fall into the accuracy trap on purpose.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="02-05-overfitting-and-regularization.html"><small>◀ Previous</small>02-05 · Overfitting: memorizing vs learning</a>
+    <a class="next" href="../03-neural-networks/03-01-the-neuron.html"><small>Next ▶</small>03-01 · The neuron</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script id="core">
+/* Pure math for this lesson. No DOM, so it can be tested from node
+   (there: globalThis.AiLab = require("assets/lab.js") first). */
+const Metrics = (() => {
+  const { rng, shuffled } = AiLab;           // seeded random numbers; shuffled(n, seed) = a random order of 0 … n−1
+  const { sigmoid, mean } = AiLab.math;
+
+  /* Pile sizes for n rows. Test gets whatever is left. */
+  function splitCounts(n, trainPercent, valPercent) {
+    const train = Math.round((n * trainPercent) / 100);
+    const val = Math.round((n * valPercent) / 100);
+    return { train, val, test: n - train - val };
+  }
+
+  /* k folds as [start, end) ranges. The first n % k folds get one extra row (same as np.array_split). */
+  function folds(n, k) {
+    const ranges = [];
+    let start = 0;
+    for (let f = 0; f < k; f += 1) {
+      const size = Math.floor(n / k) + (f < n % k ? 1 : 0);
+      ranges.push([start, start + size]);
+      start += size;
+    }
+    return ranges;
+  }
+
+  /* Scored points: label y and hidden noise z are fixed; the score moves with the model quality. */
+  function makeBase(positives, negatives, seed) {
+    const r = rng(seed);
+    const base = [];
+    for (let i = 0; i < positives + negatives; i += 1) base.push({ y: i < positives ? 1 : 0, z: r.normal() });
+    return base;
+  }
+  const scoreAll = (base, quality) => base.map((p) => ({ y: p.y, score: sigmoid(quality * (p.y ? 1 : -1) + p.z) }));
+
+  /* Predict YES when score ≥ threshold. */
+  function confusion(points, threshold) {
+    const c = { tp: 0, fp: 0, fn: 0, tn: 0 };
+    for (const p of points) {
+      const yes = p.score >= threshold;
+      if (yes && p.y === 1) c.tp += 1;
+      else if (yes) c.fp += 1;
+      else if (p.y === 1) c.fn += 1;
+      else c.tn += 1;
+    }
+    return c;
+  }
+
+  /* A rate is `false` when it would be 0 ÷ 0. */
+  const ratio = (top, bottom) => (bottom === 0 ? false : top / bottom);
+  function rates({ tp, fp, fn, tn }) {
+    return {
+      accuracy: ratio(tp + tn, tp + fp + fn + tn),
+      precision: ratio(tp, tp + fp),
+      recall: ratio(tp, tp + fn),
+      f1: ratio(2 * tp, 2 * tp + fp + fn),          // same as 2·P·R / (P + R)
+      tpr: ratio(tp, tp + fn),
+      fpr: ratio(fp, fp + tn),
+    };
+  }
+
+  /* ROC: lower the threshold past one score at a time. Returns points from (0,0) to (1,1). */
+  function roc(points) {
+    const sorted = points.slice().sort((a, b) => b.score - a.score);
+    const positives = points.filter((p) => p.y === 1).length, negatives = points.length - positives;
+    const curve = [{ fpr: 0, tpr: 0, threshold: 1.01 }];
+    let tp = 0, fp = 0;
+    sorted.forEach((p, i) => {
+      if (p.y === 1) tp += 1; else fp += 1;
+      const tie = i + 1 < sorted.length && sorted[i + 1].score === p.score;
+      if (!tie) curve.push({ fpr: fp / negatives, tpr: tp / positives, threshold: p.score });
+    });
+    return curve;
+  }
+  function auc(curve) {                              // trapezoid rule
+    let area = 0;
+    for (let i = 1; i < curve.length; i += 1) area += ((curve[i].fpr - curve[i - 1].fpr) * (curve[i].tpr + curve[i - 1].tpr)) / 2;
+    return area;
+  }
+  /* The other meaning of AUC: chance that a random positive outscores a random negative. */
+  function aucByPairs(points) {
+    let wins = 0, pairs = 0;
+    for (const p of points) if (p.y === 1) for (const q of points) if (q.y === 0) {
+      pairs += 1;
+      wins += p.score > q.score ? 1 : p.score === q.score ? 0.5 : 0;
+    }
+    return wins / pairs;
+  }
+
+  const mae = (y, yHat) => mean(y.map((v, i) => Math.abs(yHat[i] - v)));
+  const rmse = (y, yHat) => Math.sqrt(mean(y.map((v, i) => (yHat[i] - v) ** 2)));
+  function r2(y, yHat) {
+    const yBar = mean(y);
+    const residual = y.reduce((s, v, i) => s + (yHat[i] - v) ** 2, 0);
+    const total = y.reduce((s, v) => s + (yBar - v) ** 2, 0);
+    return total === 0 ? false : 1 - residual / total;
+  }
+
+  /* Leak demo: `tries` coin-flip models on one test set. bestSoFar[k] = best test accuracy among the first k+1.
+     fresh[k] = accuracy of that same luckiest model on 2000 new rows. */
+  function luckyModels(tries, testSize, seed) {
+    const r = rng(seed);
+    const labels = Array.from({ length: testSize }, () => (r() < 0.5 ? 1 : 0));
+    const bestSoFar = [], fresh = [];
+    let best = -1, bestFresh = 0;
+    for (let m = 0; m < tries; m += 1) {
+      let hits = 0;
+      for (let i = 0; i < testSize; i += 1) if ((r() < 0.5 ? 1 : 0) === labels[i]) hits += 1;
+      let freshHits = 0;
+      for (let i = 0; i < 2000; i += 1) if ((r() < 0.5) === (r() < 0.5)) freshHits += 1;
+      if (hits / testSize > best) { best = hits / testSize; bestFresh = freshHits / 2000; }
+      bestSoFar.push(best); fresh.push(bestFresh);
+    }
+    return { bestSoFar, fresh };
+  }
+
+  return { rng, shuffled, splitCounts, folds, makeBase, scoreAll, sigmoid, confusion, rates, roc, auc, aucByPairs, mean, mae, rmse, r2, luckyModels };
+})();
+if (typeof module !== "undefined") module.exports = Metrics;
+</script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, clamp, fmt, svg, math } = AiLab;
+  const rate = (v) => (v === false ? "—" : fmt(v, 2));            // a 0 ÷ 0 rate shows as a dash
+  const percent = (v, digits = 0) => (v === false ? "—" : `${fmt(v * 100, digits)}%`);
+  const EX = {};                                                  // the formula explainers (built at the end of this script)
+  const follow = (...names) => names.forEach((name) => { if (EX[name]) EX[name].refresh(); });   // "the page's numbers changed"
+
+  /* ── 1. Shuffle and split ── */
+  const SPLIT_N = 60, SPLIT_ONES = 36, SPLIT_ROWS = 4;
+  const splitSvg = $("split-svg");
+  const slotXY = (slot) => [8 + Math.floor(slot / SPLIT_ROWS) * 39.2, 8 + (slot % SPLIT_ROWS) * 41];
+  const tiles = Array.from({ length: SPLIT_N }, (_, i) => {
+    const g = svg("g", { class: "tile" }, splitSvg);
+    svg("rect", { width: 34, height: 36, rx: 7 }, g);
+    svg("circle", { class: i < SPLIT_ONES ? "is1" : "is0", cx: 17, cy: 18, r: 8.5 }, g);
+    return { g, label: i < SPLIT_ONES ? 1 : 0 };
+  });
+  let split;   // { order: order[slot] = tile index, mode: "none" | "bad" | "good", seed }
+  let splitTimer = null;
+  function splitPlace() { split.order.forEach((tile, slot) => { const [x, y] = slotXY(slot); tiles[tile].g.style.transform = `translate(${x}px, ${y}px)`; }); }
+  function splitPaint() {
+    const counts = Metrics.splitCounts(SPLIT_N, splitTrain.value, splitVal.value);
+    const testPercent = 100 - splitTrain.value - splitVal.value;
+    [["train", splitTrain.value, counts.train], ["val", splitVal.value, counts.val], ["test", testPercent, counts.test]].forEach(([name, pct, count]) => {
+      $(`bar-${name}`).style.flexBasis = `${pct}%`;
+      setText(`ratio-${name}`, `${name} ${pct}% · ${count} rows`);
+    });
+    const ones = { train: 0, val: 0, test: 0 };
+    split.order.forEach((tile, slot) => {
+      const pile = slot < counts.train ? "train" : slot < counts.train + counts.val ? "val" : "test";
+      ones[pile] += tiles[tile].label;
+      tiles[tile].g.style.setProperty("--c", split.mode === "none" ? "" : `var(--${pile})`);
+      if (split.mode === "none") tiles[tile].g.style.removeProperty("--c");
+    });
+    const status = $("split-status");
+    const mix = (pile) => `${ones[pile]} ● / ${counts[pile] - ones[pile]} ○`;
+    if (split.mode === "none") { status.className = "status muted"; status.textContent = "60 rows, sorted: 36 ● then 24 ○. Not split yet."; return; }
+    const lopsided = ones.test === 0 || ones.test === counts.test;
+    status.className = split.mode === "bad" ? "status bad" : "status good";
+    status.innerHTML = `<span class="s-train">train</span> ${mix("train")} · <span class="s-val">val</span> ${mix("val")} · <span class="s-test">test</span> ${mix("test")} — `
+      + (split.mode === "bad" ? (lopsided ? "the test pile has only one class. Its score means nothing." : "the piles hold different mixes. Not a fair exam.")
+        : "every pile has a similar mix. Fair.");
+  }
+  function splitSet(mode, order) { split.mode = mode; if (order) split.order = order; splitPlace(); splitPaint(); }
+  const sortedOrder = () => Array.from({ length: SPLIT_N }, (_, i) => i);
+  const splitTrain = AiLab.slider($("split-train"), { label: "train %", kind: "neutral", min: 40, max: 90, step: 5, value: 60, format: (v) => `${v}%`,
+    onInput: (v) => { if (v + splitVal.value > 95) splitVal.set(95 - v); splitPaint(); } });
+  const splitVal = AiLab.slider($("split-val"), { label: "validation %  (test = the rest)", kind: "neutral", min: 5, max: 30, step: 5, value: 20, format: (v) => `${v}%`,
+    onInput: (v) => { if (v + splitTrain.value > 95) splitTrain.set(95 - v); splitPaint(); } });
+  $("split-go").addEventListener("click", () => {
+    clearTimeout(splitTimer);
+    split.seed += 1;
+    splitSet("none", Metrics.shuffled(SPLIT_N, split.seed));      // tiles fly to shuffled places …
+    splitTimer = setTimeout(() => splitSet("good"), 800);         // … then the piles are colored
+  });
+  $("split-bad").addEventListener("click", () => { clearTimeout(splitTimer); splitSet("bad", sortedOrder()); });
+  function splitReset() {
+    clearTimeout(splitTimer);
+    split = { order: sortedOrder(), mode: "none", seed: 100 };
+    splitTrain.reset(); splitVal.reset(); splitPlace(); splitPaint();
+  }
+  $("split-reset").addEventListener("click", splitReset);
+  splitReset();
+
+  /* ── Honest workflow. Numbers = lesson 02-05's data: polynomial degree 1, 3, 6, 12 (15 train, 60 val, 200 test points). ── */
+  const WF = [
+    { name: "degree 1", train: 0.199, val: 0.218 },
+    { name: "degree 3", train: 0.046, val: 0.088 },
+    { name: "degree 6", train: 0.039, val: 0.082, test: 0.065, win: true },
+    { name: "degree 12", train: 0.022, val: 54.7 },
+  ];
+  const wfBox = $("wf"), wfParts = [];
+  const wfBar = (kind, value, from) => {
+    const big = value > 0.3;
+    const bar = AiLab.el("span", `bar c-${kind} off`, `<i style="width:${big ? 60 : Math.max(3, (value / 0.3) * 60)}%"></i><span>${big ? `${value} ▶▶` : fmt(value, 3)}</span>`);
+    wfParts.push({ node: bar, from });
+    return bar;
+  };
+  for (const row of WF) {
+    const name = AiLab.el("span", "name", row.name);
+    wfBox.append(name, wfBar("train", row.train, 0), wfBar("val", row.val, 1));
+    if (row.win) { wfParts.push({ node: name, from: 2, winner: true }); wfBox.append(wfBar("test", row.test, 3)); }
+    else { const lock = AiLab.el("span", "locked", "🔒"); wfBox.append(lock); }
+  }
+  AiLab.stepper($("wf-stepper"), [
+    { title: "1 · Train every candidate", html: "Four settings to compare (here: polynomial degree). Fit each one on the <span class='s-train'>training</span> pile only. Train error keeps falling. It cannot tell you which is best." },
+    { title: "2 · Score each on validation", html: "Run every trained model on the <span class='s-val'>validation</span> pile. It never trained on these points. Degree 12 is exposed: 54.7." },
+    { title: "3 · Pick the winner", html: "Lowest <span class='s-val'>validation</span> error wins: degree 6. Up to here you may loop as often as you like: new settings, new candidates." },
+    { title: "4 · Test once", html: "Unlock the <span class='s-test'>test</span> pile for the winner only. <b>0.065 is the number you report.</b> It predicts how the model does in production." },
+    { title: "5 · Do not go back", html: "Tempted to tweak and test again? Then the test pile has become a second validation pile and its score is no longer honest. You would need fresh test data." },
+  ], (step, index) => {
+    wfParts.forEach((part) => {
+      if (part.winner) part.node.classList.toggle("win", index >= part.from);
+      else part.node.classList.toggle("off", index < part.from);
+    });
+  });
+
+  /* ── 2. Leak demo: best of k coin flips ── */
+  const LEAK_TRIES = [1, 2, 5, 10, 20, 50, 100, 200, 500], LEAK_TEST_SIZE = 50;
+  let leakSeed = 7, leakRun;
+  function leakRender() {
+    const k = LEAK_TRIES[leakK.value];
+    const test = leakRun.bestSoFar[k - 1], prod = leakRun.fresh[k - 1];
+    setText("leak-test", percent(test)); setText("leak-prod", percent(prod));
+    $("leak-bar-test").style.width = `${test * 100}%`; $("leak-bar-prod").style.width = `${prod * 100}%`;
+    const status = $("leak-status");
+    if (k === 1) { status.className = "status muted"; status.textContent = `One model, one look at the ${LEAK_TEST_SIZE} test rows: an honest score, near 50%.`; }
+    else { status.className = "status bad"; status.textContent = `Best of ${k} coin flips "scores" ${percent(test)} on the test set. In production: ${percent(prod)}. The gap is pure luck you selected for.`; }
+  }
+  const leakK = AiLab.slider($("leak-k"), { label: "models tried on the test set", kind: "neutral", min: 0, max: LEAK_TRIES.length - 1, step: 1, value: 0,
+    format: (v) => String(LEAK_TRIES[v]), onInput: leakRender });
+  function leakNew(seed) { leakSeed = seed; leakRun = Metrics.luckyModels(500, LEAK_TEST_SIZE, leakSeed); leakRender(); }
+  $("leak-again").addEventListener("click", () => leakNew(leakSeed + 1));
+  $("leak-reset").addEventListener("click", () => { leakK.reset(); leakNew(7); });
+  leakNew(7);
+
+  /* ── 3. k-fold ── */
+  const KF_N = 30;
+  const KF_POINTS = (() => { const r = Metrics.rng(31); return Array.from({ length: KF_N }, () => { const x = 2 * r(); return { x, y: 2 * x + 0.5 + 0.35 * r.normal() }; }); })();
+  const kfSvg = $("kf-svg");
+  let kf;
+  function kfBuild() {
+    const k = kfK.value, rowHeight = 32, left = 70, right = 400, top = 8;
+    kfSvg.replaceChildren();
+    kfSvg.setAttribute("viewBox", `0 0 600 ${top + k * rowHeight + 8}`);
+    const ranges = Metrics.folds(KF_N, k);
+    const xOf = (index) => left + (index / KF_N) * (right - left);
+    kf = { k, shown: 0, rows: [], scores: [] };
+    ranges.forEach(([start, end], f) => {
+      const g = svg("g", { class: "fold wait" }, kfSvg);
+      const y = top + f * rowHeight;
+      svg("text", { class: "name", x: 2, y: y + 19 }, g).textContent = `run ${f + 1}`;
+      ranges.forEach(([s, e], b) => svg("rect", { class: b === f ? "b-val" : "b-train", x: xOf(s), y, width: xOf(e) - xOf(s), height: rowHeight - 6, rx: 4 }, g));
+      const trainPart = KF_POINTS.filter((_, i) => i < start || i >= end), valPart = KF_POINTS.slice(start, end);
+      const line = math.bestFit(trainPart);
+      kf.scores.push(math.mse(valPart, line.w, line.b));
+      const score = svg("text", { class: "score", x: right + 8, y: y + 19 }, g);
+      kf.rows.push({ g, score });
+    });
+    const lock = svg("g", { class: "lock" }, kfSvg);
+    svg("rect", { x: 520, y: top, width: 76, height: k * rowHeight - 6, rx: 6 }, lock);
+    svg("text", { x: 558, y: top + (k * rowHeight - 6) / 2 + 5, "text-anchor": "middle" }, lock).textContent = "🔒 test";
+    kfRender();
+  }
+  function kfRender() {
+    kf.rows.forEach((row, f) => {
+      row.g.classList.toggle("wait", kf.shown > 0 && f >= kf.shown);
+      row.g.classList.toggle("now", f === kf.shown - 1);
+      row.score.textContent = f < kf.shown ? fmt(kf.scores[f], 3) : "";
+    });
+    const done = kf.scores.slice(0, kf.shown);
+    const status = $("kf-status");
+    if (done.length === 0) { $("kf-live").textContent = "= ?"; status.className = "status muted"; status.textContent = `${kf.k} runs. Each trains on ${kf.k - 1} folds and validates on 1.`; return; }
+    const average = Metrics.mean(done);
+    const spread = Math.sqrt(Metrics.mean(done.map((v) => (v - average) ** 2)));
+    $("kf-live").innerHTML = `= (${done.map((v) => fmt(v, 3)).join(" + ")}) / ${done.length} = <span class="s-val">${fmt(average, 3)}</span>`;
+    if (kf.shown < kf.k) { status.className = "status muted"; status.textContent = `Run ${kf.shown} of ${kf.k}: train on teal, validate on the amber fold.`; }
+    else { status.className = "status good"; status.textContent = `CV score = ${fmt(average, 3)} ± ${fmt(spread, 3)}. Lowest run ${fmt(Math.min(...done), 3)}, highest ${fmt(Math.max(...done), 3)}: one single split could have shown either.`; }
+  }
+  const kfTicker = AiLab.ticker(() => {
+    kf.shown += 1; kfRender();
+    if (kf.shown >= kf.k) { kfStop(); return false; }
+    return true;
+  }, 700);
+  function kfStop() { kfTicker.stop(); $("kf-run").textContent = "▶ Run the folds"; }
+  const kfK = AiLab.slider($("kf-k"), { symbol: "k", label: "number of folds", kind: "neutral", min: 2, max: 10, step: 1, value: 5, format: (v) => String(v),
+    onInput: () => { kfStop(); kfBuild(); } });
+  $("kf-run").addEventListener("click", () => {
+    if (kfTicker.running) { kfStop(); return; }
+    kf.shown = 0; kfRender();
+    $("kf-run").textContent = "❚❚ Pause";
+    kfTicker.start();
+  });
+  $("kf-reset").addEventListener("click", () => { kfStop(); kfK.reset(); kfBuild(); });
+  kfBuild();
+
+  /* ── 4–5. One shared state: 40 scored points, a threshold, a model quality ── */
+  const BASE = Metrics.makeBase(20, 20, 12);
+  const DEFAULT_THRESHOLD = 0.5, DEFAULT_QUALITY = 0.7;
+  const state = { threshold: DEFAULT_THRESHOLD, quality: DEFAULT_QUALITY, points: [], curve: [] };
+
+  /* strip picture: used big (section 4) and small (section 5) */
+  function stripPicture(svgNode, { height, laneY, labels, radius }) {
+    const X0 = 36, X1 = 572, axisY = height - 42;
+    const x = (score) => X0 + score * (X1 - X0);
+    const zone = svg("rect", { class: "yes-zone", y: 0, height: axisY }, svgNode);
+    svg("line", { class: "axis", x1: X0, x2: X1, y1: axisY, y2: axisY }, svgNode);
+    [0, 0.25, 0.5, 0.75, 1].forEach((tick) => svg("text", { class: "tick", x: x(tick), y: axisY + 16, "text-anchor": "middle" }, svgNode).textContent = tick);
+    svg("text", { class: "axis-label", x: (X0 + X1) / 2, y: height - 5, "text-anchor": "middle" }, svgNode).textContent = "model score (how sure it is that y = 1)";
+    const text = {};
+    if (labels) {
+      svg("text", { class: "lane-title", x: X0, y: 38 }, svgNode).textContent = "actual NO  ○  (y = 0)";
+      svg("text", { class: "lane-title", x: X0, y: 160 }, svgNode).textContent = "actual YES  ●  (y = 1)";
+      text.no = svg("text", { class: "says", y: 15, "text-anchor": "end" }, svgNode);
+      text.yes = svg("text", { class: "says yes", y: 15 }, svgNode);
+      text.tn = svg("text", { class: "q-label", y: 58, "text-anchor": "end" }, svgNode);
+      text.fp = svg("text", { class: "q-label bad", y: 58 }, svgNode);
+      text.fn = svg("text", { class: "q-label bad", y: 180, "text-anchor": "end" }, svgNode);
+      text.tp = svg("text", { class: "q-label", y: 180 }, svgNode);
+    }
+    const dots = svg("g", { class: "sc" }, svgNode);
+    const line = svg("line", { class: "thr-line", y1: labels ? 20 : 4, y2: axisY }, svgNode);
+    const grip = svg("circle", { class: labels ? "handle" : "roc-dot", r: labels ? 10 : 0, cy: axisY }, svgNode);
+    return { x, X0, X1,
+      draw(points) {
+        dots.replaceChildren();
+        /* beeswarm: each dot takes the free spot closest to its lane's middle */
+        const placed = { 0: [], 1: [] }, gap = radius * 2 + 2;
+        for (const p of points.slice().sort((a, b) => a.score - b.score)) {
+          const cx = x(p.score);
+          let cy = laneY[p.y];
+          for (let level = 0; level < 12; level += 1) {
+            cy = laneY[p.y] + (level % 2 ? -1 : 1) * Math.ceil(level / 2) * (gap / 2);
+            if (placed[p.y].every(([ox, oy]) => Math.hypot(ox - cx, oy - cy) >= gap - 1)) break;
+          }
+          placed[p.y].push([cx, cy]);
+          svg("circle", { class: p.y ? "p1" : "p0", cx: cx.toFixed(1), cy, r: radius }, dots);
+          p.ring = p.ring || {};
+          p.ring[svgNode.id] = svg("circle", { class: "wrong", cx: cx.toFixed(1), cy, r: radius + 4 }, dots);
+        }
+      },
+      threshold(points, value, counts) {
+        const tx = x(value);
+        zone.setAttribute("x", tx); zone.setAttribute("width", Math.max(0, 600 - tx));
+        line.setAttribute("x1", tx); line.setAttribute("x2", tx); grip.setAttribute("cx", tx);
+        for (const p of points) p.ring[svgNode.id].style.display = (p.score >= value) === (p.y === 1) ? "none" : "";
+        if (!labels) return;
+        const leftX = Math.max(tx - 9, 128), rightX = Math.min(tx + 9, 478);
+        text.no.setAttribute("x", leftX); text.no.textContent = "◀ says NO";
+        text.yes.setAttribute("x", rightX); text.yes.textContent = "says YES ▶";
+        [["tn", leftX, "TN"], ["fn", leftX, "FN"], ["fp", rightX, "FP"], ["tp", rightX, "TP"]].forEach(([key, at, name]) => {
+          text[key].setAttribute("x", at); text[key].textContent = `${name} ${counts[key]}`;
+        });
+      } };
+  }
+  function dragThreshold(svgNode, picture) {
+    const move = (event) => {
+      const box = svgNode.getBoundingClientRect();
+      const px = ((event.clientX - box.left) / box.width) * 600;
+      setThreshold(Math.round(clamp((px - picture.X0) / (picture.X1 - picture.X0), 0, 1) * 100) / 100);
+    };
+    let dragging = false;
+    svgNode.addEventListener("pointerdown", (event) => { dragging = true; svgNode.setPointerCapture?.(event.pointerId); move(event); event.preventDefault(); });
+    svgNode.addEventListener("pointermove", (event) => { if (dragging) move(event); });
+    ["pointerup", "pointercancel"].forEach((type) => svgNode.addEventListener(type, () => { dragging = false; }));
+  }
+  const bigStrip = stripPicture($("sc-svg"), { height: 326, laneY: { 0: 100, 1: 222 }, labels: true, radius: 6.5 });
+  const miniStrip = stripPicture($("roc-mini"), { height: 150, laneY: { 0: 28, 1: 78 }, labels: false, radius: 4.5 });
+  dragThreshold($("sc-svg"), bigStrip);
+  dragThreshold($("roc-mini"), miniStrip);
+
+  /* precision / recall / F1 against the threshold */
+  const prPlot = AiLab.plot($("pr-svg"), { xMin: 0, xMax: 1, yMin: 0, yMax: 1.05, xTicks: [0, 0.25, 0.5, 0.75, 1], yTicks: [0, 0.5, 1],
+    xLabel: "threshold", yLabel: "value" });
+  const prLines = { precision: svg("polyline", { class: "pr-line" }, prPlot.layer), recall: svg("polyline", { class: "pr-line r" }, prPlot.layer),
+    f1: svg("polyline", { class: "pr-line f" }, prPlot.layer) };
+  const prCursor = svg("line", { class: "cursor", y1: prPlot.y(0), y2: prPlot.y(1.05) }, $("pr-svg"));
+
+  /* ROC */
+  const rocPlot = AiLab.plot($("roc-svg"), { xMin: 0, xMax: 1, yMin: 0, yMax: 1, xTicks: [0, 0.25, 0.5, 0.75, 1], yTicks: [0, 0.25, 0.5, 0.75, 1],
+    xLabel: "FPR  (false alarms among the ○)", yLabel: "TPR = recall", pad: { left: 52, right: 16, top: 16, bottom: 42 } });
+  const rocArea = svg("polygon", { class: "roc-area" }, rocPlot.layer);
+  svg("line", { class: "roc-diag", x1: rocPlot.x(0), y1: rocPlot.y(0), x2: rocPlot.x(1), y2: rocPlot.y(1) }, rocPlot.layer);
+  const rocLine = svg("polyline", { class: "roc-line" }, rocPlot.layer);
+  svg("text", { class: "roc-text", x: rocPlot.x(0.03), y: rocPlot.y(0.955) }, $("roc-svg")).textContent = "perfect ↖";
+  svg("text", { class: "roc-text", x: rocPlot.x(0.97), y: rocPlot.y(0.04), "text-anchor": "end" }, $("roc-svg")).textContent = "threshold 1 = bottom-left";
+  const rocAucText = svg("text", { class: "roc-auc", x: rocPlot.x(0.62), y: rocPlot.y(0.3), "text-anchor": "middle" }, $("roc-svg"));
+  const rocDot = svg("circle", { class: "roc-dot", r: 8 }, $("roc-svg"));
+
+  function rebuildScores() {
+    state.points = Metrics.scoreAll(BASE, state.quality);
+    state.curve = Metrics.roc(state.points);
+    bigStrip.draw(state.points); miniStrip.draw(state.points);
+    const lines = { precision: [], recall: [], f1: [] };
+    for (let t = 0; t <= 100; t += 1) {
+      const r = Metrics.rates(Metrics.confusion(state.points, t / 100));
+      for (const key of Object.keys(lines)) if (r[key] !== false) lines[key].push(`${prPlot.x(t / 100).toFixed(1)},${prPlot.y(r[key]).toFixed(1)}`);
+    }
+    for (const key of Object.keys(lines)) prLines[key].setAttribute("points", lines[key].join(" "));
+    const path = state.curve.map((c) => `${rocPlot.x(c.fpr).toFixed(1)},${rocPlot.y(c.tpr).toFixed(1)}`);
+    rocLine.setAttribute("points", path.join(" "));
+    rocArea.setAttribute("points", [...path, `${rocPlot.x(1)},${rocPlot.y(0)}`].join(" "));
+    const area = Metrics.auc(state.curve);
+    setText("roc-auc", fmt(area, 3));
+    rocAucText.textContent = `AUC ${fmt(area, 2)}`;
+    const columns = state.curve.filter((c, i) => i > 0 && c.fpr > state.curve[i - 1].fpr).length;
+    $("auc-live").innerHTML = `= ${columns} columns added up = <b>${fmt(area, 3)}</b>`;
+    const status = $("roc-status");
+    if (area < 0.6) { status.className = "status bad"; status.textContent = "Scores barely separate ● from ○. Close to a coin flip."; }
+    else if (area < 0.85) { status.className = "status slow"; status.textContent = "Some overlap between ● and ○. Every threshold costs something."; }
+    else { status.className = "status good"; status.textContent = "● mostly score higher than ○. A good ranking, whatever the threshold."; }
+  }
+  function renderThreshold() {
+    const c = Metrics.confusion(state.points, state.threshold), r = Metrics.rates(c);
+    bigStrip.threshold(state.points, state.threshold, c); miniStrip.threshold(state.points, state.threshold, c);
+    for (const key of ["tp", "fp", "fn", "tn"]) setText(`cm-${key}`, c[key]);
+    const all = c.tp + c.fp + c.fn + c.tn;
+    const show = (id, value, text) => {
+      setText(`m-${id}`, rate(value));
+      $(`f-${id}`).innerHTML = text;
+      $(`b-${id}`).style.width = `${(value === false ? 0 : value) * 100}%`;
+    };
+    const none = (what) => `<span class="muted">0 ÷ 0: ${what}</span>`;
+    show("acc", r.accuracy, `= (${c.tp} + ${c.tn}) / ${all} = ${rate(r.accuracy)}`);
+    show("pre", r.precision, r.precision === false ? none("it never said YES") : `= ${c.tp} / (${c.tp} + <span class="s-loss">${c.fp}</span>) = ${rate(r.precision)}`);
+    show("rec", r.recall, `= ${c.tp} / (${c.tp} + <span class="s-loss">${c.fn}</span>) = ${rate(r.recall)}`);
+    show("f1", r.f1, r.precision === false || r.precision + r.recall === 0 ? "= 0 (nothing caught)"
+      : `= 2 · ${rate(r.precision)} · ${rate(r.recall)} / ${rate(r.precision + r.recall)} = ${rate(r.f1)}`);
+    if (r.precision === false || r.precision + r.recall === 0) { setText("m-f1", "0.00"); $("b-f1").style.width = "0%"; }
+    prCursor.setAttribute("x1", prPlot.x(state.threshold)); prCursor.setAttribute("x2", prPlot.x(state.threshold));
+    rocDot.setAttribute("cx", rocPlot.x(r.fpr)); rocDot.setAttribute("cy", rocPlot.y(r.tpr));
+    setText("roc-tpr", rate(r.tpr)); setText("roc-fpr", rate(r.fpr));
+    renderReport(c);
+    follow("acc", "pre", "rec", "f1", "roc", "auc");
+  }
+  /* scikit-learn style classification_report (a 0 ÷ 0 score prints as 0.00, like sklearn) */
+  function renderReport(c) {
+    const f = (v) => (v === false ? 0 : v).toFixed(2).padStart(10);
+    const row = (name, p, r, f1, support) => `${name.padStart(12)}${f(p)}${f(r)}${f(f1)}${String(support).padStart(10)}`;
+    const one = Metrics.rates(c), zero = Metrics.rates({ tp: c.tn, fp: c.fn, fn: c.fp, tn: c.tp });   // class 0 = swap the roles
+    const n0 = c.tn + c.fp, n1 = c.tp + c.fn, n = n0 + n1;
+    const v = (x) => (x === false ? 0 : x);
+    const macro = (key) => (v(zero[key]) + v(one[key])) / 2, weighted = (key) => (v(zero[key]) * n0 + v(one[key]) * n1) / n;
+    $("report").textContent = [
+      `${"".padStart(12)}${"precision".padStart(10)}${"recall".padStart(10)}${"f1-score".padStart(10)}${"support".padStart(10)}`, "",
+      row("0", zero.precision, zero.recall, zero.f1, n0), row("1", one.precision, one.recall, one.f1, n1), "",
+      `${"accuracy".padStart(12)}${"".padStart(20)}${f(one.accuracy)}${String(n).padStart(10)}`,
+      row("macro avg", macro("precision"), macro("recall"), macro("f1"), n),
+      row("weighted avg", weighted("precision"), weighted("recall"), weighted("f1"), n),
+    ].join("\n");
+  }
+  function setThreshold(value) {
+    state.threshold = value;
+    thrSlider.set(value); rocThr.set(value);
+    renderThreshold();
+  }
+  const thrOptions = { label: "threshold: say YES when score ≥", kind: "neutral", min: 0, max: 1, step: 0.01, value: DEFAULT_THRESHOLD };
+  const thrSlider = AiLab.slider($("sc-thr"), { ...thrOptions, onInput: (v) => { rocStop(); setThreshold(v); } });
+  const rocThr = AiLab.slider($("roc-thr"), { ...thrOptions, onInput: (v) => { rocStop(); setThreshold(v); } });
+  const rocSep = AiLab.slider($("roc-sep"), { label: "model quality (how far apart ● and ○ score)", kind: "neutral", min: 0, max: 3, step: 0.1, value: DEFAULT_QUALITY,
+    format: (v) => fmt(v, 1), onInput: (v) => { state.quality = v; rebuildScores(); renderThreshold(); } });
+  [["thr-low", 0.2], ["thr-mid", 0.5], ["thr-high", 0.8]].forEach(([id, value]) => $(id).addEventListener("click", () => { rocStop(); setThreshold(value); }));
+  const rocTicker = AiLab.ticker(() => {
+    if (state.threshold <= 0.005) { rocStop(); return false; }
+    setThreshold(Math.round((state.threshold - 0.01) * 100) / 100);
+    return true;
+  }, 55);
+  function rocStop() { rocTicker.stop(); $("roc-sweep").textContent = "▶ Sweep the threshold"; }
+  $("roc-sweep").addEventListener("click", () => {
+    if (rocTicker.running) { rocStop(); return; }
+    setThreshold(1);
+    $("roc-sweep").textContent = "❚❚ Pause";
+    rocTicker.start();
+  });
+  function scoresReset() {
+    rocStop();
+    state.quality = DEFAULT_QUALITY; rocSep.reset();
+    rebuildScores(); setThreshold(DEFAULT_THRESHOLD);
+  }
+  $("sc-reset").addEventListener("click", scoresReset);
+  $("roc-reset").addEventListener("click", scoresReset);
+  /* light up the matrix cells a metric uses */
+  document.querySelectorAll(".metric").forEach((card) => {
+    const cells = card.dataset.cells.split(" ");
+    const light = (on) => {
+      $("cm").classList.toggle("dim", on);
+      document.querySelectorAll(".cm-cell").forEach((cell) => cell.classList.toggle("hl", on && cells.includes(cell.dataset.cell)));
+    };
+    card.addEventListener("mouseenter", () => light(true)); card.addEventListener("focus", () => light(true));
+    card.addEventListener("mouseleave", () => light(false)); card.addEventListener("blur", () => light(false));
+  });
+  scoresReset();
+
+  /* ── 6. Accuracy trap ── */
+  const TRAP_N = 1000, TRAP_COLS = 50, TRAP_RATES = [1, 2, 5, 10, 25, 50];
+  const TRAP_ORDER = Metrics.shuffled(TRAP_N, 5);            // the first k places in this order are the fraud cases
+  const TRAP_RANK = Metrics.shuffled(TRAP_N, 6);             // who the detector gets right / wrong
+  const trapCells = Array.from({ length: TRAP_N }, (_, i) =>
+    svg("rect", { class: "cell", x: 3 + (i % TRAP_COLS) * 11.9, y: 3 + Math.floor(i / TRAP_COLS) * 15.6, width: 9.4, height: 12.6, rx: 2 }, $("trap-svg")));
+  let trapModel = "no";
+  function trapRender() {
+    const positives = (TRAP_N * TRAP_RATES[trapRate.value]) / 100;
+    const isPositive = new Array(TRAP_N).fill(false);
+    TRAP_ORDER.slice(0, positives).forEach((i) => { isPositive[i] = true; });
+    /* the detector: catches 80% of the fraud, raises a false alarm on 3% of the normal ones */
+    const saysYes = new Array(TRAP_N).fill(false);
+    if (trapModel === "det") {
+      const posByRank = TRAP_RANK.filter((i) => isPositive[i]), negByRank = TRAP_RANK.filter((i) => !isPositive[i]);
+      posByRank.slice(0, Math.round(0.8 * posByRank.length)).forEach((i) => { saysYes[i] = true; });
+      negByRank.slice(0, Math.round(0.03 * negByRank.length)).forEach((i) => { saysYes[i] = true; });
+    }
+    const c = { tp: 0, fp: 0, fn: 0, tn: 0 };
+    trapCells.forEach((cell, i) => {
+      const key = saysYes[i] ? (isPositive[i] ? "tp" : "fp") : (isPositive[i] ? "fn" : "tn");
+      c[key] += 1;
+      cell.setAttribute("class", `cell${isPositive[i] ? " pos" : ""}${key === "tp" ? " yes" : ""}${key === "fp" || key === "fn" ? " err" : ""}`);
+    });
+    const r = Metrics.rates(c);
+    setText("trap-acc", percent(r.accuracy, 1)); setText("trap-rec", percent(r.recall));
+    setText("trap-pre", percent(r.precision)); setText("trap-f1", r.f1 === false ? "0.00" : fmt(r.f1, 2));
+    $("trap-acc").style.color = ""; $("trap-rec").style.color = r.recall < 0.5 ? "var(--loss)" : "";
+    $("trap-counts").innerHTML = `<span><span class="k-ok">TP</span> ${c.tp}</span><span><span class="s-loss">FN</span> ${c.fn}</span><span><span class="s-loss">FP</span> ${c.fp}</span><span><span class="k-ok">TN</span> ${c.tn}</span>`;
+    const status = $("trap-status");
+    if (trapModel === "no") { status.className = "status bad"; status.textContent = `${percent(r.accuracy, 1)} accurate. Catches 0 of ${positives} fraud cases. Precision is 0 ÷ 0: it never says YES.`; }
+    else { status.className = "status good"; const base = 1 - positives / TRAP_N;
+      status.textContent = `${percent(r.accuracy, 1)} accurate, ${r.accuracy < base ? "LOWER than" : "vs"} "always NO" (${percent(base, 1)}). But it catches ${c.tp} of ${positives}. Recall and F1 show what accuracy hides.`; }
+    document.querySelectorAll("#trap-models [data-model]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.model === trapModel)));
+  }
+  const trapRate = AiLab.slider($("trap-rate"), { label: "share of fraud in the data", kind: "data", min: 0, max: TRAP_RATES.length - 1, step: 1, value: 0,
+    format: (v) => `${TRAP_RATES[v]}%`, onInput: trapRender });
+  document.querySelectorAll("#trap-models [data-model]").forEach((b) => b.addEventListener("click", () => { trapModel = b.dataset.model; trapRender(); }));
+  $("trap-reset").addEventListener("click", () => { trapModel = "no"; trapRate.reset(); trapRender(); });
+  trapRender();
+
+  /* ── 7. Regression metrics ── */
+  const SIZES_M2 = [45, 60, 70, 85, 95, 110, 120, 135, 150, 165, 180, 195];
+  const PRICES_K = [155, 150, 200, 245, 225, 265, 320, 295, 355, 400, 380, 450];
+  const HOUSES = SIZES_M2.map((size, i) => ({ x: size / 100, y: PRICES_K[i] / 100 }));
+  const MODEL = math.bestFit(HOUSES);                         // trained once; it does not change when you drag
+  const Y_TOP = 7;
+  const regPlot = AiLab.plot($("reg-svg"), { xMin: 0, xMax: 2.2, yMin: 0, yMax: Y_TOP, xTicks: [0, 0.5, 1, 1.5, 2], yTicks: [0, 1, 2, 3, 4, 5, 6, 7],
+    xLabel: "x = size (×100 m²)", yLabel: "y = price (×$100k)" });
+  const regMean = svg("line", { class: "mean-line", x1: regPlot.x(0), x2: regPlot.x(2.2) }, regPlot.layer);
+  svg("line", { class: "fit-line", x1: regPlot.x(0), y1: regPlot.y(MODEL.b), x2: regPlot.x(2.2), y2: regPlot.y(MODEL.w * 2.2 + MODEL.b) }, regPlot.layer);
+  let regY = HOUSES.map((h) => h.y);
+  const regYHat = HOUSES.map((h) => MODEL.w * h.x + MODEL.b);
+  const regBars = HOUSES.map((h, i) => svg("line", { class: "res-line", x1: regPlot.x(h.x), x2: regPlot.x(h.x), y1: regPlot.y(regYHat[i]) }, regPlot.layer));
+  const regDots = HOUSES.map((h, i) => {
+    const dot = svg("circle", { class: "drag-pt handle", cx: regPlot.x(h.x), r: 8 }, $("reg-svg"));
+    const move = (event) => {
+      const box = $("reg-svg").getBoundingClientRect();
+      const py = ((event.clientY - box.top) / box.height) * regPlot.height;
+      const top = regPlot.y(Y_TOP), bottom = regPlot.y(0);
+      regY[i] = Math.round(clamp(((bottom - py) / (bottom - top)) * Y_TOP, 0, Y_TOP) * 100) / 100;
+      regRender();
+    };
+    let dragging = false;
+    dot.addEventListener("pointerdown", (event) => { dragging = true; dot.setPointerCapture?.(event.pointerId); event.preventDefault(); });
+    dot.addEventListener("pointermove", (event) => { if (dragging) move(event); });
+    ["pointerup", "pointercancel"].forEach((type) => dot.addEventListener(type, () => { dragging = false; }));
+    return dot;
+  });
+  const REG_START = { mae: Metrics.mae(regY, regYHat), rmse: Metrics.rmse(regY, regYHat) };
+  function regRender() {
+    regDots.forEach((dot, i) => { dot.setAttribute("cy", regPlot.y(regY[i])); regBars[i].setAttribute("y2", regPlot.y(regY[i])); });
+    const yBar = Metrics.mean(regY);
+    regMean.setAttribute("y1", regPlot.y(yBar)); regMean.setAttribute("y2", regPlot.y(yBar));
+    const maeValue = Metrics.mae(regY, regYHat), rmseValue = Metrics.rmse(regY, regYHat), r2Value = Metrics.r2(regY, regYHat);
+    const residual = regY.reduce((s, v, i) => s + (regYHat[i] - v) ** 2, 0), total = regY.reduce((s, v) => s + (yBar - v) ** 2, 0);
+    $("reg-mae").innerHTML = `= <span class="s-loss">${fmt(maeValue, 3)}</span> → off by $${fmt(maeValue * 100, 0)}k on average`;
+    $("reg-rmse").innerHTML = `= √${fmt(rmseValue ** 2, 3)} = <span class="s-loss">${fmt(rmseValue, 3)}</span> → $${fmt(rmseValue * 100, 0)}k`;
+    $("reg-r2").innerHTML = r2Value === false ? "all prices equal: no variation to explain" : `= 1 − ${fmt(residual, 2)} / ${fmt(total, 2)} = <b>${fmt(r2Value, 3)}</b>`;
+    const status = $("reg-status");
+    if (r2Value !== false && r2Value < 0) { status.className = "status bad"; status.textContent = "R² below 0: predicting the mean price for every house would beat this model."; }
+    else if (rmseValue > 1.6 * maeValue) { status.className = "status slow"; status.textContent = `One big miss: RMSE grew ${fmt(rmseValue / REG_START.rmse, 1)}×, MAE only ${fmt(maeValue / REG_START.mae, 1)}×. RMSE is the outlier alarm.`; }
+    else { status.className = "status good"; status.textContent = `Errors are all similar in size, so MAE and RMSE are close. The model explains ${percent(r2Value === false ? 0 : r2Value)} of the price variation.`; }
+    follow("mae", "rmse", "r2");
+  }
+  $("reg-outlier").addEventListener("click", () => { regY = HOUSES.map((h) => h.y); regY[3] = 6.5; regRender(); });
+  $("reg-reset").addEventListener("click", () => { regY = HOUSES.map((h) => h.y); regRender(); });
+  regRender();
+
+  /* ── Formula explainers ("👁 See it" under a formula). Data only: the spec format is in the assets/lab.js header.
+   *    They read the widgets' live numbers; renderThreshold() and regRender() call follow(…) so they stay in step. ── */
+  {
+    const frac = (a, b, cls = "") => `<span class="frac ${cls}"><span>${a}</span><span>${b}</span></span>`;
+    const SYM = {
+      tp: `<span class="k-ok">TP</span>`, tn: `<span class="k-ok">TN</span>`, fp: `<span class="s-loss">FP</span>`, fn: `<span class="s-loss">FN</span>`,
+      thr: `<span class="s-neutral">threshold</span>`, yhat: `<span class="s-pred">ŷ</span>`, y: `<span class="s-data">y</span>`, ybar: `<span class="s-data">ȳ</span>`,
+      sum: `<span class="s-neutral">Σ</span>`, n: `<span class="s-neutral"><i>n</i></span>`,
+      mae: `<span class="s-loss">MAE</span>`, mse: `<span class="s-loss">MSE</span>`, rmse: `<span class="s-loss">RMSE</span>`,
+    };
+    SYM.miss = `${SYM.yhat} − ${SYM.y}`;
+    SYM.overN = frac("1", "<i>n</i>", "s-neutral");
+    const LINK = {
+      learn: `<a href="../00-big-picture/00-02-how-a-machine-learns.html">00-02</a>`, prob: `<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>`,
+      linreg: `<a href="02-01-linear-regression.html">02-01</a>`, losses: `<a href="02-02-loss-functions.html">02-02</a>`, logistic: `<a href="02-04-logistic-regression.html">02-04</a>`,
+    };
+    const AGAIN = {
+      classify: { href: "../06-using-llms/06-01-text-classification.html", label: "06-01 · Text classification with LLMs" },
+      rag: { href: "../06-using-llms/06-05-semantic-search-and-rag.html", label: "06-05 · Semantic search and RAG" },
+      loop: { href: "../03-neural-networks/03-05-training-loop-in-pytorch.html", label: "03-05 · The training loop in PyTorch" },
+      backprop: { href: "../03-neural-networks/03-04-backpropagation.html", label: "03-04 · Backpropagation" },
+    };
+    const again = (name, note) => ({ ...AGAIN[name], note });
+    const DICT = {   // symbol dictionary entries shared by several explainers
+      tp: { symbol: SYM.tp, name: "true positives", say: "T P", key: "tp", means: "Real incidents ● that got a YES. Caught.",
+        example: "<code>COUNT(*) WHERE actual = 1 AND predicted = 1</code>" },
+      tn: { symbol: SYM.tn, name: "true negatives", say: "T N", key: "tn", means: "Noise ○ that got a NO. Correctly ignored.", example: "The pager stayed quiet, and nothing was wrong." },
+      fp: { symbol: SYM.fp, name: "false positives", say: "F P", key: "fp", means: "Noise ○ that got a YES. A false alarm.", example: "The pager rang at 3 am. Nothing was wrong." },
+      fn: { symbol: SYM.fn, name: "false negatives", say: "F N", key: "fn", means: "Real incidents ● that got a NO. A miss.", example: "An outage, and no page." },
+      bar: { symbol: "―", name: "fraction bar", say: "over", means: "Top ÷ bottom. Here always a share from 0 to 1.", example: "<code>errors / requests</code> = an error rate." },
+      yhat: { symbol: SYM.yhat, name: "y-hat", say: "y hat", key: "pred", means: "The model's guess for one house: a point on the line.", example: "The forecast." },
+      y: { symbol: SYM.y, name: "y", say: "y", key: "y", means: "The real price of that house.", example: "The measured value." },
+      n: { symbol: SYM.overN, name: "one over n", say: "one over n", key: "n", means: "Divide by the number of houses: a sum becomes a mean.", example: "<code>AVG()</code> = <code>SUM() / COUNT()</code>." },
+      sum: { symbol: SYM.sum, name: "sigma", say: "sum of", key: "sum", means: "Add it up, once per house.", example: "<code>SUM()</code> in SQL. A for-loop with <code>+=</code>." },
+    };
+    const RULE = `<b>The rule:</b> the second letter is what the model <b>said</b> (P = YES, N = NO). The first letter says if that was <b>T</b>rue or <b>F</b>alse.`;
+    const THRESHOLD_LINE = { math: `score ≥ ${SYM.thr} &nbsp;→&nbsp; YES`, caption: `${LINK.logistic}: the model gives each alert a score. The threshold turns the score into YES or NO.` };
+    const FOUR_LINE = { math: `answer vs truth &nbsp;→&nbsp; ${SYM.tp} · ${SYM.tn} · ${SYM.fp} · ${SYM.fn}`,
+      caption: "Compare every answer with the truth. Four outcomes. Count each one: that is the confusion matrix above." };
+
+    /* ── 1–5. Recipes from the four counts (figure kind "ladder"). Live: the 40 alerts and the threshold of sections 4–5. ── */
+    const live = () => ({ thr: state.threshold, ...Metrics.confusion(state.points, state.threshold) });
+    const at = (thr) => ({ fn: () => ({ thr, ...Metrics.confusion(state.points, thr) }) });        // what if: another threshold, same alerts
+    const counts = (tp, fp, fn, tn) => ({ fn: () => ({ tp, fp, fn, tn }) });                       // what if: these four counts
+    const all = (d) => d.tp + d.fp + d.fn + d.tn;
+    const NONE = 1e-9;                                 // a 0 ÷ 0 rate: an empty bar, written as a dash (like the page)
+    const dash = (v) => (v === NONE ? "—" : fmt(v, 2));
+    const count = (key, label, kind, how, full = all) => ({ key, label, kind, unit: "count", digits: 0, calc: (d) => d[key], full, how: () => how });
+    const tally = (key, label, kind, a, b) => ({ key, label, kind, unit: "count", digits: 0, full: all, calc: (d) => d[a] + d[b], how: (d, v, t) => `${t(d[a])} + ${t(d[b])}` });
+    const rateRow = (key, label, kind, top, bottom, empty) => ({ key, label, kind, unit: "rate", digits: 2, total: true, full: () => 1, format: dash,
+      calc: (d) => (bottom(d) > 0 ? top(d) / bottom(d) : NONE),
+      how: (d, v, t) => (bottom(d) > 0 ? `${t(top(d), 0)} ÷ ${t(bottom(d), 0)}` : `0 ÷ 0: ${empty}`) });
+    const ROW = {
+      tp: count("tp", "TP caught", "text", "real ●, the model said YES"), tn: count("tn", "TN ignored", "text", "noise ○, the model said NO"),
+      fp: count("fp", "FP false alarm", "loss", "noise ○, the model said YES"), fn: count("fn", "FN missed", "loss", "real ●, the model said NO"),
+    };
+    const BACK = "Back to the page's threshold";
+
+    EX.acc = AiLab.explain($("acc-formula"), {
+      says: `Count the right answers. Divide by all answers. <b>The share the model got right.</b>`,
+      readAloud: [{ say: "T P", key: "tp" }, "plus", { say: "T N", key: "tn" }, "over", { say: "all", key: "all" }],
+      symbols: [DICT.tp, DICT.tn,
+        { symbol: `<span class="s-neutral">all</span>`, name: "all answers", say: "all", key: "all", means: `Every alert: ${SYM.tp} + ${SYM.tn} + ${SYM.fp} + ${SYM.fn}. Here 40.`, example: "<code>COUNT(*)</code> with no WHERE." },
+        DICT.bar],
+      symbolsRule: RULE,
+      parts: [
+        { key: "right", fig: "tp tn right", means: "The right answers: caught incidents plus ignored noise.", depends: "the scores and the threshold" },
+        { key: "tp", means: "Right YES answers.", depends: "the threshold: lower it and more ● get a YES" },
+        { key: "tn", means: "Right NO answers.", depends: "the threshold: raise it and more ○ get a NO" },
+        { key: "all", means: "How many answers there are, right and wrong.", depends: "only the data set" },
+      ],
+      buildSteps: [
+        THRESHOLD_LINE,
+        { ...FOUR_LINE, step: 1 },
+        { math: `right = ${SYM.tp} + ${SYM.tn}`, caption: "Two of the four outcomes are right answers.", step: 2, key: "right" },
+        { math: `<span class="s-neutral">all</span> = ${SYM.tp} + ${SYM.tn} + ${SYM.fp} + ${SYM.fn}`, caption: "The total. The wrong answers are in here too.", step: 3, key: "all" },
+        { math: `accuracy = ${frac(`${SYM.tp} + ${SYM.tn}`, `<span class="s-neutral">all</span>`)}`,
+          caption: "A count alone says little. Divide by the total: a share from 0 to 1. Like <code>ok / requests</code>.", step: 4 },
+      ],
+      figure: { kind: "ladder", label: "Accuracy, from the four counts", digits: 0, data: live,
+        rows: [ROW.tp, ROW.tn, tally("right", "right answers", "text", "tp", "tn"),
+          { key: "all", label: "all answers", kind: "neutral", unit: "count", digits: 0, full: all, calc: all, how: (d, v, t) => `${t(d.tp)} + ${t(d.tn)} + ${t(d.fp)} + ${t(d.fn)}` },
+          rateRow("acc", "accuracy", "text", (d) => d.tp + d.tn, all, "no data")],
+        results: [{ token: "acc", label: "accuracy", kind: "text" }] },
+      steps: [
+        { stage: "tp", title: `Caught: ${SYM.tp} = {tp}`, html: `Threshold {thr|2}. {tp} real incidents ● scored high enough and got a YES.` },
+        { stage: "tn", title: `Ignored: ${SYM.tn} = {tn}`, html: `{tn} noise alerts ○ scored below {thr|2} and got a NO. Also right.` },
+        { stage: "right", title: "Right answers: {right}", html: `{tp} + {tn} = <b>{right}</b>. The two white cells of the matrix.` },
+        { stage: "all", title: "All answers: {all}", html: `The {right} right ones, plus {fp} false alarms and {fn} misses.` },
+        { stage: "acc", title: "Accuracy = {acc}", html: `{right} / {all} = <b>{acc}</b>. The Accuracy card above shows {acc.before}.` },
+      ],
+      whatIf: [
+        { label: "Threshold 0.2", set: at(0.2), step: 4,
+          html: `More YES answers. ${SYM.tp} {tp.before} → {tp}, but ${SYM.tn} {tn.before} → {tn}. Accuracy {acc.before} → <b>{acc}</b>.` },
+        { label: "Say NO to everything", set: at(1), step: 4,
+          html: `Threshold 1: no score is that high. ${SYM.tp} = {tp}, so no incident is caught. Still {tn} of {all} answers are right: accuracy <b>{acc}</b>.` },
+        { label: "Rare incidents: 2 in 40", set: counts(0, 0, 2, 38), step: 4,
+          html: `The same lazy “always NO”, but only 2 alerts are real. It misses both: ${SYM.fn} = {fn}. Accuracy <b>{acc}</b>. Looks great, catches nothing. Section 6 is about this trap.` },
+        { label: "Trade misses for false alarms", step: 4,
+          set: { fn: (d) => { const k = Math.min(3, d.tp, d.fp); return { tp: d.tp - k, fn: d.fn + k, fp: d.fp - k, tn: d.tn + k }; } },
+          html: `Misses {fn.before} → {fn}. False alarms {fp.before} → {fp}. Right answers: still {right}. Accuracy stays <b>{acc}</b>. It cannot tell a miss from a false alarm.` },
+      ],
+      whatIfReset: BACK,
+      why: [
+        `<b>Why a share, not a count?</b> “30 right” means nothing until you know: out of how many.`,
+        `<b>Why TP and TN together?</b> Accuracy treats every right answer the same, and every wrong answer the same. Simple. But blind when one class is rare.`,
+      ],
+      again: [
+        again("loop", "prints train and validation accuracy after every epoch."),
+        again("classify", "the <code>accuracy</code> row of every classification report."),
+      ],
+    });
+
+    EX.pre = AiLab.explain($("pre-formula"), {
+      says: `Look only at the YES answers. <b>What share of them was right?</b>`,
+      readAloud: [{ say: "T P", key: "tp" }, "over", { say: "T P plus F P", key: "said" }],
+      symbols: [DICT.tp, DICT.fp,
+        { symbol: `${SYM.tp} + ${SYM.fp}`, name: "predicted positives", say: "T P plus F P", key: "said", means: "Everything the model said YES to. Right or wrong.",
+          example: "<code>COUNT(*) WHERE predicted = 1</code>. Every page the pager sent." },
+        DICT.bar],
+      symbolsRule: RULE,
+      parts: [
+        { key: "tp", means: "The YES answers that were right.", depends: "the scores and the threshold" },
+        { key: "fp", means: "The YES answers that were wrong: false alarms.", depends: "the threshold: raise it and they go away" },
+        { key: "said", fig: "tp fp said", means: "All YES answers. The green zone of the picture.", depends: "the threshold" },
+      ],
+      buildSteps: [
+        THRESHOLD_LINE,
+        { math: `said YES = ${SYM.tp} + ${SYM.fp}`, caption: "Every YES is either right (TP) or a false alarm (FP). Nothing else.", step: 2, key: "said" },
+        { math: `precision = ${frac(SYM.tp, `${SYM.tp} + ${SYM.fp}`)}`, caption: "The share of the YES answers that were right. “Of all the pages that woke me up, how many were real?”", step: 3 },
+        { math: `${SYM.fp} = 0 &nbsp;⟹&nbsp; precision = 1`, caption: "No false alarm: every YES can be trusted. Each false alarm pulls it toward 0." },
+      ],
+      figure: (stageEl, _, ui) => {      // the shared ladder. Only change: no "precision = 0.00" in the result line while precision is 0 ÷ 0
+        const me = AiLab.explain.figures.ladder(stageEl, { kind: "ladder", label: "Precision, from TP and FP", digits: 0, data: live,
+          rows: [ROW.tp, ROW.fp, tally("said", "said YES", "pred", "tp", "fp"), rateRow("pre", "precision", "text", (d) => d.tp, (d) => d.tp + d.fp, "it never said YES")],
+          results: [{ token: "said", label: "said YES", kind: "pred", digits: 0 }, { token: "pre", label: "precision", kind: "text" }] }, ui);
+        return { ...me, results: () => me.results().filter((r, i) => i === 0 || me.values()["pre.text"] !== "—") };
+      },
+      steps: [
+        { stage: "tp", title: `Right YES answers: ${SYM.tp} = {tp}`, html: `Threshold {thr|2}. The model said YES to {tp} real incidents ●.` },
+        { stage: "fp", title: `False alarms: ${SYM.fp} = {fp}`, html: `It also said YES to {fp} noise alerts ○. They scored above {thr|2} too.` },
+        { stage: "said", title: "All YES answers: {said}", html: `{tp} + {fp} = <b>{said}</b>. Everything in the green zone.` },
+        { stage: "pre", title: "Precision = {pre.text}", html: `{tp} of its {said} YES answers were right: <b>{pre.text}</b>. That is how far you can trust a YES. The Precision card above shows {pre.text.before}.` },
+      ],
+      whatIf: [
+        { label: "Threshold 0.8", set: at(0.8), step: 3,
+          html: `YES only when very sure: {said.before} → {said} YES answers. False alarms {fp.before} → {fp}. Precision {pre.text.before} → <b>{pre.text}</b>.` },
+        { label: "Threshold 0.2", set: at(0.2), step: 3,
+          html: `YES comes easily: {said} YES answers, {fp} of them false alarms. Precision {pre.text.before} → <b>{pre.text}</b>.` },
+        { label: "Say YES to everything", set: at(0), step: 3,
+          html: `All {said} alerts get a YES. Precision <b>{pre.text}</b>: simply the share of real incidents in the data. A model that looks at nothing gets this.` },
+        { label: "Never say YES", set: at(1), step: 3,
+          html: `No YES at all: {said} YES answers, so the fraction is 0 ÷ 0. Precision has no value here: <b>{pre.text}</b>. (scikit-learn prints 0 and warns.)` },
+        { label: "One sure YES", set: counts(1, 0, 19, 20), step: 3,
+          html: `One YES, and it is right: precision <b>{pre.text}</b>. Perfect and useless: 19 incidents were missed. Precision never sees a miss. Recall does.` },
+      ],
+      whatIfReset: BACK,
+      why: [
+        `<b>Why divide by the YES answers?</b> The question is “can I trust a YES?”. NO answers have no say in that.`,
+        `<b>Why is FN not in it?</b> A miss is a NO answer. So precision is blind to misses. Always read it next to recall.`,
+      ],
+      again: [
+        again("classify", "the <code>precision</code> column of the classification report."),
+        again("rag", "of the documents a search returns, how many are relevant?"),
+      ],
+    });
+
+    EX.rec = AiLab.explain($("rec-formula"), {
+      says: `Look only at the real incidents. <b>What share of them did the model catch?</b>`,
+      readAloud: [{ say: "T P", key: "tp" }, "over", { say: "T P plus F N", key: "real" }],
+      symbols: [DICT.tp, DICT.fn,
+        { symbol: `${SYM.tp} + ${SYM.fn}`, name: "actual positives", say: "T P plus F N", key: "real", means: "Every real incident. Caught or missed.",
+          example: "<code>COUNT(*) WHERE actual = 1</code>. Every outage that happened." },
+        DICT.bar],
+      symbolsRule: RULE,
+      parts: [
+        { key: "tp", means: "The real incidents that got a YES.", depends: "the scores and the threshold" },
+        { key: "fn", means: "The real incidents that got a NO: misses.", depends: "the threshold: lower it and they go away" },
+        { key: "real", fig: "tp fn real", means: "All real incidents ●. The bottom lane of the picture.", depends: "only the data. No threshold changes it" },
+      ],
+      buildSteps: [
+        THRESHOLD_LINE,
+        { math: `real incidents = ${SYM.tp} + ${SYM.fn}`, caption: "Every real incident is either caught (TP) or missed (FN).", step: 2, key: "real" },
+        { math: `recall = ${frac(SYM.tp, `${SYM.tp} + ${SYM.fn}`)}`, caption: "The share of the real incidents that were caught. “Of all outages, how many paged me?”", step: 3 },
+        { math: `${SYM.fn} = 0 &nbsp;⟹&nbsp; recall = 1`, caption: "Nothing missed. Each miss pulls it toward 0." },
+      ],
+      figure: { kind: "ladder", label: "Recall, from TP and FN", digits: 0, data: live,
+        rows: [ROW.tp, ROW.fn, tally("real", "real incidents", "data", "tp", "fn"), rateRow("rec", "recall", "text", (d) => d.tp, (d) => d.tp + d.fn, "no real incident in the data")],
+        results: [{ token: "rec", label: "recall", kind: "text" }] },
+      steps: [
+        { stage: "tp", title: `Caught: ${SYM.tp} = {tp}`, html: `Threshold {thr|2}. {tp} real incidents ● got a YES.` },
+        { stage: "fn", title: `Missed: ${SYM.fn} = {fn}`, html: `{fn} real incidents scored below {thr|2}. The model said NO.` },
+        { stage: "real", title: "All real incidents: {real}", html: `{tp} + {fn} = <b>{real}</b>. This comes from the data. Moving the threshold only shifts ● between caught and missed.` },
+        { stage: "rec", title: "Recall = {rec}", html: `{tp} of {real} caught: <b>{rec}</b>. The Recall card above shows {rec.before}.` },
+      ],
+      whatIf: [
+        { label: "Threshold 0.2", set: at(0.2), step: 3, html: `A lower bar. Misses {fn.before} → {fn}. Recall {rec.before} → <b>{rec}</b>.` },
+        { label: "Threshold 0.8", set: at(0.8), step: 3, html: `A higher bar. Misses {fn.before} → {fn}. Recall {rec.before} → <b>{rec}</b>.` },
+        { label: "Say YES to everything", set: at(0), step: 3,
+          html: `Nothing can be missed: recall <b>{rec}</b>. Free, and useless: it also raised {fp} false alarms. Recall never sees them. Precision does.` },
+        { label: "Never say YES", set: at(1), step: 3, html: `All {real} incidents are missed. Recall <b>{rec}</b>.` },
+        { label: "10× more false alarms", set: { fn: (d) => ({ fp: d.fp * 10 }) }, step: 3,
+          html: `False alarms {fp.before} → {fp}. Recall stays <b>{rec}</b>. ${SYM.fp} is not in the formula.` },
+      ],
+      whatIfReset: BACK,
+      why: [
+        `<b>Why divide by the real incidents?</b> The question is “how much did I miss?”. Noise has no say in that.`,
+        `<b>Why is FP not in it?</b> A false alarm is not a real incident. So recall is blind to false alarms. Always read it next to precision.`,
+      ],
+      again: [
+        again("classify", "the <code>recall</code> column of the classification report."),
+        again("rag", "recall@10: how many of the true top 10 did the fast index find?"),
+      ],
+    });
+
+    const prRow = (key, label, other, empty) => ({ key, label, kind: "text", unit: "rate", digits: 2, full: () => 1, format: dash,
+      calc: (d) => (d.tp + d[other] > 0 ? d.tp / (d.tp + d[other]) : NONE),
+      how: (d, v, t) => (d.tp + d[other] > 0 ? `${t(d.tp, 0)} ÷ ${t(d.tp + d[other], 0)}` : `0 ÷ 0: ${empty}`) });
+    EX.f1 = AiLab.explain($("f1-formula"), {
+      says: `One number for precision and recall together. <b>It is high only when both are high.</b>`,
+      readAloud: ["two times", { say: "P", key: "p" }, "times", { say: "R", key: "r" }, "over", { say: "P plus R", key: "bot" }],
+      symbols: [
+        { symbol: "P", name: "precision", say: "P", key: "p", means: `${SYM.tp} / (${SYM.tp} + ${SYM.fp}). Can I trust a YES?`, example: "Share of pages that were real." },
+        { symbol: "R", name: "recall", say: "R", key: "r", means: `${SYM.tp} / (${SYM.tp} + ${SYM.fn}). How much did I catch?`, example: "Share of outages that paged." },
+        { symbol: "F1", name: "F1 score", say: "F one", means: "The harmonic mean of P and R. Between 0 and 1.", example: "Like average speed: 1 km at 100 km/h, then 1 km at 1 km/h, is about 2 km/h. Not 50." },
+        DICT.bar,
+      ],
+      symbolsRule: `<b>The rule:</b> a harmonic mean stays close to the <b>smaller</b> number. A plain mean sits in the middle.`,
+      parts: [
+        { key: "p", means: "Precision, from the card above.", depends: `${SYM.tp} and ${SYM.fp}` },
+        { key: "r", means: "Recall, from the card above.", depends: `${SYM.tp} and ${SYM.fn}` },
+        { key: "top", fig: "p r top", means: "A product. One small factor makes it small.", depends: "both P and R" },
+        { key: "bot", fig: "p r bot", means: "A sum. It scales the result back into 0 … 1.", depends: "both P and R" },
+      ],
+      buildSteps: [
+        { math: `P = ${frac(SYM.tp, `${SYM.tp} + ${SYM.fp}`)} &nbsp;&nbsp; R = ${frac(SYM.tp, `${SYM.tp} + ${SYM.fn}`)}`,
+          caption: "Two numbers, from the two cards above. The threshold trades one for the other. You want one number to compare models.", step: 1 },
+        { math: `${frac("P + R", "2")} &nbsp;?`, caption: "First idea: the plain mean. But P = 1.0 and R = 0.0 give 0.5. That looks fine and is useless.", step: 5 },
+        { math: `F1 = ${frac("2", `${frac("1", "P")} + ${frac("1", "R")}`)}`,
+          caption: "Better: the harmonic mean. Average the upside-down values, then flip back. A tiny P makes 1 / P huge, and it takes over." },
+        { math: `F1 = ${frac("2 · P · R", "P + R")}`, caption: "The same thing with the fractions tidied up. This is the formula on the card.", step: 4 },
+        { math: `F1 = ${frac(`2 ${SYM.tp}`, `2 ${SYM.tp} + ${SYM.fp} + ${SYM.fn}`)}`,
+          caption: "And in counts. Both kinds of error sit in the bottom. TN is not in it at all." },
+      ],
+      figure: { kind: "ladder", label: "F1, from precision and recall", digits: 0, data: live,
+        rows: [prRow("p", "P (precision)", "fp", "it never said YES"), prRow("r", "R (recall)", "fn", "no real incident"),
+          { key: "top", label: "2 · P · R", kind: "neutral", unit: "two", digits: 2, full: () => 2, calc: (d, v) => 2 * v.p * v.r, how: (d, v, t) => `2 × ${dash(v.p)} × ${dash(v.r)}` },
+          { key: "bot", label: "P + R", kind: "neutral", unit: "two", digits: 2, full: () => 2, calc: (d, v) => v.p + v.r, how: (d, v) => `${dash(v.p)} + ${dash(v.r)}` },
+          { key: "f1", label: "F1", kind: "text", unit: "rate", digits: 2, total: true, full: () => 1, calc: (d, v) => (v.bot > 1e-6 ? v.top / v.bot : 0),
+            how: (d, v, t) => (v.bot > 1e-6 ? `${t(v.top)} ÷ ${t(v.bot)}` : "nothing caught") },
+          { key: "avg", label: "plain mean", kind: "neutral", unit: "rate", digits: 2, full: () => 1, calc: (d, v) => (v.p + v.r) / 2, how: (d, v) => `(${dash(v.p)} + ${dash(v.r)}) ÷ 2` }],
+        results: [{ token: "f1", label: "F1", kind: "text" }, { token: "avg", label: "plain mean", kind: "neutral" }] },
+      steps: [
+        { stage: "p", title: "P = {p.text}", html: `Precision at threshold {thr|2}: {tp} right YES answers, {fp} false alarms.` },
+        { stage: "r", title: "R = {r.text}", html: `Recall at threshold {thr|2}: {tp} incidents caught, {fn} missed.` },
+        { stage: "top", title: "Multiply: 2 · P · R = {top}", html: `2 × {p.text} × {r.text} = <b>{top}</b>. If P or R is near 0, so is this.` },
+        { stage: "bot", title: "Add: P + R = {bot}", html: `{p.text} + {r.text} = <b>{bot}</b>.` },
+        { stage: "f1", title: "F1 = {f1}", html: `{top} / {bot} = <b>{f1}</b>. The F1 card above shows {f1.before}.` },
+        { stage: "avg", title: "Compare: the plain mean", html: `(P + R) / 2 = {avg}. F1 = <b>{f1}</b>. F1 is never above the plain mean. The further apart P and R are, the bigger the gap.` },
+      ],
+      whatIf: [
+        { label: "One sure YES", set: counts(1, 0, 19, 20), step: 5,
+          html: `P = {p.text}, R = {r.text}. The plain mean says {avg}: looks fine. F1 says <b>{f1}</b>. One bad number drags it down.` },
+        { label: "Say YES to everything", set: at(0), step: 5, html: `P = {p.text}, R = {r.text}. Plain mean {avg}, F1 <b>{f1}</b>. Free recall does not buy a good F1.` },
+        { label: "Never say YES", set: at(1), step: 5, html: `P is 0 ÷ 0 ({p.text}) and R = {r.text}. Nothing was caught, so F1 = <b>{f1}</b>.` },
+        { label: "P = R = 0.80", set: counts(16, 4, 4, 16), step: 5, html: `Balanced: P = {p.text}, R = {r.text}. F1 = <b>{f1}</b> = the plain mean {avg}. Only then are the two equal.` },
+        { label: "Threshold 0.8", set: at(0.8), step: 5, html: `P {p.text.before} → {p.text}. R {r.text.before} → {r.text}. F1 {f1.before} → <b>{f1}</b>.` },
+      ],
+      whatIfReset: BACK,
+      why: [
+        `<b>Why not the plain mean?</b> A lopsided model (all YES, or one sure YES) would still score about 0.5. The harmonic mean punishes the weak side.`,
+        `<b>Why the 2?</b> So that P = R = 1 gives F1 = 1. Without it the best score would be 0.5.`,
+        `<b>Why no TN?</b> With a rare class TN is huge and hides everything. That is exactly what breaks accuracy (section 6).`,
+      ],
+      again: [
+        again("classify", "the <code>f1-score</code> column. The book compares every classifier by F1."),
+        again("rag", "search quality is a precision vs recall trade too."),
+      ],
+    });
+
+    const groupPos = (d) => d.tp + d.fn, groupNeg = (d) => d.fp + d.tn;
+    EX.roc = AiLab.explain($("roc-formula"), {
+      says: `Two rates, one per group. <b>TPR:</b> the share of real incidents that got a YES. <b>FPR:</b> the share of noise that got a YES.`,
+      readAloud: [
+        [{ say: "T P R", key: "tpr" }, "equals", { say: "T P", key: "tp" }, "over", { say: "T P plus F N", key: "pos" }],
+        [{ say: "F P R", key: "fpr" }, "equals", { say: "F P", key: "fp" }, "over", { say: "F P plus T N", key: "neg" }],
+      ],
+      symbols: [
+        { symbol: "TPR", name: "true positive rate", say: "T P R", key: "tpr", means: "Of the real incidents ●: the share that got a YES. Same as recall.", example: "The hit rate. Want it near 1." },
+        { symbol: "FPR", name: "false positive rate", say: "F P R", key: "fpr", means: "Of the noise ○: the share that got a YES anyway.", example: "The false-alarm rate. Want it near 0." },
+        DICT.tp, DICT.fn, DICT.fp, DICT.tn, DICT.bar,
+      ],
+      symbolsRule: `<b>The rule:</b> a <b>rate</b> divides by its own group. TPR: by all ● (${SYM.tp} + ${SYM.fn}). FPR: by all ○ (${SYM.fp} + ${SYM.tn}).`,
+      parts: [
+        { key: "tpr", fig: "tp fn tpr", means: "How much of the good stuff you get. The up axis of the ROC plot.", depends: "the ● scores and the threshold" },
+        { key: "fpr", fig: "fp tn fpr", means: "What it costs in false alarms. The sideways axis of the ROC plot.", depends: "the ○ scores and the threshold" },
+        { key: "pos", fig: "tp fn", means: "All real incidents ●.", depends: "only the data" },
+        { key: "neg", fig: "fp tn", means: "All noise alerts ○.", depends: "only the data" },
+      ],
+      buildSteps: [
+        THRESHOLD_LINE,
+        { math: `● = ${SYM.tp} + ${SYM.fn} &nbsp;&nbsp;&nbsp; ○ = ${SYM.fp} + ${SYM.tn}`, caption: "Split the alerts by the truth. Each rate looks at one group only.", step: 0 },
+        { math: `TPR = ${frac(SYM.tp, `${SYM.tp} + ${SYM.fn}`)}`, caption: "Of the ●: the share with a YES. It is recall under another name.", step: 1, key: "tpr" },
+        { math: `FPR = ${frac(SYM.fp, `${SYM.fp} + ${SYM.tn}`)}`, caption: "Of the ○: the share with a YES. Each one is a false alarm.", step: 3, key: "fpr" },
+        { math: `${SYM.thr} ↓ &nbsp;⟹&nbsp; TPR ↑ and FPR ↑`, caption: "A lower threshold gives more YES answers in both groups. The ROC curve shows how much TPR you get for how much FPR.", step: 4 },
+      ],
+      figure: { kind: "ladder", label: "TPR and FPR, from the four counts", digits: 0, data: live,
+        rows: [{ ...ROW.tp, full: groupPos }, { ...ROW.fn, full: groupPos }, rateRow("tpr", "TPR", "text", (d) => d.tp, groupPos, "no real incident in the data"),
+          { ...ROW.fp, full: groupNeg }, { ...ROW.tn, full: groupNeg }, rateRow("fpr", "FPR", "loss", (d) => d.fp, groupNeg, "no noise in the data")],
+        results: [{ token: "tpr", label: "TPR", kind: "text" }, { token: "fpr", label: "FPR", kind: "loss" }] },
+      steps: [
+        { stage: "fn", title: "The real incidents ●", html: `Threshold {thr|2}. Of the ●: {tp} got a YES, {fn} got a NO.` },
+        { stage: "tpr", title: "TPR = {tpr}", html: `{tp} of the ● were caught: <b>{tpr}</b>. Same number as recall.` },
+        { stage: "tn", title: "The noise ○", html: `Same threshold, the other group. Of the ○: {fp} got a YES (false alarms), {tn} got a NO.` },
+        { stage: "fpr", title: "FPR = {fpr}", html: `{fp} of the ○ raised a false alarm: <b class="s-loss">{fpr}</b>.` },
+        { stage: "all", title: "One threshold = one point", html: `On the ROC plot below: {fpr} to the right, {tpr} up. That is the dot. Move the threshold and it slides along the curve.` },
+      ],
+      whatIf: [
+        { label: "Threshold 0.2", set: at(0.2), step: 4, html: `More YES in both groups. TPR {tpr.before} → <b>{tpr}</b>, FPR {fpr.before} → <b class="s-loss">{fpr}</b>. The dot moves up and right.` },
+        { label: "Threshold 0.8", set: at(0.8), step: 4, html: `Fewer YES in both groups. TPR {tpr.before} → <b>{tpr}</b>, FPR {fpr.before} → <b class="s-loss">{fpr}</b>. The dot moves down and left.` },
+        { label: "Threshold 1", set: at(1), step: 4, html: `NO to everything: TPR {tpr}, FPR {fpr}. The bottom-left corner. Every ROC curve starts here.` },
+        { label: "Threshold 0", set: at(0), step: 4, html: `YES to everything: TPR {tpr}, FPR {fpr}. The top-right corner. Every ROC curve ends here.` },
+        { label: "A perfect model", set: counts(20, 0, 0, 20), step: 4, html: `Every ● caught, no false alarm: TPR {tpr}, FPR {fpr}. The top-left corner. That is where you want the curve to go.` },
+      ],
+      whatIfReset: BACK,
+      why: [
+        `<b>Why one rate per group?</b> Each has its own bottom. So the mix of ● and ○ in the data does not change them. Precision does change with the mix.`,
+        `<b>Why these two?</b> One is the gain (incidents caught), one is the price (false alarms). The ROC curve plots gain against price.`,
+      ],
+      again: [
+        again("classify", "a classifier's scores, a threshold, and the same trade."),
+        again("rag", "a similarity cutoff decides which documents count as a hit."),
+      ],
+    });
+
+    /* ── 6. AUC: a page-local figure (no shared kind draws an area under a staircase). The ROC curve · one column per step to the right ·
+     *    all columns end to end. Live: the model quality and the threshold of section 5. Built on AiLab.explain.stagedFigure. ── */
+    function aucFigure(stageEl, f, ui) {
+      const W = 560, H1 = 340, H2 = 76, NEG = BASE.filter((point) => point.y === 0).length, POS = BASE.length - NEG;
+      const root = svg("svg", { class: "ex-svg", viewBox: `0 0 ${W} ${H1 + H2}`, role: "img", "aria-label": "The area under the ROC curve, cut into columns and added up" }, stageEl);
+      const top = svg("g", { viewBox: `0 0 ${W} ${H1}` }, root);   // AiLab.plot reads the viewBox attribute for its size
+      const p = AiLab.plot(top, { xMin: 0, xMax: 1, yMin: 0, yMax: 1, xTicks: [0, 0.25, 0.5, 0.75, 1], yTicks: [0, 0.25, 0.5, 0.75, 1], xLabel: "FPR", yLabel: "TPR",
+        pad: { left: 58, right: 14, top: 12, bottom: 40 } });
+      const attr = (node, values) => { for (const key in values) node.setAttribute(key, values[key]); };
+      const slots = Array.from({ length: NEG }, (_, j) => j);
+      svg("line", { class: "roc-diag", "data-fig": "diag", x1: p.x(0), y1: p.y(0), x2: p.x(1), y2: p.y(1) }, p.layer);
+      const cols = slots.map(() => svg("rect", { class: "auc-col", "data-fig": "cols width height" }, p.layer));
+      const reach = svg("line", { class: "ex-drop", "data-fig": "height" }, p.layer);
+      const line = svg("polyline", { class: "roc-line", "data-fig": "curve" }, p.layer);
+      const dot = svg("circle", { class: "roc-dot", "data-fig": "point", r: 6 }, p.layer);
+      const strip = svg("g", { transform: `translate(0 ${H1})` }, root);
+      svg("text", { class: "ex-cap", "data-fig": "sum", x: p.x(0), y: 17 }, strip).textContent = "all columns end to end = the area";
+      svg("rect", { class: "auc-track", x: p.x(0), y: 26, width: p.x(1) - p.x(0), height: 18, rx: 3 }, strip);
+      const segs = slots.map(() => svg("rect", { class: "auc-seg", "data-fig": "sum", y: 26, height: 18 }, strip));
+      [[0.5, "0.5 = coin flip", "middle"], [1, "1 = perfect", "end"]].forEach(([at, text, anchor]) => {
+        svg("line", { class: "axis", x1: p.x(at), x2: p.x(at), y1: 22, y2: 50 }, strip);
+        svg("text", { class: "ex-cap", x: p.x(at), y: 67, "text-anchor": anchor }, strip).textContent = text;
+      });
+      let selected = -1;
+      const hits = slots.map((j) => {
+        const hit = svg("rect", { class: "ex-col", y: p.y(1), height: p.y(0) - p.y(1) }, root);
+        hit.addEventListener("click", () => { selected = selected === j ? -1 : j; engine.paint(); });
+        return hit;
+      });
+
+      function scenario(set) {
+        const quality = set && set.quality !== undefined ? set.quality : state.quality;
+        let points = Metrics.scoreAll(BASE, quality);
+        if (set && set.flip) points = points.map((point) => ({ y: point.y, score: 1 - point.score }));
+        if (set && set.squash) points = points.map((point) => ({ y: point.y, score: point.score ** 3 }));
+        const curve = Metrics.roc(points), columns = [];
+        for (let i = 1; i < curve.length; i += 1) {
+          if (curve[i].fpr > curve[i - 1].fpr) columns.push({ x0: curve[i - 1].fpr, x1: curve[i].fpr, h: (curve[i].tpr + curve[i - 1].tpr) / 2 });
+        }
+        const r = Metrics.rates(Metrics.confusion(points, state.threshold));
+        return { quality, thr: state.threshold, xs: curve.map((c) => c.fpr), ys: curve.map((c) => c.tpr), columns, dot: { x: r.fpr || 0, y: r.tpr || 0 },
+          auc: Metrics.auc(curve), wins: Metrics.aucByPairs(points) * POS * NEG };
+      }
+      const middle = (S) => S.columns.reduce((best, c, j) => (Math.abs(c.h - S.auc) < Math.abs(S.columns[best].h - S.auc) ? j : best), 0);   // a typical column: its height is nearest to the mean height
+      const shown = {}, say = (node, text) => { if (node && shown[node.className] !== text) { shown[node.className] = text; node.innerHTML = text; } };
+      const about = (S, j) => {
+        const c = S.columns[j], width = c.x1 - c.x0;
+        return `column ${j + 1}: width ${fmt(width, 2)} × height ${fmt(c.h, 2)} = <b>${fmt(width * c.h, 4)}</b>`;
+      };
+
+      function draw(S, V) {
+        const m = S.xs.length, upto = V.c * (m - 1), path = [];
+        for (let i = 0; i < m && i <= upto; i += 1) path.push(`${p.x(S.xs[i]).toFixed(1)},${p.y(S.ys[i]).toFixed(1)}`);
+        const i0 = Math.floor(upto), t = upto - i0;
+        if (t > 0 && i0 + 1 < m) path.push(`${p.x(S.xs[i0] + t * (S.xs[i0 + 1] - S.xs[i0])).toFixed(1)},${p.y(S.ys[i0] + t * (S.ys[i0 + 1] - S.ys[i0])).toFixed(1)}`);
+        line.setAttribute("points", path.join(" "));
+        attr(dot, { cx: p.x(S.dot.x), cy: p.y(S.dot.y) });
+        dot.style.display = V.c >= 1 ? "" : "none";
+
+        const n = S.columns.length, mid = middle(S), alone = V.o > 0 && V.k < 1 && selected < 0;
+        let total = 0;
+        slots.forEach((j) => {
+          const c = S.columns[j];
+          for (const node of [cols[j], segs[j], hits[j]]) node.style.display = c ? "" : "none";
+          if (!c) return;
+          const grown = Math.max(clamp(V.k * n - j, 0, 1), j === mid ? V.o : 0);
+          const x0 = p.x(c.x0), width = Math.max(0, p.x(c.x1) - x0), height = (p.y(0) - p.y(c.h)) * grown;
+          attr(cols[j], { x: x0, width, y: p.y(0) - height, height });
+          attr(hits[j], { x: x0, width });
+          const piece = (c.x1 - c.x0) * c.h * clamp(V.s * n - j, 0, 1);
+          attr(segs[j], { x: p.x(total), width: Math.max(0, p.x(total + piece) - p.x(total)) });
+          total += piece;
+          const lit = j === selected || (alone && j === mid);
+          cols[j].classList.toggle("ex-sel", lit); segs[j].classList.toggle("ex-sel", j === selected);
+        });
+        const marked = selected >= 0 && S.columns[selected] ? selected : mid, c = S.columns[marked];
+        reach.style.display = c && (selected >= 0 || alone) && V.o > 0 ? "" : "none";
+        if (c) attr(reach, { x1: p.x(0), x2: p.x(c.x0), y1: p.y(c.h), y2: p.y(c.h) });
+
+        let calc = `<b>━</b> the ROC curve &nbsp; <b>●</b> the current threshold (${fmt(S.thr, 2)})`;
+        if (V.s > 0) calc = `Σ of the columns = <b>${fmt(total, 3)}</b>${V.s >= 1 ? " = AUC" : ""}`;
+        else if (V.k > 0) calc = `${n} columns. Each one: its width × the height of the curve there`;
+        else if (V.o > 0 && c) calc = about(S, mid);
+        say(ui.calc, calc);
+        say(ui.item, selected >= 0 && S.columns[selected] ? `${about(S, selected)}. Height = the share of ● that score higher than this ○.` : "Tap a column to read its numbers.");
+      }
+      const engine = AiLab.explain.stagedFigure({ root, order: ["c", "o", "k", "s"], time: { c: 1200, o: 700, k: 1300, s: 1300 }, scenario, draw,
+        stages: { curve: { c: 1 }, one: { c: 1, o: 1 }, columns: { c: 1, o: 1, k: 1 }, sum: { c: 1, o: 1, k: 1, s: 1 } } });
+
+      function values() {
+        const S = scenario(engine.active), base = scenario(null), n = S.columns.length, mid = middle(S);
+        const c = S.columns[mid] || { x0: 0, x1: 0, h: 0 }, first = S.columns[0] || c, last = S.columns[n - 1] || c;
+        const half = (v) => String(Math.round(v * 2) / 2);                 // pairs won: a tie counts as half
+        return { n: String(n), pos: String(POS), neg: String(NEG), pairs: String(POS * NEG), quality: S.quality, "quality.before": base.quality, thr: S.thr,
+          auc: S.auc, "auc.before": base.auc, wins: half(S.wins), "wins.before": half(base.wins), "dot.fpr": S.dot.x, "dot.tpr": S.dot.y, "dot.tpr.before": base.dot.y,
+          "dot.fpr.before": base.dot.x, mid: String(mid + 1), width: c.x1 - c.x0, "mid.h": c.h, "mid.area": (c.x1 - c.x0) * c.h, "mid.above": half(c.h * POS),
+          "first.h": first.h, "last.h": last.h, full: String(S.columns.filter((one) => one.h > 1 - 1e-9).length),
+          "#digits": { quality: 1, "quality.before": 1, auc: 3, "auc.before": 3, "mid.area": 4 } };
+      }
+      const results = () => [{ label: "AUC", kind: "text", digits: 3, value: scenario(engine.active).auc, before: engine.active ? scenario(null).auc : undefined }];
+      engine.paint();
+      return { go: engine.go, stop: engine.stop, highlight: engine.highlight, apply: engine.apply, refresh: engine.refresh, values, results, svg: root };
+    }
+    EX.auc = AiLab.explain($("auc-formula"), {
+      says: `The area under the ROC curve. <b>Cut it into columns: width × height each. Add them up.</b>`,
+      readAloud: [{ say: "A U C", key: "auc" }, "equals", { say: "the sum of", key: "sum" }, { say: "delta F P R", key: "width" }, "times", { say: "T P R", key: "height" }],
+      symbols: [
+        { symbol: "AUC", name: "area under the curve", say: "A U C", key: "auc", means: "One number for the whole ROC curve. 1 = perfect ranking. 0.5 = coin flip.",
+          example: "Like the area under a throughput graph: one number for the whole run." },
+        { symbol: SYM.sum, name: "sigma", say: "sum of", key: "sum", means: "Add it up, once per column.", example: "<code>SUM()</code> in SQL." },
+        { symbol: "Δ", name: "delta", say: "delta", key: "width", means: "“The change in”. ΔFPR = how far one step goes to the right.", example: "<code>now − previous</code>. Like a counter diff between two scrapes." },
+        { symbol: "FPR", name: "false positive rate", say: "F P R", key: "width", means: "The sideways axis: share of the ○ with a YES.", example: "The false-alarm rate." },
+        { symbol: "TPR", name: "true positive rate", say: "T P R", key: "height", means: "The up axis: share of the ● with a YES. Here: the height of the curve.", example: "The hit rate (recall)." },
+      ],
+      symbolsRule: `<b>The rule:</b> Σ width · height is how you measure any area under a curve. Slice it into columns, add the columns.`,
+      parts: [
+        { key: "width", fig: "width", means: "The width of one column: one step to the right. One ○ was passed.", depends: "how many ○ there are (here 20: each step is 1/20)" },
+        { key: "height", fig: "height", means: "The height of the curve at that step: the share of ● already caught.", depends: "how many ● score higher than that ○" },
+        { key: "sum", fig: "sum", means: "All column areas, added.", depends: "every column" },
+        { key: "auc", fig: "cols sum", means: "The whole shaded area.", depends: "only the order of the scores, not their values" },
+      ],
+      buildSteps: [
+        { ...THRESHOLD_LINE, caption: `${LINK.logistic}: a threshold turns each score into YES or NO. One threshold gives one TPR and one FPR.` },
+        { math: `every ${SYM.thr} &nbsp;→&nbsp; the curve`, caption: "Sweep the threshold from 1 down to 0. Each ● passed: one step up. Each ○ passed: one step right. A staircase.", step: 0 },
+        { math: `column = width · height = ΔFPR · TPR`, caption: "Under every step to the right stands a column. Its area: how far the step goes × how high the curve is there.", step: 1 },
+        { math: `AUC = ${SYM.sum} ΔFPR · TPR`, caption: "Add all the columns: the area under the whole curve.", step: 3 },
+        { math: `TPR at a ○ = share of ● above it`, caption: `So each column asks: how many ● beat this ○? The sum is a chance (${LINK.prob}): a random ● scores higher than a random ○.`, step: 4 },
+      ],
+      figure: aucFigure,
+      steps: [
+        { stage: "curve", title: "The curve: every threshold", html: `Model quality {quality}. The threshold slides from 1 to 0. Each of the {pos} ● it passes: a step up. Each of the {neg} ○: a step right. The dot is the current threshold ({thr}): FPR {dot.fpr}, TPR {dot.tpr}.` },
+        { stage: "one", title: "One column", html: `A typical one: under step {mid} to the right. Width {width} (one ○ of {neg}). Height {mid.h}: the curve there. Area {width} × {mid.h} = <b>{mid.area}</b>.` },
+        { stage: "columns", title: "One column per step right: {n}", html: `Same width, growing height: from {first.h} on the left to {last.h} on the right. {full} of them reach the top.` },
+        { stage: "sum", title: "Add them up: AUC = {auc}", html: `All {n} column areas end to end: <b>{auc}</b>. The widget above shows AUC {auc.before}.` },
+        { stage: "sum", title: "What the number means", html: `A column's height = the share of ● that score higher than that ○. Step {mid}: {mid.above} of {pos}. Over all {pairs} pairs of one ● and one ○, the ● wins {wins} times: {wins} / {pairs} = <b>{auc}</b>.` },
+      ],
+      whatIf: [
+        { label: "Random scores", set: { quality: 0 }, step: 3,
+          html: `Quality 0: ● and ○ score the same on average. The staircase hugs the diagonal. AUC {auc.before} → <b>{auc}</b>, close to 0.5: a coin flip.` },
+        { label: "A strong model", set: { quality: 3 }, step: 3,
+          html: `Almost every ● scores above every ○. The curve shoots up first: {full} of {n} columns have full height. AUC {auc.before} → <b>{auc}</b>.` },
+        { label: "Scores upside down", set: { flip: true }, step: 3,
+          html: `Every score s becomes 1 − s. Now ○ rank on top. The curve drops under the diagonal: AUC <b>{auc}</b> = 1 − {auc.before}. Worse than a coin. Flip its answers and it is good again.` },
+        { label: "Squash every score (s³)", set: { squash: true }, step: 4,
+          html: `All scores shrink, but their <b>order</b> stays. Same staircase, same AUC: <b>{auc}</b>. Only the dot moved (TPR {dot.tpr.before} → {dot.tpr}). AUC judges the ranking, not the numbers.` },
+      ],
+      whatIfReset: "Back to the page's model",
+      why: [
+        `<b>Why an area?</b> One threshold gives one point. The area sums up all thresholds, so you can compare two models before you pick a threshold.`,
+        `<b>Why does it mean “chance that ● beats ○”?</b> Each column counts the ● above one ○. All columns together count every winning pair.`,
+        `<b>Slanted steps?</b> If a ● and a ○ have the same score, the step goes up and right at once. Then use the middle height of the step (the trapezoid rule).`,
+      ],
+      again: [
+        again("classify", "the model gives scores. AUC tells you how good they are before you choose a cutoff."),
+        again("rag", "ranking again: relevant documents should score above the others."),
+      ],
+    });
+
+    /* ── 7–9. Regression metrics. Live: the 12 draggable prices (regY) and the trained line of section 7. ── */
+    const REG_POINTS = HOUSES.map((h, i) => ({ x: h.x, get y() { return regY[i]; } }));             // always the page's current prices
+    /* fitSum + three more tokens: {rmse} = √{mse}, and the money versions {mae.k} {rmse.k} (in $1000). show = the result line. */
+    const fitFigure = (show) => (stageEl, _, ui) => {
+      const me = AiLab.explain.figures.fitSum(stageEl, {
+        kind: "fitSum", points: REG_POINTS, item: "house", model: () => MODEL, label: "The houses, the line, and every miss as a bar",
+        plot: { xMin: 0, xMax: 2.2, yMin: 0, yMax: Y_TOP, xTicks: [0, 0.5, 1, 1.5, 2], yTicks: [0, 1, 2, 3, 4, 5, 6, 7], xLabel: "size (×100 m²)", yLabel: "price (×$100k)" },
+        results: [{ key: "mae", label: "MAE", weight: (point, miss) => Math.sign(miss), piece: "| ŷ − y |", numerator: 1, kind: "loss", digits: 3 },
+          { key: "mse", label: "MSE", weight: "err", numerator: 1, kind: "loss", digits: 3 }] }, ui);
+      const values = () => {
+        const v = me.values();
+        v.rmse = Math.sqrt(Math.max(0, v.mse)); v["rmse.before"] = Math.sqrt(Math.max(0, v["mse.before"]));
+        v["mae.k"] = v.mae * 100; v["rmse.k"] = v.rmse * 100;
+        Object.assign(v["#digits"], { rmse: 3, "rmse.before": 3, "mae.k": 0, "rmse.k": 0 });
+        return v;
+      };
+      const results = () => {
+        const v = values(), changed = me.results()[0].before !== undefined;
+        return show.map((key) => ({ label: key.toUpperCase(), kind: "loss", digits: 3, value: v[key], before: changed ? v[`${key}.before`] : undefined }));
+      };
+      return { ...me, values, results };
+    };
+    const OUTLIER = { get move() { return { i: 3, dy: 6.5 - regY[3] }; } };                         // the page's "Add an outlier": house 4 → 6.5
+    const ABS = `| ${SYM.miss} |`, SQ = `( ${SYM.miss} )²`;
+    const MISS_LINE = { math: SYM.miss, caption: `${LINK.learn}: the miss of one house. Guess minus truth. Plus = too high, minus = too low.`, step: 1 };
+
+    EX.mae = AiLab.explain($("mae-formula"), {
+      says: `For every house: how far off is the guess? Drop the sign. <b>Take the mean.</b>`,
+      readAloud: [{ say: "M A E", key: "mae" }, "equals", { say: "one over n", key: "n" }, "times", { say: "the sum of", key: "sum" },
+        { say: "the absolute value of y-hat minus y", key: "abs" }],
+      symbols: [DICT.yhat, DICT.y,
+        { symbol: "|&nbsp;&nbsp;|", name: "absolute value", say: "the absolute value of", key: "abs", means: "Drop the minus sign. −0.3 becomes 0.3. The size of the miss.", example: "<code>ABS()</code> in SQL. A distance has no sign." },
+        DICT.sum, DICT.n],
+      parts: [
+        { key: "pred", fig: "pred", means: "The guess: the line at that house's size.", depends: "the trained line (fixed here)" },
+        { key: "y", fig: "data", means: "The real price. Drag a dot in the widget above.", depends: "the data" },
+        { key: "abs", fig: "err term", means: "How far off, without the sign.", depends: "one house: its guess and its price" },
+        { key: "sum", fig: "sum", means: "All the absolute misses added.", depends: "every house" },
+        { key: "n", fig: "scale", means: "÷ the number of houses: the mean.", depends: "the size of the data set" },
+        { key: "mae", fig: "result", means: "The typical miss. Same unit as the price.", depends: "all of the above" },
+      ],
+      buildSteps: [
+        MISS_LINE,
+        { math: `${SYM.sum} ( ${SYM.miss} ) &nbsp;✗`, caption: "Just add the misses? No: +0.3 and −0.3 cancel. A bad line could score 0." },
+        { math: ABS, caption: `Drop the sign first. ${LINK.losses} calls it the absolute error.`, step: 2, key: "abs" },
+        { math: `${SYM.sum} ${ABS}`, caption: "Now add them. Nothing can cancel.", step: 3, key: "sum" },
+        { math: `${SYM.mae} = ${SYM.overN} ${SYM.sum} ${ABS}`, caption: "Divide by n. The score no longer grows just because there are more houses.", step: 4, key: "n" },
+      ],
+      figure: fitFigure(["mae"]),
+      steps: [
+        { stage: "data", result: "mae", title: "The {n} houses and the line", html: `Blue: the real prices. Green: the trained line. Drag a price in the widget above and this picture follows.` },
+        { stage: "errors", result: "mae", title: "Each house: the miss", html: `Red stick = guess minus truth. The biggest: house {mae.big}, off by {mae.big.err}. Some bars point up, some down.` },
+        { stage: "weigh", result: "mae", title: "Drop the sign", html: `Too high or too low: both are just “off”. Every bar now points up. House {mae.big}: {mae.big.val}.` },
+        { stage: "sum", result: "mae", title: "Add them up: Σ = {mae.sum}", html: `All {n} absolute misses end to end: {mae.sum}.` },
+        { stage: "scale", result: "mae", title: "÷ {n}: MAE = {mae}", html: `{mae.sum} / {n} = <b class="s-loss">{mae}</b>. In money: off by &#36;{mae.k}k on a typical house.` },
+      ],
+      whatIf: [
+        { label: "Add the outlier", set: OUTLIER, step: 4,
+          html: `House 4 jumps to &#36;650k. MAE {mae.before} → <b class="s-loss">{mae}</b>. RMSE {rmse.before} → {rmse}. MAE moves less: the big miss counts once, not squared.` },
+        { label: "Every miss × 2", set: { errScale: 2 }, step: 4, html: `MAE doubles exactly: {mae.before} → <b class="s-loss">{mae}</b>. It grows in step with the misses.` },
+        { label: "Line 0.5 too high", set: { lift: 0.5 }, step: 4, html: `Every guess is &#36;50k higher. MAE {mae.before} → <b class="s-loss">{mae}</b>.` },
+        { label: "All houses on the line", set: { onLine: true }, step: 4, html: `No miss at all: MAE = <b class="s-loss">{mae}</b>. It cannot go lower.` },
+      ],
+      whatIfReset: "Back to the page's prices",
+      why: [
+        `<b>Why the bars | |?</b> So plus and minus misses cannot cancel.`,
+        `<b>Why not square?</b> Then one outlier would rule the score. MAE counts every dollar of miss the same. It is the calm one.`,
+        `<b>Why ÷ n?</b> To get a number per house, in the unit of the price. You can say it out loud: “off by so many dollars”.`,
+      ],
+      again: [
+        again("backprop", "training starts from a mean of misses like this one. Its slope flows backward."),
+        again("loop", "the loss printed every epoch is also “1/n Σ of a miss”."),
+      ],
+    });
+
+    EX.rmse = AiLab.explain($("rmse-formula"), {
+      says: `Square every miss. Take the mean. <b>Then the square root, to get back to dollars.</b>`,
+      readAloud: [{ say: "R M S E", key: "rmse" }, "equals", { say: "the square root of", key: "root" }, { say: "one over n", key: "n" }, "times", { say: "the sum of", key: "sum" },
+        { say: "y-hat minus y, squared", key: "sq" }],
+      symbols: [DICT.yhat, DICT.y,
+        { symbol: "( )²", name: "squared", say: "squared", key: "sq", means: "Times itself. Never negative. Big misses grow much more than small ones.", example: "A miss of 2 costs 4. A miss of 4 costs 16." },
+        DICT.sum, DICT.n,
+        { symbol: "√", name: "square root", say: "the square root of", key: "root", means: "Undo the square. Brings the unit back from price² to price.", example: "<code>SQRT()</code>. Same move as a standard deviation." },
+      ],
+      symbolsRule: `<b>The rule:</b> read it from the inside out. <b>E</b>rror → <b>S</b>quare → <b>M</b>ean → <b>R</b>oot. The name RMSE is that recipe, backwards.`,
+      parts: [
+        { key: "pred", fig: "pred", means: "The guess: the line at that house's size.", depends: "the trained line (fixed here)" },
+        { key: "y", fig: "data", means: "The real price.", depends: "the data" },
+        { key: "sq", fig: "sq term", means: "The squared miss of one house. A real square in the picture.", depends: "one house: its guess and its price" },
+        { key: "sum", fig: "sum", means: "All the squares added.", depends: "every house, but mostly the big misses" },
+        { key: "n", fig: "scale", means: "÷ the number of houses: the mean square (MSE).", depends: "the size of the data set" },
+        { key: "root", fig: "result", means: "The root of the MSE.", depends: "the MSE" },
+        { key: "rmse", fig: "result", means: "A typical miss, with big misses counted extra. Same unit as the price.", depends: "all of the above" },
+      ],
+      buildSteps: [
+        MISS_LINE,
+        { math: SQ, caption: `Square it. The sign is gone and big misses count more (${LINK.losses}).`, step: 2, key: "sq" },
+        { math: `${SYM.mse} = ${SYM.overN} ${SYM.sum} ${SQ}`, caption: `The mean of the squares. This is the loss from ${LINK.learn} and ${LINK.linreg}.`, step: 4, key: "n" },
+        { math: `unit of ${SYM.mse}: (×$100k)²`, caption: "Problem: squared dollars. You cannot say that to anyone." },
+        { math: `${SYM.rmse} = √${SYM.mse}`, caption: "Take the root. Back to dollars, and you can compare it with MAE.", step: 5, key: "root" },
+      ],
+      figure: fitFigure(["mse", "rmse"]),
+      steps: [
+        { stage: "data", result: "mse", title: "The {n} houses and the line", html: `Blue: the real prices. Green: the trained line. Drag a price in the widget above and this picture follows.` },
+        { stage: "errors", result: "mse", title: "Each house: the miss", html: `Red stick = guess minus truth. The biggest: house {mse.big}, off by {mse.big.err}.` },
+        { stage: "weigh", result: "mse", title: "Square it", html: `A square on every stick. Its area is the squared miss. House {mse.big}: ({mse.big.err})² = {mse.big.val|3}. Small misses almost vanish.` },
+        { stage: "sum", result: "mse", title: "Add the squares: Σ = {mse.sum}", html: `All {n} squares end to end: {mse.sum}. House {mse.big} alone gives {mse.big.val|3} of it.` },
+        { stage: "scale", result: "mse", title: "÷ {n}: MSE = {mse}", html: `{mse.sum} / {n} = {mse}. Still in squared units.` },
+        { stage: "scale", result: "mse", title: "Root: RMSE = {rmse}", html: `√{mse} = <b class="s-loss">{rmse}</b>. In money: &#36;{rmse.k}k. MAE for the same houses: {mae} (&#36;{mae.k}k). RMSE is never the smaller one.` },
+      ],
+      whatIf: [
+        { label: "Add the outlier", set: OUTLIER, step: 5,
+          html: `House 4 jumps to &#36;650k. Its square alone is {mse.big.val} of the sum {mse.sum}. RMSE {rmse.before} → <b class="s-loss">{rmse}</b>. MAE only {mae.before} → {mae}.` },
+        { label: "Every miss × 2", set: { errScale: 2 }, step: 5,
+          html: `MSE grows 4×: {mse.before} → {mse}. The root undoes the square: RMSE just doubles, {rmse.before} → <b class="s-loss">{rmse}</b>.` },
+        { label: "Line 0.5 too high", set: { lift: 0.5 }, step: 5, html: `Every guess is &#36;50k higher. RMSE {rmse.before} → <b class="s-loss">{rmse}</b>. MAE {mae.before} → {mae}.` },
+        { label: "All houses on the line", set: { onLine: true }, step: 5, html: `No miss: MSE = {mse}, RMSE = <b class="s-loss">{rmse}</b>.` },
+      ],
+      whatIfReset: "Back to the page's prices",
+      why: [
+        `<b>Why square?</b> A miss twice as big costs four times as much. So RMSE is the outlier alarm. And squares are smooth, which gradient descent likes (${LINK.losses}).`,
+        `<b>Why the root?</b> Only for the unit: back to the unit of y, so you can say it in dollars and put it next to MAE.`,
+        `<b>RMSE vs MAE:</b> equal when all misses have the same size. A big gap means a few big misses.`,
+      ],
+      again: [
+        again("backprop", "the squared miss has a simple slope. That slope is what flows backward."),
+        again("loop", "a regression net trains on MSE and reports its root."),
+      ],
+    });
+
+    const sumSq = (a, b) => a.reduce((s, v, i) => s + (v - b[i]) ** 2, 0);
+    EX.r2 = AiLab.explain($("r2-formula"), {
+      says: `Compare the model with the dumbest model: “always guess the mean price”. <b>What share of that model's error did yours remove?</b>`,
+      readAloud: [{ say: "R squared", key: "r2" }, "equals", { say: "one minus", key: "one" },
+        { say: "the sum of", key: "res" }, { say: "y-hat", key: "pred" }, "minus", { say: "y", key: "y" }, { say: "squared", key: "res" }, { say: "over", key: "share" },
+        { say: "the sum of", key: "tot" }, { say: "y-bar", key: "ybar" }, "minus", { say: "y", key: "y" }, { say: "squared", key: "tot" }],
+      symbols: [
+        { symbol: "R²", name: "R squared", say: "R squared", key: "r2", means: "Share of the price variation the model explains. No unit.", example: "Like “cache hit rate” for variation: 1 = all explained." },
+        DICT.yhat, DICT.y,
+        { symbol: SYM.ybar, name: "y-bar", say: "y-bar", key: "ybar", means: "The mean of all real prices. The bar on top means “mean of”.", example: "<code>AVG(price)</code>. One number for every house." },
+        { symbol: SYM.sum, name: "sigma", say: "the sum of", means: "Add it up, once per house. It stands in front of both brackets.", example: "<code>SUM()</code> in SQL." },
+      ],
+      symbolsRule: `<b>The rule:</b> top = what your model gets wrong. Bottom = what the mean gets wrong. The fraction = the share still wrong.`,
+      parts: [
+        { key: "res", fig: "res", means: "The model's squared misses, added up (n × MSE).", depends: "the line and the prices" },
+        { key: "tot", fig: "ybar tot", means: "The same for the dumbest model: always guess ȳ.", depends: "only the prices: how much they vary" },
+        { key: "share", fig: "share", means: "The share of the baseline's error that is still there.", depends: "both sums" },
+        { key: "one", fig: "r2", means: "Flip it: the share that is gone.", depends: "the fraction" },
+        { key: "ybar", fig: "ybar", means: "The mean price. The gray dashed line in the widget.", depends: "the prices" },
+      ],
+      buildSteps: [
+        { math: `${SYM.sum} ${SQ}`, caption: `The model's squared misses, added up. That is n × MSE (${LINK.linreg}).`, step: 2, key: "res" },
+        { math: `is that good &nbsp;?`, caption: "You cannot tell. It depends on the unit, and on how much the prices vary at all. You need a baseline." },
+        { math: `baseline: always guess ${SYM.ybar}`, caption: `The dumbest model: one number for every house (${LINK.losses}, section 4). Any real model should beat it.`, step: 0, key: "ybar" },
+        { math: `${SYM.sum} ( ${SYM.ybar} − ${SYM.y} )²`, caption: "The baseline's squared misses, added up. It measures how much the prices vary.", step: 1, key: "tot" },
+        { math: frac(`${SYM.sum} ${SQ}`, `${SYM.sum} ( ${SYM.ybar} − ${SYM.y} )²`), caption: "Divide: the share of the baseline's error your model still makes. The units cancel.", step: 3, key: "share" },
+        { math: `R² = 1 − share`, caption: "Flip it: the share of the error that the model removed. 1 = all of it.", step: 4, key: "one" },
+      ],
+      figure: { kind: "ladder", label: "R², from the two sums of squares", digits: 2,
+        data: () => ({ y: regY.slice(), yHat: regYHat.slice() }),
+        rows: [
+          { key: "ybar", label: "mean price ȳ", kind: "data", digits: 2, full: () => Y_TOP, calc: (d) => Metrics.mean(d.y), how: () => "the mean of the 12 prices" },
+          { key: "tot", label: "mean: Σ miss²", kind: "neutral", unit: "sq", digits: 2, calc: (d, v) => sumSq(d.y.map(() => v.ybar), d.y), how: () => "Σ ( ȳ − y )², 12 houses" },
+          { key: "res", label: "model: Σ miss²", kind: "loss", unit: "sq", digits: 2, calc: (d) => sumSq(d.yHat, d.y), how: () => "Σ ( ŷ − y )², 12 houses" },
+          { key: "share", label: "share left", kind: "loss", unit: "r", digits: 3, full: () => 1, calc: (d, v) => (v.tot > 1e-12 ? v.res / v.tot : 0),
+            how: (d, v, t) => (v.tot > 1e-12 ? `${t(v.res, 2)} ÷ ${t(v.tot, 2)}` : "all prices equal: nothing to explain") },
+          { key: "r2", label: "R²", kind: "text", unit: "r", digits: 3, total: true, full: () => 1, calc: (d, v) => (v.tot > 1e-12 ? 1 - v.share : 0), how: (d, v, t) => `1 − ${t(v.share)}` },
+        ],
+        results: [{ token: "r2", label: "R²", kind: "text" }] },
+      steps: [
+        { stage: "ybar", title: "The baseline: ȳ = {ybar}", html: `The mean of the 12 prices: {ybar} (×&#36;100k). The dumbest model guesses this for every house.` },
+        { stage: "tot", title: "The baseline's error: {tot}", html: `Its squared misses, added up: <b>{tot}</b>. This is how much the prices vary.` },
+        { stage: "res", title: "The model's error: {res}", html: `The line's squared misses, added up: <b class="s-loss">{res}</b>. Same scale as the bar above it: compare the two.` },
+        { stage: "share", title: "Share left: {share}", html: `{res} / {tot} = <b class="s-loss">{share}</b>. That much of the baseline's error is still there.` },
+        { stage: "r2", title: "R² = {r2}", html: `1 − {share} = <b>{r2}</b>. That share of the price variation is explained by the line. The widget above shows {r2.before}.` },
+      ],
+      whatIf: [
+        { label: "Add the outlier", set: { fn: (d) => ({ y: d.y.map((v, i) => (i === 3 ? 6.5 : v)) }) }, step: 4,
+          html: `House 4 jumps to &#36;650k. The model's error: {res.before} → {res}. The baseline's too: {tot.before} → {tot}. R² {r2.before} → <b>{r2}</b>.` },
+        { label: "A perfect model", set: { fn: (d) => ({ yHat: d.y.slice() }) }, step: 4, html: `Every guess is exact. Model error {res}. Share left {share}. R² = <b>{r2}</b>: the top.` },
+        { label: "Guess the mean", set: { fn: (d) => ({ yHat: d.y.map(() => Metrics.mean(d.y)) }) }, step: 4,
+          html: `The model is the baseline. Both errors are {res}. Share left {share}. R² = <b>{r2}</b>: nothing explained.` },
+        { label: "A line that slopes down", set: { fn: (d) => ({ yHat: d.yHat.slice().reverse() }) }, step: 4,
+          html: `Big houses get low guesses. Model error {res}, more than the baseline's {tot}. R² = <b>{r2}</b>. Below 0: the mean would do better.` },
+        { label: "Prices in $1000", set: { fn: (d) => ({ y: d.y.map((v) => v * 100), yHat: d.yHat.map((v) => v * 100) }) }, step: 4,
+          html: `Another unit: every number × 100. Both errors grow 10 000× ({res} and {tot}). R² stays <b>{r2}</b>. It has no unit.` },
+      ],
+      whatIfReset: "Back to the page's prices",
+      why: [
+        `<b>Why a baseline?</b> “RMSE = 0.13” says nothing alone. Against “always guess the mean” you know if the model learned anything.`,
+        `<b>Why 1 − …?</b> So that higher is better: 1 = perfect, 0 = as good as the mean, below 0 = worse.`,
+        `<b>Why a ratio?</b> The units cancel. You can compare R² across data sets with other prices or other currencies.`,
+      ],
+      again: [
+        again("loop", "always compare a trained net with a dumb baseline before you trust its score."),
+        again("classify", "same habit for classifiers: compare with “always the biggest class”."),
+      ],
+    });
+  }
+</script>
+</body>
+</html>

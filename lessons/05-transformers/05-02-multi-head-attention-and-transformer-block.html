@@ -1,0 +1,2227 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>05-02 · Multi-head attention and the Transformer block</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Module 05 colors (fixed for the whole module): query pink, key cyan, value lilac */
+    :root { --q: #f778ba; --k: #56d4dd; --v: #d2a8ff; --heat0: #1b222b; --heat1: #ffffff; }
+    .heat-swatch { display: inline-block; width: 54px; height: 10px; border-radius: 5px; vertical-align: middle; border: 1px solid var(--neutral);
+      background: linear-gradient(to right, var(--heat0), var(--heat1)); }
+    .c-q { --c: var(--q); } .c-k { --c: var(--k); } .c-v { --c: var(--v); }
+    .s-q { color: var(--q); font-weight: 700; } .s-k { color: var(--k); font-weight: 700; } .s-v { color: var(--v); font-weight: 700; }
+    .stage svg { user-select: none; -webkit-user-select: none; }
+    .calc { font: 14.5px/1.9 var(--mono); color: var(--text-dim); margin: 8px 0; overflow-wrap: anywhere; }
+    .calc b { font-size: 1.1rem; }
+    .toks.roomy { gap: 6px; margin: 8px 0; }
+    .tok.pickable { cursor: pointer; }
+    .tok.role-q { box-shadow: 0 0 0 2.5px var(--q); }
+
+    /* vector cells */
+    .cells { display: inline-flex; gap: 4px; flex-wrap: wrap; vertical-align: middle; }
+    .cells i { font: 700 13px var(--mono); font-style: normal; min-width: 3.2em; padding: 4px 3px; text-align: center; border-radius: 6px;
+      color: var(--c, var(--data)); border: 1.5px solid var(--c, var(--data)); background: color-mix(in srgb, var(--c, var(--data)) 13%, transparent); }
+    .cells.tight { gap: 2px; } .cells.tight i { min-width: 2.9em; font-size: 12px; padding: 3px 2px; }
+    .vrow { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: 4px 10px; align-items: center; margin: 5px 0; font: 13px var(--mono); color: var(--text-dim); }
+    .vrow > span:first-child { text-align: right; }
+
+    /* 1. heads */
+    .heads { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 12px 0; }
+    @media (max-width: 640px) { .heads { grid-template-columns: minmax(0, 1fr); } }
+    .head { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; min-width: 0; }
+    .head h4 { font-size: 14px; margin: 2px 4px 0; }
+    .head p { margin: 0 4px 2px; font-size: 13px; color: var(--text-dim); min-height: 20px; }
+    .head p b { color: var(--text); }
+    .head svg { display: block; width: 100%; height: auto; }
+    .hm-lab { font: 11px var(--mono); fill: var(--text-dim); }
+    .hm-lab.on { fill: var(--q); font-weight: 700; }
+    .hm-mask { fill: none; stroke: var(--neutral); stroke-width: 1; opacity: .3; }
+    .hm-row { fill: transparent; cursor: pointer; }
+    .hm-sel { fill: none; stroke: var(--q); stroke-width: 2; pointer-events: none; }
+    .slices { display: flex; gap: 3px; margin: 8px 0; }
+    .slices i { flex: 1 1 0; min-width: 0; height: 30px; border-radius: 5px; font: 700 11px/30px var(--mono); font-style: normal; text-align: center; overflow: hidden;
+      color: var(--text); border: 1.5px solid var(--neutral); background: color-mix(in srgb, var(--neutral) 18%, transparent); }
+    .shape { font: 700 13px var(--mono); color: var(--text); white-space: nowrap; }
+
+    /* 2. grouped-query */
+    .gq { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin: 10px 0; }
+    .gq-group { display: grid; gap: 4px; padding: 5px; border: 1.5px dashed var(--line); border-radius: 9px; }
+    .gq-q { display: flex; gap: 3px; justify-content: center; }
+    .gq-q i, .gq-kv i { font: 700 12px var(--mono); font-style: normal; padding: 4px 6px; border-radius: 5px; text-align: center;
+      color: var(--c); border: 1.5px solid var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); }
+    .gq-kv { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+
+    /* 3. positions */
+    .ord { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; align-items: end; margin: 10px 0; max-width: 460px; }
+    .ord > div { display: grid; gap: 4px; justify-items: center; font: 700 13px var(--mono); color: var(--text); }
+    .ord .col { width: 100%; max-width: 54px; height: 110px; display: flex; align-items: flex-end; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+    .ord .col i { display: block; width: 100%; background: #c9d1d9; transition: height .3s; }
+    .ord small { font: 11.5px var(--mono); color: var(--text-dim); }
+    .ro-read { font: 14px/1.8 var(--mono); color: var(--text-dim); }
+    .vec.ghost text { display: none; }
+
+    /* 4. block diagram */
+    #blk-svg text { font-size: 15px; }
+    #blk-svg .bus { stroke: var(--data); stroke-width: 7; stroke-linecap: round; opacity: .3; transition: opacity .3s; }
+    #blk-svg .wire { stroke: var(--neutral); stroke-width: 2.5; fill: none; opacity: .35; transition: opacity .3s; }
+    #blk-svg .bx rect { fill: color-mix(in srgb, var(--c) 12%, transparent); stroke: var(--c); stroke-width: 2; opacity: .45; transition: opacity .3s; }
+    #blk-svg .bx text { fill: var(--c); font-weight: 700; opacity: .6; transition: opacity .3s; }
+    #blk-svg .bx text.sub { font: 12px var(--mono); font-weight: 400; fill: var(--text-dim); }
+    #blk-svg .add circle { fill: var(--bg-sunken); stroke: var(--data); stroke-width: 2.5; opacity: .45; transition: opacity .3s; }
+    #blk-svg .add text { fill: var(--data); font: 700 20px var(--mono); opacity: .6; }
+    #blk-svg .on.bus, #blk-svg .on.wire { opacity: 1; }
+    #blk-svg .on.wire { stroke: var(--text); }
+    #blk-svg .bx.on rect, #blk-svg .bx.on text, #blk-svg .add.on circle, #blk-svg .add.on text { opacity: 1; }
+    #blk-svg .packet { fill: var(--data); stroke: var(--text); stroke-width: 2; }
+    #blk-svg .buslabel { fill: var(--data); font: 700 13px var(--mono); }
+    .ffw { display: grid; gap: 5px; justify-items: center; margin: 10px 0; }
+    .ffw i { display: block; height: 26px; border-radius: 6px; font: 700 12.5px/26px var(--mono); font-style: normal; text-align: center; white-space: nowrap; min-width: 10em;
+      color: var(--c); border: 1.5px solid var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); }
+
+    /* 5. full model */
+    .llm { display: grid; gap: 5px; margin: 10px auto; max-width: 560px; }
+    .llm .row { display: grid; grid-template-columns: minmax(0, 1fr) 9.5em; gap: 10px; align-items: center; }
+    .llm .box { min-width: 0; padding: 6px 10px; }
+    .llm .down { text-align: center; font: 700 14px var(--mono); color: var(--text-dim); line-height: 1; padding-right: calc(9.5em + 10px); }
+    .llm .stack { display: grid; gap: 2px; padding: 6px; border: 2px solid var(--neutral); border-radius: 10px; }
+    .llm .stack i { display: block; height: 5px; border-radius: 2px; background: linear-gradient(90deg, var(--q), var(--k), var(--v) 45%, var(--param) 55%); opacity: .75; }
+    .llm .stack b { font: 700 13px var(--sans); text-align: center; color: var(--text); }
+
+    /* 6. calculator */
+    .pc td, .pc th { padding: 6px 6px; vertical-align: middle; }
+    .pc .bar { display: inline-block; height: 10px; border-radius: 5px; background: var(--param); vertical-align: middle; min-width: 2px; }
+    .pc tr.sum td { font-weight: 700; color: var(--text); border-top: 2px solid var(--line); }
+    .checks { display: flex; gap: 6px 18px; flex-wrap: wrap; font-size: 14px; margin: 8px 0; }
+    .checks label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+    .big-num { font: 700 1.7rem var(--mono); color: var(--param); }
+
+    /* 3. packing */
+    .pk { display: grid; gap: 5px; margin: 10px 0; }
+    .pk-row { display: grid; grid-template-columns: 4.6em minmax(0, 1fr); gap: 8px; align-items: center; font: 12px var(--mono); color: var(--text-dim); }
+    .pk-ctx { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 1px; padding: 2px; border: 1.5px solid var(--line); border-radius: 6px; background: var(--bg-sunken); }
+    .pk-ctx i { height: 18px; border-radius: 2px; background: color-mix(in srgb, var(--tk, var(--neutral)) 65%, transparent); transition: background-color .3s, opacity .3s; }
+    .pk-ctx i.pad { background: repeating-linear-gradient(45deg, #262d36 0 3px, transparent 3px 6px); }
+    .pk-ctx i.first { box-shadow: inset 3px 0 0 var(--text); } .pk-ctx i.hot { outline: 2px solid var(--text); outline-offset: -1px; }
+
+    /* 4. feedforward: memory, activations */
+    .recall { display: grid; gap: 6px; margin: 8px 0; }
+    .recall > div { display: grid; grid-template-columns: 7.5em minmax(0, 1fr) 3.4em; gap: 8px; align-items: center; font: 13.5px var(--mono); }
+    .recall .track { height: 13px; border-radius: 6px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .recall .track i { display: block; height: 100%; border-radius: 6px; background: var(--pred); transition: width .5s; }
+    .recall b { text-align: right; }
+    .act-line { fill: none; stroke: var(--neutral); stroke-width: 2; opacity: .45; transition: opacity .25s, stroke-width .25s; }
+    .act-line.on { stroke: var(--param); stroke-width: 3.5; opacity: 1; }
+    .gens th, .gens td { font-size: 13.5px; padding: 6px 7px; vertical-align: top; }
+
+    /* 7. encoder-decoder */
+    .rnn { display: grid; gap: 10px; margin: 8px 0; }
+    .rnn-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; justify-content: center; }
+    .rnn-cell { display: grid; gap: 4px; justify-items: center; padding: 6px 7px; border: 1.5px solid var(--line); border-radius: 9px; background: var(--bg-sunken); min-width: 62px; transition: opacity .3s, border-color .3s, box-shadow .3s; }
+    .rnn-cell.wait { opacity: .28; } .rnn-cell.now { border-color: var(--text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 18%, transparent); }
+    .rnn-cell small { font: 11px var(--mono); color: var(--text-dim); }
+    .rnn-cell .hs { display: flex; gap: 2px; } .rnn-cell .hs i { width: 11px; height: 20px; border-radius: 3px; border: 1px solid var(--data); background: color-mix(in srgb, var(--data) calc(var(--a) * 1%), transparent); }
+    .rnn-arrow { align-self: center; font: 700 16px var(--mono); color: var(--text-dim); }
+    .rnn-ctx { border-color: var(--data); border-width: 2px; } .rnn-ctx .hs i { width: 15px; height: 26px; }
+    .rnn-tag { font: 600 11.5px var(--mono); color: var(--text-dim); text-transform: uppercase; letter-spacing: .06em; text-align: center; }
+    .funnel { display: grid; gap: 6px; justify-items: center; margin: 8px 0; }
+    .funnel .words { display: flex; flex-wrap: wrap; gap: 3px; justify-content: center; max-width: 520px; }
+    .funnel .words i { width: 14px; height: 14px; border-radius: 3px; background: var(--data); opacity: .8; }
+    .align { display: inline-grid; grid-template-columns: auto repeat(3, 3.6em); gap: 3px; font: 700 12.5px var(--mono); align-items: center; }
+    .align span { color: var(--text-dim); text-align: right; padding-right: 6px; } .align span.h { text-align: center; padding: 0; }
+    .align i { font-style: normal; text-align: center; padding: 6px 0; border-radius: 5px; border: 1px solid var(--line); }
+    .align i.row { box-shadow: 0 0 0 2px var(--q); }
+    #tf-svg text { font: 600 13px var(--sans); fill: var(--text-dim); } #tf-svg text.big { font: 700 14px var(--sans); fill: var(--text); } #tf-svg text.mono { font: 700 13px var(--mono); fill: var(--text); }
+    #tf-svg .stackbox { fill: var(--bg-sunken); stroke: var(--line); stroke-width: 2; transition: stroke .3s; }
+    #tf-svg .sub rect { fill: color-mix(in srgb, var(--c) 12%, transparent); stroke: var(--c); stroke-width: 2; opacity: .5; transition: opacity .3s; }
+    #tf-svg .sub text { fill: var(--c); opacity: .7; } #tf-svg .on .stackbox { stroke: var(--text); } #tf-svg .on .sub rect, #tf-svg .on .sub text { opacity: 1; }
+    #tf-svg .wire { fill: none; stroke: var(--neutral); stroke-width: 2.5; opacity: .3; transition: opacity .3s; } #tf-svg .wire.on { opacity: 1; stroke: var(--text); }
+    #tf-svg .wire.dash { stroke-dasharray: 6 5; }
+    #ca-svg text { font: 700 13px var(--mono); fill: var(--text); } #ca-svg text.dim { fill: var(--text-dim); font-weight: 600; font-size: 12px; }
+    #ca-svg .bx { stroke-width: 2; stroke: var(--c); fill: color-mix(in srgb, var(--c) 14%, transparent); transition: opacity .35s; }
+    #ca-svg .lab { fill: var(--c); } #ca-svg .off { opacity: .12; }
+    #ca-svg .beam { stroke: var(--heat1); stroke-linecap: round; fill: none; transition: opacity .35s, stroke-width .35s; }
+    #ca-svg .flowv { stroke: var(--v); stroke-linecap: round; fill: none; stroke-dasharray: 5 5; transition: opacity .35s, stroke-width .35s; }
+    .fam { display: grid; gap: 5px; max-width: 300px; margin: 8px auto; }
+    .fam > div { border: 2px solid var(--c); border-radius: 9px; background: color-mix(in srgb, var(--c) 12%, transparent); padding: 8px 10px; text-align: center; font-weight: 700; color: var(--c);
+      max-height: 80px; overflow: hidden; transition: max-height .5s, opacity .5s, padding .5s, border-width .5s, margin .5s; }
+    .fam > div small { display: block; font-weight: 400; color: var(--text-dim); font-size: 12.5px; }
+    .fam > div.gone { max-height: 0; opacity: 0; padding-top: 0; padding-bottom: 0; border-width: 0; margin-top: -5px; }
+    .span-row { display: grid; grid-template-columns: 5.4em minmax(0, 1fr); gap: 8px; align-items: center; margin: 6px 0; font: 12px var(--mono); color: var(--text-dim); }
+    .tok.sent { background: color-mix(in srgb, var(--loss) 22%, transparent); border-color: var(--loss); color: var(--text); }
+    .beyond { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); margin: 12px 0; }
+    .beyond .box { text-align: left; } .beyond .box small { font-size: 13px; }
+
+    /* explainer figures of this page (.xfig = one HTML picture; [data-fig] = a layer) */
+    .xfig { display: grid; gap: 7px; padding: 8px 6px; }
+    .xfig [data-fig] { transition: opacity .15s; } .xfig.ex-dim [data-fig]:not(.ex-glow) { opacity: .22; }
+    .xfig [data-new] { animation: xin .45s both; } @keyframes xin { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+    .xfig small { color: var(--text-dim); font: 12px var(--mono); }
+    .xfig .vrow { grid-template-columns: 6.6em minmax(0, 1fr); margin: 0; font-size: 12px; }
+    .xfig .cells.tight i { min-width: 2.6em; font-size: 11.5px; } .xfig .cells i.off { opacity: .25; } .xfig .cells i.chg { box-shadow: 0 0 0 2px var(--text); }
+    .xfig .hd { display: inline-flex; gap: 2px; padding: 2px; border: 1.5px dashed var(--line); border-radius: 7px; margin-right: 3px; }
+    .xline { display: grid; grid-template-columns: minmax(0, 1.1fr) auto minmax(3.6em, .7fr); gap: 8px; align-items: center; font: 12.5px var(--mono); color: var(--text-dim); }
+    .xline b { color: var(--text); text-align: right; } .xline.total b { color: var(--data); font-size: 1.05rem; }
+    .xbar { height: 12px; border-radius: 6px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; } .xbar i { display: block; height: 100%; background: var(--c, var(--data)); border-radius: 6px; }
+    .xcmp { display: grid; grid-template-columns: 7.6em minmax(0, 1fr) 4.6em; gap: 8px; align-items: center; font: 12.5px var(--mono); color: var(--text-dim); } .xcmp.me { color: var(--text); font-weight: 700; }
+    .sbars { display: grid; grid-template-columns: 6.6em repeat(var(--n), minmax(0, 1fr)); gap: 4px; align-items: center; font: 12px var(--mono); color: var(--text-dim); }
+    .sbars > span { text-align: right; }
+    .sb { position: relative; height: 22px; border-radius: 5px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .sb::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--text-dim); opacity: .6; }
+    .sb i { position: absolute; top: 2px; bottom: 2px; background: color-mix(in srgb, var(--c, var(--data)) 45%, transparent); border-radius: 3px; }
+    .sb b { position: relative; display: block; text-align: center; font: 700 10.5px/22px var(--mono); color: var(--text); }
+    .xstack { display: flex; height: 26px; border-radius: 7px; overflow: hidden; border: 1px solid var(--line); background: var(--bg-sunken); }
+    .xstack i { display: block; height: 100%; transition: width .3s; min-width: 0; }
+    .xkey { display: flex; flex-wrap: wrap; gap: 4px 12px; font: 12px var(--mono); color: var(--text-dim); } .xkey i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
+    .ag { display: grid; grid-template-columns: 6.4em repeat(var(--n), minmax(0, 1fr)) var(--extra, 0); gap: 3px; font: 700 12px var(--mono); align-items: center; }
+    .ag > span { text-align: right; padding-right: 5px; color: var(--q); font-weight: 600; white-space: nowrap; overflow: hidden; }
+    .ag > span.col { text-align: center; padding: 0; color: var(--k); }
+    .ag i { font-style: normal; text-align: center; padding: 6px 0; border-radius: 5px; border: 1px solid var(--line); background: var(--bg-sunken); color: var(--text); overflow: hidden; white-space: nowrap; }
+    .ag i.blocked { color: var(--loss); border-style: dashed; } .ag i.focus { box-shadow: 0 0 0 2px var(--q); } .ag i.empty { opacity: .2; }
+    .ag b { font: 700 11.5px var(--mono); text-align: left; padding-left: 6px; white-space: nowrap; color: var(--pred); }
+    .ro-fig text { font: 700 13px var(--mono); } .ro-fig .gh { opacity: .3; stroke-dasharray: 5 4; }
+
+    @media (max-width: 640px) {
+      .rnn-cell { min-width: 50px; padding: 5px 4px; } .rnn-cell .hs i { width: 8px; }
+      .align { grid-template-columns: auto repeat(3, 3em); font-size: 11.5px; }
+      #tf-svg text { font-size: 15px; } #tf-svg text.big, #tf-svg text.mono { font-size: 16px; }
+      #ca-svg text { font-size: 16px; } #ca-svg text.dim { font-size: 14px; }
+      .xline { font-size: 11.5px; gap: 6px; } .xcmp { font-size: 11.5px; }
+      .ag { font-size: 10.5px; grid-template-columns: 5.2em repeat(var(--n), minmax(0, 1fr)) var(--extra, 0); } .ag b { font-size: 10px; padding-left: 3px; }
+      .sbars { grid-template-columns: repeat(var(--n), minmax(0, 1fr)); font-size: 11px; gap: 3px; } .sbars > span { grid-column: 1 / -1; text-align: left; } .sb b { font-size: 10px; }
+      .ag > span.col { font-size: 9.5px; }
+      .ro-fig text { font-size: 15px; }
+      .cells i { font-size: 12px; min-width: 2.8em; }
+      .vrow { grid-template-columns: minmax(0, 1fr); } .vrow > span:first-child { text-align: left; }
+      .hm-lab { font-size: 13px; }
+      #blk-svg text { font-size: 17px; } #blk-svg .bx text.sub { font-size: 14px; }
+      .llm .row { grid-template-columns: minmax(0, 1fr) 6.6em; gap: 6px; } .shape { font-size: 11.5px; white-space: normal; }
+      .pc { font-size: 12.5px; }
+    }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="05-01-attention.html">05-01 Attention</a>
+  <a href="05-02-multi-head-attention-and-transformer-block.html">05-02 Transformer block</a>
+  <a href="05-03-generating-text.html">05-03 Generating text</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 05 · Lesson 02 · ~75 min</span>
+  <h1>Multi-head attention and the Transformer block</h1>
+  <p class="lede">One attention head asks <b>one question</b>. A Transformer runs <b>many heads in parallel</b>, tells them <b>where each token sits</b>,
+    wraps them with a <b>feedforward</b> network, and stacks that block N times. By the end you can count the parameters of GPT-2 yourself,
+    and you know the older <b>encoder-decoder</b> layout and its <b>cross-attention</b> (section 7).</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: token vectors, the residual stream x, the deltas added to it</span>
+    <span class="chip c-q">Q · query</span>
+    <span class="chip c-k">K · key</span>
+    <span class="chip c-v">V · value</span>
+    <span class="chip c-param">parameters: W_Q, W_K, W_V, W_O, feedforward weights, embeddings</span>
+    <span class="chip c-pred">output: the new vectors, logits</span>
+    <span class="chip c-neutral">settings (h, d_model, N, θ, m, n) · norm · one Transformer block (a group of layers)</span>
+    <span class="chip">attention weights <span class="heat-swatch"></span> 0 → 1</span>
+    <span class="chip">token chips <span class="toks"><span class="tok">6</span><span class="tok">co</span><span class="tok">lo</span><span class="tok">rs</span><span class="tok">in</span><span class="tok">turn</span></span> as in 04-01</span>
+  </div>
+
+  <!-- ─────────────────────────────── 1. Multi-head -->
+  <h2 id="multi-head">1. One head is not enough</h2>
+  <p>In <a href="05-01-attention.html">05-01</a> one head gave each token <b>one row of weights</b> that sums to 1. One softmax = one question.
+    But a token needs several things at once: <i>who is the subject? what came just before? which phrase am I in?</i></p>
+  <p>Fix: run <b>h attention heads in parallel</b>. Each head has its <b>own</b> <span class="s-param">W<sub>Q</sub></span>, <span class="s-param">W<sub>K</sub></span>, <span class="s-param">W<sub>V</sub></span>, so each learns its own question.</p>
+  <div class="callout">
+    <strong>Dev analogy: parallel workers with different specialties</strong>
+    One request fans out to 4 workers: one checks the previous log line, one looks up the owner, one groups related lines, one writes the summary.
+    Each returns a small result. A final step merges them into one response.
+  </div>
+
+  <div class="card">
+    <div class="btn-row">
+      <span class="muted small">Query token (click one):</span>
+      <span class="toks" id="mh-pick"></span>
+    </div>
+    <div class="heads" id="mh-heads"></div>
+    <div class="btn-row">
+      <button class="primary" id="mh-play">▶ Play</button>
+      <button id="mh-reset">↺ Reset</button>
+      <span class="muted small">Rows = the token that looks (query). Columns = the token it looks at (key). Empty cells = the <a href="05-01-attention.html#mask">causal mask</a>.</span>
+    </div>
+    <h4 style="margin-top:12px">From 4 small results to one vector, for <span class="s-q" id="mh-word">it</span></h4>
+    <div id="mh-concat"></div>
+    <p class="muted small">Toy: these 4 patterns are hand-made so you can read them. Real heads are learned; some are this clean, many are messy.</p>
+  </div>
+
+  <div class="formula wrap" id="mh-formula">
+    <span class="eq"><span data-sym="head">head<sub>i</sub></span> = <span data-sym="att">Attention</span>(<span data-sym="proj"><span class="s-data">X</span><span class="s-param">W<sub>Q</sub><sup>i</sup></span>, <span class="s-data">X</span><span class="s-param">W<sub>K</sub><sup>i</sup></span>, <span class="s-data">X</span><span class="s-param">W<sub>V</sub><sup>i</sup></span></span>)</span>
+    <span class="eq"><span data-sym="out">MultiHead(<span class="s-data">X</span>)</span></span>
+    <span class="eq cont">= <span data-sym="concat">Concat(head<sub>1</sub>, …, head<sub><span class="s-neutral" data-sym="h">h</span></sub>)</span> · <span class="s-param" data-sym="WO">W<sub>O</sub></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">X</dt><dd>the token vectors going in. Shape (T, d_model): T tokens, d_model numbers each.</dd>
+    <dt class="s-neutral">h</dt><dd>number of heads. You pick it. GPT-2 small: 12.</dd>
+    <dt class="s-param">W<sub>Q</sub><sup>i</sup> W<sub>K</sub><sup>i</sup> W<sub>V</sub><sup>i</sup></dt><dd>head i's own projections. Each maps d_model → <b>d_head = d_model / h</b>: a small slice.</dd>
+    <dt>Concat</dt><dd>glue the h small outputs side by side → d_model numbers again.</dd>
+    <dt class="s-param">W<sub>O</sub></dt><dd>output projection, d_model × d_model. Mixes what the heads found.</dd>
+  </dl>
+  <div class="callout why">
+    <strong>Why slice instead of h full-size heads?</strong>
+    h heads of size d_model / h cost the <b>same</b> as one full-size head: same parameters, same compute. You get h questions for the price of one.
+  </div>
+
+  <h3>The shapes</h3>
+  <div class="card">
+    <div class="controls"><div id="sh-d"></div><div id="sh-h"></div></div>
+    <div class="slices" id="sh-slices"></div>
+    <div class="table-scroll"><table class="nums" id="sh-table"></table></div>
+    <div class="btn-row"><button id="sh-reset">↺ Reset</button><span class="status muted" id="sh-status"></span></div>
+  </div>
+  <div class="tryit">
+    <strong>Turn the knob</strong>
+    <ol>
+      <li>Move <b>h</b>. d_head shrinks, but concat is always (T, d_model). The layer's input and output shape never change.</li>
+      <li>The parameter count stays the same for every h. Heads add no parameters.</li>
+    </ol>
+  </div>
+
+  <!-- ─────────────────────────────── 2. Grouped-query -->
+  <h2 id="gqa">2. Grouped-query attention: share the keys and values</h2>
+  <p>During generation every past token's <span class="s-k">K</span> and <span class="s-v">V</span> stay in GPU memory (<a href="05-03-generating-text.html#kv-cache">05-03</a>), so more K/V heads = more memory.
+    Newer models shrink that: several query heads <b>share</b> one K/V head.</p>
+  <div class="card">
+    <div class="btn-row pick" id="gq-pick">
+      <button data-gq="mha">multi-head</button>
+      <button data-gq="gqa">grouped-query</button>
+      <button data-gq="mqa">multi-query</button>
+      <button id="gq-reset">↺ Reset</button>
+    </div>
+    <div class="gq" id="gq-view"></div>
+    <p class="status" id="gq-status"></p>
+  </div>
+  <ul>
+    <li><b>Multi-head attention</b>: every head has its own <span class="s-q">Q</span>, <span class="s-k">K</span>, <span class="s-v">V</span>. The original.</li>
+    <li><b>Multi-query attention</b>: all heads share <b>one</b> K and V. Smallest, but quality drops in big models.</li>
+    <li><b>Grouped-query attention</b>: groups of heads share K and V. The middle road. Llama 2 (70B) and Llama 3 use it.</li>
+  </ul>
+  <p class="small muted"><b>Sources the book names.</b> Multi-query: <i>"Fast transformer decoding: One write-head is all you need"</i> (Shazeer, 2019).
+    Grouped-query: <i>"GQA: Training generalized multi-query transformer models from multi-head checkpoints"</i> (Ainslie et al., 2023). The book's Figure 3-25 compares the three kinds side by side, like the picker above.</p>
+  <h3 id="gqa-memory">What sharing saves: the size of the KV cache</h3>
+  <div class="formula wrap" id="gq-formula">
+    <span class="eq"><span class="s-data" data-sym="mem">KV cache</span> = <span class="s-neutral" data-sym="two">2</span> · <span class="s-neutral" data-sym="N">N</span> · <span class="s-neutral" data-sym="hkv">h<sub>kv</sub></span> · <span class="s-neutral" data-sym="dh">d<sub>head</sub></span> · <span class="s-neutral" data-sym="T">T</span> <span class="muted" style="font-size:.7em">numbers</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">2</dt><dd>one key and one value per token.</dd>
+    <dt class="s-neutral">N</dt><dd>number of blocks. Every block keeps its own keys and values.</dd>
+    <dt class="s-neutral">h<sub>kv</sub></dt><dd>number of <b>K/V heads</b>. Multi-head: h<sub>kv</sub> = h. Grouped-query: fewer. Multi-query: 1.</dd>
+    <dt class="s-neutral">d<sub>head</sub></dt><dd>numbers per head = d_model / h. The number of <b>query</b> heads h does not appear: queries are not cached.</dd>
+    <dt class="s-neutral">T</dt><dd>tokens in the context so far. × bytes per number (2 for 16-bit floats) gives bytes. 1 GB = 1024³ bytes.</dd>
+  </dl>
+  <p class="muted small">The book's reason for multi-query and grouped-query attention: "reducing the size of the matrices involved" to scale inference of larger models.
+    Multi-query alone is "too punishing" for big models, so grouped-query spends a little memory to get the quality back. The cache itself: <a href="05-03-generating-text.html#kv-cache">05-03 §5</a>.</p>
+
+  <!-- ─────────────────────────────── 3. Positions -->
+  <h2 id="positions">3. Attention can't see order</h2>
+  <p>Attention scores come from <b>what</b> a token is (q · k). Nothing in the formula says <b>where</b> it is. Shuffle the tokens and the weights just shuffle with them.</p>
+  <div class="card">
+    <div class="ord" id="po-view"></div>
+    <div class="vrow"><span>output Σ w·v</span><span class="cells c-pred" id="po-out"></span></div>
+    <div class="btn-row">
+      <button class="primary" id="po-shuffle">🔀 Shuffle</button>
+      <button id="po-swap">⇄ Swap dog and man</button>
+      <button id="po-pos" aria-pressed="false">positions: off</button>
+      <button id="po-reset">↺ Reset</button>
+    </div>
+    <p class="status" id="po-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>Who bit whom?</strong>
+    <ol>
+      <li>Positions <b>off</b> → Swap. Each bar travels with its word. The output vector is identical. "dog bites man" = "man bites dog".</li>
+      <li>Positions <b>on</b> → Swap. Now the scores depend on the slot too. The output changes: order matters.</li>
+    </ol>
+  </div>
+
+  <h3>Fix A: absolute positional embeddings (the original)</h3>
+  <p>Give every position its own vector and <b>add it to the token embedding</b> before the first block: <span class="mexpr"><span class="s-data">x</span> = token embedding + position embedding</span>.</p>
+  <ul>
+    <li><b>Learned</b>: a second embedding table, one row per position (GPT-2: 1,024 rows). More <span class="s-param">parameters</span>.</li>
+    <li><b>Static (sinusoidal)</b>: no parameters. Each position gets a fixed pattern of sines and cosines, like a barcode.</li>
+  </ul>
+  <div class="card">
+    <div class="stage"><canvas id="pe-canvas" width="512" height="192"></canvas></div>
+    <div class="controls"><div id="pe-pos"></div></div>
+    <p class="calc" id="pe-read"></p>
+    <div class="btn-row"><button id="pe-reset">↺ Reset</button><span class="muted small">Columns = positions 0 … 31. Rows = 12 dimensions. Top rows flip fast, bottom rows slowly, like the digits of a binary counter.</span></div>
+  </div>
+  <h4 id="packing">The weak spot: packing makes "token number 50" a lie</h4>
+  <p>Most training documents are much shorter than the context. Spending a whole 4K context on a 10-word sentence wastes the rest as <b>padding</b> (filler tokens the model ignores).
+    So training <b>packs</b> several documents into each context.</p>
+  <div class="card">
+    <div class="btn-row pick" id="pk-pick">
+      <button data-pk="pad">one document per context</button>
+      <button data-pk="pack">packed</button>
+    </div>
+    <div class="pk" id="pk-view"></div>
+    <p class="calc" id="pk-calc"></p>
+    <p class="status" id="pk-status"></p>
+    <div class="btn-row"><button class="primary" id="pk-play">▶ Pack them</button><button id="pk-reset">↺ Reset</button>
+      <span class="muted small">8 documents, context = 24 tokens (toy). Hatched = padding. White edge = a document's first token.</span></div>
+  </div>
+  <p class="muted small">With <b>absolute</b> positions, the highlighted document is told its first token is "number 14". The model would assume 14 tokens of history,
+    but those belong to other, unrelated documents it should ignore. (The book's example: a document that starts at position 50.)
+    More on packing: "Efficient Sequence Packing without Cross-contamination" and Graphcore's "Introducing Packed BERT for 2× Training Speed-up".</p>
+
+  <h3>Fix B: rotary positional embeddings (RoPE)</h3>
+  <p>Don't add anything at the input. Instead, inside every attention layer, <b>rotate</b> <span class="s-q">q</span> and <span class="s-k">k</span> by an angle that grows with their position, just before the dot product.</p>
+  <div class="two-col">
+    <div class="stage"><svg id="ro-svg" role="img" aria-label="Query and key vectors rotated by their positions"></svg></div>
+    <div>
+      <div class="controls" style="grid-template-columns:minmax(0,1fr)"><div id="ro-m"></div><div id="ro-n"></div></div>
+      <p class="ro-read" id="ro-read"></p>
+      <div class="btn-row">
+        <button class="primary" id="ro-play">▶ Slide both</button>
+        <button id="ro-reset">↺ Reset</button>
+      </div>
+      <p class="status" id="ro-status"></p>
+    </div>
+  </div>
+  <div class="formula wrap" id="ro-formula">
+    <span class="eq"><span data-sym="score">score</span> = <span data-sym="rq">Rot(<span class="s-q">q</span>, <span class="s-neutral">m·θ</span>)</span> · <span data-sym="rk">Rot(<span class="s-k">k</span>, <span class="s-neutral">n·θ</span>)</span></span>
+    <span class="eq cont">= <span data-sym="len">|<span class="s-q">q</span>| |<span class="s-k">k</span>|</span> cos(<span data-sym="phi">φ</span> − <span class="s-neutral" data-sym="dist">(m − n)·θ</span>)</span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">m, n</dt><dd>position of the query token and of the key token (0, 1, 2, …).</dd>
+    <dt class="s-neutral">θ</dt><dd>rotation per position. Fixed, not learned. Here 20°.</dd>
+    <dt>φ</dt><dd>the angle from q to k before any rotation (here 30°): the <b>content</b> match.</dd>
+    <dt>m − n</dt><dd>the <b>distance</b> between the two tokens. The only place position enters the score. The widget's "angle between" is φ − (m − n)·θ.</dd>
+  </dl>
+  <div class="callout why">
+    <strong>Why rotate?</strong>
+    Rotating both vectors by the same angle doesn't change their dot product. So the <b>score</b> depends on <b>how far apart</b> two tokens are: m − n.
+    A document that starts at slot 50 behaves like one that starts at slot 0. Real models rotate d_head / 2 pairs of numbers, each pair at its own speed, like the hands of a clock.
+  </div>
+  <div class="callout" id="rope-both">
+    <strong>Absolute and relative, both (the book's wording)</strong>
+    The book says RoPE "captures <b>absolute and relative</b> token position information". Both are in the formula above:
+    <ul>
+      <li><b>Absolute</b>: each vector is turned by <b>its own slot</b>. The query at slot m gets the angle m·θ, the key at slot n gets n·θ. Every rotated vector carries its absolute position.</li>
+      <li><b>Relative</b>: the dot product of two rotated vectors keeps only the <b>difference</b> of the two angles, (m − n)·θ. What attention reads out is the distance.</li>
+    </ul>
+    In the widget: slide both by the same amount. The two arrows turn (absolute), the angle between them and the score stay (relative).
+    Paper: <i>"RoFormer: Enhanced Transformer with rotary position embedding"</i> (Su et al., 2021).
+  </div>
+
+  <!-- ─────────────────────────────── 4. The block -->
+  <h2 id="block">4. The Transformer block</h2>
+  <p>A block = <b>attention</b> (tokens talk to each other) then <b>feedforward</b> (each token thinks alone), with a <b>norm</b> before each and a <b>residual</b> add after each.</p>
+  <div class="two-col">
+    <div class="stage">
+      <svg id="blk-svg" viewBox="0 0 460 580" role="img" aria-label="Pre-norm Transformer block with a residual stream">
+        <line class="bus" data-on="0" x1="120" y1="30" x2="120" y2="90"/>
+        <line class="bus" data-on="1 2 3" x1="120" y1="90" x2="120" y2="238"/>
+        <line class="bus" data-on="4" x1="120" y1="262" x2="120" y2="300"/>
+        <line class="bus" data-on="4 5 6" x1="120" y1="300" x2="120" y2="448"/>
+        <line class="bus" data-on="7" x1="120" y1="472" x2="120" y2="550"/>
+        <text class="buslabel" x="120" y="20" text-anchor="middle">x in</text>
+        <text class="buslabel" x="120" y="572" text-anchor="middle">x out → next block</text>
+        <text class="buslabel" transform="translate(98 170) rotate(-90)" text-anchor="middle">residual stream</text>
+        <text class="buslabel" transform="translate(98 380) rotate(-90)" text-anchor="middle">residual stream</text>
+
+        <path class="wire" data-on="1" d="M120,90 H250"/>
+        <path class="wire" data-on="2" d="M330,108 V140"/>
+        <path class="wire" data-on="3" d="M330,200 V250 H132"/>
+        <path class="wire" data-on="4" d="M120,300 H250"/>
+        <path class="wire" data-on="5" d="M330,318 V350"/>
+        <path class="wire" data-on="6" d="M330,410 V460 H132"/>
+
+        <g class="bx c-neutral" data-on="1"><rect x="250" y="72" width="160" height="36" rx="8"/><text x="330" y="95" text-anchor="middle">Norm</text></g>
+        <g class="bx c-q" data-on="2"><rect x="215" y="140" width="230" height="60" rx="8"/><text x="330" y="165" text-anchor="middle">Multi-head attention</text><text class="sub" x="330" y="187" text-anchor="middle">tokens mix</text></g>
+        <g class="add" data-on="3"><circle cx="120" cy="250" r="12"/><text x="120" y="257" text-anchor="middle">+</text></g>
+        <g class="bx c-neutral" data-on="4"><rect x="250" y="282" width="160" height="36" rx="8"/><text x="330" y="305" text-anchor="middle">Norm</text></g>
+        <g class="bx c-param" data-on="5"><rect x="215" y="350" width="230" height="60" rx="8"/><text x="330" y="375" text-anchor="middle">Feedforward</text><text class="sub" x="330" y="397" text-anchor="middle">Linear → GELU → Linear</text></g>
+        <g class="add" data-on="6"><circle cx="120" cy="460" r="12"/><text x="120" y="467" text-anchor="middle">+</text></g>
+        <path id="blk-path" fill="none" stroke="none" d="M120,30 V90"/>
+        <circle class="packet" id="blk-packet" r="8" cx="120" cy="30"/>
+      </svg>
+    </div>
+    <div id="blk-stepper"></div>
+  </div>
+  <div class="formula wrap" id="blk-formula">
+    <span class="eq"><span class="s-data" data-sym="new">x</span> ← <span class="s-data" data-sym="x">x</span> <span data-sym="add">+</span> <span data-sym="f">MultiHead(<span data-sym="norm">Norm(<span class="s-data">x</span>)</span>)</span></span>
+    <span class="eq"><span class="s-data" data-sym="new">x</span> ← <span class="s-data" data-sym="x">x</span> <span data-sym="add">+</span> <span data-sym="f">FF(<span data-sym="norm">Norm(<span class="s-data">x</span>)</span>)</span></span>
+  </div>
+  <div class="callout">
+    <strong>Dev analogy: the residual stream is a shared bus (or an append-only log)</strong>
+    The blue line carries one vector per token from the first block to the last. Each sublayer <b>reads</b> a copy and <b>adds</b> its result back. Nobody overwrites.
+    Like services on a message bus: each one subscribes, then publishes a small delta.
+  </div>
+  <div class="callout why">
+    <strong>Why residual connections?</strong>
+    With "x + f(x)", the gradient has a direct road back through the "+" (<a href="../03-neural-networks/03-04-backpropagation.html">03-04</a>: a sum passes the gradient through unchanged).
+    That is what lets 12, 32 or 100 blocks train without vanishing gradients (<a href="../03-neural-networks/03-02-activation-functions.html">03-02</a>).
+  </div>
+
+  <h3>Norm: keep the numbers in range</h3>
+  <p>Adding deltas block after block makes vectors grow. A norm rescales each token's vector before a sublayer reads it.</p>
+  <div class="formula wrap" id="nm-formula">
+    <span class="eq">LayerNorm(<span class="s-data">x</span>)<sub>i</sub> = <span class="s-param" data-sym="g">g<sub>i</sub></span> · <span class="frac"><span><span class="s-data" data-sym="x">x<sub>i</sub></span> − <span data-sym="mu">μ</span></span><span data-sym="sigma">σ</span></span> + <span class="s-param" data-sym="b">b<sub>i</sub></span></span>
+    <span class="eq">RMSNorm(<span class="s-data">x</span>)<sub>i</sub> = <span class="s-param" data-sym="g">g<sub>i</sub></span> · <span class="frac"><span><span class="s-data" data-sym="x">x<sub>i</sub></span></span><span data-sym="rms">√ mean(<span class="s-data">x</span>²)</span></span></span>
+  </div>
+  <dl class="legend">
+    <dt>μ, σ</dt><dd>mean and standard deviation of this one token's d_model numbers.</dd>
+    <dt class="s-param">g, b</dt><dd>learned gain and bias, one per dimension. Start at 1 and 0.</dd>
+    <dt>RMS</dt><dd>root mean square: the vector's typical size. RMSNorm skips the mean and the bias: simpler, faster.</dd>
+  </dl>
+  <div class="card">
+    <div class="btn-row pick" id="nm-pick" style="--pick: var(--neutral)">
+      <button data-nm="layer">LayerNorm</button>
+      <button data-nm="rms">RMSNorm</button>
+      <button id="nm-reset">↺ Reset</button>
+    </div>
+    <div class="controls"><div id="nm-scale"></div><div id="nm-shift"></div></div>
+    <div class="vrow"><span>x in</span><span class="cells c-data" id="nm-in"></span></div>
+    <div class="vrow"><span id="nm-name">norm(x)</span><span class="cells c-neutral" id="nm-out"></span></div>
+    <p class="status" id="nm-status"></p>
+  </div>
+  <p><b>Pre-norm vs post-norm</b>, in one line: the 2017 Transformer normalized <b>after</b> the add, <span class="mexpr">Norm(x + f(x))</span>; modern LLMs normalize <b>before</b> the sublayer, <span class="mexpr">x + f(Norm(x))</span>, which keeps the bus clean and trains faster.</p>
+
+  <h3>Feedforward: each token thinks alone</h3>
+  <p>A 2-layer network from <a href="../03-neural-networks/03-03-layers-and-forward-pass.html">03-03</a>, applied to every token separately. No mixing between tokens here.</p>
+  <div class="ffw">
+    <i class="c-data" style="width:25%">x · d_model</i>
+    <span class="muted small">▼ Linear W₁ (d_model → 4·d_model)</span>
+    <i class="c-param" style="width:100%">4 × wider</i>
+    <span class="muted small">▼ <a href="../03-neural-networks/03-02-activation-functions.html">GELU</a> (the bend) ▼ Linear W₂ (4·d_model → d_model)</span>
+    <i class="c-data" style="width:25%">delta · d_model</i>
+  </div>
+  <div class="formula wrap" id="ff-formula">
+    <span class="eq">FF(<span class="s-data" data-sym="x">x</span>) = <span data-sym="act">GELU</span>(<span data-sym="up"><span class="s-data">x</span> <span class="s-param">W₁</span> + <span class="s-param">b₁</span></span>) <span data-sym="down"><span class="s-param">W₂</span> + <span class="s-param">b₂</span></span></span>
+    <span class="eq">FF<sub>SwiGLU</sub>(<span class="s-data" data-sym="x">x</span>) = <span class="big">(</span> <span data-sym="act">SiLU</span>(<span data-sym="up"><span class="s-data">x</span> <span class="s-param">W₁</span></span>) <span data-sym="gate">⊙ <span class="s-data">x</span> <span class="s-param">W₃</span></span> <span class="big">)</span> <span class="s-param" data-sym="down">W₂</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-param">W₁, b₁</dt><dd>the <b>up</b> projection: d_model → the wide middle.</dd>
+    <dt>GELU, SiLU</dt><dd>the bend (activation), applied to every number on its own. SiLU(z) = z · σ(z), also called Swish.</dd>
+    <dt>⊙</dt><dd>multiply number by number (element-wise): position 1 × position 1, position 2 × position 2, …</dd>
+    <dt class="s-param">W₃</dt><dd>SwiGLU's extra matrix: a second up projection. Its output is <b>gated</b> by the first.</dd>
+    <dt class="s-param">W₂, b₂</dt><dd>the <b>down</b> projection: back to d_model. The result is the delta that gets added to the bus.</dd>
+  </dl>
+  <p class="muted small"><span class="s-data">x</span> is a row vector and the matrix stands on its right, as in <span class="s-data">X</span> <span class="s-param">W<sub>Q</sub></span>. W₁ is d_model × 4·d_model, W₂ is 4·d_model × d_model.</p>
+  <ul>
+    <li>Wide middle (usually <b>4×</b>): room to compute many features, then squeeze back to d_model.</li>
+    <li>About <b>2/3 of a block's parameters</b> live here. The book: it "likely does the majority of the model's memorization and interpolation".</li>
+    <li>The bend changed over time: <b>ReLU</b> (original Transformer, 2017) → <b>GELU</b> (GPT, BERT) → <b>SwiGLU</b> (Llama, Phi-3). The book skips the middle step: "instead of the original Transformer's ReLU … SwiGLU". We draw GELU because GPT-2 uses it.</li>
+  </ul>
+
+  <h4 id="activations">ReLU → GELU → SwiGLU: three bends</h4>
+  <div class="two-col">
+    <div class="stage"><svg id="act-svg" viewBox="0 0 460 280" role="img" aria-label="Three activation curves: ReLU, GELU and SiLU"></svg></div>
+    <div>
+      <div class="btn-row pick" id="act-pick" style="--pick: var(--param)">
+        <button data-act="relu">ReLU · 2017</button>
+        <button data-act="gelu">GELU · GPT-2, BERT</button>
+        <button data-act="silu">SiLU · inside SwiGLU</button>
+      </div>
+      <p class="calc" id="act-read"></p>
+      <div class="btn-row"><button class="primary" id="act-play">▶ Play</button><button id="act-reset">↺ Reset</button></div>
+    </div>
+  </div>
+  <ul>
+    <li><b>ReLU</b>: max(0, z). Negative → exactly 0. A hard corner at 0.</li>
+    <li><b>GELU</b>: z · Φ(z). A smooth ReLU: small negatives leak through a little.</li>
+    <li><b>SwiGLU</b> = <b>Swi</b>sh-<b>G</b>ated <b>L</b>inear <b>U</b>nit. Two up projections instead of one. One goes through SiLU and acts as a <b>gate</b>; the other is the <b>content</b>.
+      Multiply them: each hidden unit's content passes only as far as its gate opens. Dev analogy: a feature flag per hidden unit, computed from the input itself.</li>
+    <li>Three matrices instead of two, so models shrink the middle to keep the size: Phi-3-mini uses 8,192 (≈ 2.67 × d) instead of 4 × d. 3 × 8,192 = 2 × 12,288: the same parameter count.
+      Paper: "GLU Variants Improve Transformer" (2020).</li>
+  </ul>
+
+  <h4 id="ffn-memory">What lives in the feedforward network?</h4>
+  <p>The book's example: give a raw language model <b>"The Shawshank"</b>. It answers <b>"Redemption"</b> (the 1994 film). Nobody stored that pair in a table.
+    The model saw the title many times in training, and the feedforward layers (all of them together) hold what it learned.</p>
+  <div class="card">
+    <div class="btn-row pick" id="rc-pick">
+      <button data-rc="seen">a memorized fact</button>
+      <button data-rc="new">a sentence it never saw</button>
+      <button id="rc-reset">↺ Reset</button>
+    </div>
+    <div class="toks roomy" id="rc-prompt" style="justify-content:center"></div>
+    <div class="recall" id="rc-bars"></div>
+    <p class="status" id="rc-status"></p>
+    <p class="muted small" style="margin:0">Illustrative probabilities for a raw (base) language model. A chat model answers with a full sentence instead: it was also instruction-tuned (<a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#base-instruct">04-04 §4</a>).</p>
+  </div>
+  <div class="callout why">
+    <strong>Not a database</strong>
+    A database returns a row or a miss. A model has no rows. The same weights that <b>memorize</b> "Shawshank → Redemption" also <b>interpolate</b>:
+    they fill the space between the examples they saw. That is how the model <b>generalizes</b>: it does well on inputs that were never in its training data.
+    <br>Dev analogy: a lookup table vs a fitted curve (<a href="../02-classic-ml/02-01-linear-regression.html">02-01</a>). The curve answers for every x, also between the data points.
+    The price: it also answers when it should not. A confident wrong answer is a <b>hallucination</b> (<a href="../06-using-llms/06-05-semantic-search-and-rag.html">06-05</a>).
+  </div>
+
+  <h3 id="block-versions">One block, four generations</h3>
+  <p>The parts stay the same: attention, feedforward, norm, residual. The details moved. The book shows the first and the last column (its figures 3-29 and 3-30).</p>
+  <p class="small"><b>The book's caveat:</b> most ideas of the 2017 Transformer are still in use, unchanged. Newer models are better <b>not only</b> because of the tweaks in this table.
+    Much of the gain comes from <b>larger datasets</b> and a better <b>training process</b>, such as tuned learning rates (<a href="../02-classic-ml/02-03-gradient-descent-deep-dive.html">02-03</a>). Architecture is one lever of several.</p>
+  <div class="table-scroll"><table class="gens">
+    <tr><th></th><th>Original Transformer<br><span class="muted small">2017</span></th><th>GPT-2 small<br><span class="muted small">2019</span></th><th>Phi-3-mini<br><span class="muted small">2024, the book's model</span></th><th>Llama 3 8B<br><span class="muted small">2024</span></th></tr>
+    <tr><td>Blocks × d_model</td><td>6 enc + 6 dec × 512</td><td>12 × 768</td><td>32 × 3,072</td><td>32 × 4,096</td></tr>
+    <tr><td>Where the norm sits</td><td>after the add (post-norm)</td><td>before the sublayer (pre-norm)</td><td>pre-norm</td><td>pre-norm</td></tr>
+    <tr><td>Which norm</td><td>LayerNorm</td><td>LayerNorm</td><td>RMSNorm</td><td>RMSNorm</td></tr>
+    <tr><td>Feedforward bend</td><td>ReLU</td><td>GELU</td><td>SwiGLU (SiLU gate)</td><td>SwiGLU</td></tr>
+    <tr><td>Feedforward width</td><td>2,048 (4 × d)</td><td>3,072 (4 × d)</td><td>8,192 (≈ 2.67 × d, 3 matrices)</td><td>14,336 (3.5 × d, 3 matrices)</td></tr>
+    <tr><td>Positions</td><td>sinusoidal, added at the input</td><td>learned, added at the input</td><td>RoPE, inside attention</td><td>RoPE, inside attention</td></tr>
+    <tr><td>Attention heads</td><td>8, multi-head</td><td>12, multi-head</td><td>32, multi-head (32 K/V heads)</td><td>32 query heads, <b>8 K/V heads</b> (grouped-query)</td></tr>
+    <tr><td>Biases</td><td>yes</td><td>yes</td><td>none</td><td>none</td></tr>
+  </table></div>
+  <p class="small muted"><b>Sources the book names.</b> Pre-norm (it cuts training time): <i>"On layer normalization in the Transformer architecture"</i> (Xiong et al., 2020).
+    RMSNorm (simpler and cheaper than LayerNorm): <i>"Root mean square layer normalization"</i> (Zhang &amp; Sennrich, 2019). SwiGLU: <i>"GLU variants improve Transformer"</i> (Shazeer, 2020). RoPE: RoFormer, <a href="#rope-both">section 3</a>.</p>
+  <p class="muted small"><b>Phi-3-mini in <code>print(model)</code></b> (the tree is explained in <a href="05-03-generating-text.html">05-03 §6</a>): each of the 32 <code>Phi3DecoderLayer</code>s has
+    <code>input_layernorm</code> (RMSNorm) → <code>self_attn</code> with <code>qkv_proj</code> 3,072 → 9,216 (W<sub>Q</sub>, W<sub>K</sub>, W<sub>V</sub> stored as one matrix), a rotary embedding and <code>o_proj</code> (W<sub>O</sub>)
+    → <code>post_attention_layernorm</code> (RMSNorm) → <code>mlp</code> with <code>gate_up_proj</code> 3,072 → 16,384 (W₁ and W₃ side by side: 2 × 8,192), <code>SiLU</code>, and <code>down_proj</code> 8,192 → 3,072 (W₂). Every Linear has <code>bias=False</code>.</p>
+
+  <!-- ─────────────────────────────── 5. The full model -->
+  <h2 id="full-model">5. Stack N blocks → a decoder-only LLM</h2>
+  <p>Every block has the same shape in and out: (T, d_model). So you can stack as many as you like. Add embeddings below and an <b>LM head</b> on top and you have GPT.</p>
+  <div class="card" data-anim style="--stagger:.28s">
+    <div class="btn-row pick" id="lm-pick">
+      <button data-lm="gpt2">GPT-2 small</button>
+      <button data-lm="phi3">Phi-3 mini (the book's model)</button>
+      <button data-lm="llama">Llama-2 7B</button>
+    </div>
+    <div class="llm">
+      <div class="row a" style="--i:0"><div class="box c-data"><b>token IDs</b><span class="toks" style="justify-content:center"><span class="tok-id">464</span><span class="tok-id">9535</span><span class="tok-id">14997</span></span></div><span class="shape">(T)&nbsp;= 3 tokens</span></div>
+      <div class="down a" style="--i:1">▼</div>
+      <div class="row a" style="--i:1"><div class="box c-param"><b>token embeddings</b><small id="lm-emb"></small></div><span class="shape" id="lm-s1"></span></div>
+      <div class="down a" style="--i:2">▼</div>
+      <div class="row a" style="--i:2"><div class="stack"><b id="lm-n"></b><span id="lm-bars" style="display:grid;gap:2px"></span></div><span class="shape" id="lm-s2"></span></div>
+      <div class="down a" style="--i:3">▼</div>
+      <div class="row a" style="--i:3"><div class="box c-neutral"><b>final norm</b></div><span class="shape" id="lm-s3"></span></div>
+      <div class="down a" style="--i:4">▼</div>
+      <div class="row a" style="--i:4"><div class="box c-param"><b>LM head</b><small id="lm-head"></small></div><span class="shape" id="lm-s4"></span></div>
+      <div class="down a" style="--i:5">▼</div>
+      <div class="row a" style="--i:5"><div class="box c-pred"><b>logits</b><small>one score per vocabulary token. The <b style="display:inline">last row</b> predicts the next token (05-03).</small></div><span class="shape" id="lm-s5"></span></div>
+    </div>
+    <p class="status muted" id="lm-status"></p>
+    <div class="btn-row"><button data-replay>↻ Replay</button><button id="lm-reset">↺ Reset</button></div>
+  </div>
+  <ul>
+    <li><b>Tokenizer → stack of Transformer blocks → LM head</b>: the three parts the book names.</li>
+    <li>"Decoder-only" = every block uses the <b>causal mask</b> from 05-01. Tokens only look back.</li>
+    <li>The LM head is one Linear layer: d_model → vocabulary size. Swap it for another head and the same stack classifies text instead.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── 6. Parameter count -->
+  <h2 id="params">6. Count the parameters</h2>
+  <div class="formula wrap" id="pc-formula">
+    <span class="eq"><span data-sym="total">total</span> ≈ <span class="s-param" data-sym="emb">V·d</span></span>
+    <span class="eq cont">+ <span class="s-neutral" data-sym="N">N</span> · (<span class="s-param" data-sym="attn">4·d²</span> + <span class="s-param" data-sym="ff">2·m·d²</span>)</span>
+    <span class="eq cont">+ <span data-sym="head"><span class="s-param">V·d</span> <span class="muted" style="font-size:.7em">(if the LM head is separate)</span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-param">V·d</dt><dd>token embedding table: V vocabulary rows × d = d_model numbers.</dd>
+    <dt class="s-neutral">N</dt><dd>number of blocks (layers).</dd>
+    <dt class="s-param">4·d²</dt><dd>attention: W<sub>Q</sub>, W<sub>K</sub>, W<sub>V</sub>, W<sub>O</sub>, each d × d. The number of heads does not appear.</dd>
+    <dt class="s-param">2·m·d²</dt><dd>feedforward: W₁ is d × m·d, W₂ is m·d × d. m = FF multiplier, usually 4.</dd>
+    <dt>small stuff</dt><dd>biases, norm gains, a learned position table. Under 1% in big models. The calculator adds them.</dd>
+  </dl>
+  <div class="card">
+    <div class="btn-row pick" id="pc-pick" style="--pick: var(--param)">
+      <button data-pc="gpt2">GPT-2 small</button>
+      <button data-pc="phi3">Phi-3 mini</button>
+      <button data-pc="llama">Llama-style ~7B</button>
+      <button id="pc-reset">↺ Reset</button>
+    </div>
+    <div class="controls">
+      <div id="pc-d"></div><div id="pc-n"></div><div id="pc-h"></div><div id="pc-v"></div><div id="pc-m"></div>
+    </div>
+    <div class="checks">
+      <label><input type="checkbox" id="pc-tied"> LM head reuses the embedding table (weight tying)</label>
+      <label><input type="checkbox" id="pc-pos"> learned position table (1,024 rows)</label>
+      <label><input type="checkbox" id="pc-bias"> biases</label>
+    </div>
+    <p class="readout">total ≈ <b class="big-num" id="pc-total"></b> <span id="pc-exact"></span></p>
+    <div class="table-scroll"><table class="nums pc" id="pc-table"></table></div>
+    <p class="status" id="pc-status"></p>
+    <p class="muted small">Approximate. Real models differ in details (some share weights, some add extras).
+      Phi-3 uses SwiGLU (3 feedforward matrices): 3 × 8192 = 8 × 3072, so m = 4 gives the same count. 1 GB = 1024³ bytes.
+      Checked: GPT-2 small = 124,439,808 exactly; Phi-3 mini ≈ 3.82 B; Llama-2 7B is 6.74 B (this gives ≈ 6.70 B).</p>
+  </div>
+  <div class="tryit">
+    <strong>Where do the parameters go?</strong>
+    <ol>
+      <li><b>GPT-2 small</b>: 124 M. The embedding table alone is almost a third.</li>
+      <li>Move <b>heads</b>: the total doesn't move.</li>
+      <li>Double <b>d_model</b>: the blocks grow 4× (d²). Double <b>layers</b>: only 2×.</li>
+      <li><b>Llama-style ~7B</b>: the blocks are 96% of the model. Feedforward is twice the attention.</li>
+    </ol>
+  </div>
+
+  <!-- ─────────────────────────────── 7. Encoder-decoder and cross-attention -->
+  <h2 id="enc-dec">7. The other layout: encoder-decoder and cross-attention</h2>
+  <p>Sections 1–6 built a <b>decoder-only</b> model (GPT). The Transformer did not start that way. It started as a <b>translator</b> with two halves:
+    an <b>encoder</b> that reads the source sentence and a <b>decoder</b> that writes the translation. This section is the book's chapter 1 history, with the pictures.</p>
+
+  <h3 id="rnn">2014 · Two RNNs and one context vector</h3>
+  <p>A <b>recurrent neural network (RNN)</b> reads a sequence <b>one token at a time</b>. It keeps a <b>hidden state</b>: a vector it updates after every token, like a running summary.
+    Two RNNs make a translator. The book's example: "I love llamas" → Dutch "Ik hou van lama's".</p>
+  <div class="card">
+    <div class="rnn" id="rn-view"></div>
+    <div id="rn-stepper"></div>
+  </div>
+  <ul>
+    <li><b>Encoder RNN</b>: reads the source word by word (the inputs can be word2vec vectors, <a href="../04-tokens-and-embeddings/04-02-word-embeddings.html">04-02</a>). Its last hidden state is the <b>context embedding</b>: one vector for the whole sentence.</li>
+    <li><b>Decoder RNN</b>: starts from that one vector and writes the output word by word. Each step is <b>autoregressive</b>: it consumes every word it wrote so far (the loop of <a href="05-03-generating-text.html">05-03</a>).</li>
+    <li><b>Sequential</b>: word 3 needs the state after word 2. Nothing can run in parallel, so training is slow.</li>
+  </ul>
+
+  <h4 id="bottleneck">The bottleneck: one vector for everything</h4>
+  <div class="card">
+    <div class="controls"><div id="bn-len"></div></div>
+    <div class="funnel">
+      <div class="words" id="bn-words"></div>
+      <span class="muted small">▼ the encoder squeezes all of it into ▼</span>
+      <span class="cells c-data" id="bn-vec"></span>
+    </div>
+    <p class="calc" id="bn-calc"></p>
+    <p class="status" id="bn-status"></p>
+    <div class="btn-row"><button class="primary" id="bn-play">▶ Grow the sentence</button><button id="bn-reset">↺ Reset</button></div>
+  </div>
+  <div class="callout why">
+    <strong>Why long sentences suffer</strong>
+    The context vector has a <b>fixed size</b>, whatever the sentence length. 5 words or 50 words: the same number of floats. The book: it is "merely a single embedding representing the entire input".
+    Early words get overwritten as the state is updated again and again. Measured in 2014: translation quality of this design drops quickly as sentences get longer.
+    <br>Dev analogy: summarizing every request of a day into one fixed-size struct, then answering detailed questions from the struct alone.
+  </div>
+
+  <h3 id="rnn-attention">2014 · Attention: let the decoder look back at every input word</h3>
+  <p>The fix (Bahdanau et al., 2014): don't hand over only the last state. Keep the hidden state of <b>every</b> input word.
+    Before writing each output word, the decoder scores all of them and takes a weighted mix. The same two steps as <a href="05-01-attention.html#idea">05-01</a>: relevance scoring, then combining.</p>
+  <div class="card">
+    <div class="btn-row"><span class="muted small">The decoder is about to write:</span><span class="toks" id="ra-pick"></span></div>
+    <div class="two-col">
+      <div>
+        <h4 id="ra-title"></h4>
+        <div class="recall" id="ra-bars"></div>
+        <p class="status" id="ra-status"></p>
+      </div>
+      <div style="text-align:center">
+        <div class="align" id="ra-grid"></div>
+        <p class="muted small">All four output words at once. Row = output word, column = input word. White = weight 1.</p>
+      </div>
+    </div>
+    <div class="btn-row"><button class="primary" id="ra-play">▶ Play</button><button id="ra-reset">↺ Reset</button>
+      <span class="muted small">Hand-made weights that show the idea (the book's figures 1-14 and 1-15).</span></div>
+  </div>
+  <ul>
+    <li>"lama's" is Dutch for "llamas", so the attention between the two is <b>high</b>. Between "lama's" and "I" it is low.</li>
+    <li>The bottleneck is gone: the decoder reads the hidden states of <b>all</b> input words, not one squeezed vector.</li>
+    <li>Still an RNN underneath: still one word at a time, still no parallel training.</li>
+  </ul>
+
+  <h3 id="original-transformer">2017 · The original Transformer: two stacks, no RNN</h3>
+  <p>"Attention Is All You Need" removed the RNN and kept only attention. All tokens of a sequence are processed <b>at the same time</b>, so training runs in parallel.
+    The layout stayed: a stack of <b>encoder blocks</b> and a stack of <b>decoder blocks</b> (6 each in the paper).</p>
+  <div class="two-col">
+    <div class="stage">
+      <svg id="tf-svg" viewBox="0 0 440 372" role="img" aria-label="The 2017 Transformer: an encoder stack on the left, a decoder stack on the right, joined by cross-attention">
+        <g id="tf-enc">
+          <rect class="stackbox" x="14" y="112" width="176" height="188" rx="12"/>
+          <text class="big" x="102" y="134" text-anchor="middle">Encoder × 6</text>
+          <g class="sub c-param"><rect x="30" y="148" width="144" height="44" rx="8"/><text x="102" y="175" text-anchor="middle">feedforward</text></g>
+          <g class="sub c-q"><rect x="30" y="226" width="144" height="56" rx="8"/><text x="102" y="250" text-anchor="middle">self-attention</text><text x="102" y="270" text-anchor="middle">sees both ways</text></g>
+        </g>
+        <g id="tf-dec">
+          <rect class="stackbox" x="250" y="46" width="176" height="254" rx="12"/>
+          <text class="big" x="338" y="68" text-anchor="middle">Decoder × 6</text>
+          <g class="sub c-param"><rect x="266" y="80" width="144" height="40" rx="8"/><text x="338" y="105" text-anchor="middle">feedforward</text></g>
+          <g class="sub c-k" id="tf-cross"><rect x="266" y="142" width="144" height="56" rx="8"/><text x="338" y="166" text-anchor="middle">cross-attention</text><text x="338" y="186" text-anchor="middle">reads the encoder</text></g>
+          <g class="sub c-q"><rect x="266" y="226" width="144" height="56" rx="8"/><text x="338" y="250" text-anchor="middle">self-attention</text><text x="338" y="270" text-anchor="middle">masked: past only</text></g>
+        </g>
+        <path class="wire" id="tf-w-enc" d="M102,112 V92 H222 V170 H266"/>
+        <text x="162" y="84" text-anchor="middle">encoder output → K, V</text>
+        <path class="wire" id="tf-w-out" d="M338,46 V30"/>
+        <text class="mono" id="tf-next" x="338" y="20" text-anchor="middle"></text>
+        <path class="wire dash" id="tf-w-back" d="M400,16 H434 V336 H420"/>
+        <text x="102" y="322" text-anchor="middle">source, all at once</text>
+        <text class="mono" id="tf-src" x="102" y="346" text-anchor="middle">I love llamas</text>
+        <text x="338" y="322" text-anchor="middle">output so far</text>
+        <text class="mono" id="tf-out" x="338" y="346" text-anchor="middle"></text>
+      </svg>
+    </div>
+    <div>
+      <p class="calc" id="tf-calc"></p>
+      <p class="status" id="tf-status"></p>
+      <div class="btn-row"><button class="primary" id="tf-play">▶ Translate</button><button id="tf-step">Step ▶</button><button id="tf-reset">↺ Reset</button></div>
+      <ul class="small">
+        <li><b>Encoder block</b> = self-attention + feedforward. No mask: every source token sees the whole source.</li>
+        <li><b>Decoder block</b> = masked self-attention + <b>cross-attention</b> + feedforward. Three sublayers, each with its norm and residual add (section 4).</li>
+        <li>The encoder runs <b>once</b>. The decoder runs <b>once per output token</b>: generation is still autoregressive.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3 id="cross-attention">Cross-attention: the bridge between the two stacks</h3>
+  <p>Self-attention makes Q, K and V from <b>one</b> sequence. <b>Cross-attention</b> (the book: "encoder-attention") takes the
+    <span class="s-q">queries from the decoder</span> and the <span class="s-k">keys</span> and <span class="s-v">values</span> <b>from the encoder's output</b>.
+    Each output position asks: <i>which source words do I need right now?</i> It is the 2014 RNN attention again, in Transformer form.</p>
+  <div class="card">
+    <div class="btn-row"><span class="muted small">Decoder position (its last written token):</span><span class="toks" id="ca-pick"></span><button id="ca-reset">↺ Reset</button></div>
+    <div class="two-col">
+      <div class="stage"><svg id="ca-svg" viewBox="0 0 480 330" role="img" aria-label="Cross-attention: a query from the decoder token scores the keys of the encoder outputs and mixes their values"></svg></div>
+      <div id="ca-stepper"></div>
+    </div>
+  </div>
+  <div class="formula wrap" id="ca-formula">
+    <span class="eq"><span data-sym="out">CrossAttention(<span class="s-data">Y</span>, <span class="s-data">H</span>)</span></span>
+    <span class="eq cont">= <span data-sym="sm">softmax</span><span class="big">(</span> <span class="frac"><span data-sym="QK"><span class="s-q">Q<sub>dec</sub></span> <span class="s-k">K<sub>enc</sub><sup>T</sup></span></span><span class="s-neutral" data-sym="root">√d<sub>k</sub></span></span> <span class="big">)</span> <span class="s-v" data-sym="V">V<sub>enc</sub></span></span>
+    <span class="eq"><span class="s-q" data-sym="Q">Q<sub>dec</sub></span> = <span class="s-data" data-sym="Y">Y</span> <span class="s-param">W<sub>Q</sub></span></span>
+    <span class="eq"><span class="s-k" data-sym="KV">K<sub>enc</sub></span> = <span class="s-data" data-sym="H">H</span> <span class="s-param">W<sub>K</sub></span></span>
+    <span class="eq"><span class="s-v" data-sym="KV">V<sub>enc</sub></span> = <span class="s-data" data-sym="H">H</span> <span class="s-param">W<sub>V</sub></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">Y</dt><dd>the decoder's token vectors, shape (T<sub>dec</sub>, d): the output written so far.</dd>
+    <dt class="s-data">H</dt><dd>the encoder's output, shape (T<sub>enc</sub>, d): one vector per source token. Computed once, reused at every step.</dd>
+    <dt><span class="s-q">Q<sub>dec</sub></span></dt><dd>queries, one per <b>output</b> position.</dd>
+    <dt><span class="s-k">K<sub>enc</sub></span> <span class="s-v">V<sub>enc</sub></span></dt><dd>keys and values, one per <b>source</b> token.</dd>
+    <dt>weights</dt><dd>shape (T<sub>dec</sub>, T<sub>enc</sub>): <b>not square</b>. No causal mask: the whole source is already there.</dd>
+  </dl>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>Self-attention (encoder)</th><th>Masked self-attention (decoder)</th><th>Cross-attention (decoder)</th></tr>
+    <tr><td><span class="s-q">Q</span> from</td><td>the source</td><td>the output so far</td><td>the output so far</td></tr>
+    <tr><td><span class="s-k">K</span>, <span class="s-v">V</span> from</td><td>the source</td><td>the output so far</td><td><b>the encoder's output</b></td></tr>
+    <tr><td>Mask</td><td>none</td><td>causal</td><td>none</td></tr>
+    <tr><td>Weights shape</td><td>T<sub>enc</sub> × T<sub>enc</sub></td><td>T<sub>dec</sub> × T<sub>dec</sub></td><td>T<sub>dec</sub> × T<sub>enc</sub></td></tr>
+  </table></div>
+
+  <h3 id="families">Three families from one design</h3>
+  <p>In 2018 two teams each kept <b>half</b> of the Transformer.</p>
+  <div class="card">
+    <div class="btn-row pick" id="fm-pick">
+      <button data-fm="dec2017">2017 decoder block</button>
+      <button data-fm="gpt">GPT-1 · decoder-only</button>
+      <button data-fm="bert">BERT · encoder-only</button>
+    </div>
+    <div class="fam" id="fm-view">
+      <div class="c-param" data-part="ff">feedforward<small>each token thinks alone</small></div>
+      <div class="c-k" data-part="cross">cross-attention<small>Q: decoder · K, V: encoder output</small></div>
+      <div class="c-q" data-part="self">self-attention<small id="fm-self"></small></div>
+    </div>
+    <p class="status" id="fm-status"></p>
+    <div class="btn-row"><button class="primary" id="fm-play">▶ Drop the encoder</button><button id="fm-reset">↺ Reset</button></div>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>Family</th><th>Sublayers per block</th><th>Pretraining task</th><th>Models</th><th>Good at</th></tr>
+    <tr><td><b>Encoder-only</b><br><span class="muted small">representation</span></td><td>self-attention (both ways) + FF</td><td>masked language modeling</td><td>BERT, RoBERTa, DistilBERT, DeBERTa</td><td>classify, embed, search (<a href="../06-using-llms/06-01-text-classification.html">06-01</a>)</td></tr>
+    <tr><td><b>Decoder-only</b><br><span class="muted small">generative</span></td><td>masked self-attention + FF</td><td>predict the next token</td><td>GPT-1 … GPT-4, Llama, Phi-3</td><td>generate text; with a prompt, almost any task</td></tr>
+    <tr><td><b>Encoder-decoder</b><br><span class="muted small">sequence-to-sequence, generative</span></td><td>encoder: self-attention + FF<br>decoder: masked self-attention + <b>cross-attention</b> + FF</td><td>original: translation pairs · T5: masked <b>spans</b></td><td>original Transformer, T5, Flan-T5, BART</td><td>text in → text out: translate, summarize, answer</td></tr>
+  </table></div>
+  <div class="callout">
+    <strong>"GPT-1 removes the encoder-attention block"</strong>
+    That is the book's caption for GPT-1 (figure 1-24). Now it can land: with no encoder there is nothing for cross-attention to read. Take it out of the decoder block and
+    <b>masked self-attention + feedforward</b> is left: exactly the block of section 4. The source text and the output share one sequence instead: the prompt.
+  </div>
+
+  <h3 id="t5">Still in use: T5 and Flan-T5</h3>
+  <p>The encoder-decoder layout did not die. <b>T5</b>, the <b>T</b>ext-<b>t</b>o-<b>T</b>ext <b>T</b>ransfer <b>T</b>ransformer (2019), keeps both stacks: 12 encoder + 12 decoder blocks in the base size.
+    The book uses its descendant <b>Flan-T5</b> to classify movie reviews (chapter 4; our <a href="../06-using-llms/06-01-text-classification.html#generative">06-01 §5</a>).</p>
+  <div class="card" data-anim style="--stagger: .5s">
+    <h4 style="margin-top:0">Step 1 · Pretraining: mask <b>spans</b>, not single tokens</h4>
+    <div class="span-row a" style="--i:0"><span>original</span><span class="toks"><span class="tok">Thank</span><span class="tok">you</span><span class="tok">for</span><span class="tok">inviting</span><span class="tok">me</span><span class="tok">to</span><span class="tok">your</span><span class="tok">party</span><span class="tok">last</span><span class="tok">week</span></span></div>
+    <div class="span-row a" style="--i:1"><span>encoder gets</span><span class="toks"><span class="tok">Thank</span><span class="tok">you</span><span class="tok sent">&lt;X&gt;</span><span class="tok">me</span><span class="tok">to</span><span class="tok">your</span><span class="tok">party</span><span class="tok sent">&lt;Y&gt;</span><span class="tok">week</span></span></div>
+    <div class="span-row a" style="--i:2"><span>decoder must write</span><span class="toks"><span class="tok sent">&lt;X&gt;</span><span class="tok">for</span><span class="tok">inviting</span><span class="tok sent">&lt;Y&gt;</span><span class="tok">last</span><span class="tok sent">&lt;Z&gt;</span></span></div>
+    <p class="muted small a" style="--i:3; margin:6px 0 0">BERT hides one token and predicts it in place. T5 hides <b>runs</b> of tokens (one or several) behind one placeholder each, and the decoder <b>generates</b> what is missing.
+      In the real tokenizer the placeholders are <code>&lt;extra_id_0&gt;</code>, <code>&lt;extra_id_1&gt;</code>, … (the example is from the T5 paper).</p>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+  <div class="card">
+    <h4 style="margin-top:0">Step 2 · Fine-tuning: every task becomes text in → text out</h4>
+    <div class="table-scroll"><table>
+      <tr><th>Task</th><th>Input text</th><th>Output text</th></tr>
+      <tr><td>translation</td><td><code>translate English to German: That is good.</code></td><td><code>Das ist gut.</code></td></tr>
+      <tr><td>grammar check</td><td><code>cola sentence: The course is jumping well.</code></td><td><code>not acceptable</code></td></tr>
+      <tr><td>summarization</td><td><code>summarize: state authorities dispatched emergency crews tuesday to …</code></td><td><code>six people hospitalized after a storm …</code></td></tr>
+      <tr><td>sentiment (the book, ch 4)</td><td><code>Is the following sentence positive or negative? A wonderful film.</code></td><td><code>positive</code></td></tr>
+    </table></div>
+    <ul class="small">
+      <li>One model, one loss, many tasks <b>trained at the same time</b>. The task is named in the input text. No task-specific head.</li>
+      <li><b>Flan-T5</b> ("Scaling Instruction-Finetuned Language Models", 2022) extended this to <b>more than 1,000 tasks</b>, phrased as instructions like the ones you give a GPT model.</li>
+      <li>Sizes: <code>flan-t5-small</code> (≈ 77 M parameters) · <code>base</code> (≈ 248 M) · <code>large</code> (≈ 783 M) · <code>xl</code> (≈ 2.9 B) · <code>xxl</code> (≈ 11 B). The book uses <b>small</b> "to speed things up".</li>
+      <li><b>BART</b> (2019) is the other well-known encoder-decoder: trained to repair corrupted text, popular for summarization. Not in the book.</li>
+    </ul>
+  </div>
+  <div class="callout warn" id="t2t-version">
+    <strong>The book …; today: the <code>text2text-generation</code> pipeline is gone</strong>
+    The first four lines below are the book's 2024 code. They run on <b>transformers 4.x</b>. <b>transformers 5 removed that task name</b>
+    (<code>KeyError: The task text2text-generation has been removed</code>). The model is unchanged: load it with <code>AutoTokenizer</code> + <code>AutoModelForSeq2SeqLM</code> and call <code>generate</code>,
+    as in the second half of the box. The full replacement code is in <a href="../06-using-llms/06-01-text-classification.html#t2t-gone">06-01</a>.
+  </div>
+  <pre><code><span class="k-dim"># The book (ch 4), transformers 4.x only: encoder-decoder models load through their own pipeline task</span>
+from transformers import pipeline
+pipe = pipeline("text2text-generation", model="google/flan-t5-small", device="cuda:0")
+pipe("Is the following sentence positive or negative? A wonderful film.")
+<span class="k-dim"># → [{'generated_text': 'positive'}]</span>
+
+<span class="k-dim"># Works on transformers 4 and 5: load the two parts yourself. Also: where this section lives in the model object</span>
+from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
+tok = AutoTokenizer.from_pretrained("google/flan-t5-small")
+model = AutoModelForSeq2SeqLM.from_pretrained("google/flan-t5-small")
+ids = tok("Is the following sentence positive or negative? A wonderful film.", return_tensors="pt").input_ids
+model.encoder.block[0].layer   <span class="k-dim"># [T5LayerSelfAttention, T5LayerFF]</span>
+model.decoder.block[0].layer   <span class="k-dim"># [T5LayerSelfAttention, <b>T5LayerCrossAttention</b>, T5LayerFF]</span>
+H = model.encoder(input_ids=ids).last_hidden_state   <span class="k-dim"># [1, T_enc, 512]: computed once</span>
+out = model.generate(ids, max_new_tokens=5)          <span class="k-dim"># the decoder loop; every step reads H through cross-attention</span>
+tok.decode(out[0], skip_special_tokens=True)         <span class="k-dim"># → 'positive' (what the pipeline returned as generated_text)</span></code></pre>
+  <p class="muted small"><code>"text2text-generation"</code> meant "this model has an encoder and a decoder". Decoder-only models use <code>"text-generation"</code> (<a href="05-03-generating-text.html">05-03 §6</a>).
+    <code>AutoModelForSeq2SeqLM</code> is the matching Auto class (seq2seq = sequence-to-sequence). The layer names above were checked on a T5 built from its config; the weights were not downloaded here.</p>
+
+  <!-- ─────────────────────────────── 8. Beyond text -->
+  <h2 id="beyond">8. The same block, outside language</h2>
+  <p>New tweaks appear all the time, and the block is not tied to text. Anything you can cut into a sequence of tokens fits. The book closes chapter 3 with these pointers.</p>
+  <div class="beyond">
+    <div class="box c-data"><b>Vision</b><small>Cut an image into patches (say 16 × 16 pixels). Each patch = one token. The rest is this lesson.<br><i>"Transformers in Vision: A Survey", "A Survey on Vision Transformer"</i></small></div>
+    <div class="box c-pred"><b>Robotics</b><small>Camera frames and instructions in, robot <b>actions as tokens</b> out.<br><i>"Open X-Embodiment: Robotic Learning Datasets and RT-X Models"</i></small></div>
+    <div class="box c-param"><b>Time series</b><small>Slices of a signal (metrics, prices, sensor data) = tokens. Predict the next slice.<br><i>"Transformers in Time Series: A Survey"</i></small></div>
+    <div class="box c-neutral"><b>The architecture itself</b><small>The main directions of all the variants in one place.<br><i>"A Survey of Transformers"</i></small></div>
+  </div>
+
+  <div class="callout book">
+    <strong>Hands-On Large Language Models, Chapter 3</strong>
+    Alammar &amp; Grootendorst, <i>"Looking Inside Large Language Models"</i>. This lesson = "Inside the Transformer Block" (the feedforward neural network, the attention layer, attention heads)
+    and "Recent Improvements to the Transformer Architecture": multi-query and grouped-query attention, the Transformer block (pre-normalization, RMSNorm, SwiGLU), positional embeddings (RoPE).
+    "The feedforward neural network at a glance" (The Shawshank → Redemption, "not simply a large database") is in section 4; packing is in section 3; "Other Architectural Experiments and Improvements" is section 8.
+    Sparse / local attention and Flash Attention are in <a href="05-01-attention.html#sparse">05-01 §9</a>.
+    <b>Section 7 is Chapter 1</b>: "Encoding and Decoding Context with Attention" (RNNs, the context embedding, attention in 2014), "Attention Is All You Need" (the two stacks, the decoder's extra attention layer),
+    "Generative Models: Decoder-Only Models" (GPT-1), plus the T5 part of <b>Chapter 4</b> ("Using the Text-to-Text Transfer Transformer").
+    <b>Sources the book names</b> are listed where they are used: MQA and GQA (section 2), RoFormer (section 3), pre-norm, RMSNorm and GLU variants (section 4), the packing papers (section 3), the surveys (section 8);
+    for ch 1, <i>"Neural machine translation by jointly learning to align and translate"</i> (Bahdanau et al., 2014) and <i>"Attention is all you need"</i> (Vaswani et al., 2017).
+    Further reading by the book's first author: <a href="https://jalammar.github.io/illustrated-transformer/"><i>The Illustrated Transformer</i></a>.
+    <b>Version note:</b> the book's <code>text2text-generation</code> pipeline was removed in transformers 5 (<a href="#t2t-version">section 7</a>).
+    Where this page differs from the book: the attention weights in section 7 and the probabilities in section 4 are hand-made to show the idea; the Phi-3, Llama 3 and T5 numbers come from the models' configs and papers; BART and the KV-cache size formula are additions.
+    <a href="https://github.com/HandsOnLLM/Hands-On-Large-Language-Models">Chapter notebooks</a>
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Multi-head attention</b>: h heads in parallel, each with its own W<sub>Q</sub>, W<sub>K</sub>, W<sub>V</sub> on a slice d_head = d_model / h. Concat → W<sub>O</sub>. Same cost as one big head.</li>
+      <li><b>Grouped-query attention</b>: groups of heads share K and V → a smaller KV cache. Multi-query = one shared K/V.</li>
+      <li>Attention alone ignores <b>order</b>. Fixes: absolute positional embeddings added at the input (learned or sinusoidal), or <b>RoPE</b>: rotate q and k by position inside attention, so the score depends on distance.</li>
+      <li><b>Transformer block</b> (pre-norm): x ← x + MultiHead(Norm(x)), then x ← x + FF(Norm(x)).</li>
+      <li><b>Residual stream</b>: a shared bus. Sublayers read a copy and add a delta.</li>
+      <li><b>Feedforward</b>: Linear → GELU → Linear, 4× wider in the middle, per token. Most of the parameters.</li>
+      <li><b>Decoder-only LLM</b>: token embeddings (+ positions) → N blocks → final norm → LM head → logits over the vocabulary.</li>
+      <li>Parameters ≈ V·d + N·(4d² + 2·m·d²). GPT-2 small ≈ 124 M.</li>
+      <li>The feedforward layers hold most of what the model <b>memorized</b> ("The Shawshank" → "Redemption"), and they <b>interpolate</b>: a model is not a database.</li>
+      <li>Bend lineage: ReLU (2017) → GELU (GPT-2) → <b>SwiGLU</b> (a SiLU gate × a second projection; Llama, Phi-3).</li>
+      <li><b>Encoder-decoder</b> (2017 original, T5, Flan-T5): the encoder reads the source once; the decoder writes token by token and reads the encoder through <b>cross-attention</b>: Q from the decoder, K and V from the encoder output.</li>
+      <li>RNN encoder-decoders (2014) squeezed the source into <b>one context vector</b>: a bottleneck for long sentences. Attention fixed that; the Transformer then dropped the RNN.</li>
+      <li><b>GPT</b> = the decoder without cross-attention. <b>BERT</b> = the encoder alone.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/05-02_transformer_block.py</code></strong>
+    You split a vector into heads, code multi-head attention, LayerNorm, RMSNorm, the feedforward network and a full pre-norm block in NumPy,
+    check your attention against <code>torch.nn.MultiheadAttention</code>, and count GPT-2 small's parameters to the last digit.
+    Part 8: <b>cross-attention</b> (Q from one sequence, K and V from another; weights (h, T<sub>dec</sub>, T<sub>enc</sub>)) and the three-sublayer decoder block.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="05-01-attention.html"><small>◀ Previous</small>05-01 · Attention</a>
+    <a class="next" href="05-03-generating-text.html"><small>Next ▶</small>05-03 · Generating text</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, fmt, num, svg, tween, vecGrid, player, pressOne, slider, smoothstep, chip, rng } = AiLab;
+  const softmax = (scores) => { const top = Math.max(...scores), e = scores.map((s) => Math.exp(s - top)), sum = e.reduce((a, b) => a + b, 0); return e.map((v) => v / sum); };
+  const cells = (values, digits = 2) => values.map((v) => `<i>${fmt(v, digits)}</i>`).join("");
+  const big = (n) => Math.round(n).toLocaleString("en-US");
+  const LIVE = {};      /* live numbers of the page's widgets, for the formula explainers */
+  const short = (n) => (n >= 1e9 ? `${fmt(n / 1e9, 2)} B` : n >= 1e6 ? `${fmt(n / 1e6, 1)} M` : n >= 1e3 ? `${fmt(n / 1e3, 1)} K` : `${n}`);
+
+  /* ── 1. Four heads on one sentence ── */
+  {
+    const TOK = ["the", "pod", "crashed", "because", "it", "ran", "out", "of", "memory", "."], T = TOK.length;
+    const HEADS = [
+      { name: "Head 1 · the previous token", score: (i, j) => (j === i - 1 ? 3.2 : j === i ? 0.6 : 0) },
+      { name: "Head 2 · the subject", score: (i, j) => (j === 1 && i >= 2 ? ([2, 4, 5].includes(i) ? 3.6 : 1.6) : j === i ? 1 : 0) },
+      { name: "Head 3 · the same phrase", score: (i, j) => (i >= 6 && i <= 8 && j >= 5 && j < i ? 2.6 : j === i ? 1.2 : 0) },
+      { name: "Head 4 · end-of-sentence summary", score: (i, j) => (i === 9 ? ([1, 2, 8].includes(j) ? 2.4 : 0) : j === 0 ? 2.2 : j === i ? 0.8 : 0) },
+    ];
+    /* causal attention weights: row i = softmax over the keys j ≤ i */
+    for (const head of HEADS) head.W = TOK.map((_, i) => softmax(TOK.slice(0, i + 1).map((__, j) => head.score(i, j))));
+    /* toy values (2 numbers per token per head) and a toy W_O (8 × 8) */
+    const random = rng(52);
+    const VAL = HEADS.map(() => TOK.map(() => [random.normal(), random.normal()]));
+    const WO = Array.from({ length: 8 }, () => Array.from({ length: 8 }, () => random.normal() * 0.4));
+    const CELL = 24, LEFT = 74, TOP = 62, SIZE = LEFT + T * CELL + 6;
+    let picked = 4;
+
+    $("mh-heads").innerHTML = HEADS.map((head, h) => `<div class="head"><h4>${head.name}</h4><p id="mh-note${h}"></p>
+      <svg id="mh-svg${h}" viewBox="0 0 ${SIZE} ${TOP + T * CELL + 6}" role="img" aria-label="${head.name}: attention weights"></svg></div>`).join("");
+    const views = HEADS.map((head, h) => {
+      const root = $(`mh-svg${h}`), rowLabels = [];
+      TOK.forEach((word, j) => {
+        svg("text", { class: "hm-lab", transform: `translate(${LEFT + j * CELL + CELL / 2 + 4} ${TOP - 6}) rotate(-55)` }, root).textContent = word;
+      });
+      TOK.forEach((word, i) => {
+        const label = svg("text", { class: "hm-lab", x: LEFT - 6, y: TOP + i * CELL + CELL / 2 + 4, "text-anchor": "end" }, root);
+        label.textContent = word; rowLabels.push(label);
+        for (let j = 0; j < T; j += 1) {
+          const at = { x: LEFT + j * CELL + 1, y: TOP + i * CELL + 1, width: CELL - 2, height: CELL - 2, rx: 3 };
+          if (j > i) { svg("rect", { ...at, class: "hm-mask" }, root); continue; }
+          svg("rect", { ...at, style: `fill: color-mix(in srgb, var(--heat1) ${(head.W[i][j] * 100).toFixed(1)}%, var(--heat0))` }, root);
+        }
+        svg("rect", { class: "hm-row", "data-i": i, x: 0, y: TOP + i * CELL, width: SIZE, height: CELL }, root);
+      });
+      const ring = svg("rect", { class: "hm-sel", x: LEFT - 1, width: T * CELL + 2, height: CELL, rx: 4 }, root);
+      root.addEventListener("click", (event) => { const row = event.target.closest("[data-i]"); if (!row) return; play.stop(); picked = Number(row.dataset.i); draw(); });
+      return { ring, rowLabels };
+    });
+
+    function draw() {
+      $("mh-pick").innerHTML = TOK.map((word, i) => chip(word, `pickable tk${i % 6}${i === picked ? " role-q" : ""}`).replace("<span ", `<span data-i="${i}" `)).join("");
+      setText("mh-word", TOK[picked]);
+      const outs = [];
+      HEADS.forEach((head, h) => {
+        views[h].ring.setAttribute("y", TOP + picked * CELL);
+        views[h].rowLabels.forEach((label, i) => label.classList.toggle("on", i === picked));
+        const row = head.W[picked], best = row.indexOf(Math.max(...row));
+        setHtml(`mh-note${h}`, `<span class="s-q">${TOK[picked]}</span> looks most at <b>${TOK[best]}</b> (${fmt(row[best], 2)})`);
+        outs.push([0, 1].map((d) => row.reduce((sum, w, j) => sum + w * VAL[h][j][d], 0)));
+      });
+      const concat = outs.flat(), mixed = WO.map((line) => line.reduce((sum, w, j) => sum + w * concat[j], 0));
+      setHtml("mh-concat",
+        `<div class="vrow"><span>4 head outputs</span><span>${outs.map((o, h) => `<span class="cells tight c-v" title="head ${h + 1}">${cells(o)}</span>`).join(" &nbsp;")}</span></div>` +
+        `<div class="vrow"><span>concat</span><span class="cells tight c-v">${cells(concat)}</span></div>` +
+        `<div class="vrow"><span>· <span class="s-param">W<sub>O</sub></span> →</span><span class="cells tight c-pred">${cells(mixed)}</span></div>` +
+        `<div class="vrow"><span>shapes</span><span>4 × (d_head = 2) → concat (d_model = 8) → W<sub>O</sub> (8 × 8) → (d_model = 8)</span></div>`);
+    }
+    const step = () => { picked = (picked + 1) % T; draw(); return picked < T - 1; };
+    const play = player($("mh-play"), "▶ Play", step, 1100);
+    $("mh-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } picked = -1; play.start(); });
+    $("mh-pick").addEventListener("click", (event) => { const el = event.target.closest("[data-i]"); if (!el) return; play.stop(); picked = Number(el.dataset.i); draw(); });
+    $("mh-reset").addEventListener("click", () => { play.stop(); picked = 4; draw(); });
+    draw();
+  }
+
+  /* ── 1b. Shapes: d_model split into h heads ── */
+  {
+    const DS = [96, 192, 384, 768, 1536, 3072], HS = [1, 2, 4, 6, 8, 12, 16, 32];
+    function draw() {
+      const d = DS[dSlider.value], h = HS[hSlider.value], dh = d / h;
+      $("sh-slices").innerHTML = Array.from({ length: h }, (_, i) => `<i>${h <= 6 ? `head ${i + 1}` : i + 1}</i>`).join("");
+      $("sh-table").innerHTML = `<tr><th>what</th><th>shape</th><th>with these numbers</th></tr>` + [
+        ["<span class='s-data'>X</span> in", "(T, d_model)", `(T, ${d})`],
+        ["per head: <span class='s-q'>Q</span>, <span class='s-k'>K</span>, <span class='s-v'>V</span>", "(T, d_head)", `(T, ${dh})   d_head = ${d} / ${h} = ${dh}`],
+        ["per head: attention weights", "(T, T)", "(T, T)"],
+        ["per head: output", "(T, d_head)", `(T, ${dh})`],
+        ["concat of all heads", "(T, h · d_head)", `(T, ${h} · ${dh}) = (T, ${d})`],
+        ["after <span class='s-param'>W<sub>O</sub></span>", "(T, d_model)", `(T, ${d})`],
+      ].map((row) => `<tr><td>${row[0]}</td><td>${row[1]}</td><td>${row[2]}</td></tr>`).join("");
+      setText("sh-status", `Parameters: 4 · d_model² = ${big(4 * d * d)}, for any h.`);
+    }
+    const dSlider = slider($("sh-d"), { label: "d_model", min: 0, max: DS.length - 1, step: 1, value: 3, format: (i) => String(DS[i]), onInput: draw });
+    const hSlider = slider($("sh-h"), { symbol: "h", label: "heads", min: 0, max: HS.length - 1, step: 1, value: 5, format: (i) => String(HS[i]), onInput: draw });
+    $("sh-reset").addEventListener("click", () => { dSlider.reset(); hSlider.reset(); draw(); });
+    draw();
+  }
+
+  /* ── 2. Multi-head / grouped-query / multi-query ── */
+  {
+    const KINDS = { mha: { groups: 8, text: "Multi-head: 8 query heads, 8 K/V heads. KV cache: 8 / 8 = 100%." },
+      gqa: { groups: 2, text: "Grouped-query: 8 query heads, 2 K/V heads (groups of 4). KV cache: 2 / 8 = 25%." },
+      mqa: { groups: 1, text: "Multi-query: 8 query heads, 1 K/V head. KV cache: 1 / 8 = 12.5%." } };
+    function draw(kind) {
+      const { groups, text } = KINDS[kind], per = 8 / groups;
+      $("gq-view").innerHTML = Array.from({ length: groups }, (_, g) =>
+        `<div class="gq-group"><div class="gq-q">${Array.from({ length: per }, (__, i) => `<i class="c-q">Q${g * per + i + 1}</i>`).join("")}</div>
+         <div class="gq-kv"><i class="c-k">K${groups > 1 ? g + 1 : ""}</i><i class="c-v">V${groups > 1 ? g + 1 : ""}</i></div></div>`).join("");
+      const status = $("gq-status"); status.textContent = text; status.className = `status ${kind === "mha" ? "muted" : "good"}`;
+      pressOne($("gq-pick"), "data-gq", kind);
+    }
+    $("gq-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-gq]"); if (button) draw(button.dataset.gq); });
+    $("gq-reset").addEventListener("click", () => draw("mha"));
+    draw("mha");
+  }
+
+  /* ── 3a. Shuffle: attention without positions is blind to order ── */
+  {
+    const WORDS = ["dog", "bites", "man", "today"];
+    const SCORE = { dog: 1.6, bites: 0.9, man: 1.4, today: 0.2 };
+    const VALUE = { dog: [1, 0, 0.2], bites: [0, 1, 0], man: [0.9, 0.1, 0.3], today: [0, 0.2, 1] };
+    const SLOT_BONUS = 0.6;       /* with positions on: later slots score higher */
+    let order, positions = false;
+    function compute(sequence) {
+      const w = softmax(sequence.map((word, slot) => SCORE[word] + (positions ? SLOT_BONUS * slot : 0)));
+      return { w, out: [0, 1, 2].map((d) => sequence.reduce((sum, word, j) => sum + w[j] * VALUE[word][d], 0)) };
+    }
+    function draw() {
+      const now = compute(order), base = compute(WORDS);
+      $("po-view").innerHTML = order.map((word, slot) => `<div><small>${fmt(now.w[slot], 2)}</small><span class="col"><i style="height:${now.w[slot] * 100}%"></i></span>
+        ${chip(word, `tk${WORDS.indexOf(word)}`)}<small>slot ${slot}</small></div>`).join("");
+      $("po-out").innerHTML = cells(now.out);
+      const moved = order.some((word, i) => word !== WORDS[i]), same = now.out.every((v, i) => Math.abs(v - base.out[i]) < 1e-9);
+      const status = $("po-status");
+      status.className = `status ${!moved ? "muted" : same ? "bad" : "good"}`;
+      status.textContent = !moved ? `"${WORDS.join(" ")}": the starting order.`
+        : same ? `"${order.join(" ")}" gives exactly the same output as "${WORDS.join(" ")}". The model can't tell them apart.`
+        : `"${order.join(" ")}" now gives a different output than "${WORDS.join(" ")}". Order is visible.`;
+      const button = $("po-pos"); button.textContent = `positions: ${positions ? "on" : "off"}`; button.setAttribute("aria-pressed", positions);
+    }
+    $("po-shuffle").addEventListener("click", () => {
+      const before = order.join(" ");
+      do { order = AiLab.shuffled(WORDS.length, Math.random).map((i) => WORDS[i]); } while (order.join(" ") === before);
+      draw();
+    });
+    $("po-swap").addEventListener("click", () => { order = order.map((word) => (word === "dog" ? "man" : word === "man" ? "dog" : word)); draw(); });
+    $("po-pos").addEventListener("click", () => { positions = !positions; draw(); });
+    $("po-reset").addEventListener("click", () => { order = [...WORDS]; positions = false; draw(); });
+    order = [...WORDS]; draw();
+  }
+
+  /* ── 3b. Sinusoidal position patterns ── */
+  {
+    const canvas = $("pe-canvas"), ctx = canvas.getContext("2d"), POS = 32, DIM = 12, CW = canvas.width / POS, CH = canvas.height / DIM;
+    const pe = (pos, i) => { const angle = pos / Math.pow(10000, (2 * Math.floor(i / 2)) / DIM); return i % 2 === 0 ? Math.sin(angle) : Math.cos(angle); };
+    function draw() {
+      const at = posSlider.value;
+      for (let p = 0; p < POS; p += 1) for (let i = 0; i < DIM; i += 1) {
+        const t = (pe(p, i) + 1) / 2;
+        ctx.fillStyle = `rgb(${Math.round(10 + 78 * t)},${Math.round(14 + 152 * t)},${Math.round(18 + 237 * t)})`;
+        ctx.fillRect(p * CW, i * CH, CW - 1, CH - 1);
+      }
+      ctx.strokeStyle = "#e6edf3"; ctx.lineWidth = 2.5; ctx.strokeRect(at * CW - 0.5, 1, CW, canvas.height - 2);
+      setHtml("pe-read", `position ${at} → <span class="cells tight c-data">${cells(Array.from({ length: 6 }, (_, i) => pe(at, i)))}</span> … no two positions share a pattern.`);
+    }
+    const posSlider = slider($("pe-pos"), { label: "position", min: 0, max: POS - 1, step: 1, value: 5, format: (v) => String(v), onInput: draw });
+    $("pe-reset").addEventListener("click", () => { posSlider.reset(); draw(); });
+    draw();
+  }
+
+  /* ── 3c. RoPE: rotate q and k by their positions ── */
+  {
+    const grid = vecGrid($("ro-svg"), { xMin: -2.5, xMax: 2.5, yMin: -2.5, yMax: 2.5, unit: 56, pad: 14 });
+    const DEG = Math.PI / 180, THETA = 20, Q = { len: 2, angle: 10 }, K = { len: 1.6, angle: 40 };
+    const ghostQ = grid.arrow("c-q ghost"), ghostK = grid.arrow("c-k ghost"), arrowQ = grid.arrow("c-q"), arrowK = grid.arrow("c-k");
+    const tip = (vector, turn) => [vector.len * Math.cos((vector.angle + turn) * DEG), vector.len * Math.sin((vector.angle + turn) * DEG)];
+    function draw() {
+      const m = mSlider.value, n = nSlider.value;
+      const q0 = tip(Q, 0), k0 = tip(K, 0), q = tip(Q, m * THETA), k = tip(K, n * THETA);
+      ghostQ.set(0, 0, q0[0], q0[1]); ghostK.set(0, 0, k0[0], k0[1]);
+      arrowQ.set(0, 0, q[0], q[1], "q"); arrowK.set(0, 0, k[0], k[1], "k");
+      const between = K.angle - Q.angle + (n - m) * THETA, score = Q.len * K.len * Math.cos(between * DEG);
+      setHtml("ro-read", `<span class="s-q">q</span> turned by m·θ = ${m * THETA}°<br><span class="s-k">k</span> turned by n·θ = ${n * THETA}°<br>` +
+        `distance m − n = <b>${num(m - n, 0)}</b><br>angle between = ${num(between, 0)}°<br>score q · k = <b>${fmt(score, 2)}</b>`);
+      const status = $("ro-status");
+      status.className = "status muted";
+      status.textContent = m === n ? "Same slot: the score is the pure content match (φ = 30°)." : `The score only knows the distance ${num(m - n, 0)}. Slide both: it stays ${fmt(score, 2)}.`;
+      if (LIVE.roEx) LIVE.roEx.refresh();
+    }
+    LIVE.ro = () => ({ m: mSlider.value, n: nSlider.value });
+    const mSlider = slider($("ro-m"), { symbol: "m", label: "position of the query token", min: 0, max: 8, step: 1, value: 3, format: (v) => String(v), onInput: () => { play.stop(); draw(); } });
+    const nSlider = slider($("ro-n"), { symbol: "n", label: "position of the key token", min: 0, max: 8, step: 1, value: 1, format: (v) => String(v), onInput: () => { play.stop(); draw(); } });
+    /* slide both tokens one slot at a time; wrap back when one reaches the end */
+    const step = () => {
+      const m = mSlider.value, n = nSlider.value, back = Math.min(m, n);
+      if (Math.max(m, n) >= 8) { mSlider.set(m - back); nSlider.set(n - back); draw(); return false; }
+      mSlider.set(m + 1); nSlider.set(n + 1); draw(); return true;
+    };
+    const play = player($("ro-play"), "▶ Slide both", step, 550);
+    $("ro-play").addEventListener("click", () => { if (play.running) play.stop(); else play.start(); });
+    $("ro-reset").addEventListener("click", () => { play.stop(); mSlider.reset(); nSlider.reset(); draw(); });
+    draw();
+  }
+
+  /* ── 4. The block, step by step ── */
+  {
+    const X = [1, -2, 0.5, 3], DA = [0.4, 0.3, -0.2, -0.5], DF = [-0.1, 0.6, 0.2, 0.1];
+    const rmsNorm = (x) => { const rms = Math.sqrt(x.reduce((sum, v) => sum + v * v, 0) / x.length); return x.map((v) => v / rms); };
+    const add = (a, b) => a.map((v, i) => v + b[i]);
+    const X1 = add(X, DA), X2 = add(X1, DF);
+    const row = (label, values, cls) => `<div class="vrow"><span>${label}</span><span class="cells tight ${cls}">${cells(values)}</span></div>`;
+    const PATHS = ["M120,30 V90", "M120,90 H250", "M330,108 V140", "M330,200 V250 H132", "M120,262 V300 H250", "M330,318 V350", "M330,410 V460 H132", "M120,472 V550"];
+    const steps = [
+      { title: "x arrives on the bus", html: `One vector per token rides the <span class="s-data">residual stream</span>. Here: one token, 4 numbers (toy).` + row("x", X, "c-data") },
+      { title: "Norm reads a copy", html: `The bus is untouched. The copy is rescaled so its typical size is 1 (RMSNorm).` + row("x (bus)", X, "c-data") + row("Norm(x)", rmsNorm(X), "c-neutral") },
+      { title: "Multi-head attention", html: `The only place where tokens exchange information. Out comes a <b>delta</b> for this token (toy numbers).` + row("delta", DA, "c-data") },
+      { title: "Add it back (residual)", html: `x ← x + delta. The old information stays; attention's finding is added on top.` + row("x", X, "c-data") + row("+ delta", DA, "c-data") + row("= x", X1, "c-data") },
+      { title: "Norm reads a copy again", html: row("x (bus)", X1, "c-data") + row("Norm(x)", rmsNorm(X1), "c-neutral") },
+      { title: "Feedforward", html: `Linear → GELU → Linear on this token alone. It turns "what I gathered" into "what that means". Out comes another delta.` + row("delta", DF, "c-data") },
+      { title: "Add it back (residual)", html: row("x", X1, "c-data") + row("+ delta", DF, "c-data") + row("= x", X2, "c-data") },
+      { title: "x leaves for the next block", html: `Same shape as it came in. The next block reads this bus and adds its own two deltas.` + row("x in", X, "c-data") + row("x out", X2, "c-data") },
+    ];
+    const parts = [...$("blk-svg").querySelectorAll("[data-on]")], path = $("blk-path"), packet = $("blk-packet");
+    let cancel = () => {};
+    AiLab.stepper($("blk-stepper"), steps, (step, index) => {
+      cancel();
+      parts.forEach((part) => part.classList.toggle("on", part.dataset.on.split(" ").includes(String(index))));
+      path.setAttribute("d", PATHS[index]);
+      const length = path.getTotalLength();
+      cancel = tween(900, (t) => { const p = path.getPointAtLength(length * t); packet.setAttribute("cx", p.x.toFixed(1)); packet.setAttribute("cy", p.y.toFixed(1)); },
+        () => {}, { ease: smoothstep });
+    });
+  }
+
+  /* ── 4b. LayerNorm vs RMSNorm ── */
+  {
+    const BASE = [1, -2, 0.5, 3];
+    let kind = "layer";
+    function draw() {
+      const x = BASE.map((v) => v * scale.value + shift.value), n = x.length;
+      const mean = x.reduce((a, b) => a + b, 0) / n, std = Math.sqrt(x.reduce((sum, v) => sum + (v - mean) ** 2, 0) / n), rms = Math.sqrt(x.reduce((sum, v) => sum + v * v, 0) / n);
+      const out = kind === "layer" ? x.map((v) => (v - mean) / std) : x.map((v) => v / rms);
+      $("nm-in").innerHTML = cells(x); $("nm-out").innerHTML = cells(out);
+      setText("nm-name", kind === "layer" ? "LayerNorm(x)" : "RMSNorm(x)");
+      const status = $("nm-status"); status.className = "status muted";
+      status.textContent = kind === "layer" ? `μ = ${fmt(mean, 2)}, σ = ${fmt(std, 2)}. Scale or shift the input: the output never moves.`
+        : `RMS = ${fmt(rms, 2)}. Scale: the output never moves. Shift: it does (RMSNorm does not subtract the mean).`;
+      pressOne($("nm-pick"), "data-nm", kind);
+    }
+    const scale = slider($("nm-scale"), { label: "scale the input ×", min: 0.2, max: 10, step: 0.1, value: 1, format: (v) => fmt(v, 1), onInput: draw });
+    const shift = slider($("nm-shift"), { label: "shift the input +", min: -5, max: 5, step: 0.5, value: 0, format: (v) => fmt(v, 1), onInput: draw });
+    $("nm-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-nm]"); if (!button) return; kind = button.dataset.nm; draw(); });
+    $("nm-reset").addEventListener("click", () => { kind = "layer"; scale.reset(); shift.reset(); draw(); });
+    draw();
+  }
+
+  /* ── 5. The full decoder-only model ── */
+  {
+    const MODELS = {
+      gpt2: { name: "GPT-2 small", n: 12, d: 768, v: 50257, tied: true, pos: "+ a learned position table (1,024 × 768), added here", note: "GPT-2 small (2019): 12 blocks, 12 heads, LayerNorm, GELU, learned positions." },
+      phi3: { name: "Phi-3 mini", n: 32, d: 3072, v: 32064, pos: "no position table: RoPE inside every attention layer", note: "Phi-3 mini (2024): 32 blocks, 32 heads, RMSNorm, RoPE. The model the book loads in chapter 3." },
+      llama: { name: "Llama-2 7B", n: 32, d: 4096, v: 32000, pos: "no position table: RoPE inside every attention layer", note: "Llama-2 7B (2023): 32 blocks, 32 heads, RMSNorm, RoPE, SwiGLU. No grouped-query attention at this size: Llama 2 (70B) and Llama 3 have it." },
+    };
+    function draw(key) {
+      const m = MODELS[key], d = big(m.d), v = big(m.v);
+      setHtml("lm-emb", `table ${v} × ${d}. One row per token ID.<br>${m.pos}`);
+      setText("lm-n", `${m.n} × Transformer block`);
+      $("lm-bars").innerHTML = Array.from({ length: m.n }, () => "<i></i>").join("");
+      setHtml("lm-head", `Linear: ${d} → ${v}${m.tied ? " (shares the embedding table)" : ""}`);
+      for (const id of ["lm-s1", "lm-s2", "lm-s3"]) setText(id, `(T, ${d})`);
+      setText("lm-s4", `(T, ${d}) → (T, ${v})`); setText("lm-s5", `(T, ${v})`);
+      setText("lm-status", m.note);
+      pressOne($("lm-pick"), "data-lm", key);
+    }
+    $("lm-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-lm]"); if (button) draw(button.dataset.lm); });
+    $("lm-reset").addEventListener("click", () => draw("gpt2"));
+    draw("gpt2");
+  }
+
+  /* ── 6. Parameter calculator ── */
+  {
+    const CTX = 1024;
+    const PRESETS = {
+      gpt2: { d: 768, n: 12, h: 12, v: 50257, m: 4, tied: true, pos: true, bias: true },
+      phi3: { d: 3072, n: 32, h: 32, v: 32064, m: 4, tied: false, pos: false, bias: false },
+      llama: { d: 4096, n: 32, h: 32, v: 32000, m: 4, tied: false, pos: false, bias: false },
+    };
+    function count() {
+      const d = dS.value, n = nS.value, v = vS.value, m = mS.value, bias = $("pc-bias").checked, wide = Math.round(m * d);
+      const perNorm = bias ? 2 * d : d;                               /* gain (+ bias) */
+      return [
+        ["token embeddings", "V · d", v * d],
+        ["position table", `${big(CTX)} · d`, $("pc-pos").checked ? CTX * d : 0],
+        [`attention × ${n}`, "N · 4d²", n * (4 * d * d + (bias ? 4 * d : 0))],
+        [`feedforward × ${n}`, "N · 2·m·d²", n * (2 * wide * d + (bias ? wide + d : 0))],
+        ["norms", "(2N + 1) · d", (2 * n + 1) * perNorm],
+        ["LM head", "V · d", $("pc-tied").checked ? 0 : v * d],
+      ];
+    }
+    function draw() {
+      const rows = count(), total = rows.reduce((sum, row) => sum + row[2], 0), d = dS.value, h = hS.value;
+      setText("pc-total", short(total)); setText("pc-exact", `= ${big(total)} parameters`);
+      $("pc-table").innerHTML = `<tr><th>part</th><th>formula</th><th class="r">parameters</th><th>share</th></tr>` +
+        rows.map((row) => `<tr><td>${row[0]}</td><td>${row[1]}</td><td class="r">${row[2] ? big(row[2]) : (row[0] === "LM head" ? "0 (shared)" : "0")}</td>
+          <td><span class="bar" style="width:${(row[2] / total) * 70}%"></span> ${fmt((row[2] / total) * 100, 1)}%</td></tr>`).join("");
+      const status = $("pc-status"), whole = d % h === 0;
+      status.className = `status ${whole ? "muted" : "bad"}`;
+      status.textContent = whole ? `d_head = ${d} / ${h} = ${d / h}. Changing the heads re-slices d_model; the total stays the same. At 16-bit, the weights need ≈ ${fmt((total * 2) / 2 ** 30, 2)} GB.`
+        : `d_model must divide by the number of heads: ${d} / ${h} is not a whole number.`;
+      const match = Object.keys(PRESETS).find((key) => { const p = PRESETS[key];
+        return p.d === d && p.n === nS.value && p.h === h && p.v === vS.value && p.m === mS.value && p.tied === $("pc-tied").checked && p.pos === $("pc-pos").checked && p.bias === $("pc-bias").checked; });
+      pressOne($("pc-pick"), "data-pc", match || "");
+    }
+    const whole = (v) => big(v);
+    const dS = slider($("pc-d"), { symbol: "d", label: "d_model", min: 64, max: 8192, step: 64, value: 768, format: whole, onInput: draw });
+    const nS = slider($("pc-n"), { symbol: "N", label: "layers (blocks)", min: 1, max: 96, step: 1, value: 12, format: whole, onInput: draw });
+    const hS = slider($("pc-h"), { symbol: "h", label: "heads", min: 1, max: 64, step: 1, value: 12, format: whole, onInput: draw });
+    const vS = slider($("pc-v"), { symbol: "V", label: "vocabulary size", min: 1000, max: 200000, step: 1, value: 50257, format: whole, onInput: draw });
+    const mS = slider($("pc-m"), { symbol: "m", label: "FF multiplier", min: 1, max: 8, step: 0.5, value: 4, format: (v) => `${num(v, 1)}×`, onInput: draw });
+    function load(key) {
+      const p = PRESETS[key];
+      dS.set(p.d); nS.set(p.n); hS.set(p.h); vS.set(p.v); mS.set(p.m);
+      $("pc-tied").checked = p.tied; $("pc-pos").checked = p.pos; $("pc-bias").checked = p.bias;
+      draw();
+    }
+    $("pc-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-pc]"); if (button) load(button.dataset.pc); });
+    for (const id of ["pc-tied", "pc-pos", "pc-bias"]) $(id).addEventListener("change", draw);
+    $("pc-reset").addEventListener("click", () => load("gpt2"));
+    load("gpt2");
+  }
+
+  /* ── 3a′. Packing short documents into one context ── */
+  {
+    const LEN = [9, 5, 7, 3, 6, 10, 4, 3], CTX = 24, TOTAL = LEN.reduce((a, b) => a + b, 0), HOT = 2;
+    let packed = 0;
+    function layout() {
+      const list = [];
+      for (let d = 0; d < packed; d += 1) {
+        let ctx = list.find((c) => c.used + LEN[d] <= CTX);
+        if (!ctx) { ctx = { used: 0, docs: [] }; list.push(ctx); }
+        ctx.docs.push(d); ctx.used += LEN[d];
+      }
+      for (let d = packed; d < LEN.length; d += 1) list.push({ used: LEN[d], docs: [d] });
+      return list;
+    }
+    function draw() {
+      const list = layout(), done = packed === LEN.length, slots = list.length * CTX, pad = slots - TOTAL;
+      $("pk-view").innerHTML = list.map((ctx, k) => `<div class="pk-row"><span>context ${k + 1}</span><div class="pk-ctx">${
+        ctx.docs.map((d) => Array.from({ length: LEN[d] }, (_, i) => `<i class="${i === 0 ? "first" : ""}${done && d === HOT ? " hot" : ""}" style="--tk: var(--tk${d % 6})"></i>`).join("")).join("")
+        }${Array.from({ length: CTX - ctx.used }, () => `<i class="pad"></i>`).join("")}</div></div>`).join("");
+      setHtml("pk-calc", `${list.length} context${list.length === 1 ? "" : "s"} × ${CTX} = ${slots} slots · real tokens ${TOTAL} · padding <b>${pad}</b> (${fmt((pad / slots) * 100, 0)}%)`);
+      const status = $("pk-status");
+      status.className = `status ${done ? "good" : packed === 0 ? "bad" : "slow"}`;
+      status.textContent = done ? "Packed: 2 contexts instead of 8, almost no padding. But the outlined document now starts at slot 14, not 0."
+        : packed === 0 ? "One document per context: three quarters of every batch is padding. Wasted compute."
+        : `${packed} of ${LEN.length} documents packed …`;
+      pressOne($("pk-pick"), "data-pk", done ? "pack" : packed === 0 ? "pad" : "");
+    }
+    const step = () => { if (packed >= LEN.length) return false; packed += 1; draw(); return packed < LEN.length; };
+    const play = player($("pk-play"), "▶ Pack them", step, 550);
+    $("pk-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (packed >= LEN.length) packed = 0; draw(); play.start(); });
+    $("pk-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-pk]"); if (!button) return; play.stop(); packed = button.dataset.pk === "pack" ? LEN.length : 0; draw(); });
+    $("pk-reset").addEventListener("click", () => { play.stop(); packed = 0; draw(); });
+    draw();
+  }
+
+  /* ── 4c. Three activation curves ── */
+  const erf = (x) => { const t = 1 / (1 + 0.3275911 * Math.abs(x)), y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return x >= 0 ? y : -y; };
+  const ACT = {
+    relu: { name: "ReLU", f: (z) => Math.max(0, z), note: "Negative in → exactly 0 out. A hard corner at 0." },
+    gelu: { name: "GELU", f: (z) => z * 0.5 * (1 + erf(z / Math.SQRT2)), note: "Smooth. Small negatives leak through a little, big negatives → 0." },
+    silu: { name: "SiLU", f: (z) => z / (1 + Math.exp(-z)), note: "z · σ(z). Almost GELU's shape, a bit wider dip. SwiGLU uses it as the gate." },
+  };
+  {
+    const chart = AiLab.plot($("act-svg"), { xMin: -4, xMax: 4, yMin: -1, yMax: 4, xTicks: [-4, -2, 0, 2, 4], yTicks: [-1, 0, 1, 2, 3, 4], xLabel: "z in", yLabel: "out" });
+    const KEYS = Object.keys(ACT), lines = {};
+    for (const key of KEYS) {
+      const points = []; for (let z = -4; z <= 4.001; z += 0.1) points.push(`${chart.x(z).toFixed(1)},${chart.y(ACT[key].f(z)).toFixed(1)}`);
+      lines[key] = svg("polyline", { class: "act-line", points: points.join(" ") }, chart.layer);
+    }
+    let kind = "gelu";
+    function draw() {
+      for (const key of KEYS) lines[key].classList.toggle("on", key === kind);
+      chart.layer.appendChild(lines[kind]);
+      const a = ACT[kind];
+      setHtml("act-read", `<b>${a.name}</b><br>${a.name}(−3) = ${fmt(a.f(-3), 3)}<br>${a.name}(−1) = ${fmt(a.f(-1), 3)}<br>${a.name}(0) = ${fmt(a.f(0), 3)}<br>${a.name}(2) = ${fmt(a.f(2), 3)}<br><span class="muted small">${a.note}</span>`);
+      pressOne($("act-pick"), "data-act", kind);
+    }
+    const step = () => { const at = KEYS.indexOf(kind); if (at >= KEYS.length - 1) return false; kind = KEYS[at + 1]; draw(); return at + 1 < KEYS.length - 1; };
+    const play = player($("act-play"), "▶ Play", step, 1300);
+    $("act-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } kind = "relu"; draw(); play.start(); });
+    $("act-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-act]"); if (!button) return; play.stop(); kind = button.dataset.act; draw(); });
+    $("act-reset").addEventListener("click", () => { play.stop(); kind = "gelu"; draw(); });
+    draw();
+  }
+
+  /* ── 4d. Memorized fact vs never-seen sentence ── */
+  {
+    const CASES = {
+      seen: { prompt: ["The", "Shawshank"], bars: [["Redemption", 0.93], ["prison", 0.03], ["was", 0.01], ["all others", 0.03]], kind: "good",
+        text: "Memorized: the title was in the training text many times. The weights store it; no table does." },
+      new: { prompt: ["My", "cat", "Zorblat", "knocked", "the", "mug", "off", "the"], bars: [["table", 0.41], ["counter", 0.22], ["shelf", 0.14], ["desk", 0.09], ["all others", 0.14]], kind: "muted",
+        text: "This sentence was never in any training text. A database would return nothing. The model generalizes from millions of similar sentences." },
+    };
+    function draw(key) {
+      const item = CASES[key];
+      setHtml("rc-prompt", item.prompt.map((word, i) => chip(word, `tk${i % 6}`)).join("") + chip("?", "ghost"));
+      setHtml("rc-bars", item.bars.map(([word, p]) => `<div><span>${word}</span><span class="track"><i style="width:${p * 100}%"></i></span><b>${fmt(p, 2)}</b></div>`).join(""));
+      const status = $("rc-status"); status.className = `status ${item.kind}`; status.textContent = item.text;
+      pressOne($("rc-pick"), "data-rc", key);
+    }
+    $("rc-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-rc]"); if (button) draw(button.dataset.rc); });
+    $("rc-reset").addEventListener("click", () => draw("seen"));
+    draw("seen");
+  }
+
+  /* ── 7. Encoder-decoder: shared toy data ("I love llamas" → "Ik hou van lama's", the book's example) ── */
+  const SRC = ["I", "love", "llamas"], OUT = ["Ik", "hou", "van", "lama's"], DEC_IN = ["<s>", "Ik", "hou", "van"];
+  const CA_SCORES = [[3.1, 0.7, 0], [0, 2.4, 0.6], [0, 2.5, 1.9], [0, 0.8, 3.4]];      /* hand-made: row = output position, column = source token */
+  const CA_W = CA_SCORES.map(softmax);
+  const heat = (w) => `color-mix(in srgb, var(--heat1) ${(Math.min(1, Math.max(0, w)) * 100).toFixed(1)}%, var(--heat0))`, ink = (w) => (w > 0.45 ? "#0d1117" : "#e6edf3");
+
+  /* ── 7a. Two RNNs ── */
+  {
+    const EMB = [[0.9, 0.1, 0.2, 0.4], [0.2, 0.9, 0.5, 0.1], [0.3, 0.4, 0.9, 0.8]];
+    const H = []; EMB.forEach((e, t) => H.push(e.map((v, i) => 0.5 * v + 0.5 * (t ? H[t - 1][i] : 0))));
+    const hs = (values) => `<span class="hs">${values.map((v) => `<i style="--a:${Math.round(v * 100)}"></i>`).join("")}</span>`;
+    function draw(index) {
+      const cls = (from, at) => (index < from ? " wait" : index === at ? " now" : "");
+      $("rn-view").innerHTML = `<div class="rnn-tag">encoder RNN · reads one word at a time</div>
+        <div class="rnn-line">${SRC.map((word, t) => `<div class="rnn-cell${cls(t + 1, t + 1)}">${chip(word, `tk${t}`)}<small>state h<sub>${t + 1}</sub></small>${hs(H[t])}</div>`).join(`<span class="rnn-arrow">→</span>`)}</div>
+        <div class="rnn-line"><div class="rnn-cell rnn-ctx${cls(3, 4)}"><small>context embedding = h<sub>3</sub></small>${hs(H[2])}<small>one vector for the whole sentence</small></div></div>
+        <div class="rnn-tag">decoder RNN · writes one word at a time</div>
+        <div class="rnn-line">${OUT.map((word, t) => `<div class="rnn-cell${cls(5 + t, 5 + t)}">${chip(word, `tk${t + 3}`)}<small>${t ? `after “${OUT[t - 1]}”` : "from the context"}</small></div>`).join(`<span class="rnn-arrow">→</span>`)}</div>`;
+    }
+    AiLab.stepper($("rn-stepper"), [
+      { title: "Start", html: `Source: "I love llamas". Each word comes in as a vector (word2vec can provide them). Nothing is read yet.` },
+      { title: "Read “I”", html: `The encoder updates its hidden state: h<sub>1</sub>. Four numbers here; a real RNN uses hundreds.` },
+      { title: "Read “love”", html: `h<sub>2</sub> = f(h<sub>1</sub>, “love”). The old state is <b>mixed</b> with the new word. “I” is already fainter.` },
+      { title: "Read “llamas”", html: `h<sub>3</sub>. The whole sentence now lives in this one vector.` },
+      { title: "Hand over the context embedding", html: `Only h<sub>3</sub> goes to the decoder. h<sub>1</sub> and h<sub>2</sub> are thrown away. This is the <b>bottleneck</b>.` },
+      { title: "Write “Ik”", html: `The decoder starts from the context embedding and writes the first Dutch word.` },
+      { title: "Write “hou”", html: `It consumes its own previous output “Ik”, updates its state, writes the next word. <b>Autoregressive</b>.` },
+      { title: "Write “van”", html: `Again: previous words in, one word out. (“hou van” = “love”.)` },
+      { title: "Write “lama's”", html: `Done. Everything the decoder knew about “llamas” had to pass through that one vector.` },
+    ], (step, index) => draw(index));
+  }
+
+  /* ── 7b. The bottleneck ── */
+  {
+    const SIZE = 1000;
+    function draw() {
+      const n = len.value;
+      $("bn-words").innerHTML = Array.from({ length: n }, () => "<i></i>").join("");
+      $("bn-vec").innerHTML = `<i>0.21</i><i>−0.73</i><i>…</i><i>0.05</i>`;
+      setHtml("bn-calc", `${n} words → 1 vector of ${SIZE.toLocaleString("en-US")} numbers → <b>${fmt(SIZE / n, 0)}</b> numbers per word`);
+      const status = $("bn-status");
+      status.className = `status ${n <= 10 ? "good" : n <= 30 ? "slow" : "bad"}`;
+      status.textContent = n <= 10 ? "A short sentence fits." : n <= 30 ? "Getting tight: the first words have been overwritten many times." : "Too much for one vector. Details from the start of the sentence are lost.";
+    }
+    const len = slider($("bn-len"), { label: "sentence length (words)", min: 3, max: 60, step: 1, value: 3, format: (v) => String(v), onInput: () => { play.stop(); draw(); } });
+    const step = () => { if (len.value >= 60) return false; len.set(Math.min(60, len.value + 3)); draw(); return len.value < 60; };
+    const play = player($("bn-play"), "▶ Grow the sentence", step, 160);
+    $("bn-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } len.set(3); draw(); play.start(); });
+    $("bn-reset").addEventListener("click", () => { play.stop(); len.reset(); draw(); });
+    draw();
+  }
+
+  /* ── 7c. Attention on top of the RNN ── */
+  {
+    const NOTE = ["“Ik” = “I”: almost all weight on the first input word.", "“hou” starts “hou van” = “love”.", "“van” still belongs to “love”, and already looks ahead to “llamas”.",
+      "“lama's” = “llamas”: the attention between the two is high, as in the book's figure."];
+    let picked = 3;
+    function draw() {
+      $("ra-pick").innerHTML = OUT.map((word, i) => chip(word, `pickable tk${(i + 3) % 6}${i === picked ? " role-q" : ""}`).replace("<span ", `<span data-i="${i}" `)).join("");
+      setHtml("ra-title", `Weights of <span class="s-q">${OUT[picked]}</span> over the input hidden states`);
+      setHtml("ra-bars", SRC.map((word, j) => `<div><span>h(${word})</span><span class="track"><i style="width:${CA_W[picked][j] * 100}%; background:${heat(0.35 + 0.65 * CA_W[picked][j])}"></i></span><b>${fmt(CA_W[picked][j], 2)}</b></div>`).join(""));
+      setHtml("ra-grid", `<span></span>${SRC.map((word) => `<span class="h">${word}</span>`).join("")}` + OUT.map((word, i) =>
+        `<span>${word}</span>${SRC.map((_, j) => `<i class="${i === picked ? "row" : ""}" style="background:${heat(CA_W[i][j])}; color:${ink(CA_W[i][j])}">${fmt(CA_W[i][j], 2)}</i>`).join("")}`).join(""));
+      const status = $("ra-status"); status.className = "status muted"; status.textContent = NOTE[picked];
+    }
+    const step = () => { picked = (picked + 1) % OUT.length; draw(); return picked < OUT.length - 1; };
+    const play = player($("ra-play"), "▶ Play", step, 1300);
+    $("ra-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } picked = -1; play.start(); });
+    $("ra-pick").addEventListener("click", (event) => { const el = event.target.closest("[data-i]"); if (!el) return; play.stop(); picked = Number(el.dataset.i); draw(); });
+    $("ra-reset").addEventListener("click", () => { play.stop(); picked = 3; draw(); });
+    draw();
+  }
+
+  /* ── 7d. The 2017 Transformer: encoder once, decoder once per token ── */
+  {
+    const WRITE = [...OUT, "</s>"], LAST = 2 + WRITE.length;
+    let phase = 0;
+    function draw() {
+      const k = phase - 3, decoding = phase >= 3;
+      $("tf-enc").classList.toggle("on", phase === 1);
+      $("tf-dec").classList.toggle("on", decoding);
+      $("tf-w-enc").classList.toggle("on", phase >= 2);
+      $("tf-w-out").classList.toggle("on", decoding);
+      $("tf-w-back").classList.toggle("on", decoding && k < WRITE.length - 1);
+      setText("tf-out", decoding ? ["<s>", ...WRITE.slice(0, k)].join(" ") : "");
+      setText("tf-next", decoding ? `→ ${WRITE[k]}` : "");
+      setHtml("tf-calc", `encoder runs: <b>${phase >= 1 ? 1 : 0}</b> · decoder runs: <b>${decoding ? k + 1 : 0}</b>`);
+      const status = $("tf-status");
+      status.className = `status ${phase === LAST ? "good" : "muted"}`;
+      status.textContent = phase === 0 ? "Press Translate." : phase === 1 ? "The encoder reads all 3 source tokens at the same time: 6 blocks of self-attention + feedforward."
+        : phase === 2 ? "Its output: one vector per source token. Every decoder block gets it, as keys and values for cross-attention."
+        : phase === LAST ? "The decoder writes </s> (end of sequence). Encoder: 1 run. Decoder: 5 runs."
+        : `Decoder run ${k + 1}: look at the output so far (masked self-attention), look at the source (cross-attention), think (feedforward) → “${WRITE[k]}”. It is fed back in.`;
+      $("tf-step").disabled = phase >= LAST;
+    }
+    const step = () => { if (phase >= LAST) return false; phase += 1; draw(); return phase < LAST; };
+    const play = player($("tf-play"), "▶ Translate", step, 1400);
+    $("tf-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (phase >= LAST) phase = 0; draw(); play.start(); });
+    $("tf-step").addEventListener("click", () => { play.stop(); step(); });
+    $("tf-reset").addEventListener("click", () => { play.stop(); phase = 0; draw(); });
+    draw();
+  }
+
+  /* ── 7e. Cross-attention, animated: Q from the decoder, K and V from the encoder ── */
+  {
+    const root = $("ca-svg"), CX = [90, 240, 390], BY = 62, QX = 88, ZX = 398, LOW = 250;
+    const text = (x, y, value, cls = "", anchor = "middle") => { const node = svg("text", { x, y, class: cls, "text-anchor": anchor }, root); node.textContent = value; return node; };
+    text(240, 16, "encoder output H: one vector per source token", "dim");
+    const beams = CX.map((cx) => svg("line", { class: "beam", x1: QX, y1: LOW, x2: cx - 28, y2: BY + 38 }, root));
+    const flows = CX.map((cx) => svg("line", { class: "flowv", x1: cx + 28, y1: BY + 38, x2: ZX, y2: LOW }, root));
+    const keys = [], values = [], labels = [];
+    CX.forEach((cx, i) => {
+      text(cx, 46, SRC[i]);
+      const k = svg("g", { class: "c-k" }, root); svg("rect", { class: "bx", x: cx - 54, y: BY, width: 52, height: 38, rx: 7 }, k); svg("text", { class: "lab", x: cx - 28, y: BY + 25, "text-anchor": "middle" }, k).textContent = "k";
+      const v = svg("g", { class: "c-v" }, root); svg("rect", { class: "bx", x: cx + 2, y: BY, width: 52, height: 38, rx: 7 }, v); svg("text", { class: "lab", x: cx + 28, y: BY + 25, "text-anchor": "middle" }, v).textContent = "v";
+      keys.push(k); values.push(v); labels.push(text(cx - 28, BY + 58, "", "dim"));
+    });
+    const q = svg("g", { class: "c-q" }, root); svg("rect", { class: "bx", x: QX - 30, y: LOW, width: 60, height: 38, rx: 7 }, q); svg("text", { class: "lab", x: QX, y: LOW + 25, "text-anchor": "middle" }, q).textContent = "q";
+    const z = svg("g", { class: "c-pred" }, root); svg("rect", { class: "bx", x: ZX - 44, y: LOW, width: 88, height: 38, rx: 7 }, z); const zText = svg("text", { class: "lab", x: ZX, y: LOW + 25, "text-anchor": "middle" }, z);
+    const who = text(QX, LOW + 62, ""), what = text(ZX, LOW + 62, "", "dim");
+    let pos = 3, at = 0;
+    function draw() {
+      const w = CA_W[pos];
+      $("ca-pick").innerHTML = DEC_IN.map((word, i) => chip(word, `pickable tk${(i + 2) % 6}${i === pos ? " role-q" : ""}`).replace("<span ", `<span data-i="${i}" `)).join("");
+      keys.forEach((node) => node.classList.toggle("off", at < 1));
+      values.forEach((node) => node.classList.toggle("off", at < 3));
+      beams.forEach((line, i) => { line.setAttribute("stroke-width", (1 + 13 * w[i]).toFixed(1)); line.style.opacity = at >= 2 ? (0.25 + 0.75 * w[i]).toFixed(2) : 0; });
+      flows.forEach((line, i) => { line.setAttribute("stroke-width", (1 + 9 * w[i]).toFixed(1)); line.style.opacity = at >= 3 ? (0.3 + 0.7 * w[i]).toFixed(2) : 0; });
+      labels.forEach((node, i) => { node.textContent = at >= 2 ? fmt(w[i], 2) : ""; });
+      z.classList.toggle("off", at < 3);
+      zText.textContent = "Σ w·v";
+      who.textContent = `decoder: “${DEC_IN[pos]}”`;
+      what.textContent = at >= 4 ? `next word: ${OUT[pos]}` : "";
+    }
+    AiLab.stepper($("ca-stepper"), [
+      { title: "1 · The decoder token makes a query", html: `The decoder has written up to this token. Its vector × W<sub>Q</sub> = a <span class="s-q">query</span>: “which source words do I need for the <b>next</b> word?”` },
+      { title: "2 · Every source token offers a key", html: `The encoder's output × W<sub>K</sub> = one <span class="s-k">key</span> per source token. These come from the <b>other</b> stack.` },
+      { title: "3 · Score and softmax", html: `q · k for each source token, ÷ √d<sub>k</sub>, softmax. Line thickness = weight. The three weights add up to 1.` },
+      { title: "4 · Mix the source's values", html: `The encoder's output × W<sub>V</sub> = <span class="s-v">values</span>. The weights mix them into one vector: <span class="s-pred">Σ w·v</span>.` },
+      { title: "5 · Add it to the decoder's stream", html: `That vector is added to the decoder token's residual stream (section 4). The token now carries what it needs from the source to predict the next word.` },
+    ], (step, index) => { at = index; draw(); });
+    $("ca-pick").addEventListener("click", (event) => { const el = event.target.closest("[data-i]"); if (!el) return; pos = Number(el.dataset.i); draw(); });
+    $("ca-reset").addEventListener("click", () => { pos = 3; draw(); });
+    draw();
+  }
+
+  /* ── 7f. One design, three families ── */
+  {
+    const TEXT = {
+      dec2017: ["muted", "The 2017 decoder block: three sublayers. Cross-attention reads the encoder."],
+      gpt: ["good", "GPT-1 (2018): no encoder, so cross-attention has nothing to read. It is removed. Left: masked self-attention + feedforward."],
+      bert: ["good", "BERT (2018): the encoder alone. No decoder, no cross-attention, and no mask: every token sees both ways."],
+    };
+    let timer = 0;
+    function draw(kind) {
+      $("fm-view").querySelector('[data-part="cross"]').classList.toggle("gone", kind !== "dec2017");
+      setText("fm-self", kind === "bert" ? "both ways: no mask" : "masked: past only");
+      const status = $("fm-status"); status.className = `status ${TEXT[kind][0]}`; status.textContent = TEXT[kind][1];
+      pressOne($("fm-pick"), "data-fm", kind);
+    }
+    $("fm-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-fm]"); if (!button) return; clearTimeout(timer); draw(button.dataset.fm); });
+    $("fm-play").addEventListener("click", () => { clearTimeout(timer); draw("dec2017"); timer = setTimeout(() => draw("gpt"), 1100); });
+    $("fm-reset").addEventListener("click", () => { clearTimeout(timer); draw("dec2017"); });
+    draw("dec2017");
+  }
+
+  /* ══ FORMULA EXPLAINERS ══ */
+  /* A page-local explainer figure from one draw function (pattern: headFigure in 05-03).
+     def = { order: [stage names], draw(c) → html, calc(c) → text, values(set) → tokens, results(set, changed) → [...] }   c = { stage, at, set } */
+  function htmlFigure(def) {
+    return function (stageEl, f, ui) {
+      let set = null, stage = def.order[0], glow = [], timer = 0, pending = null;
+      const ctx = () => ({ stage, at: Math.max(0, def.order.indexOf(stage)), set: set || {} });
+      function draw() {
+        stageEl.innerHTML = `<div class="xfig${glow.length ? " ex-dim" : ""}">${def.draw(ctx())}</div>`;
+        stageEl.querySelectorAll("[data-fig]").forEach((node) => node.classList.toggle("ex-glow", node.dataset.fig.split(" ").some((name) => glow.includes(name))));
+        ui.calc.innerHTML = def.calc ? def.calc(ctx()) : "";
+      }
+      const finish = (value) => { clearTimeout(timer); if (pending) { const resolve = pending; pending = null; resolve(value); } };
+      return {
+        go(step, animate) { finish(false); stage = step.stage || def.order[0]; draw(); return animate ? new Promise((resolve) => { pending = resolve; timer = setTimeout(() => finish(true), 800); }) : Promise.resolve(true); },
+        stop() { finish(false); }, refresh: draw,
+        highlight(layers) { glow = layers; draw(); },
+        apply(change) { set = change; draw(); },
+        values: () => (def.values ? def.values(set || {}) : {}),
+        results: () => (def.results ? def.results(set || {}, set !== null) : []),
+      };
+    };
+  }
+  const sp = (kind, text) => `<span class="s-${kind}">${text}</span>`;
+  const row = (label, body, fig, fresh) => `<div class="vrow" data-fig="${fig}"${fresh ? " data-new" : ""}><span>${label}</span><span>${body}</span></div>`;
+  const cellRow = (values, cls, marks = []) => `<span class="cells tight ${cls}">${values.map((v, i) => `<i class="${marks[i] || ""}">${typeof v === "number" ? fmt(v, 2) : v}</i>`).join("")}</span>`;
+  /* one signed bar per number, zero in the middle */
+  const signedBars = (label, values, max, color, fig, fresh) => `<div class="sbars" style="--n: ${values.length}" data-fig="${fig}"${fresh ? " data-new" : ""}><span>${label}</span>${values.map((v) => {
+    const half = Math.min(50, (Math.abs(v) / max) * 50);
+    return `<div class="sb" style="--c: var(--${color})"><i style="left:${v >= 0 ? 50 : 50 - half}%; width:${half}%"></i><b>${fmt(v, values.length > 4 ? 1 : 2)}</b></div>`;
+  }).join("")}</div>`;
+  const M01 = "../01-math-toolkit/", M03 = "../03-neural-networks/";
+  const BASE_X = [1, -2, 0.5, 3];
+  const stats = (x) => { const n = x.length, mean = x.reduce((a, b) => a + b, 0) / n; return { mean, std: Math.sqrt(x.reduce((s, v) => s + (v - mean) ** 2, 0) / n), rms: Math.sqrt(x.reduce((s, v) => s + v * v, 0) / n) }; };
+
+  /* 1 · MultiHead = Concat(heads) · W_O */
+  {
+    const XROW = [0.5, -1.2, 0.3, 0.9, -0.6, 1.1, 0.2, -0.4], CAT = [0.8, -0.3, 1.2, 0.5, -0.4, 0.9, 0.1, -0.7], D = 8;
+    const WO = Array.from({ length: D }, (_, i) => Array.from({ length: D }, (__, j) => 0.45 * Math.sin(1.7 * i + 0.9 * j + 0.5) + (i === j ? 0.5 : 0)));
+    function calc(set) {
+      const h = set.h || 4, dh = D / h;
+      const cat = CAT.map((v, i) => (set.zero !== undefined && Math.floor(i / dh) === set.zero ? 0 : v));
+      const out = set.noWO ? cat.slice() : WO[0].map((_, j) => cat.reduce((sum, v, i) => sum + v * WO[i][j], 0));
+      return { h, dh, cat, out };
+    }
+    const base = calc({});
+    const heads = (c, filled) => Array.from({ length: c.h }, (_, k) => `<span class="hd" title="head ${k + 1}">${cellRow(filled ? c.cat.slice(k * c.dh, (k + 1) * c.dh) : Array(c.dh).fill("?"), "c-v")}</span>`).join("");
+    const fig = htmlFigure({
+      order: ["split", "heads", "concat", "mix"],
+      draw({ at, set }) {
+        const c = calc(set), changed = c.out.map((v, j) => (Math.abs(v - base.out[j]) > 1e-9 ? "chg" : ""));
+        return row(`${sp("data", "x")} of “it”`, cellRow(XROW, "c-data"), "x") +
+          row(`${c.h} head${c.h === 1 ? "" : "s"} × ${c.dh}`, heads(c, at >= 1), "head proj", at === 1) +
+          (at >= 2 ? row("concat", cellRow(c.cat, "c-v"), "concat", at === 2) : "") +
+          (at >= 3 ? row(set.noWO ? "no W<sub>O</sub>" : `· ${sp("param", "W<sub>O</sub>")}`, cellRow(c.out, "c-pred", changed), "WO out", true) : "") +
+          `<small>Toy: d_model = 8. Each dashed box = one head's output for this token.</small>`;
+      },
+      calc({ at, set }) { const c = calc(set); return [`each head projects 8 numbers down to d_head = ${c.dh}`, `${c.h} separate attention runs, ${c.dh} number${c.dh === 1 ? "" : "s"} each`, `${c.h} × ${c.dh} = 8 numbers again`, set.noWO ? "the heads stay in their own slots" : "one 8 × 8 matrix mixes all slots"][at]; },
+      values(set) { const c = calc(set); return { h: c.h, dh: c.dh, o1: c.out[0], "o1.before": base.out[0], changed: c.out.filter((v, j) => Math.abs(v - base.out[j]) > 1e-9).length, "#digits": { h: 0, dh: 0, changed: 0 } }; },
+    });
+    AiLab.explain($("mh-formula"), {
+      says: `Run attention <b>h times in parallel</b>, each time with its own small projections. Glue the h small results side by side, then mix them with one more matrix.`,
+      readAloud: [
+        [{ say: "head i", key: "head" }, "equals", { say: "attention of", key: "att" }, { say: "X W Q i, X W K i, X W V i", key: "proj" }],
+        [{ say: "multi-head of X", key: "out" }, "equals", { say: "concat of head 1 to head h", key: "concat" }, "times", { say: "W O", key: "WO" }],
+      ],
+      symbols: [
+        { symbol: `head<sub>i</sub>`, name: "head number i", say: "head i", key: "head", means: "The output of one attention run. Shape (T, d_head).", example: "i = 1 … h. GPT-2 small: 12 heads of 64 numbers." },
+        { symbol: sp("param", "W<sub>Q</sub><sup>i</sup>"), name: "head i's query projection", say: "W Q i", key: "proj", means: "The superscript i is a name tag (“of head i”), <b>not</b> a power.", example: "d_model → d_head. Each head has its own." },
+        { symbol: sp("neutral", "h"), name: "number of heads", say: "h", key: "h", means: "A setting you pick. Must divide d_model.", example: "d_head = d_model / h." },
+        { symbol: "Concat", name: "concatenate", say: "concat of", key: "concat", means: "Glue vectors end to end.", example: "<code>torch.cat(heads, dim=-1)</code>" },
+        { symbol: sp("param", "W<sub>O</sub>"), name: "output projection", say: "W O", key: "WO", means: "A learned d_model × d_model matrix.", example: "<code>o_proj</code> / <code>c_proj</code> in real models." },
+      ],
+      symbolsRule: `<b>Reading rule:</b> the first line defines one head; the second line uses all of them. “…” means “and so on, up to h”.`,
+      parts: [
+        { key: "proj", symbol: `${sp("data", "X")}${sp("param", "W<sup>i</sup>")}`, fig: "proj", means: "Three small projections per head: its own question, its own match, its own content.", depends: "training" },
+        { key: "att", fig: "head", means: "The attention formula of 05-01, unchanged, on d_head numbers.", depends: "that head's Q, K, V" },
+        { key: "head", fig: "head", means: "What one head found for each token.", depends: "its own weights only: heads don't talk to each other here" },
+        { key: "concat", symbol: "Concat", fig: "concat", means: "All heads' findings, side by side: d_model numbers again.", depends: "the order of the heads" },
+        { key: "WO", fig: "WO", means: "Mixes the heads' findings into one vector for the residual stream.", depends: "training" },
+        { key: "out", symbol: "MultiHead", fig: "out", means: "The attention sublayer's output: the delta added to x.", depends: "everything above" },
+      ],
+      buildSteps: [
+        { math: `Attention(${sp("data", "X")}${sp("param", "W<sub>Q</sub>")}, ${sp("data", "X")}${sp("param", "W<sub>K</sub>")}, ${sp("data", "X")}${sp("param", "W<sub>V</sub>")})`, caption: "05-01: one head, one softmax per token, one question.", key: "att" },
+        { math: `head<sub>i</sub> = Attention(${sp("data", "X")}${sp("param", "W<sub>Q</sub><sup>i</sup>")}, …)`, caption: "Make h copies, each with its own projections, each on a slice of d_head = d_model / h numbers.", step: 1, key: "head" },
+        { math: `Concat(head<sub>1</sub>, …, head<sub>h</sub>)`, caption: "Glue the h outputs together: h · d_head = d_model.", step: 2, key: "concat" },
+        { math: `Concat(…) · ${sp("param", "W<sub>O</sub>")}`, caption: "One last matrix lets every output number draw on every head.", step: 3, key: "WO" },
+      ],
+      figure: fig,
+      steps: [
+        { stage: "split", title: "h heads, each with its own projections", html: `The vector of “it” has 8 numbers. {h} heads: each projects it down to d_head = {dh} numbers (its own W<sub>Q</sub>, W<sub>K</sub>, W<sub>V</sub>).` },
+        { stage: "heads", title: "Each head runs attention alone", html: `{h} separate softmaxes, {h} weighted mixes. Each head hands back {dh} numbers for “it”.` },
+        { stage: "concat", title: "Concat: side by side", html: `{h} × {dh} = 8 numbers. Slots 1–{dh} belong to head 1, and so on.` },
+        { stage: "mix", title: `· ${sp("param", "W<sub>O</sub>")}: mix`, html: `An 8 × 8 matrix. Every output number is a weighted sum of all 8 slots, so it can combine what different heads found. First output: <b class="s-pred">{o1}</b>.` },
+      ],
+      whatIf: [
+        { label: "h = 1", set: { h: 1 }, step: 1, html: `One head of 8 numbers: one softmax, one question per token. Same cost, same output size.` },
+        { label: "h = 8", set: { h: 8 }, step: 1, html: `8 heads of 1 number each: 8 questions, but a 1-number query can hardly express anything. Real models keep d_head around 64 … 128.` },
+        { label: "Switch head 2 off", set: { zero: 1 }, step: 3, html: `Slots 3–4 of the concat are 0. After W<sub>O</sub>, <b>{changed} of 8</b> output numbers changed (outlined): W<sub>O</sub> spreads each head over the whole vector.` },
+        { label: "Skip W_O", set: { noWO: true }, step: 3, html: `The output is just the concat. Each head's result stays locked in its own 2 slots; nothing combines them.` },
+      ],
+      whatIfReset: "Back to 4 heads",
+      why: [
+        `<b>Why several heads?</b> One softmax row can focus on one kind of thing. A token needs several at once: its subject, its neighbor, its phrase.`,
+        `<b>Why slices?</b> h heads of d_model / h numbers cost the same as one full head. More questions, same bill.`,
+        `<b>Why W<sub>O</sub>?</b> Without it, heads could never be combined, and the next layer would always see them in fixed slots.`,
+      ],
+      again: [
+        { href: "#gqa", label: "Section 2 · Grouped-query attention", note: "heads that share their K and V." },
+        { href: "#cross-attention", label: "Section 7 · Cross-attention", note: "also multi-head, with K and V from another sequence." },
+        { href: "05-03-generating-text.html", label: "05-03 §6", note: "the same layer in <code>print(model)</code>: q_proj, k_proj, v_proj, o_proj." },
+      ],
+    });
+  }
+
+  /* 2 · KV cache = 2 · N · h_kv · d_head · T */
+  {
+    const P = { N: 32, h: 32, hkv: 8, dh: 128, T: 8192, bytes: 2 }, GB = 1024 ** 3;
+    const calc = (set) => { const p = { ...P, ...set }; p.per = 2 * p.N * p.hkv * p.dh; p.count = p.per * p.T; p.gb = (p.count * p.bytes) / GB; return p; };
+    const fig = htmlFigure({
+      order: ["head", "two", "heads", "layers", "tokens", "bytes"],
+      draw({ at, set }) {
+        const p = calc(set), top = (2 * p.N * p.h * p.dh * p.T * p.bytes) / GB;
+        const lines = [
+          ["one key, one token, one head", big(p.dh), "dh"], ["× 2: a key and a value", big(2 * p.dh), "two"], [`× h<sub>kv</sub> = ${p.hkv} K/V head${p.hkv === 1 ? "" : "s"}`, big(2 * p.dh * p.hkv), "hkv"],
+          [`× N = ${p.N} blocks`, `${big(p.per)} / token`, "N"], [`× T = ${big(p.T)} tokens`, big(p.count), "T"], [`× ${p.bytes} bytes (${p.bytes * 8}-bit floats)`, `${fmt(p.gb, 2)} GB`, "mem"],
+        ];
+        const compare = [["multi-head", p.h], ["grouped-query", p.hkv === p.h || p.hkv === 1 ? 8 : p.hkv], ["multi-query", 1]].map(([name, k]) => {
+          const gb = (2 * p.N * k * p.dh * p.T * p.bytes) / GB;
+          return `<div class="xcmp${k === p.hkv ? " me" : ""}"><span>${name} (${k})</span><span class="xbar"><i style="width:${(gb / top) * 100}%; --c: var(--${k === p.hkv ? "data" : "neutral"})"></i></span><span>${fmt(gb, 2)} GB</span></div>`;
+        }).join("");
+        return lines.slice(0, at + 1).map(([label, value, name], i) => `<div class="xline${i === 5 ? " total" : ""}" data-fig="${name}"${i === at ? " data-new" : ""}><span>${label}</span><b>${value}</b><span>${i < 5 ? "numbers" : ""}</span></div>`).join("") +
+          (at >= 5 ? `<div data-fig="mem hkv" style="display:grid; gap:4px; margin-top:6px">${compare}</div>` : "") + `<small>A Llama-3-8B-sized model: 32 blocks, 32 query heads of 128 numbers.</small>`;
+      },
+      calc({ at }) { return ["what one head stores for one token: its key", "the value is cached too", "every K/V head keeps its own", "every block keeps its own", "one entry per token in the context", "numbers → bytes → GB"][at]; },
+      values(set) { const p = calc(set), b = calc({}); return { dh: p.dh, hkv: p.hkv, h: p.h, N: p.N, T: big(p.T), per: big(p.per), gb: p.gb, "gb.before": b.gb, ratio: p.h / p.hkv, kb: (p.per * p.bytes) / 1024, "#digits": { dh: 0, hkv: 0, h: 0, N: 0, ratio: 0, kb: 0 } }; },
+      results(set, changed) { const p = calc(set); return [{ label: "KV cache", kind: "data", value: p.gb, before: changed ? calc({}).gb : undefined, digits: 2 }]; },
+    });
+    const SY = { hkv: sp("neutral", "h<sub>kv</sub>"), dh: sp("neutral", "d<sub>head</sub>"), N: sp("neutral", "N"), T: sp("neutral", "T") };
+    AiLab.explain($("gq-formula"), {
+      says: `Every block keeps one key and one value for every past token and every K/V head. Multiply it out and you have the cache size.`,
+      readAloud: [{ say: "KV cache", key: "mem" }, "equals", { say: "2", key: "two" }, "times", { say: "N", key: "N" }, "times", { say: "h k v", key: "hkv" }, "times", { say: "d head", key: "dh" }, "times", { say: "T", key: "T" }, "numbers"],
+      symbols: [
+        { symbol: sp("neutral", "2"), name: "two", say: "two", key: "two", means: "A key and a value.", example: "The query is used once and thrown away." },
+        { symbol: SY.N, name: "number of blocks", say: "N", key: "N", means: "Layers in the stack.", example: "Phi-3-mini: 32. GPT-2 small: 12." },
+        { symbol: SY.hkv, name: "K/V heads", say: "h k v", key: "hkv", means: "How many separate key / value heads a block has.", example: "<code>num_key_value_heads</code> in a model's config.json." },
+        { symbol: SY.dh, name: "head size", say: "d head", key: "dh", means: "Numbers per head = d_model / h.", example: "Llama 3 8B: 4,096 / 32 = 128." },
+        { symbol: SY.T, name: "tokens so far", say: "T", key: "T", means: "Prompt + everything generated.", example: "Grows by 1 with every new token." },
+      ],
+      symbolsRule: `<b>Reading rule:</b> a plain product. Double any one factor and the cache doubles.`,
+      parts: [
+        { key: "two", fig: "two", means: "Key + value.", depends: "nothing" },
+        { key: "N", fig: "N", means: "Every block has its own attention, so its own cache.", depends: "the model" },
+        { key: "hkv", fig: "hkv", means: "The only factor grouped-query attention changes.", depends: "the model's design: h (multi-head), a few (grouped), 1 (multi-query)" },
+        { key: "dh", fig: "dh", means: "The size of one key.", depends: "d_model and h" },
+        { key: "T", fig: "T", means: "The only factor that grows while you generate.", depends: "your prompt and max_new_tokens" },
+        { key: "mem", symbol: sp("data", "cache"), fig: "mem", means: "GPU memory on top of the weights.", depends: "all five, × bytes per number" },
+      ],
+      buildSteps: [
+        { math: `${SY.dh}`, caption: "One head stores one key for one token: d_head numbers.", step: 0, key: "dh" },
+        { math: `2 · ${SY.dh}`, caption: "And one value.", step: 1, key: "two" },
+        { math: `2 · ${SY.hkv} · ${SY.dh}`, caption: "For each K/V head of the block.", step: 2, key: "hkv" },
+        { math: `2 · ${SY.N} · ${SY.hkv} · ${SY.dh}`, caption: "For each block: the cache cost of one token.", step: 3, key: "N" },
+        { math: `2 · ${SY.N} · ${SY.hkv} · ${SY.dh} · ${SY.T}`, caption: "For each token in the context.", step: 4, key: "T" },
+      ],
+      figure: fig,
+      steps: [
+        { stage: "head", title: "One key", html: `One head, one token: {dh} numbers.` },
+        { stage: "two", title: "× 2", html: `Key and value. The query is not kept.` },
+        { stage: "heads", title: `× ${SY.hkv}`, html: `{hkv} K/V heads serve {h} query heads: groups of {ratio}.` },
+        { stage: "layers", title: `× ${SY.N}`, html: `{N} blocks → <b>{per}</b> numbers per token ≈ {kb} KB at 16 bits.` },
+        { stage: "tokens", title: `× ${SY.T}`, html: `A full context of {T} tokens.` },
+        { stage: "bytes", title: "→ GB", html: `× 2 bytes ÷ 1024³ = <b class="s-data">{gb} GB</b>, next to the model's weights in VRAM.` },
+      ],
+      whatIf: [
+        { label: "Multi-head: h_kv = 32", set: { hkv: 32 }, step: 5, html: `Every query head with its own K and V: {gb.before} GB → <b>{gb} GB</b>. 4× more.` },
+        { label: "Multi-query: h_kv = 1", set: { hkv: 1 }, step: 5, html: `One shared K/V head: <b>{gb} GB</b>. Tiny, but big models lose quality (the book: “too punishing”).` },
+        { label: "Double the context", set: { T: 16384 }, step: 5, html: `T = {T}: <b>{gb} GB</b>. The cache grows in a straight line with T (the attention <i>work</i> grows like T², 05-01 §9).` },
+        { label: "32-bit floats", set: { bytes: 4 }, step: 5, html: `4 bytes per number: <b>{gb} GB</b>. One reason models run in 16 bits.` },
+      ],
+      whatIfReset: "Back to grouped-query (8)",
+      why: [
+        `<b>Why cache at all?</b> Old tokens' keys and values never change (causal mask), so recomputing them for every new token is wasted work (05-03 §5).`,
+        `<b>Why share K and V, not Q?</b> Only K and V are stored per past token. Sharing them shrinks the cache; queries cost nothing to keep separate.`,
+      ],
+      again: [
+        { href: "05-03-generating-text.html#kv-cache", label: "05-03 §5 · The KV cache", note: "the cache at work, with timings." },
+        { href: "../04-tokens-and-embeddings/04-04-the-llm-landscape.html#compute", label: "04-04 §8", note: "what fits on which GPU." },
+      ],
+    });
+  }
+
+  /* 3 · RoPE */
+  {
+    const R = { ql: 2, qa: 10, kl: 1.6, ka: 40 }, DEG = Math.PI / 180;
+    function state(set) {
+      const live = LIVE.ro ? LIVE.ro() : { m: 3, n: 1 };
+      let m = set.m === undefined ? live.m : set.m, n = set.n === undefined ? live.n : set.n;
+      if (set.shift) { m += set.shift; n += set.shift; }
+      if (set.same) n = m;
+      if (set.far) n = m - 2 * (m - n);
+      const theta = set.theta === undefined ? 20 : set.theta, between = R.ka - R.qa + (n - m) * theta;
+      return { m, n, theta, between, score: R.ql * R.kl * Math.cos(between * DEG) };
+    }
+    const tip = (len, angle) => [150 + 52 * len * Math.cos(angle * DEG), 150 - 52 * len * Math.sin(angle * DEG)];
+    const arrow = (len, angle, color, label, fig, ghost) => { const [x, y] = tip(len, angle), [tx, ty] = tip(len + 0.35, angle);
+      return `<g data-fig="${fig}"><line class="${ghost ? "gh" : ""}" x1="150" y1="150" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--${color})" stroke-width="${ghost ? 2 : 4}" stroke-linecap="round"/>` +
+        (ghost ? "" : `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" fill="var(--${color})"/><text x="${tx.toFixed(1)}" y="${(ty + 4).toFixed(1)}" text-anchor="middle" fill="var(--${color})">${label}</text>`) + `</g>`; };
+    const fig = htmlFigure({
+      order: ["content", "rotq", "rotk", "between", "score"],
+      draw({ at, set }) {
+        const s = state(set), qTurn = at >= 1 ? s.m * s.theta : 0, kTurn = at >= 2 ? s.n * s.theta : 0;
+        return `<svg class="ro-fig" viewBox="0 0 300 300" role="img" aria-label="The query and the key, each rotated by its position">
+          <circle cx="150" cy="150" r="104" fill="none" stroke="var(--line)" stroke-dasharray="3 5"/><line x1="20" y1="150" x2="280" y2="150" stroke="var(--line)"/><line x1="150" y1="20" x2="150" y2="280" stroke="var(--line)"/>
+          ${at >= 1 ? arrow(R.ql, R.qa, "q", "", "rq", true) : ""}${at >= 2 ? arrow(R.kl, R.ka, "k", "", "rk", true) : ""}
+          ${arrow(R.ql, R.qa + qTurn, "q", "q", "rq")}${arrow(R.kl, R.ka + kTurn, "k", "k", "rk")}
+          <text x="8" y="18" fill="var(--text-dim)" data-fig="phi dist">${at >= 3 ? `angle between = ${num(s.between, 0)}°` : at === 0 ? "φ = 30° (content)" : ""}</text>
+          <text x="8" y="292" fill="var(--text)" data-fig="score len">${at >= 4 ? `score = ${fmt(R.ql * R.kl, 1)} · cos(${num(s.between, 0)}°) = ${fmt(s.score, 2)}` : ""}</text></svg>`;
+      },
+      calc({ at, set }) { const s = state(set); return ["before any rotation: the content match", `q turns by m · θ = ${s.m} · ${s.theta}° = ${s.m * s.theta}°`, `k turns by n · θ = ${s.n} · ${s.theta}° = ${s.n * s.theta}°`, `φ − (m − n) · θ = 30° − ${num((s.m - s.n) * s.theta, 0)}°`, "lengths × cos(angle between)"][at]; },
+      values(set) { const s = state(set), b = state({}); return { m: s.m, n: s.n, theta: s.theta, mt: s.m * s.theta, nt: s.n * s.theta, dist: s.m - s.n, turn: (s.m - s.n) * s.theta, between: s.between, score: s.score, "score.before": b.score,
+        "#digits": { m: 0, n: 0, theta: 0, mt: 0, nt: 0, dist: 0, turn: 0, between: 0 } }; },
+      results(set, changed) { const s = state(set); return [{ label: "score", kind: "neutral", value: s.score, before: changed ? state({}).score : undefined, digits: 2 }]; },
+    });
+    LIVE.roEx = AiLab.explain($("ro-formula"), {
+      says: `Turn the query by its position and the key by its position, then take the dot product. Only the <b>difference</b> of the two positions survives.`,
+      readAloud: [
+        [{ say: "score", key: "score" }, "equals", { say: "q rotated by m theta", key: "rq" }, "dot", { say: "k rotated by n theta", key: "rk" }],
+        ["equals", { say: "length of q times length of k", key: "len" }, "times cosine of", { say: "phi", key: "phi" }, "minus", { say: "m minus n, times theta", key: "dist" }],
+      ],
+      symbols: [
+        { symbol: "Rot(v, α)", name: "rotate", say: "v rotated by alpha", key: "rq", means: "Turn the vector v by the angle α. Its length stays.", example: "A clock hand moving." },
+        { symbol: sp("neutral", "m, n"), name: "positions", say: "m, n", key: "dist", means: "Slot of the query token and of the key token.", example: "0, 1, 2, …" },
+        { symbol: sp("neutral", "θ"), name: "theta", say: "theta", key: "dist", means: "The angle per position. Fixed, not learned.", example: "20° in this toy." },
+        { symbol: "|q|", name: "length", say: "length of q", key: "len", means: "How long the vector is.", example: `<a href="${M01}01-01-vectors.html">01-01</a>` },
+        { symbol: "φ", name: "phi", say: "phi", key: "phi", means: "The angle from q to k before any rotation.", example: "30° here: the content match." },
+        { symbol: "cos", name: "cosine", say: "cosine of", means: "1 when two vectors point the same way, 0 at a right angle, −1 opposite.", example: `<a href="${M01}01-02-dot-product.html">01-02</a>` },
+      ],
+      symbolsRule: `<b>Reading rule:</b> the second line is the first line worked out with a · b = |a| |b| cos(angle between) (01-02).`,
+      parts: [
+        { key: "rq", symbol: `Rot(${sp("q", "q")})`, fig: "rq", means: "The query, turned by its own position.", depends: "q's content and m" },
+        { key: "rk", symbol: `Rot(${sp("k", "k")})`, fig: "rk", means: "The key, turned by its own position.", depends: "k's content and n" },
+        { key: "len", fig: "len", means: "Rotation never changes a length.", depends: "content only" },
+        { key: "phi", fig: "phi", means: "What the two tokens are.", depends: "content only" },
+        { key: "dist", fig: "dist", means: "How far apart they sit.", depends: "m − n only: the distance" },
+        { key: "score", fig: "score", means: "Content match, shifted by distance.", depends: "content and distance m − n. Each rotated vector carries its absolute slot; the dot product keeps only the difference" },
+      ],
+      buildSteps: [
+        { math: `${sp("q", "q")} · ${sp("k", "k")} = |${sp("q", "q")}| |${sp("k", "k")}| cos(φ)`, caption: "Plain attention score: lengths times the cosine of the angle between.", step: 0, key: "phi" },
+        { math: `Rot(${sp("q", "q")}, m·θ)`, caption: "Turn q by m·θ. Its direction is now (angle of q) + m·θ.", step: 1, key: "rq" },
+        { math: `Rot(${sp("k", "k")}, n·θ)`, caption: "Turn k by n·θ.", step: 2, key: "rk" },
+        { math: `angle between = φ + n·θ − m·θ = φ − (m − n)·θ`, caption: "Subtract the two directions. m and n only appear as a difference.", step: 3, key: "dist" },
+        { math: `score = |${sp("q", "q")}| |${sp("k", "k")}| cos(φ − (m − n)·θ)`, caption: "Put that angle into the dot product.", step: 4, key: "score" },
+      ],
+      figure: fig,
+      steps: [
+        { stage: "content", title: "q and k, unrotated", html: `The angle between them is φ = 30°: how well the two tokens match by content.` },
+        { stage: "rotq", title: "Rotate q by m·θ", html: `The query token sits at m = {m}. Turn q by {m} × {theta}° = {mt}°. Dashed = where it was.` },
+        { stage: "rotk", title: "Rotate k by n·θ", html: `The key token sits at n = {n}. Turn k by {nt}°.` },
+        { stage: "between", title: "The angle between them", html: `30° − ({m} − {n}) × {theta}° = <b>{between}°</b>. The distance {dist} is all that position adds.` },
+        { stage: "score", title: "The score", html: `2.0 × 1.6 × cos({between}°) = <b>{score}</b>. Move the sliders above: this panel follows.` },
+      ],
+      whatIf: [
+        { label: "Move both 5 slots on", set: { shift: 5 }, step: 4, html: `m = {m}, n = {n}. Both arrows turned 100° further, together. The angle between is still {between}°, the score still <b>{score}</b>. A packed document that starts at slot 50 behaves like one at slot 0.` },
+        { label: "Same slot: n = m", set: { same: true }, step: 4, html: `Distance 0: the rotations cancel. The score is the pure content match: 3.2 × cos(30°) = <b>{score}</b>.` },
+        { label: "Twice as far apart", set: { far: true }, step: 4, html: `Distance {dist}: the angle between becomes {between}°, the score {score.before} → <b>{score}</b>. Distance changes the score; here, further = lower.` },
+        { label: "θ = 0", set: { theta: 0 }, step: 4, html: `No rotation: the score is {score} for any m and n. Attention is blind to order again (section 3).` },
+      ],
+      whatIfReset: "Back to the sliders",
+      why: [
+        `<b>Why rotation?</b> It keeps lengths, and two equal rotations cancel in a dot product. That gives relative position for free.`,
+        `<b>Why inside attention?</b> Position matters when tokens are compared. So it is applied to Q and K right before scoring, in every block.`,
+        `<b>Real models</b> rotate d_head / 2 pairs of numbers, each pair with its own θ: fast pairs for near distances, slow pairs for far ones.`,
+      ],
+      again: [
+        { href: "#packing", label: "Section 3 · Packing", note: "the problem this solves." },
+        { href: "05-03-generating-text.html", label: "05-03 §6", note: "<code>Phi3RotaryEmbedding</code> inside every attention layer of the book's model." },
+        { href: `${M01}01-02-dot-product.html`, label: "01-02 · Dot product", note: "a · b = |a| |b| cos θ." },
+      ],
+    });
+  }
+
+  /* 4 · x ← x + f(Norm(x)) */
+  {
+    const DA = [0.4, 0.3, -0.2, -0.5], DF = [-0.1, 0.6, 0.2, 0.1];
+    const rms = (x) => { const r = stats(x).rms || 1; return x.map((v) => v / r); };
+    const cos = (a, b) => { const d = a.reduce((s, v, i) => s + v * b[i], 0), la = Math.hypot(...a), lb = Math.hypot(...b); return la && lb ? d / (la * lb) : 0; };
+    function calc(set) {
+      const k = set.zero ? 0 : set.scale || 1, da = DA.map((v) => v * k), x1 = set.noRes ? da : BASE_X.map((v, i) => v + da[i]);
+      const df = DF.map((v) => v * k), x2 = set.noRes ? df : x1.map((v, i) => v + df[i]);
+      return { da, x1, df, x2, cos: cos(BASE_X, x2) };
+    }
+    const fig = htmlFigure({
+      order: ["bus", "norm", "sub", "add", "again"],
+      draw({ at, set }) {
+        const c = calc(set), plus = set.noRes ? "(no +)" : "x + delta";
+        return row(`${sp("data", "x")} in`, cellRow(BASE_X, "c-data"), "x") +
+          (at >= 1 ? row("Norm(x)", cellRow(rms(BASE_X), "c-neutral"), "norm", at === 1) : "") +
+          (at >= 2 ? row("MultiHead → delta", cellRow(c.da, "c-data"), "f", at === 2) : "") +
+          (at >= 3 ? row(plus, cellRow(c.x1, "c-data"), "add new", at === 3) : "") +
+          (at >= 4 ? row("FF → delta", cellRow(c.df, "c-data"), "f", true) + row(`${sp("data", "x")} out`, cellRow(c.x2, "c-data"), "add new", true) : "") +
+          `<small>One token, 4 numbers. The deltas are toy numbers (as in the stepper above).</small>`;
+      },
+      calc({ at, set }) { return ["the vector on the bus", "the sublayer reads a rescaled copy; the bus is untouched", "attention's answer: a small delta", set.noRes ? "the delta replaces x" : "the delta is added on top of x", set.noRes ? "the second delta replaces it again" : "second half: the same pattern with FF"][at]; },
+      values(set) { const c = calc(set); return { cos: c.cos, "cos.before": calc({}).cos, a1: c.x1[0], o1: c.x2[0], o4: c.x2[3] }; },
+      results(set, changed) { const c = calc(set); return [{ label: "cos(x in, x out)", kind: "data", value: c.cos, before: changed ? calc({}).cos : undefined, digits: 2 }]; },
+    });
+    const X = sp("data", "x");
+    AiLab.explain($("blk-formula"), {
+      says: `Each sublayer reads a normalized copy of x, computes a small change, and <b>adds</b> it to x. First attention, then feedforward.`,
+      readAloud: [
+        [{ say: "x", key: "new" }, "becomes", { say: "x", key: "x" }, { say: "plus", key: "add" }, { say: "multi-head of norm of x", key: "f" }],
+        [{ say: "x", key: "new" }, "becomes", { say: "x", key: "x" }, { say: "plus", key: "add" }, { say: "F F of norm of x", key: "f" }],
+      ],
+      symbols: [
+        { symbol: X, name: "the residual stream", say: "x", key: "x", means: "One vector per token, carried from the first block to the last.", example: "Shape (T, d_model)." },
+        { symbol: "←", name: "assignment", say: "becomes", means: "Update in place: the new x replaces the old one.", example: "<code>x = x + …</code>, not an equation to solve." },
+        { symbol: "Norm", name: "normalization", say: "norm of", key: "norm", means: "Rescale the vector to a standard size.", example: "LayerNorm or RMSNorm (next formula)." },
+        { symbol: "MultiHead", name: "multi-head attention", say: "multi-head of", key: "f", means: "Section 1. Tokens exchange information.", example: "" },
+        { symbol: "FF", name: "feedforward", say: "F F of", key: "f", means: "A small 2-layer network, per token.", example: "Also called MLP." },
+      ],
+      symbolsRule: `<b>Reading rule:</b> inside out: Norm first, then the sublayer, then the +. Two lines = two updates, one after the other.`,
+      parts: [
+        { key: "x", fig: "x", means: "What the token carries so far.", depends: "the embeddings and every earlier block" },
+        { key: "norm", symbol: "Norm", fig: "norm", means: "A clean copy for the sublayer to read. The bus keeps its own scale.", depends: "x" },
+        { key: "f", symbol: "f(…)", fig: "f", means: "The sublayer's contribution (MultiHead or FF): a delta.", depends: "Norm(x) and the sublayer's weights" },
+        { key: "add", fig: "add", means: "The residual connection: keep the old, add the new.", depends: "nothing learned: it is just +" },
+        { key: "new", fig: "new", means: "The bus after the update. Same shape as before.", depends: "x and the delta" },
+      ],
+      buildSteps: [
+        { math: `${X} ← f(${X})`, caption: "A plain layer (03-03): the output replaces the input. Stack 50 of these and gradients fade." },
+        { math: `${X} ← ${X} + f(${X})`, caption: "Residual: the layer only has to learn a change. The + gives gradients a direct road back.", step: 3, key: "add" },
+        { math: `${X} ← ${X} + f(Norm(${X}))`, caption: "Pre-norm: the sublayer reads a rescaled copy, so its input always has a sane size.", step: 1, key: "norm" },
+        { math: `f = MultiHead, then f = FF`, caption: "One block = this pattern twice.", step: 4, key: "f" },
+      ],
+      figure: fig,
+      steps: [
+        { stage: "bus", title: "x on the bus", html: `One token's vector: [1, −2, 0.5, 3].` },
+        { stage: "norm", title: "Norm reads a copy", html: `Rescaled so its typical size is 1. The bus itself is not changed.` },
+        { stage: "sub", title: "The sublayer answers with a delta", html: `Multi-head attention looks at the other tokens and returns a small vector.` },
+        { stage: "add", title: "+ : add it back", html: `[1, −2, 0.5, 3] + delta → first number <b>{a1}</b>. Old information kept, new information on top.` },
+        { stage: "again", title: "The same again with FF", html: `Norm → FF → +. x out still points almost the same way as x in: cosine <b>{cos}</b>.` },
+      ],
+      whatIf: [
+        { label: "No residual: x ← f(Norm(x))", set: { noRes: true }, step: 4, html: `Each sublayer <b>overwrites</b> the bus. x out is only the last delta; the cosine with x in falls from {cos.before} to <b>{cos}</b>. What the token was is gone.` },
+        { label: "Silent sublayers (delta = 0)", set: { zero: true }, step: 4, html: `x passes through unchanged: cosine <b>{cos}</b>. A block can do nothing, and does no harm. This is how a freshly initialized deep model starts out.` },
+        { label: "Loud sublayers (delta × 10)", set: { scale: 10 }, step: 4, html: `The deltas swamp x: cosine {cos.before} → <b>{cos}</b>. Without norms keeping sizes in check, this compounds block after block.` },
+      ],
+      whatIfReset: "Back to the lesson's deltas",
+      why: [
+        `<b>Why add?</b> A sum passes the gradient through unchanged (<a href="${M03}03-04-backpropagation.html">03-04</a>). 100 blocks stay trainable.`,
+        `<b>Why norm before, not after?</b> The bus stays an untouched sum of deltas; training is faster and more stable. The 2017 original normalized after the add.`,
+        `<b>Why the same shape in and out?</b> So blocks stack like identical middleware.`,
+      ],
+      again: [
+        { href: "#enc-dec", label: "Section 7", note: "a decoder block of an encoder-decoder has a third line: x ← x + CrossAttention(Norm(x), H)." },
+        { href: "05-03-generating-text.html", label: "05-03", note: "the last x of the last block goes into the LM head." },
+      ],
+    });
+  }
+
+  /* 5 · LayerNorm / RMSNorm */
+  {
+    function calc(set) {
+      const x = BASE_X.map((v) => v * (set.mul || 1) + (set.add || 0)), s = stats(x), rmsKind = set.kind === "rms", g = set.g || 1;
+      const centered = rmsKind ? x : x.map((v) => v - s.mean), scaled = centered.map((v) => v / ((rmsKind ? s.rms : s.std) || 1)), out = scaled.map((v) => v * g), o = stats(out);
+      return { x, s, rmsKind, g, centered, scaled, out, o };
+    }
+    const fig = htmlFigure({
+      order: ["x", "center", "scale", "gain"],
+      draw({ at, set }) {
+        const c = calc(set), top = Math.max(...c.x.map(Math.abs), 3.5);
+        return signedBars("x", c.x, top, "data", "x") +
+          (at >= 1 ? signedBars(c.rmsKind ? "(no − μ)" : "x − μ", c.centered, top, "data", "mu", at === 1) : "") +
+          (at >= 2 ? signedBars(c.rmsKind ? "÷ RMS" : "÷ σ", c.scaled, 3.6, "neutral", "sigma rms", at === 2) : "") +
+          (at >= 3 ? signedBars(c.rmsKind ? "· g" : "· g + b", c.out, 3.6, "param", "g b", true) : "") +
+          `<small>${c.rmsKind ? "RMSNorm" : "LayerNorm"} on one token's 4 numbers. Line in the middle = 0.</small>`;
+      },
+      calc({ at, set }) { const c = calc(set); return ["the token's numbers", c.rmsKind ? "RMSNorm skips this step" : `subtract the mean μ = ${fmt(c.s.mean, 2)}`, c.rmsKind ? `divide by RMS = ${fmt(c.s.rms, 2)}` : `divide by σ = ${fmt(c.s.std, 2)}`, `learned gain g = ${c.g}${c.rmsKind ? "" : ", bias b = 0"}`][at]; },
+      values(set) { const c = calc(set), b = calc({}); return { mu: c.s.mean, sigma: c.s.std, rms: c.s.rms, o1: c.out[0], "o1.before": b.out[0], o4: c.out[3], "o4.before": b.out[3], omean: c.o.mean, ostd: c.o.std, orms: c.o.rms, x1: c.x[0], x4: c.x[3] }; },
+      results(set, changed) { const c = calc(set); return [{ label: "mean of the output", kind: "neutral", value: c.o.mean, digits: 2 }, { label: "RMS of the output", kind: "neutral", value: c.o.rms, digits: 2 }]; },
+    });
+    const SY = { x: sp("data", "x<sub>i</sub>"), g: sp("param", "g<sub>i</sub>"), b: sp("param", "b<sub>i</sub>") };
+    AiLab.explain($("nm-formula"), {
+      says: `Bring one token's numbers to a standard size: (LayerNorm) shift them to mean 0, then divide by their spread. RMSNorm only divides.`,
+      readAloud: [
+        ["layer norm of x, number i, equals", { say: "g i", key: "g" }, "times", { say: "x i", key: "x" }, "minus", { say: "mu", key: "mu" }, "over", { say: "sigma", key: "sigma" }, "plus", { say: "b i", key: "b" }],
+        ["R M S norm of x, number i, equals", { say: "g i", key: "g" }, "times", { say: "x i", key: "x" }, "over", { say: "the root of the mean of x squared", key: "rms" }],
+      ],
+      symbols: [
+        { symbol: SY.x, name: "number i of the vector", say: "x i", key: "x", means: "One of the token's d_model numbers.", example: "<code>x[i]</code>" },
+        { symbol: "μ", name: "mu: the mean", say: "mu", key: "mu", means: "The average of this token's numbers.", example: "<code>x.mean(-1)</code>" },
+        { symbol: "σ", name: "sigma: standard deviation", say: "sigma", key: "sigma", means: "The typical distance from the mean.", example: "<code>x.std(-1)</code>. Small σ = numbers close together." },
+        { symbol: "√ mean(x²)", name: "root mean square (RMS)", say: "the root of the mean of x squared", key: "rms", means: "Square all, average, take the root: the typical size.", example: "Like σ, but measured from 0 instead of from μ." },
+        { symbol: SY.g, name: "gain", say: "g i", key: "g", means: "A learned scale per dimension. Starts at 1.", example: "<code>weight</code> of the norm layer." },
+        { symbol: SY.b, name: "bias", say: "b i", key: "b", means: "A learned shift per dimension. Starts at 0.", example: "RMSNorm has none." },
+      ],
+      symbolsRule: `<b>Reading rule:</b> μ, σ and the RMS are computed over <b>one token's</b> numbers (across i), not over the batch.`,
+      parts: [
+        { key: "x", fig: "x", means: "The number being normalized.", depends: "the residual stream" },
+        { key: "mu", fig: "mu", means: "Centers the vector on 0.", depends: "all numbers of this token" },
+        { key: "sigma", fig: "sigma", means: "Brings the spread to 1.", depends: "all numbers of this token" },
+        { key: "rms", symbol: "RMS", fig: "rms", means: "RMSNorm's one step: bring the size to 1.", depends: "all numbers of this token" },
+        { key: "g", fig: "g", means: "Lets the model choose its own scale again, per dimension.", depends: "training" },
+        { key: "b", fig: "b", means: "Lets the model choose its own offset.", depends: "training" },
+      ],
+      buildSteps: [
+        { math: `${SY.x} − μ`, caption: "Center: afterwards the mean is 0.", step: 1, key: "mu" },
+        { math: `<span class="frac"><span>${SY.x} − μ</span><span>σ</span></span>`, caption: "Scale: afterwards the spread is 1. Any input size gives the same output.", step: 2, key: "sigma" },
+        { math: `${SY.g} · <span class="frac"><span>${SY.x} − μ</span><span>σ</span></span> + ${SY.b}`, caption: "Give the model two learned knobs per dimension to undo this where it helps.", step: 3, key: "g" },
+        { math: `${SY.g} · <span class="frac"><span>${SY.x}</span><span>√ mean(x²)</span></span>`, caption: "RMSNorm: drop the centering and the bias. Less work, about the same effect.", key: "rms" },
+      ],
+      figure: fig,
+      steps: [
+        { stage: "x", title: "One token's numbers", html: `x = [{x1}, …, {x4}]. Mean μ = {mu}, spread σ = {sigma}, RMS = {rms}.` },
+        { stage: "center", title: "− μ", html: `Subtract {mu} from each. The bars now balance around 0.` },
+        { stage: "scale", title: "÷ σ", html: `Divide by {sigma}. First number: <b>{o1}</b>, last: <b>{o4}</b>.` },
+        { stage: "gain", title: "· g + b", html: `With g = 1 and b = 0 (their starting values) nothing changes. Output mean {omean}, RMS {orms}.` },
+      ],
+      whatIf: [
+        { label: "Input × 10", set: { mul: 10 }, step: 3, html: `x is now [{x1}, …, {x4}], and the output is exactly the same: {o1}, …, {o4}. That is the point: the next sublayer never sees a blown-up vector.` },
+        { label: "Input + 5", set: { add: 5 }, step: 3, html: `Everything shifted by 5. LayerNorm subtracts the mean, so the output is unchanged: {o1}, …, {o4}.` },
+        { label: "RMSNorm", set: { kind: "rms" }, step: 3, html: `No centering: divide by RMS = {rms} only. Output [{o1}, …, {o4}]: mean {omean}, not 0, but RMS exactly {orms}.` },
+        { label: "RMSNorm, input + 5", set: { kind: "rms", add: 5 }, step: 3, html: `RMSNorm does not remove a shift: the output changed to [{o1}, …, {o4}]. In practice this costs nothing; models trained with it work as well.` },
+        { label: "Gain g = 2", set: { g: 2 }, step: 3, html: `The learned gain doubles the result: {o1.before} → {o1}. The model can make a dimension louder or quieter.` },
+      ],
+      whatIfReset: "Back to LayerNorm",
+      why: [
+        `<b>Why normalize?</b> Deltas pile up on the bus block after block. Sublayers train best on inputs of a steady size.`,
+        `<b>Why per token?</b> It works for any batch size and any sequence length, also for a single prompt at inference time.`,
+        `<b>Why RMSNorm?</b> Simpler and cheaper (no mean, no bias), same quality: the book's reason too.`,
+      ],
+      again: [
+        { href: "#block-versions", label: "One block, four generations", note: "who uses which norm, and where." },
+        { href: "../02-classic-ml/02-03-gradient-descent-deep-dive.html", label: "02-03 · Gradient descent", note: "feature scaling: the same idea for input data." },
+      ],
+    });
+  }
+
+  /* 6 · FF(x) */
+  {
+    const random = rng(7), X = [0.53, -1.06, 0.26, 1.59], WIDE = 8;
+    const mat = (rows, cols, k) => Array.from({ length: rows }, () => Array.from({ length: cols }, () => random.normal() * k));
+    const W1 = mat(4, WIDE, 0.7), W3 = mat(4, WIDE, 0.7), W2 = mat(WIDE, 4, 0.5);
+    const times = (v, M) => M[0].map((_, j) => v.reduce((sum, a, i) => sum + a * M[i][j], 0));
+    function calc(set) {
+      const act = set.act || "gelu", pre = times(X, W1), content = times(X, W3);
+      const gate = pre.map(ACT.silu.f);
+      const post = act === "none" ? pre : act === "swiglu" ? gate.map((v, i) => v * content[i]) : pre.map(ACT[act].f);
+      return { act, pre, gate, content, post, delta: times(post, W2), off: post.filter((v) => Math.abs(v) < 0.05).length, neg: pre.filter((v) => v < 0).length };
+    }
+    const NAME = { relu: "ReLU", gelu: "GELU", swiglu: "SwiGLU", none: "no activation" };
+    const fig = htmlFigure({
+      order: ["x", "up", "bend", "down"],
+      draw({ at, set }) {
+        const c = calc(set);
+        return signedBars("x", X, 2.2, "data", "x") +
+          (at >= 1 ? signedBars(c.act === "swiglu" ? "x W₁ (gate in)" : "x W₁ + b₁", c.pre, 3.2, "param", "up", at === 1) : "") +
+          (at >= 2 ? (c.act === "swiglu" ? signedBars("SiLU(x W₁)", c.gate, 3.2, "neutral", "act", true) + signedBars("x W₃ (content)", c.content, 3.2, "param", "gate", true) + signedBars("gate ⊙ content", c.post, 3.2, "data", "act gate", true)
+            : signedBars(NAME[c.act], c.post, 3.2, "data", "act", at === 2)) : "") +
+          (at >= 3 ? signedBars("· W₂ = delta", c.delta, 3.2, "pred", "down", true) : "") +
+          `<small>Toy: d_model = 4, middle = 8 (2× wider; real: 4×). Random weights.</small>`;
+      },
+      calc({ at, set }) { const c = calc(set); return ["one token's (normalized) vector", "up: 4 numbers → 8 hidden units", c.act === "none" ? "nothing happens here" : c.act === "swiglu" ? "gate × content, unit by unit" : `${NAME[c.act]} on each hidden unit: negatives are squashed`, "down: 8 → 4, the delta for the bus"][at]; },
+      values(set) { const c = calc(set), b = calc({}); return { name: NAME[c.act], neg: c.neg, off: c.off, d1: c.delta[0], "d1.before": b.delta[0], "#digits": { neg: 0, off: 0 } }; },
+      results(set, changed) { const c = calc(set); return [{ label: "hidden units switched (almost) off", kind: "neutral", value: c.off, digits: 0 }]; },
+    });
+    const SY = { x: sp("data", "x"), W1: sp("param", "W₁"), W2: sp("param", "W₂"), W3: sp("param", "W₃"), b1: sp("param", "b₁"), b2: sp("param", "b₂") };
+    AiLab.explain($("ff-formula"), {
+      says: `Widen the token's vector, bend it with an activation, squeeze it back. SwiGLU bends by multiplying two projections: a gate and a content.`,
+      readAloud: [
+        ["F F of", { say: "x", key: "x" }, "equals", { say: "GELU of", key: "act" }, { say: "x W one plus b one", key: "up" }, { say: "times W two, plus b two", key: "down" }],
+        ["F F SwiGLU of", { say: "x", key: "x" }, "equals", { say: "SiLU of", key: "act" }, { say: "x W one", key: "up" }, { say: "times, element by element, x W three", key: "gate" }, { say: "all times W two", key: "down" }],
+      ],
+      symbols: [
+        { symbol: SY.x, name: "one token's vector", say: "x", key: "x", means: "A row vector of d_model numbers (already normalized).", example: "The same FF runs on every token separately." },
+        { symbol: SY.W1, name: "up projection", say: "W one", key: "up", means: "d_model → the wide middle.", example: "GPT-2: 768 → 3,072. <code>c_fc</code> / <code>up_proj</code>." },
+        { symbol: "GELU", name: "Gaussian error linear unit", say: "GELU of", key: "act", means: "A smooth ReLU: z · Φ(z).", example: `<a href="${M03}03-02-activation-functions.html">03-02</a>` },
+        { symbol: "SiLU", name: "sigmoid linear unit (Swish)", say: "SiLU of", key: "act", means: "z · σ(z).", example: "<code>torch.nn.SiLU()</code>: the <code>activation_fn</code> of Phi-3." },
+        { symbol: "⊙", name: "element-wise product", say: "times, element by element", key: "gate", means: "Multiply position by position. Same length in, same length out.", example: "<code>a * b</code> in NumPy / PyTorch (not <code>a @ b</code>)." },
+        { symbol: SY.W3, name: "second up projection", say: "W three", key: "gate", means: "SwiGLU only: carries the content that the gate lets through.", example: "Phi-3 stores W₁ and W₃ as one <code>gate_up_proj</code>." },
+        { symbol: SY.W2, name: "down projection", say: "W two", key: "down", means: "The wide middle → d_model.", example: "<code>c_proj</code> / <code>down_proj</code>." },
+      ],
+      symbolsRule: `<b>Reading rule:</b> the data stands left of each matrix, so read left to right: x, up, bend, down.`,
+      parts: [
+        { key: "x", fig: "x", means: "What the token gathered so far.", depends: "the residual stream" },
+        { key: "up", symbol: `${sp("data", "x")} ${sp("param", "W₁")}`, fig: "up", means: "Many hidden units, each a weighted sum of x: “is feature k present?”", depends: "x and W₁" },
+        { key: "act", fig: "act", means: "The bend. Units with a negative sum go (almost) quiet.", depends: "each unit's own value" },
+        { key: "gate", symbol: `⊙ ${sp("data", "x")} ${sp("param", "W₃")}`, fig: "gate", means: "SwiGLU: a second projection, scaled unit by unit by the gate.", depends: "x and W₃" },
+        { key: "down", fig: "down", means: "Each active unit writes its own pattern into the output.", depends: "the active units and W₂" },
+      ],
+      buildSteps: [
+        { math: `${SY.x} ${SY.W1} + ${SY.b1}`, caption: "Up: one Linear layer, d_model → m · d_model.", step: 1, key: "up" },
+        { math: `GELU(${SY.x} ${SY.W1} + ${SY.b1})`, caption: "Bend each number. Without this, two Linear layers collapse into one.", step: 2, key: "act" },
+        { math: `GELU(${SY.x} ${SY.W1} + ${SY.b1}) ${SY.W2} + ${SY.b2}`, caption: "Down: back to d_model.", step: 3, key: "down" },
+        { math: `( SiLU(${SY.x} ${SY.W1}) ⊙ ${SY.x} ${SY.W3} ) ${SY.W2}`, caption: "SwiGLU: the bend becomes “gate × content”. No biases in Llama / Phi-3.", key: "gate" },
+      ],
+      figure: fig,
+      steps: [
+        { stage: "x", title: "One token comes in", html: `4 numbers. No other token is involved here.` },
+        { stage: "up", title: "Up: 4 → 8", html: `8 hidden units. {neg} of them have a negative sum.` },
+        { stage: "bend", title: "The bend: {name}", html: `Each unit goes through the activation. <b>{off}</b> of 8 end up (almost) at 0: they stay out of the answer.` },
+        { stage: "down", title: "Down: 8 → 4", html: `The units that are on write the delta. Its first number: <b class="s-pred">{d1}</b>.` },
+      ],
+      whatIf: [
+        { label: "ReLU (2017)", set: { act: "relu" }, step: 2, html: `Hard cut: every negative unit is exactly 0. {off} of 8 are off. Delta: {d1.before} → {d1}.` },
+        { label: "SwiGLU (Llama, Phi-3)", set: { act: "swiglu" }, step: 2, html: `Three rows: the gate SiLU(x W₁), the content x W₃, and their product. A unit passes only as much content as its gate allows. Delta: {d1}.` },
+        { label: "No activation", set: { act: "none" }, step: 3, html: `x W₁ W₂ is the same as x times <b>one</b> 4 × 4 matrix (W₁ W₂). The wide middle buys nothing; the layer can only stretch and rotate.` },
+      ],
+      whatIfReset: "Back to GELU",
+      why: [
+        `<b>Why wide in the middle?</b> More hidden units = more features to detect and more facts to store. About 2/3 of a block's parameters sit here.`,
+        `<b>Why a bend?</b> It lets a unit switch off. Different inputs then use different units: that is what makes the layer more than one matrix (<a href="${M03}03-02-activation-functions.html">03-02</a>).`,
+        `<b>Why SwiGLU?</b> Measured, not derived: it gives slightly better models at the same size (“GLU Variants Improve Transformer”).`,
+      ],
+      again: [
+        { href: "#ffn-memory", label: "What lives in the feedforward network?", note: "The Shawshank → Redemption." },
+        { href: "#activations", label: "ReLU → GELU → SwiGLU", note: "the three curves." },
+        { href: `${M03}03-03-layers-and-forward-pass.html`, label: "03-03 · Layers", note: "this is that 2-layer network." },
+      ],
+    });
+  }
+
+  /* 7 · the parameter count */
+  {
+    const P = { V: 50257, d: 768, N: 12, m: 4, tied: true };
+    function calc(set) {
+      const p = { ...P, ...set }; p.emb = p.V * p.d; p.attn = 4 * p.d * p.d; p.ff = 2 * p.m * p.d * p.d; p.blocks = p.N * (p.attn + p.ff); p.head = p.tied ? 0 : p.V * p.d; p.total = p.emb + p.blocks + p.head;
+      return p;
+    }
+    const fig = htmlFigure({
+      order: ["emb", "attn", "ff", "stack", "head", "total"],
+      draw({ at, set }) {
+        const p = calc(set), max = p.total;
+        const line = (label, value, color, name, shown, fresh) => (shown ? `<div class="xline" data-fig="${name}"${fresh ? " data-new" : ""}><span>${label}</span><b>${short(value)}</b><span class="xbar"><i style="width:${(value / max) * 100}%; --c: var(--${color})"></i></span></div>` : "");
+        return line(`embeddings V·d = ${big(p.V)} × ${big(p.d)}`, p.emb, "data", "emb", true, at === 0) +
+          line(`attention, 1 block: 4·d²`, p.attn, "q", "attn", at >= 1 && at < 3, at === 1) + line(`feedforward, 1 block: 2·m·d²`, p.ff, "param", "ff", at >= 2 && at < 3, at === 2) +
+          line(`attention × N = ${p.N}`, p.N * p.attn, "q", "attn N", at >= 3, at === 3) + line(`feedforward × N = ${p.N}`, p.N * p.ff, "param", "ff N", at >= 3, at === 3) +
+          line(p.tied ? "LM head: shared with the embeddings" : "LM head V·d", p.head, "pred", "head", at >= 4, at === 4) +
+          (at >= 5 ? `<div class="xstack" data-fig="total" data-new><i style="width:${(p.emb / max) * 100}%; background:var(--data)"></i><i style="width:${((p.N * p.attn) / max) * 100}%; background:var(--q)"></i><i style="width:${((p.N * p.ff) / max) * 100}%; background:var(--param)"></i><i style="width:${(p.head / max) * 100}%; background:var(--pred)"></i></div>
+            <div class="xline total" data-fig="total"><span>total</span><b>${short(p.total)}</b><span></span></div>` : "") +
+          `<small>GPT-2 small: V = 50,257 · d = 768 · N = 12 · m = 4.${at >= 5 ? " Blue = embeddings, pink = attention, orange = feedforward, green = head." : ""}</small>`;
+      },
+      calc({ at }) { return ["one row of d numbers per vocabulary token", "W_Q, W_K, W_V, W_O: four d × d matrices", "W₁ is d × m·d, W₂ is m·d × d", "every block has its own copy", "d → V, unless it reuses the embedding table", "add it all up"][at]; },
+      values(set) { const p = calc(set), b = calc({}); return { emb: short(p.emb), attn1: short(p.attn), ff1: short(p.ff), block1: short(p.attn + p.ff), blocks: short(p.blocks), "blocks.before": short(b.blocks), head: short(p.head), total: short(p.total), "total.before": short(b.total),
+        grow: p.blocks / b.blocks, share: (p.emb / p.total) * 100, N: p.N, d: big(p.d), "#digits": { grow: 0, share: 0, N: 0 } }; },
+    });
+    const SY = { V: sp("param", "V·d"), N: sp("neutral", "N"), a: sp("param", "4·d²"), f: sp("param", "2·m·d²") };
+    AiLab.explain($("pc-formula"), {
+      says: `Count the numbers in the embedding table, add what one block holds (attention + feedforward) times the number of blocks, and add the head if it has its own weights.`,
+      readAloud: [{ say: "total", key: "total" }, "is about", { say: "V times d", key: "emb" }, "plus", { say: "N", key: "N" }, "times, in brackets,", { say: "4 d squared", key: "attn" }, "plus", { say: "2 m d squared", key: "ff" }, "plus", { say: "V times d again, if the head is separate", key: "head" }],
+      symbols: [
+        { symbol: sp("param", "V"), name: "vocabulary size", say: "V", key: "emb", means: "Number of tokens the tokenizer knows.", example: "GPT-2: 50,257. Phi-3: 32,064." },
+        { symbol: sp("param", "d"), name: "d_model", say: "d", key: "emb", means: "Numbers per token vector.", example: "GPT-2 small: 768." },
+        { symbol: SY.N, name: "number of blocks", say: "N", key: "N", means: "How many blocks are stacked.", example: "12 … 32 … 100+." },
+        { symbol: "d²", name: "d squared", say: "d squared", key: "attn", means: "d × d: the size of one square matrix.", example: "768² = 589,824." },
+        { symbol: sp("neutral", "m"), name: "feedforward multiplier", say: "m", key: "ff", means: "How much wider the middle of FF is.", example: "Usually 4." },
+        { symbol: "≈", name: "approximately", say: "is about", means: "Biases, norm gains and a position table are left out: under 1% in big models.", example: "The calculator below adds them." },
+      ],
+      symbolsRule: `<b>Reading rule:</b> letters side by side multiply: V·d = V times d, 2·m·d² = 2 × m × d × d.`,
+      parts: [
+        { key: "emb", fig: "emb", means: "The embedding table: one row per token.", depends: "V and d" },
+        { key: "attn", fig: "attn", means: "Attention of one block: four d × d matrices. h is not in it.", depends: "d only" },
+        { key: "ff", fig: "ff", means: "Feedforward of one block: two matrices, d × m·d and back.", depends: "d and m" },
+        { key: "N", fig: "N", means: "Each block has its own weights.", depends: "the design" },
+        { key: "head", symbol: `+ ${sp("param", "V·d")}`, fig: "head", means: "The LM head, if it does not reuse the embedding table.", depends: "V, d, and weight tying" },
+        { key: "total", fig: "total", means: "The number on the model card: “124M”, “3.8B”.", depends: "all of the above" },
+      ],
+      buildSteps: [
+        { math: SY.V, caption: "Token embeddings: V rows × d columns.", step: 0, key: "emb" },
+        { math: SY.a, caption: "One block's attention: W_Q, W_K, W_V, W_O, each d × d.", step: 1, key: "attn" },
+        { math: `${SY.a} + ${SY.f}`, caption: "Plus its feedforward: d × m·d and m·d × d.", step: 2, key: "ff" },
+        { math: `${SY.N} · (${SY.a} + ${SY.f})`, caption: "Times the number of blocks.", step: 3, key: "N" },
+        { math: `${SY.V} + ${SY.N} · (${SY.a} + ${SY.f}) + ${SY.V}`, caption: "Add the embeddings, and the head if it is separate.", step: 5, key: "total" },
+      ],
+      figure: fig,
+      steps: [
+        { stage: "emb", title: `${SY.V}: the embedding table`, html: `50,257 × 768 = <b>{emb}</b> numbers before a single block runs.` },
+        { stage: "attn", title: `${SY.a}: attention of one block`, html: `4 × 768² = <b>{attn1}</b>.` },
+        { stage: "ff", title: `${SY.f}: feedforward of one block`, html: `2 × 4 × 768² = <b>{ff1}</b>: twice the attention. One block: {block1}.` },
+        { stage: "stack", title: `× ${SY.N}`, html: `{N} blocks: <b>{blocks}</b>.` },
+        { stage: "head", title: "The LM head", html: `GPT-2 reuses the embedding table as its head (weight tying): 0 extra.` },
+        { stage: "total", title: "Total", html: `<b>{total}</b>. The embeddings are {share}% of it. With biases, norms and positions: 124,439,808 (the calculator below).` },
+      ],
+      whatIf: [
+        { label: "Double d_model", set: { d: 1536 }, step: 5, html: `d² grows 4×: the blocks go from {blocks.before} to <b>{blocks}</b> ({grow}×). Total {total.before} → {total}.` },
+        { label: "Double the blocks", set: { N: 24 }, step: 5, html: `N = 24: the blocks double to <b>{blocks}</b>. Total {total}. Depth is linear, width is quadratic.` },
+        { label: "24 heads instead of 12", set: { h: 24 }, step: 5, html: `Nothing moves: <b>{total}</b>. h is not in the formula. Heads slice the same matrices differently.` },
+        { label: "Separate LM head", set: { tied: false }, step: 5, html: `Another V·d = {head}. Total {total.before} → <b>{total}</b>. Phi-3 and Llama do this.` },
+      ],
+      whatIfReset: "Back to GPT-2 small",
+      why: [
+        `<b>Why count?</b> Parameters × bytes per number = the VRAM the weights need (05-03 §6).`,
+        `<b>Why does d matter most?</b> Every matrix in a block is d wide and d (or m·d) long: d².`,
+      ],
+      again: [
+        { href: "05-03-generating-text.html", label: "05-03 §6", note: "parameters × bytes = memory." },
+        { href: "../00-big-picture/00-01-ai-ml-dl-llm.html", label: "00-01 · How many knobs?", note: "where “124M” first appeared." },
+        { href: "../04-tokens-and-embeddings/04-04-the-llm-landscape.html", label: "04-04 · The LLM landscape", note: "model sizes compared." },
+      ],
+    });
+  }
+
+  /* 8 · cross-attention */
+  {
+    const LONG = { src: ["I", "really", "love", "big", "llamas"], scores: [[3.1, 0.2, 0.7, 0, 0], [0, 1.0, 2.4, 0, 0.6], [0, 0.6, 2.5, 0.3, 1.9], [0, 0, 0.8, 1.6, 3.4]], V: [[1, 0], [0.1, 0.3], [0, 1], [0.4, 0.2], [0.9, 0.9]] };
+    const SELF = { scores: [[1, 0, 0, 0], [0.5, 1, 0, 0], [0.2, 0.8, 1, 0], [0.1, 0.3, 0.9, 1]], V: [[0.2, 0.1], [1, 0.1], [0.1, 0.9], [0.2, 0.8]] };
+    const VENC = [[1, 0], [0, 1], [0.9, 0.9]];
+    function calc(set) {
+      const self = Boolean(set.self), cols = self ? DEC_IN.map(AiLab.esc) : set.long ? LONG.src : SRC, V = self ? SELF.V : set.long ? LONG.V : VENC;
+      let scores = self ? SELF.scores.map((line, i) => line.map((v, j) => (j > i ? -Infinity : v))) : set.long ? LONG.scores : CA_SCORES;
+      if (set.flat) scores = scores.map((line) => line.map(() => 0));
+      const w = scores.map(softmax), out = w.map((line) => [0, 1].map((d) => line.reduce((sum, weight, j) => sum + weight * V[j][d], 0)));
+      return { self, cols, scores, w, out, r: set.row === undefined ? 3 : set.row };
+    }
+    const fig = htmlFigure({
+      order: ["q", "kv", "scores", "softmax", "blend"],
+      draw({ at, set }) {
+        const c = calc(set);
+        const cell = (i, j) => {
+          const focus = i === c.r ? " focus" : "";
+          if (at < 2) return `<i class="empty${focus}">·</i>`;
+          if (at === 2) return `<i class="${c.scores[i][j] === -Infinity ? "blocked" : ""}${focus}" data-fig="score">${c.scores[i][j] === -Infinity ? "−∞" : fmt(c.scores[i][j], 1)}</i>`;
+          return `<i class="${focus}" data-fig="w" style="background-color:${heat(c.w[i][j])}; color:${ink(c.w[i][j])}">${fmt(c.w[i][j], 2)}</i>`;
+        };
+        return `<div class="ag" style="--n: ${c.cols.length}${at >= 4 ? "; --extra: 6.6em" : ""}"><span></span>${c.cols.map((word) => `<span class="col" data-fig="KV H"${at === 1 ? " data-new" : ""}>${at >= 1 ? word : "?"}</span>`).join("")}${at >= 4 ? `<span class="col" style="color:var(--text-dim)">· V</span>` : ""}
+          ${DEC_IN.map((word, i) => `<span data-fig="Q Y">${AiLab.esc(word)}</span>${c.cols.map((_, j) => cell(i, j)).join("")}${at >= 4 ? `<b data-fig="out V" data-new>→ [${c.out[i].map((v) => fmt(v, 1)).join(", ")}]</b>` : ""}`).join("")}</div>
+          <small>Row = decoder position (query). Column = ${c.self ? "decoder token (key): self-attention" : "source token (key, value)"}. ${DEC_IN.length} × ${c.cols.length}.</small>`;
+      },
+      calc({ at, set }) { const c = calc(set); return ["one query per decoder position", `one key and one value per ${c.self ? "decoder" : "source"} token`, "every query · every key", "softmax per row: each row adds up to 1", "each row mixes the values"][at]; },
+      values(set) { const c = calc(set), b = calc({}), line = c.w[c.r], top = line.indexOf(Math.max(...line)); return { te: c.cols.length, td: DEC_IN.length, word: AiLab.esc(DEC_IN[c.r]), next: OUT[c.r], top: c.cols[top], "top.w": line[top], w_last: line[line.length - 1], "w_last.before": b.w[3][2],
+        w1: line[0], z1: c.out[c.r][0], z2: c.out[c.r][1], "#digits": { te: 0, td: 0 } }; },
+      results(set, changed) { const c = calc(set), line = c.w[c.r]; return [{ label: `biggest weight of “${AiLab.esc(DEC_IN[c.r])}”`, kind: "neutral", value: Math.max(...line), digits: 2 }]; },
+    });
+    const SY = { Q: sp("q", "Q<sub>dec</sub>"), K: sp("k", "K<sub>enc</sub>"), KT: sp("k", "K<sub>enc</sub><sup>T</sup>"), V: sp("v", "V<sub>enc</sub>"), Y: sp("data", "Y"), H: sp("data", "H"), root: sp("neutral", "√d<sub>k</sub>") };
+    AiLab.explain($("ca-formula"), {
+      says: `The attention formula of 05-01, with one change: the queries come from the decoder, the keys and values from the encoder's output.`,
+      readAloud: [
+        [{ say: "cross-attention of Y and H", key: "out" }, "equals", { say: "softmax of", key: "sm" }, { say: "Q dec times K enc transpose", key: "QK" }, "over", { say: "root d k", key: "root" }, "times", { say: "V enc", key: "V" }],
+        [{ say: "Q dec", key: "Q" }, "equals", { say: "Y", key: "Y" }, "times W Q"],
+        [{ say: "K enc", key: "KV" }, "equals", { say: "H", key: "H" }, "times W K"],
+        [{ say: "V enc", key: "KV" }, "equals", { say: "H", key: "H" }, "times W V"],
+      ],
+      symbols: [
+        { symbol: SY.Y, name: "decoder states", say: "Y", key: "Y", means: "The decoder's token vectors: the output written so far.", example: "(T_dec, d). Grows by one row per generated token." },
+        { symbol: SY.H, name: "encoder output", say: "H", key: "H", means: "One vector per source token, from the top of the encoder.", example: "(T_enc, d). <code>encoder(...).last_hidden_state</code>" },
+        { symbol: SY.Q, name: "decoder queries", say: "Q dec", key: "Q", means: "“dec” is a name tag: made from the decoder.", example: "(T_dec, d_k)" },
+        { symbol: SY.K, name: "encoder keys", say: "K enc", key: "KV", means: "Made from the encoder output.", example: "(T_enc, d_k)" },
+        { symbol: SY.V, name: "encoder values", say: "V enc", key: "V", means: "The source content that gets mixed in.", example: "(T_enc, d_v)" },
+        { symbol: "<sup>T</sup>", name: "transpose", say: "transpose", key: "QK", means: "Flip rows and columns so the shapes fit.", example: `<a href="${M01}01-03-matrices.html#transpose">01-03</a>` },
+      ],
+      symbolsRule: `<b>Reading rule:</b> as in 05-01. Check the shapes: (T<sub>dec</sub> × d<sub>k</sub>) · (d<sub>k</sub> × T<sub>enc</sub>) → T<sub>dec</sub> × T<sub>enc</sub>, then · (T<sub>enc</sub> × d<sub>v</sub>) → T<sub>dec</sub> × d<sub>v</sub>.`,
+      parts: [
+        { key: "Y", fig: "Y", means: "What has been written so far.", depends: "the decoder's own layers below" },
+        { key: "H", fig: "H", means: "What the source says. Fixed while generating.", depends: "the source text and the encoder" },
+        { key: "Q", fig: "Q", means: "One question per output position.", depends: "Y" },
+        { key: "KV", fig: "KV", means: "One match label and one content vector per source token.", depends: "H" },
+        { key: "QK", symbol: `${sp("q", "Q")} ${sp("k", "K<sup>T</sup>")}`, fig: "score", means: "A T_dec × T_enc table of scores.", depends: "Y and H together" },
+        { key: "sm", fig: "w", means: "Each output position spreads a weight of 1 over the source.", depends: "one row of scores" },
+        { key: "V", fig: "V", means: "The source content, mixed by those weights.", depends: "H" },
+        { key: "out", symbol: "output", fig: "out", means: "One vector per output position, added to the decoder's stream.", depends: "everything above" },
+      ],
+      buildSteps: [
+        { math: `softmax<span class="big">(</span> <span class="frac"><span>${sp("q", "Q")} ${sp("k", "K<sup>T</sup>")}</span><span>${SY.root}</span></span> <span class="big">)</span> ${sp("v", "V")}`, caption: "Self-attention (05-01): Q, K and V all from one sequence X." },
+        { math: `${SY.Q} = ${SY.Y} ${sp("param", "W<sub>Q</sub>")}`, caption: "Take the queries from the decoder: the side that needs information.", step: 0, key: "Q" },
+        { math: `${SY.K} = ${SY.H} ${sp("param", "W<sub>K</sub>")} &nbsp; ${SY.V} = ${SY.H} ${sp("param", "W<sub>V</sub>")}`, caption: "Take keys and values from the encoder output: the side that has it.", step: 1, key: "KV" },
+        { math: `softmax<span class="big">(</span> <span class="frac"><span>${SY.Q} ${SY.KT}</span><span>${SY.root}</span></span> <span class="big">)</span> ${SY.V}`, caption: "Same formula, two sources. No mask.", step: 4, key: "out" },
+      ],
+      figure: fig,
+      steps: [
+        { stage: "q", title: `${SY.Q}: one query per output position`, html: `{td} decoder positions: &lt;s&gt;, Ik, hou, van. The outlined row “{word}” is about to write “{next}”.` },
+        { stage: "kv", title: `${SY.K}, ${SY.V}: from the source`, html: `{te} source tokens, each with a key and a value. The table is {td} × {te}: not square.` },
+        { stage: "scores", title: `${SY.Q} ${SY.KT} / ${SY.root}`, html: `Every query against every source key. Hand-made scores, the same as in the figure above.` },
+        { stage: "softmax", title: "softmax per row", html: `“{word}” puts <b>{top.w}</b> on “{top}”. No cell is masked: the decoder may read the whole source at every step.` },
+        { stage: "blend", title: `· ${SY.V}`, html: `Row “{word}”: the weighted mix of the source values = <b class="s-pred">[{z1}, {z2}]</b>, mostly the value of “{top}”.` },
+      ],
+      whatIf: [
+        { label: "A longer source (5 tokens)", set: { long: true }, step: 3, html: `“I really love big llamas”: the table is now {td} × {te}. Rows still add up to 1. “{word}” puts {w_last} on “llamas”. T<sub>enc</sub> and T<sub>dec</sub> are independent.` },
+        { label: "Self-attention instead", set: { self: true }, step: 3, html: `K and V from the decoder itself: {td} × {te}, with the causal mask. The decoder only sees its own words. Nothing from the source can get in: no translation.` },
+        { label: "A source that says nothing", set: { flat: true }, step: 4, html: `All keys equal → all scores 0 → every row is {w1} everywhere. Every position gets the same average of the source: [{z1}, {z2}].` },
+        { label: "Follow “&lt;s&gt;”", set: { row: 0 }, step: 3, html: `The first position, about to write “{next}”: <b>{top.w}</b> on “{top}”. Different output positions read different source words.` },
+      ],
+      whatIfReset: "Back to “van” and 3 source tokens",
+      why: [
+        `<b>Why Q from the decoder?</b> A query is a question. The side that writes is the side that has questions.`,
+        `<b>Why no mask?</b> The source is complete before the first output token. There is no “future” in it to hide.`,
+        `<b>Why compute H once?</b> The source does not change while the decoder writes. Its keys and values can be cached for the whole generation.`,
+      ],
+      again: [
+        { href: "05-01-attention.html#matrix", label: "05-01 §5 · Self-attention", note: "the same formula with one sequence." },
+        { href: "../06-using-llms/06-01-text-classification.html#generative", label: "06-01 §5 · Flan-T5", note: "an encoder-decoder model used for classification." },
+        { href: "../06-using-llms/06-05-semantic-search-and-rag.html", label: "06-05 · RAG", note: "decoder-only models get outside text another way: pasted into the prompt." },
+      ],
+    });
+  }
+
+  AiLab.wireAnimations();
+</script>
+</body>
+</html>

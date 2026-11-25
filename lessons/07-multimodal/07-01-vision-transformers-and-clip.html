@@ -1,0 +1,1053 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>07-01 · Images as tokens: ViT and CLIP</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page color: text is the SECOND modality next to the image (blue = image data). Uses the shared --vec2 teal. */
+    .c-vec2 { --c: var(--vec2); } .s-vec2 { color: var(--vec2); font-weight: 700; }
+    .calc { font: 14.5px/1.9 var(--mono); color: var(--text-dim); margin: 8px 0; overflow-wrap: anywhere; }
+    .calc b { font-size: 1.1rem; color: var(--text); }
+    .keyline { display: flex; gap: 6px 16px; flex-wrap: wrap; font: 13px var(--mono); color: var(--text-dim); }
+    .keyline b { color: var(--c); }
+    .flow .box { min-width: 0; padding: 6px 9px; } .flow .box b { font-size: 13.5px; }
+    .flow-title { font: 700 13px var(--mono); color: var(--text-dim); margin: 10px 0 0; text-transform: uppercase; letter-spacing: .05em; }
+    pre { white-space: pre; } pre .cm { color: var(--text-dim); } pre .out { color: var(--pred); } pre .hl { color: var(--param); font-weight: 700; }
+    .shape { font: 700 12.5px var(--mono); color: var(--pred); border: 1px solid var(--pred); border-radius: 6px; padding: 0 6px; white-space: nowrap; }
+    .uses { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); margin: 12px 0; }
+    .uses > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; background: var(--bg-raised); font-size: 14px; }
+    .uses b { display: block; }
+
+    /* 2. patchify */
+    .pz-wrap { display: grid; gap: 14px; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); align-items: start; }
+    .pz-stage { position: relative; width: 100%; aspect-ratio: 1; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+    .pz-stage canvas { position: absolute; display: block; transition: left .7s cubic-bezier(.3,.8,.3,1), top .7s cubic-bezier(.3,.8,.3,1), width .7s; image-rendering: pixelated; border-radius: 2px; }
+    .pz-stage .num { position: absolute; font: 700 10px var(--mono); color: var(--text-dim); transition: opacity .4s, left .7s, top .7s; opacity: 0; transform: translate(-50%, 2px); }
+    .pz-stage.seq .num { opacity: 1; }
+
+    /* 3. patch → embedding */
+    .pe-flow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; margin: 12px 0; }
+    .cellrow { display: inline-flex; gap: 2px; vertical-align: middle; flex-wrap: wrap; max-width: 100%; }
+    .cellrow i { width: 12px; height: 18px; border-radius: 2px; background: var(--c, var(--data)); opacity: var(--o, .8); display: inline-block; }
+    .mini-grid { display: inline-grid; grid-template-columns: repeat(4, 12px); gap: 2px; vertical-align: middle; }
+    .mini-grid i { width: 12px; height: 12px; border-radius: 2px; background: var(--data); opacity: var(--o, .8); }
+
+    /* 5. training simulator */
+    #ct-svg .ring { fill: none; stroke: var(--line); stroke-width: 1.5; }
+    #ct-svg .pair { stroke: var(--pred); stroke-width: 2; stroke-dasharray: 4 4; opacity: .7; }
+    #ct-svg .im { fill: color-mix(in srgb, var(--data) 30%, var(--bg-sunken)); stroke: var(--data); stroke-width: 2.5; }
+    #ct-svg .tx { fill: color-mix(in srgb, var(--vec2) 30%, var(--bg-sunken)); stroke: var(--vec2); stroke-width: 2.5; }
+    #ct-svg text { font-size: 15px; text-anchor: middle; dominant-baseline: central; fill: var(--text); }
+    .mx { display: grid; gap: 3px; margin: 8px 0; font: 700 13px var(--mono); }
+    .mx > * { min-width: 0; padding: 7px 2px; text-align: center; border-radius: 6px; overflow: hidden; white-space: nowrap; }
+    .mx .h { color: var(--text-dim); font-weight: 400; font-size: 12px; background: transparent; }
+    .mx .h.im { color: var(--data); } .mx .h.tx { color: var(--vec2); }
+    .mx .v { background: color-mix(in srgb, var(--pred) calc(var(--s, 0) * 1%), var(--bg-sunken)); color: var(--text); border: 2px solid transparent; }
+    .mx .v.neg { background: color-mix(in srgb, var(--loss) calc(var(--s, 0) * 1%), var(--bg-sunken)); }
+    .mx .v.diag { border-color: var(--pred); }
+    .mx .v.sel { box-shadow: 0 0 0 2px var(--text); }
+    .mx button.v { font: inherit; cursor: pointer; }
+    .mx button.h { font: 400 12px var(--mono); cursor: pointer; border: 1px dashed var(--line); }
+    .mx button.h[aria-pressed="true"] { border: 1.5px solid var(--text); background: #1c2c44; }
+
+    /* bars: name | track | number */
+    .wbars { display: grid; gap: 7px; margin: 10px 0; }
+    .wbars > div { display: grid; grid-template-columns: var(--name, 13em) minmax(0, 1fr) 5.5em; gap: 8px; align-items: center; font: 13.5px var(--mono); }
+    .wbars .track { position: relative; height: 16px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .wbars .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 8px; background: var(--pred); transition: width .25s; }
+    .wbars b { text-align: right; } .wbars .name { color: var(--text); overflow-wrap: anywhere; } .wbars .win .name { font-weight: 700; color: var(--pred); }
+
+    /* patch-count explainer figure */
+    .ex-svg .pc-img { fill: color-mix(in srgb, var(--data) 22%, transparent); stroke: var(--data); stroke-width: 2; }
+    .ex-svg .pc-line { stroke: var(--text); stroke-width: 1; opacity: .75; }
+    .ex-svg .pc-one { fill: color-mix(in srgb, var(--neutral) 45%, transparent); stroke: var(--text); stroke-width: 2; }
+    .ex-svg .pc-big { font: 700 15px var(--mono); fill: var(--text); }
+    .ex-svg .pc-cls rect { fill: color-mix(in srgb, var(--param) 20%, transparent); stroke: var(--param); stroke-width: 1.5; }
+    .ex-svg .pc-cls text { fill: var(--param); font: 700 13px var(--mono); }
+
+    @media (max-width: 640px) {
+      .pz-wrap { grid-template-columns: minmax(0, 1fr); } .pz-stage { max-width: 300px; margin: 0 auto; }
+      .wbars > div { --name: 7.5em; font-size: 12px; gap: 5px; grid-template-columns: var(--name) minmax(0, 1fr) 4.2em; }
+      .mx { font-size: 11.5px; } .mx .h { font-size: 10.5px; }
+      pre { font-size: 12px; padding: 10px; }
+      .ex-svg .pc-big { font-size: 19px; }
+    }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="07-01-vision-transformers-and-clip.html">07-01 ViT &amp; CLIP</a>
+  <a href="07-02-multimodal-llms.html">07-02 Multimodal LLMs</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 07 · Lesson 01 · ~50 min</span>
+  <h1>Images as tokens: ViT and CLIP</h1>
+  <p class="lede">A language model only eats token vectors. So to make it see, turn an image into <b>token vectors</b> too.
+    This lesson: how a <b>Vision Transformer</b> cuts an image into "words", and how <b>CLIP</b> puts images and text into <b>one</b> vector space.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">image data: pixels, patches, image embeddings</span>
+    <span class="chip c-vec2">text: captions, text embeddings (the 2nd modality)</span>
+    <span class="chip c-param">parameters: projection E, [CLS], positions, the encoders</span>
+    <span class="chip c-pred">output: similarity scores, probabilities</span>
+    <span class="chip c-loss">loss</span>
+    <span class="chip c-neutral">settings: patch size P, temperature τ, batch size</span>
+  </div>
+
+  <div class="card" data-anim style="--stagger: .22s">
+    <p class="flow-title">Modality = a type of data. Multimodal = handles more than one.</p>
+    <div class="flow">
+      <div class="box c-vec2 a" style="--i:0"><b>📝 text</b></div>
+      <div class="box c-data a" style="--i:1"><b>🖼 image</b></div>
+      <div class="box c-data a" style="--i:2"><b>🔊 audio</b></div>
+      <div class="box c-data a" style="--i:3"><b>🎞 video</b></div>
+      <div class="box c-data a" style="--i:4"><b>📡 sensors</b></div>
+      <span class="arrow a" style="--i:5">→</span>
+      <div class="box c-param a" style="--i:6"><b>multimodal model</b><small>one model, several inputs</small></div>
+      <span class="arrow a" style="--i:7">→</span>
+      <div class="box c-pred a" style="--i:8"><b>📝 text</b><small>often text only</small></div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+    <p class="muted small">Input and output are separate skills: a model can <b>accept</b> images and still not be able to <b>generate</b> them. Both models of this module read images and write text or vectors.</p>
+  </div>
+  <div class="callout why">
+    <strong>bother with images in a course about language models?</strong>
+    Language does not live alone: a screenshot of a dashboard, a photo of a rack, a diagram say things the ticket text does not.
+    The book adds a second reason: LLMs already show <b>emergent abilities</b> as they grow (reasoning, arithmetic, generalizing). A second modality may unlock more, and it opens new problems to solve.
+  </div>
+
+  <!-- ─────────────────────────────── 1 -->
+  <h2 id="problem">1. The problem: an image has no vocabulary</h2>
+  <p>The original Transformer and the <b>Vision Transformer (ViT)</b> do the same job: unstructured data in → numerical representations out → use them for a task (for example classification).
+    ViT uses only the <b>encoder</b> half (<a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#families">04-04</a>: the BERT side). The encoder needs a list of vectors. For text, the tokenizer makes it:</p>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>text (<a href="../04-tokens-and-embeddings/04-01-tokenization.html">04-01</a>)</th><th>image</th></tr>
+    <tr><td><b>raw input</b></td><td>a string</td><td>a grid of pixels: 224 × 224 × 3 colors = <b>150,528 numbers</b></td></tr>
+    <tr><td><b>cut into</b></td><td class="s-vec2">tokens (words, sub-words)</td><td class="s-data">patches (small squares)</td></tr>
+    <tr><td><b>piece → vector</b></td><td>token → ID → row of the embedding table (a <b>lookup</b>)</td><td>patch → flatten → <b>multiply by a matrix</b></td></tr>
+    <tr><td><b>why different?</b></td><td>a vocabulary is finite: the same tokens return in every text</td><td>the exact same patch almost never appears in another image: no ID list is possible</td></tr>
+    <tr><td><b>after that</b></td><td colspan="2" class="center">+ positions → Transformer encoder. From here on the model cannot tell them apart.</td></tr>
+  </table></div>
+  <p class="muted small">One pixel says almost nothing. A patch of pixels starts to show an ear, an edge, a bit of sky. That is why the unit is the patch, not the pixel
+    (and 150,528 pixel-tokens would make attention's T × T bill explode: <a href="../05-transformers/05-01-attention.html#cost">05-01</a>).</p>
+
+  <!-- ─────────────────────────────── 2 -->
+  <h2 id="patchify">2. Patchify: cut the image into "words"</h2>
+  <p>ViT cuts the image into equal squares, left to right, top to bottom. Each square is one <span class="s-data">patch</span> = one "word". Lined up, the patches are the "sentence".</p>
+  <div class="card">
+    <div class="pz-wrap">
+      <div class="pz-stage" id="pz-stage" role="img" aria-label="A picture of a puppy in the snow, cut into patches"></div>
+      <div>
+        <p style="margin:0 0 4px"><b>Patch size <span class="s-neutral">P</span></b> <span class="muted small">(toy image: 240 × 240 pixels)</span></p>
+        <div class="btn-row pick" id="pz-pick" style="--pick: var(--neutral)">
+          <button data-p="120">120</button><button data-p="80">80</button><button data-p="60">60</button><button data-p="40">40</button><button data-p="30">30</button>
+        </div>
+        <div class="btn-row">
+          <button class="primary" id="pz-play">▶ Play</button><button id="pz-cut">✂ Cut</button><button id="pz-seq">→ Line up</button><button id="pz-reset">↺ Reset</button>
+        </div>
+        <p class="calc" id="pz-read"></p>
+        <p class="status" id="pz-status"></p>
+      </div>
+    </div>
+    <p class="muted small">The drawing is made in your browser (no photo is loaded). The book's picture is an AI-generated puppy in the snow, cut 3 × 3 for illustration: that is <b>P = 80</b> here.</p>
+  </div>
+
+  <div class="formula" id="f-count">
+    <span class="eq"><span class="s-data" data-sym="N">N</span> = <span class="frac"><span><span class="s-data" data-sym="H">H</span></span><span><span class="s-neutral" data-sym="P">P</span></span></span> · <span class="frac"><span><span class="s-data" data-sym="W">W</span></span><span><span class="s-neutral" data-sym="P">P</span></span></span></span>
+    <span class="eq cont"> = <span class="frac"><span><span class="s-data" data-sym="H">H</span> · <span class="s-data" data-sym="W">W</span></span><span><span class="s-neutral" data-sym="P">P</span><sup>2</sup></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">N</dt><dd>number of patches = the length of the image's "sentence".</dd>
+    <dt class="s-data">H, W</dt><dd>height and width of the image in pixels, <b>after</b> the preprocessor resized it (section 6).</dd>
+    <dt class="s-neutral">P</dt><dd>side of one patch in pixels. A setting of the model, fixed when it was trained.</dd>
+  </dl>
+  <div class="table-scroll"><table>
+    <tr><th>model</th><th>image</th><th>P</th><th>patches N</th><th>numbers per patch (P·P·3)</th></tr>
+    <tr><td>ViT-Base/16 (the original paper)</td><td>224 × 224</td><td>16</td><td>14 × 14 = <b>196</b></td><td>768</td></tr>
+    <tr><td>CLIP ViT-B/32 (section 6)</td><td>224 × 224</td><td>32</td><td>7 × 7 = <b>49</b></td><td>3,072</td></tr>
+    <tr><td>BLIP-2's ViT-g/14 (<a href="07-02-multimodal-llms.html">07-02</a>)</td><td>224 × 224</td><td>14</td><td>16 × 16 = <b>256</b></td><td>588</td></tr>
+    <tr><td>the book's cat photo, if not resized</td><td>512 × 512</td><td>16</td><td>32 × 32 = <b>1,024</b></td><td>768</td></tr>
+  </table></div>
+  <div class="callout book">
+    <strong>"An Image is Worth 16x16 Words"</strong>
+    That is the ViT paper's title (Dosovitskiy et al., 2020). The book says the original used "16 × 16 patches". Read it as: each patch is <b>16 × 16 pixels</b>.
+    How many patches you get depends on the image size (196 at 224 × 224). Model names carry it: <code>ViT-B/16</code>, <code>clip-vit-base-patch32</code>.
+    Before ViT, the default for images was the <b>convolutional neural network (CNN)</b>, which slides small filters over the image. ViT beat CNNs on image recognition when trained on very large datasets.
+  </div>
+
+  <!-- ─────────────────────────────── 3 -->
+  <h2 id="embed">3. Patch → vector: flatten, then one matrix</h2>
+  <p>A patch cannot get an ID. So ViT makes its vector directly from its pixels: write the pixels as one long row (<b>flatten</b>), then multiply by a learned matrix <span class="s-param">E</span> (a <b>linear projection</b>, <a href="../01-math-toolkit/01-03-matrices.html">01-03</a>).</p>
+  <div class="card">
+    <div class="flow dimmable" id="pe-flow">
+      <div class="box c-data" data-pe="0"><b>patch</b><span class="mini-grid" id="pe-grid"></span><small>16 × 16 × 3</small></div>
+      <span class="arrow" data-pe="1">→</span>
+      <div class="box c-data" data-pe="1"><b>flatten</b><span class="cellrow" id="pe-row"></span><small>768 numbers in a row</small></div>
+      <span class="arrow" data-pe="2">×</span>
+      <div class="box c-param" data-pe="2"><b>E</b><small>768 × D<br>learned</small></div>
+      <span class="arrow" data-pe="3">→</span>
+      <div class="box c-data" data-pe="3"><b>patch embedding</b><span class="cellrow" id="pe-out"></span><small>D numbers (ViT-B: 768)</small></div>
+    </div>
+    <div class="flow dimmable" id="pe-flow2">
+      <div class="box c-param" data-pe="4"><b>[CLS]</b><small>1 learned vector<br>in front</small></div>
+      <span class="plus" data-pe="4">+</span>
+      <div class="box c-data" data-pe="3"><b>N patch embeddings</b><small>196</small></div>
+      <span class="arrow" data-pe="5">+</span>
+      <div class="box c-param" data-pe="5"><b>positions</b><small>197 learned vectors</small></div>
+      <span class="arrow" data-pe="6">→</span>
+      <div class="box c-param machine" data-pe="6"><b>Transformer encoder</b><small>the same blocks as for text</small></div>
+      <span class="arrow" data-pe="7">→</span>
+      <div class="box c-pred" data-pe="7"><b>197 output vectors</b><small>[CLS] out = the whole image</small></div>
+    </div>
+    <div id="pe-stepper"></div>
+  </div>
+
+  <div class="formula" id="f-embed">
+    <span class="eq"><span class="s-data" data-sym="z">z<sub>i</sub></span> = <span class="s-data" data-sym="x">x<sub>i</sub></span> · <span class="s-param" data-sym="E">E</span> + <span class="s-param" data-sym="pos">p<sub>i</sub></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">x<sub>i</sub></dt><dd>patch i, flattened: P·P·3 pixel values in one row.</dd>
+    <dt class="s-param">E</dt><dd>the projection matrix, (P·P·3) × D. Learned. Every patch uses the same E.</dd>
+    <dt class="s-param">p<sub>i</sub></dt><dd>the position vector of place i, learned. Without it the encoder sees a bag of patches (<a href="../05-transformers/05-02-multi-head-attention-and-transformer-block.html#positions">05-02 §3</a>).</dd>
+    <dt class="s-data">z<sub>i</sub></dt><dd>what the encoder gets for patch i: a vector of D numbers, like a token embedding.</dd>
+  </dl>
+  <div class="callout">
+    <strong>In code it is one line</strong>
+    <code>nn.Conv2d(3, D, kernel_size=P, stride=P)</code>: a convolution whose filter is exactly one patch wide and jumps one patch at a time. That is "cut, flatten and multiply by E" in one operation.
+    Lab 07-01 does it the slow, clear way: <code>patchify</code>, then <code>patches @ E</code>.
+  </div>
+  <div class="callout why">
+    <strong>does this matter so much?</strong>
+    Once the patch embeddings enter the encoder they are treated <b>exactly like text tokens</b>: same attention (<a href="../05-transformers/05-01-attention.html">05-01</a>), same blocks (<a href="../05-transformers/05-02-multi-head-attention-and-transformer-block.html#block">05-02</a>), same training tricks.
+    So ViT is the standard plug for making language models multimodal. The simplest use: an embedding model for two modalities.
+  </div>
+
+  <!-- ─────────────────────────────── 4 -->
+  <h2 id="multimodal-embeddings">4. Multimodal embedding models: one space for both</h2>
+  <p>Until now, embedding models took text only (<a href="../04-tokens-and-embeddings/04-03-from-bag-of-words-to-contextual-embeddings.html#sentence">04-03</a>): similar texts → nearby vectors, used for search, classification, topic modeling.
+    A <b>multimodal embedding model</b> embeds <span class="s-data">images</span> and <span class="s-vec2">texts</span> into the <b>same</b> vector space. Then a picture of a puppy and the words "pictures of a puppy" land close together, and you can compare across modalities.</p>
+  <p>The best-known one is <b>CLIP</b> (Contrastive Language-Image Pre-training, OpenAI 2021). It has two encoders: a <span class="s-data">ViT for images</span> and a <span class="s-vec2">Transformer for text</span>. What you can do with it:</p>
+  <div class="uses">
+    <div><b>Zero-shot classification</b>Compare an image with the description of each class. The most similar wins. No training (section 7).</div>
+    <div><b>Clustering</b>Cluster images together with keywords to see which keywords belong to which group of images (<a href="../06-using-llms/06-02-clustering-and-topic-modeling.html">06-02</a>, now with pictures).</div>
+    <div><b>Search</b>Find images for a text, texts for an image, or images like an image, across billions of items (<a href="../06-using-llms/06-05-semantic-search-and-rag.html#dense">06-05</a>).</div>
+    <div><b>Generation</b>CLIP's embeddings steer image generators. Stable Diffusion turns your prompt into vectors with a CLIP text encoder; the image is drawn to match them.</div>
+  </div>
+
+  <!-- ─────────────────────────────── 5 -->
+  <h2 id="contrastive">5. How CLIP learns: pull pairs together, push the rest apart</h2>
+  <p>The training data: millions of <b>images with their captions</b> (CLIP: 400 million pairs from the web). Three steps, repeated:</p>
+  <div class="card" data-anim style="--stagger: .3s">
+    <div class="flow">
+      <div class="box c-data a" style="--i:0"><b>🐶 image</b></div><span class="arrow a" style="--i:1">→</span>
+      <div class="box c-param a" style="--i:1"><b>image encoder</b><small>ViT</small></div><span class="arrow a" style="--i:2">→</span>
+      <div class="box c-data a" style="--i:2"><b>image embedding</b></div>
+    </div>
+    <div class="flow">
+      <div class="box c-vec2 a" style="--i:0"><b>"a puppy in the snow"</b></div><span class="arrow a" style="--i:1">→</span>
+      <div class="box c-param a" style="--i:1"><b>text encoder</b><small>Transformer</small></div><span class="arrow a" style="--i:2">→</span>
+      <div class="box c-vec2 a" style="--i:2"><b>text embedding</b></div>
+    </div>
+    <div class="flow">
+      <div class="box c-pred a" style="--i:4"><b>2 · compare</b><small>cosine similarity of every image<br>with every caption in the batch</small></div><span class="arrow a" style="--i:5">→</span>
+      <div class="box c-loss a" style="--i:5"><b>loss</b><small>true pairs should score high,<br>all other combinations low</small></div><span class="arrow a" style="--i:6">→</span>
+      <div class="box c-grad a" style="--i:6"><b>3 · update both encoders</b><small>then a new batch</small></div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+  <p>This is <b>contrastive learning</b>. At the start the two encoders know nothing about each other: a true pair scores no better than a random one. Watch training fix that. Toy version: 4 pairs, embeddings with 2 numbers (so they fit on a circle of length-1 vectors).</p>
+
+  <div class="card">
+    <div class="pair">
+      <div>
+        <div class="stage"><svg id="ct-svg" viewBox="0 0 300 300" role="img" aria-label="Image and text embeddings on a unit circle, moving as training runs"></svg></div>
+        <div class="keyline"><span><b class="c-data">●</b> image embedding</span><span><b class="c-vec2">■</b> text embedding</span><span><b class="c-pred">┄</b> a true pair</span></div>
+      </div>
+      <div>
+        <p class="muted small" style="margin:0">Similarity matrix: row = image, column = caption. <b class="s-pred">Green border</b> = the true pairs (the diagonal).</p>
+        <div class="mx" id="ct-mx" style="grid-template-columns: 2.2em repeat(4, minmax(0, 1fr))"></div>
+        <p class="calc">step <b id="ct-step">0</b> · <span class="s-loss">loss</span> <b class="s-loss" id="ct-loss">0</b> · no signal = log 4 = 1.39 · above that = confidently wrong</p>
+        <div class="meter"><i id="ct-meter"></i></div>
+      </div>
+    </div>
+    <div class="controls"><div id="ct-tau"></div></div>
+    <div class="btn-row"><button class="primary" id="ct-run">▶ Train</button><button id="ct-one">Step</button><button id="ct-reset">↺ Reset</button></div>
+    <p class="status" id="ct-status"></p>
+    <p class="muted small">Every other caption in the batch is a free <b>negative example</b> for an image: 4 pairs give 4 positives and 12 negatives. Learning similarity means learning what makes things alike <b>and</b> what makes them different.
+      Try τ = 1 and train again: the pairs are still found, but the loss stops near 0.63, because a warm softmax can never become confident.
+      CLIP trained with batches of 32,768 pairs. Contrastive training gets its own lesson: <a href="../08-training-and-finetuning/08-01-creating-text-embedding-models.html">08-01</a> (the book's chapter 10).</p>
+  </div>
+
+  <h3 id="cosine">The comparison: cosine similarity, for every image × caption</h3>
+  <div class="formula" id="f-cos">
+    <span class="eq"><span class="s-pred" data-sym="S">S<sub>ij</sub></span> = cos(<span class="s-data" data-sym="I">I<sub>i</sub></span>, <span class="s-vec2" data-sym="T">T<sub>j</sub></span>)</span>
+    <span class="eq cont"> = <span class="frac"><span><span class="s-data" data-sym="I">I<sub>i</sub></span> · <span class="s-vec2" data-sym="T">T<sub>j</sub></span></span><span><span data-sym="len">‖<span class="s-data">I<sub>i</sub></span>‖ ‖<span class="s-vec2">T<sub>j</sub></span>‖</span></span></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">I<sub>i</sub></dt><dd>the embedding of image i (from the image encoder).</dd>
+    <dt class="s-vec2">T<sub>j</sub></dt><dd>the embedding of caption j (from the text encoder). Same number of dimensions as I.</dd>
+    <dt>·  ‖ ‖</dt><dd>dot product and length (<a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>). Dividing by the lengths leaves only the angle.</dd>
+    <dt class="s-pred">S<sub>ij</sub></dt><dd>one cell of the similarity matrix. In code: make every vector length 1 first, then <code>S = I @ T.T</code> gives all cells at once.</dd>
+  </dl>
+
+  <h3 id="loss">The loss: each row is a multiple-choice question</h3>
+  <p>For image i: "which of the N captions is yours?" That is a classification with N classes, so use softmax + cross-entropy (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-cross-entropy">01-06</a>) on row i. The correct class is caption i. Then the same per column (caption → image), and average.</p>
+  <div class="formula wrap" id="f-loss">
+    <span class="eq"><span class="s-loss" data-sym="Li">L<sub>image→text</sub></span> = − <span class="frac"><span>1</span><span><span class="s-neutral" data-sym="N">N</span></span></span> <span class="big" data-sym="sum">Σ</span><sub>i</sub> log <span data-sym="p"><span class="frac"><span>e<sup><span class="s-pred" data-sym="Sii">S<sub>ii</sub></span> / <span class="s-neutral" data-sym="tau">τ</span></sup></span><span>Σ<sub>j</sub> e<sup><span class="s-pred" data-sym="Sij">S<sub>ij</sub></span> / <span class="s-neutral" data-sym="tau">τ</span></sup></span></span></span></span>
+    <span class="eq"><span class="s-loss" data-sym="L">L</span> = ½ ( <span class="s-loss" data-sym="Li">L<sub>image→text</sub></span> + <span class="s-loss" data-sym="Lt">L<sub>text→image</sub></span> )</span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">S<sub>ii</sub></dt><dd>similarity of a true pair (diagonal). Should become large.</dd>
+    <dt class="s-pred">S<sub>ij</sub></dt><dd>similarity of image i with every caption j in the batch. The others should become small.</dd>
+    <dt class="s-neutral">τ</dt><dd>temperature. Cosines only span −1 … 1; dividing by a small τ stretches them so softmax can become confident. CLIP learns it: starts at 0.07, ends near 0.01 (a factor 100).</dd>
+    <dt class="s-neutral">N</dt><dd>pairs in the batch.</dd>
+    <dt class="s-loss">L</dt><dd>the average of both directions. 0 = every pair found with full confidence. log N = no signal.</dd>
+  </dl>
+  <p class="muted small">The book describes this in words (maximize the similarity of matching pairs, minimize the others) and saves the math for chapter 10. This formula is that description written out; its family name is <b>InfoNCE</b>.</p>
+
+  <!-- ─────────────────────────────── 6 -->
+  <h2 id="openclip">6. CLIP in code: two inputs, one score</h2>
+  <p>Using any CLIP model is two preprocessing steps and one model: a <b>tokenizer</b> for the text, a <b>processor</b> that resizes the image, and the <b>model</b> that turns both into embeddings.</p>
+  <div class="card" data-anim style="--stagger: .25s">
+    <div class="flow">
+      <div class="box c-vec2 a" style="--i:0"><b>caption</b><small>a string</small></div><span class="arrow a" style="--i:1">→</span>
+      <div class="box c-neutral a" style="--i:1"><b>clip_tokenizer</b></div><span class="arrow a" style="--i:2">→</span>
+      <div class="box c-vec2 a" style="--i:2"><b>input_ids</b><small><span class="shape">[1, 8]</span></small></div><span class="arrow a" style="--i:3">→</span>
+      <div class="box c-param a" style="--i:3"><b>get_text_features</b></div><span class="arrow a" style="--i:4">→</span>
+      <div class="box c-vec2 a" style="--i:4"><b>text embedding</b><small><span class="shape">[1, 512]</span></small></div>
+    </div>
+    <div class="flow">
+      <div class="box c-data a" style="--i:0"><b>image</b><small>512 × 512</small></div><span class="arrow a" style="--i:1">→</span>
+      <div class="box c-neutral a" style="--i:1"><b>clip_processor</b></div><span class="arrow a" style="--i:2">→</span>
+      <div class="box c-data a" style="--i:2"><b>pixel_values</b><small><span class="shape">[1, 3, 224, 224]</span></small></div><span class="arrow a" style="--i:3">→</span>
+      <div class="box c-param a" style="--i:3"><b>get_image_features</b></div><span class="arrow a" style="--i:4">→</span>
+      <div class="box c-data a" style="--i:4"><b>image embedding</b><small><span class="shape">[1, 512]</span></small></div>
+    </div>
+    <div class="flow">
+      <div class="box c-neutral a" style="--i:6"><b>normalize both</b><small>length 1</small></div><span class="arrow a" style="--i:7">→</span>
+      <div class="box c-pred a" style="--i:7"><b>dot product</b><small>score 0.33</small></div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+
+  <h3>Load the image and the three parts</h3>
+<pre><code>from urllib.request import urlopen
+from PIL import Image
+
+<span class="cm"># An AI-generated image (Stable Diffusion) of a puppy playing in the snow, 512 × 512</span>
+puppy_path = "https://raw.githubusercontent.com/HandsOnLLM/Hands-On-Large-Language-Models/main/chapter09/images/puppy.png"
+image = Image.open(urlopen(puppy_path)).convert("RGB")     <span class="cm"># download → PIL image → 3 color channels</span>
+caption = "a puppy playing in the snow"
+
+from transformers import CLIPTokenizerFast, CLIPProcessor, CLIPModel
+model_id = "openai/clip-vit-base-patch32"                  <span class="cm"># ViT-Base, patch size 32</span>
+clip_tokenizer = CLIPTokenizerFast.from_pretrained(model_id)   <span class="cm"># text → token IDs</span>
+clip_processor = CLIPProcessor.from_pretrained(model_id)       <span class="cm"># image → resized, normalized tensor</span>
+model = CLIPModel.from_pretrained(model_id)                    <span class="cm"># both encoders</span></code></pre>
+
+  <h3>Text side</h3>
+<pre><code>inputs = clip_tokenizer(caption, return_tensors="pt")      <span class="cm"># "pt" = PyTorch tensors</span>
+<span class="out">{'input_ids': tensor([[49406, 320, 6829, 1629, 530, 518, 2583, 49407]]),
+ 'attention_mask': tensor([[1, 1, 1, 1, 1, 1, 1, 1]])}</span>
+
+clip_tokenizer.convert_ids_to_tokens(inputs["input_ids"][0])</code></pre>
+  <div class="card">
+    <div class="toks">
+      <span class="tok special">&lt;|startoftext|&gt;</span><span class="tok">a&lt;/w&gt;</span><span class="tok">puppy&lt;/w&gt;</span><span class="tok">playing&lt;/w&gt;</span><span class="tok">in&lt;/w&gt;</span><span class="tok">the&lt;/w&gt;</span><span class="tok">snow&lt;/w&gt;</span><span class="tok special">&lt;|endoftext|&gt;</span>
+    </div>
+    <div class="toks" style="margin-top:6px">
+      <span class="tok-id">49406</span><span class="tok-id">320</span><span class="tok-id">6829</span><span class="tok-id">1629</span><span class="tok-id">530</span><span class="tok-id">518</span><span class="tok-id">2583</span><span class="tok-id">49407</span>
+    </div>
+    <ul class="small" style="margin:8px 0 0; padding-left:20px">
+      <li><code>&lt;/w&gt;</code> = "a word ends here". CLIP's BPE tokenizer (<a href="../04-tokens-and-embeddings/04-01-tokenization.html">04-01</a>) marks the <b>end</b> of a word; GPT-2 marks the start (Ġ, see <a href="07-02-multimodal-llms.html#text">07-02</a>). It also lowercases.</li>
+      <li><code>&lt;|startoftext|&gt;</code> and <code>&lt;|endoftext|&gt;</code> mark where the text begins and ends, to keep it apart from a possible image embedding.</li>
+      <li>No <code>[CLS]</code> here. The book: in CLIP the <code>[CLS]</code> token is used for the <b>image</b> embedding (section 3: the [CLS] output stands for the whole image). The text embedding is read at <code>&lt;|endoftext|&gt;</code>.</li>
+      <li>CLIP's text encoder reads at most <b>77 tokens</b>. It is made for captions, not documents.</li>
+    </ul>
+  </div>
+<pre><code>text_embedding = model.get_text_features(**inputs)         <span class="cm"># **inputs = input_ids=…, attention_mask=…</span>
+text_embedding.shape
+<span class="out">torch.Size([1, 512])</span>                                        <span class="cm"># 1 string → 512 numbers</span></code></pre>
+
+  <h3>Image side</h3>
+<pre><code>processed_image = clip_processor(
+    text=None, images=image, return_tensors="pt"
+)["pixel_values"]
+processed_image.shape
+<span class="out">torch.Size([1, 3, 224, 224])</span>                                <span class="cm"># batch, colors, height, width</span></code></pre>
+  <p>The model expects a fixed input. The processor resizes 512 × 512 down to <b>224 × 224</b>, scales the pixel values and normalizes each color channel. PyTorch wants <b>channels first</b>: (3, 224, 224), not (224, 224, 3).</p>
+<pre><code><span class="cm"># Look at what the model really sees (the book's Figure 9-13)</span>
+import torch, numpy as np, matplotlib.pyplot as plt
+img = processed_image.squeeze(0)                               <span class="cm"># drop the batch axis → (3, 224, 224)</span>
+img = img.permute(*torch.arange(img.ndim - 1, -1, -1))         <span class="cm"># reverse the axes → (224, 224, 3) = (W, H, C)</span>
+img = np.einsum("ijk->jik", img)                               <span class="cm"># swap the first two → (H, W, C), what imshow wants</span>
+plt.imshow(img); plt.axis("off")</code></pre>
+  <p class="muted small">Shorter and the same: <code>img.permute(1, 2, 0)</code>. The colors look odd and matplotlib warns about clipping: after normalizing, the values are no longer 0 … 1.</p>
+<pre><code>image_embedding = model.get_image_features(processed_image)
+image_embedding.shape
+<span class="out">torch.Size([1, 512])</span>                                        <span class="cm"># same size as the text embedding: comparable</span></code></pre>
+
+  <h3>Compare</h3>
+<pre><code><span class="cm"># Normalize: divide each vector by its own length</span>
+text_embedding /= text_embedding.norm(dim=-1, keepdim=True)
+image_embedding /= image_embedding.norm(dim=-1, keepdim=True)
+
+<span class="cm"># Length-1 vectors: the dot product IS the cosine similarity</span>
+text_embedding = text_embedding.detach().cpu().numpy()     <span class="cm"># leave autograd, leave the GPU, become NumPy</span>
+image_embedding = image_embedding.detach().cpu().numpy()
+score = np.dot(text_embedding, image_embedding.T)
+<span class="out">array([[0.33149648]], dtype=float32)</span></code></pre>
+
+  <div class="callout warn">
+    <strong>Your installed transformers is newer than the book's</strong>
+    The book (2024) ran transformers 4.x, where <code>get_text_features</code> / <code>get_image_features</code> return the embedding tensor.
+    In transformers <b>5.x</b> (in the lab's Python environment) they return an output object, and <code>.shape</code> fails. Take the embedding from it:
+    <code>text_embedding = model.get_text_features(**inputs).pooler_output</code> (same for the image). The rest of the code is unchanged. Lab 07-01 handles both.
+  </div>
+  <div class="callout book">
+    <strong>"OpenCLIP" vs this checkpoint</strong>
+    The book calls this section OpenCLIP, "the open source variant of CLIP". Precisely: <b>OpenCLIP</b> is an open-source re-implementation that also trained new CLIP models on open datasets (LAION).
+    The checkpoint the code loads, <code>openai/clip-vit-base-patch32</code>, is OpenAI's own released CLIP, loaded through Hugging Face transformers. The calls are the same for both kinds of weights.
+    Inside <code>CLIPModel</code>: a text Transformer (width 512), a ViT-B/32 (width 768, 49 patches + [CLS] = 50 tokens), one projection layer per side into the shared 512 dimensions, and the learned temperature <code>logit_scale</code>.
+  </div>
+
+  <h3 id="matrix">Is 0.33 high? Compare more pairs</h3>
+  <p>One number says little: you don't know what the model calls low or high. So score three images against three captions (the book's Figure 9-14). <b>Click an image</b> to pick its row.</p>
+  <div class="card">
+    <div class="mx" id="sm-mx" style="grid-template-columns: minmax(3.2em, auto) repeat(3, minmax(0, 1fr))"></div>
+    <p class="calc" id="sm-read"></p>
+    <div class="btn-row"><button id="sm-reset">↺ Reset</button></div>
+    <p class="muted small">Toy numbers: 5 hand-made dimensions instead of 512, tuned so that the puppy pair gives the book's <b>0.33</b>. The other cells are illustrative (the book shows them only in a figure). Lab 07-01 uses the same vectors.</p>
+  </div>
+  <div class="callout warn">
+    <strong>CLIP scores are small. Compare them, don't threshold them.</strong>
+    A perfect match in CLIP is around 0.3, not 0.9. Image vectors and text vectors sit in two separate regions of the space (the "modality gap"), so cosines between them stay low.
+    What counts is the <b>order</b> inside a row or column: 0.33 against 0.21 and 0.04 is a clear win.
+  </div>
+
+  <div class="callout">
+    <strong>Shortcut: sentence-transformers</strong>
+    The library from <a href="../04-tokens-and-embeddings/04-03-from-bag-of-words-to-contextual-embeddings.html#sentence">04-03</a> wraps a few CLIP models. <code>encode</code> takes strings <b>or</b> PIL images and does tokenizing / preprocessing itself:
+<pre><code>from sentence_transformers import SentenceTransformer, util
+model = SentenceTransformer("clip-ViT-B-32")               <span class="cm"># SBERT-compatible CLIP</span>
+image_embeddings = model.encode(images)                    <span class="cm"># a list of PIL images → (n, 512)</span>
+text_embeddings = model.encode(captions)                   <span class="cm"># a list of strings   → (n, 512)</span>
+sim_matrix = util.cos_sim(image_embeddings, text_embeddings)   <span class="cm"># normalizes + all dot products → (n, n)</span></code></pre>
+  </div>
+
+  <!-- ─────────────────────────────── 7 -->
+  <h2 id="zero-shot">7. Use it: zero-shot classification and search</h2>
+  <p>The same matrix, read two ways. <b>Along a row</b>: one image, many captions → "which label fits?" = <b>zero-shot classification</b> (same idea as with text embeddings in <a href="../06-using-llms/06-01-text-classification.html#zero-shot">06-01 §4</a>: describe each class, pick the nearest).
+    <b>Down a column</b>: one text, many images → <b>search</b>.</p>
+  <div class="card">
+    <div class="btn-row pick" id="zs-mode"><button data-mode="classify">🖼 image → which caption? (classify)</button><button data-mode="search">📝 text → which image? (search)</button></div>
+    <div class="btn-row pick" id="zs-pick"></div>
+    <div class="controls"><div id="zs-scale"></div></div>
+    <div class="wbars" id="zs-bars"></div>
+    <p class="status" id="zs-status"></p>
+    <div class="btn-row"><button id="zs-reset">↺ Reset</button></div>
+  </div>
+  <div class="formula wrap" id="f-zs">
+    <span class="eq"><span class="s-pred" data-sym="p">p(label j | image)</span> = softmax<sub>j</sub>( <span class="s-neutral" data-sym="scale">scale</span> · <span class="s-pred" data-sym="S">cos(<span class="s-data">I</span>, <span class="s-vec2">T<sub>j</sub></span>)</span> )</span>
+  </div>
+  <dl class="legend">
+    <dt class="s-vec2">T<sub>j</sub></dt><dd>the embedding of the text for class j. Use a full caption, as in training: <code>"a photo of a cat"</code> works better than <code>"cat"</code>.</dd>
+    <dt class="s-neutral">scale</dt><dd>1 / τ. CLIP's learned value is about 100. Without it softmax over small cosines gives an almost even split.</dd>
+    <dt class="s-pred">p</dt><dd>one probability per label; they add up to 1. For search you don't need softmax: sort by cosine.</dd>
+  </dl>
+<pre><code><span class="cm"># Zero-shot classification with the model's own forward pass (extra: the book names the task, this is the code)</span>
+labels = ["a photo of a puppy", "a photo of a cat", "a photo of a car"]
+inputs = clip_processor(text=labels, images=image, return_tensors="pt", padding=True)   <span class="cm"># tokenizes AND preprocesses</span>
+outputs = model(**inputs)
+outputs.logits_per_image                 <span class="cm"># [1, 3] = scale · cosine, one per label</span>
+outputs.logits_per_image.softmax(dim=1)  <span class="cm"># [1, 3] probabilities</span></code></pre>
+  <div class="callout warn">
+    <strong>Limits to keep in mind</strong>
+    <ul style="margin:4px 0; padding-left:20px">
+      <li>Zero-shot always answers: it picks the best of <b>your</b> labels, also for an image that fits none (as dense retrieval always returns something, <a href="../06-using-llms/06-05-semantic-search-and-rag.html#dense">06-05</a>).</li>
+      <li>It knows what web captions talk about. Fine detail (counting objects, exact positions, your internal product names) is weak.</li>
+      <li>The image is squeezed to 224 × 224: small text or tiny objects in a big screenshot are lost.</li>
+    </ul>
+  </div>
+
+  <div class="callout book">
+    <strong>Hands-On Large Language Models, Chapter 9 (first half)</strong>
+    Alammar &amp; Grootendorst. <b>Ch 9</b> <i>"Multimodal Large Language Models"</i>: the chapter intro, "Transformers for Vision", "Multimodal Embedding Models", "CLIP: Connecting Text and Images",
+    "How Can CLIP Generate Multimodal Embeddings?", "OpenCLIP" and the box "Using sentence-transformers to load CLIP".
+    Same code and outputs as the book. Changed or added here: the pictures are drawn in the browser (no downloads); the patch-count table, the formulas for the loss and zero-shot, the training simulator, the zero-shot code and the transformers 5.x note are extras; the 3 × 3 matrix uses toy numbers around the book's 0.33.
+    <a href="https://github.com/HandsOnLLM/Hands-On-Large-Language-Models">Chapter notebooks</a>
+    <br><b>Sources the book cites:</b> emergent abilities: Wei et al., <i>"Emergent abilities of large language models"</i> (2022) ·
+    ViT: Dosovitskiy et al., <i>"An image is worth 16x16 words: Transformers for image recognition at scale"</i> (2020) ·
+    CLIP: Radford et al., <i>"Learning transferable visual models from natural language supervision"</i> (ICML 2021) ·
+    Stable Diffusion: Rombach et al., <i>"High-resolution image synthesis with latent diffusion models"</i> (CVPR 2022).
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Modality</b> = a type of data. A <b>multimodal</b> model handles several; accepting a modality is not the same as generating it.</li>
+      <li><b>ViT</b>: cut the image into P × P patches (N = H·W / P²), flatten each, multiply by a learned matrix E, add [CLS] and positions, run a normal Transformer encoder. Patches are the tokens of an image.</li>
+      <li>Patches get no IDs: they rarely repeat. A linear projection replaces the embedding lookup.</li>
+      <li><b>CLIP</b> = an image encoder + a text encoder trained so that both write into <b>one</b> space. Training is <b>contrastive</b>: true image–caption pairs up, every other combination in the batch down.</li>
+      <li>The loss is cross-entropy over each row and each column of the similarity matrix, sharpened by a temperature τ.</li>
+      <li>In code: tokenizer + processor + model; <code>get_text_features</code>, <code>get_image_features</code> → [1, 512] each; normalize; dot product. The book's puppy scores 0.33, which is high for CLIP.</li>
+      <li>Uses: zero-shot classification, search, clustering, steering image generation.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/07-01_vision_transformers_and_clip.py</code></strong>
+    You code <code>patchify</code> and the ViT input layer in NumPy and check the shapes, then the CLIP side: normalize, similarity matrix, contrastive loss, zero-shot labels and search on this lesson's toy vectors.
+    Given parts: the book's calls on a tiny random CLIP built from a config (no download, shapes only; it runs on your GPU and prints the device). The real CLIP part (model key <code>clip</code>, about 581 MB) runs only if the model is in your cache or you set <code>AILAB_DOWNLOAD=1</code>.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="../06-using-llms/06-05-semantic-search-and-rag.html"><small>◀ Previous</small>06-05 · Search &amp; RAG</a>
+    <a class="next" href="07-02-multimodal-llms.html"><small>Next ▶</small>07-02 · Multimodal LLMs</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  const { $, setText, setHtml, clamp, fmt, num, svg, esc, sleep } = AiLab;
+  AiLab.markCurrentNav();
+  const HERE = "07-01-vision-transformers-and-clip.html";
+
+  /* ── shared toy data (same vectors as lab 07-01) ───────── */
+  const ITEMS = [
+    { icon: "🐶", img: "puppy", cap: "a puppy playing in the snow" },
+    { icon: "🐱", img: "cat", cap: "a pixelated image of a cute cat" },
+    { icon: "🏎️", img: "car", cap: "a supercar on the road at sunset" },
+  ];
+  const IMAGE_VECS = [[0.51, 0.20, 0.03, 0.80, 0.00], [0.22, 0.55, 0.04, 0.80, 0.00], [0.03, 0.05, 0.52, 0.85, 0.00]];
+  const TEXT_VECS = [[0.56, 0.16, 0.02, 0.00, 0.80], [0.18, 0.58, 0.03, 0.00, 0.80], [0.02, 0.03, 0.60, 0.00, 0.80]];
+  const DIMS = ["dog", "cat", "car", "image-side", "text-side"];
+  const unit = (v) => { const n = Math.hypot(...v); return v.map((x) => x / n); };
+  const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+  const I_UNIT = IMAGE_VECS.map(unit), T_UNIT = TEXT_VECS.map(unit);
+  const SIM = I_UNIT.map((a) => T_UNIT.map((b) => dot(a, b)));
+  const softmax = (z) => { const m = Math.max(...z), e = z.map((v) => Math.exp(v - m)), s = e.reduce((a, b) => a + b, 0); return e.map((v) => v / s); };
+  const LIVE = { P: 80, row: 0, tau: 0.07, scale: 100, zsPick: 0, zsMode: "classify" };
+  const EX = {};
+  const refreshAll = () => Object.values(EX).forEach((ex) => ex.refresh());
+
+  /* ── 2. Patchify ─────────────────────────────────────── */
+  (() => {
+    const SIZE = 240, stage = $("pz-stage");
+    const src = document.createElement("canvas"); src.width = src.height = SIZE;
+    const c = src.getContext("2d");
+    const sky = c.createLinearGradient(0, 0, 0, 150); sky.addColorStop(0, "#2b5fa8"); sky.addColorStop(1, "#9cc7ee");
+    c.fillStyle = sky; c.fillRect(0, 0, SIZE, SIZE);
+    c.fillStyle = "#f6d55c"; c.beginPath(); c.arc(196, 40, 22, 0, 7); c.fill();
+    c.fillStyle = "#e9f1f7"; c.beginPath(); c.ellipse(120, 250, 190, 110, 0, 0, 7); c.fill();
+    c.fillStyle = "#d3dfe9"; c.beginPath(); c.ellipse(40, 235, 90, 50, 0, 0, 7); c.fill();
+    const blob = (x, y, rx, ry, color) => { c.fillStyle = color; c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, 7); c.fill(); };
+    blob(128, 168, 44, 30, "#a8703c"); blob(90, 128, 30, 27, "#b97d45"); blob(66, 110, 10, 20, "#7a4c24"); blob(112, 106, 10, 20, "#7a4c24");
+    blob(82, 124, 4, 4, "#1b1b1b"); blob(100, 124, 4, 4, "#1b1b1b"); blob(90, 138, 6, 4, "#1b1b1b"); blob(170, 150, 8, 18, "#a8703c");
+    blob(105, 194, 9, 12, "#8d5a2d"); blob(150, 194, 9, 12, "#8d5a2d");
+    [[30, 40], [70, 70], [150, 30], [215, 110], [20, 150], [200, 180], [120, 60], [226, 222]].forEach(([x, y]) => blob(x, y, 3, 3, "#ffffff"));
+
+    let P = LIVE.P, mode = 0, tiles = [], labels = [], token = 0;
+    function build() {
+      stage.innerHTML = ""; tiles = []; labels = [];
+      const n = SIZE / P;
+      for (let r = 0; r < n; r += 1) for (let q = 0; q < n; q += 1) {
+        const t = document.createElement("canvas"); t.width = t.height = P;
+        t.getContext("2d").drawImage(src, q * P, r * P, P, P, 0, 0, P, P);
+        stage.appendChild(t); tiles.push({ t, r, q });
+        const label = document.createElement("span"); label.className = "num"; label.textContent = tiles.length;
+        stage.appendChild(label); labels.push(label);
+      }
+    }
+    function layout() {
+      const n = SIZE / P, N = n * n;
+      stage.classList.toggle("seq", mode === 2);
+      const cols = N <= 9 ? Math.max(N, 4) : N <= 16 ? 8 : N <= 36 ? 9 : 16, wSeq = 100 / cols, rowH = wSeq + 5;
+      tiles.forEach(({ t, r, q }, k) => {
+        let left, top, width;
+        if (mode === 2) { width = wSeq * 0.86; left = (k % cols) * wSeq + wSeq * 0.07; top = 4 + Math.floor(k / cols) * rowH; }
+        else { const cell = 100 / n, gap = mode === 1 ? Math.min(2.2, cell * 0.12) : 0; width = cell - gap; left = q * cell + gap / 2; top = r * cell + gap / 2; }
+        t.style.left = `${left}%`; t.style.top = `${top}%`; t.style.width = `${width}%`;
+        labels[k].style.left = `${left + width / 2}%`; labels[k].style.top = `${top + width}%`;
+        labels[k].style.display = N > 36 ? "none" : "";
+      });
+      const n2 = n * n;
+      setHtml("pz-read", `N = (240 / ${P}) · (240 / ${P}) = ${n} · ${n} = <b class="s-data">${n2}</b> patches<br>each patch: ${P} · ${P} · 3 = <b>${(P * P * 3).toLocaleString("en-US")}</b> numbers`);
+      setText("pz-status", mode === 0 ? "One image. Press Play." : mode === 1 ? `Cut into ${n} rows × ${n} columns.` : `Lined up: a "sentence" of ${n2} patch-tokens, in reading order.`);
+    }
+    function setP(p) { P = LIVE.P = p; mode = 0; token += 1; AiLab.pressOne($("pz-pick"), "data-p", String(p)); build(); layout(); refreshAll(); }
+    $("pz-pick").addEventListener("click", (e) => { const b = e.target.closest("[data-p]"); if (b) setP(Number(b.dataset.p)); });
+    $("pz-cut").addEventListener("click", () => { token += 1; mode = 1; layout(); });
+    $("pz-seq").addEventListener("click", () => { token += 1; mode = 2; layout(); });
+    $("pz-reset").addEventListener("click", () => setP(80));
+    $("pz-play").addEventListener("click", async () => {
+      const mine = token += 1; mode = 0; layout();
+      await sleep(500); if (mine !== token) return; mode = 1; layout();
+      await sleep(1300); if (mine !== token) return; mode = 2; layout();
+    });
+    setP(80);
+  })();
+
+  /* ── 3. Patch → embedding stepper ────────────────────── */
+  (() => {
+    const r = AiLab.rng(3);
+    $("pe-grid").innerHTML = Array.from({ length: 16 }, () => `<i style="--o:${fmt(0.25 + 0.75 * r(), 2)}"></i>`).join("");
+    $("pe-row").innerHTML = Array.from({ length: 16 }, () => `<i style="--o:${fmt(0.25 + 0.75 * r(), 2)}"></i>`).join("");
+    $("pe-out").innerHTML = Array.from({ length: 8 }, () => `<i style="--o:${fmt(0.25 + 0.75 * r(), 2)}"></i>`).join("");
+    const nodes = [...document.querySelectorAll("[data-pe]")];
+    const STEPS = [
+      { on: [0], title: "One patch", html: "A 16 × 16 square with 3 color values per pixel. It rarely appears in any other image, so it cannot get an ID from a vocabulary." },
+      { on: [0, 1], title: "Flatten", html: "Write all its numbers in one row: 16 · 16 · 3 = <b>768 numbers</b>. Nothing is computed yet." },
+      { on: [1, 2], title: "Multiply by E", html: `The <span class="s-param">projection matrix E</span> is learned during training. It is shared by all patches, like one embedding table is shared by all positions.` },
+      { on: [3], title: "The patch embedding", html: "D numbers (768 in ViT-Base). This is the image's version of a token embedding. Do it for all 196 patches." },
+      { on: [3, 4], title: "Add [CLS] in front", html: `One extra learned vector that belongs to no patch. Through attention it collects information from all patches (as BERT's [CLS] does for a sentence, <a href="../04-tokens-and-embeddings/04-03-from-bag-of-words-to-contextual-embeddings.html#sentence">04-03</a>). 196 + 1 = <b>197 tokens</b>.` },
+      { on: [3, 4, 5], title: "Add positions", html: `One learned vector per place, added to its token. Attention alone cannot see order (<a href="../05-transformers/05-02-multi-head-attention-and-transformer-block.html#positions">05-02 §3</a>): without this, a shuffled image would look the same.` },
+      { on: [6], title: "The encoder", html: `A stack of ordinary Transformer blocks. No causal mask: every patch may look at every other patch. From here the model does not know its tokens came from an image.` },
+      { on: [7], title: "Use the output", html: `197 contextual vectors. For <b>classification</b>, put a small layer on the [CLS] output ("cat" / "dog" / …). CLIP uses the [CLS] output as the image embedding. <a href="07-02-multimodal-llms.html">07-02</a> uses <b>all</b> the patch outputs.` },
+    ];
+    AiLab.stepper($("pe-stepper"), STEPS, (step) => {
+      nodes.forEach((node) => node.classList.toggle("on", step.on.includes(Number(node.dataset.pe))));
+    });
+  })();
+
+  /* ── 5. Contrastive training simulator ───────────────── */
+  (() => {
+    const N = 4, ICONS = ["🐶", "🐱", "🏎️", "🍕"], NAMES = ["puppy", "cat", "car", "pizza"];
+    const START = { th: [0.2, 1.4, 3.0, 4.6], ph: [2.2, 3.4, 5.2, 0.6] };
+    let th, ph, step;
+    const root = $("ct-svg"), R = 112, C = 150;
+    svg("circle", { class: "ring", cx: C, cy: C, r: R }, root);
+    const links = Array.from({ length: N }, () => svg("line", { class: "pair" }, root));
+    const ims = Array.from({ length: N }, (_, i) => { const g = svg("g", {}, root); svg("circle", { class: "im", r: 15 }, g); svg("text", {}, g).textContent = ICONS[i]; return g; });
+    const txs = Array.from({ length: N }, (_, i) => { const g = svg("g", {}, root); svg("rect", { class: "tx", x: -13, y: -13, width: 26, height: 26, rx: 5 }, g); svg("text", {}, g).textContent = ICONS[i]; return g; });
+    const mx = $("ct-mx");
+    mx.innerHTML = `<span class="h"></span>${ICONS.map((x) => `<span class="h tx">“${x}”</span>`).join("")}` +
+      ICONS.map((x, i) => `<span class="h im">${x}</span>${ICONS.map((_, j) => `<span class="v${i === j ? " diag" : ""}" data-c="${i}-${j}"></span>`).join("")}`).join("");
+    const cells = [...mx.querySelectorAll(".v")];
+    const tauSlider = AiLab.slider($("ct-tau"), { label: "temperature", symbol: "τ", kind: "neutral", min: 0.05, max: 1, step: 0.05, value: 0.2, onInput: () => render() });
+    const sims = () => th.map((a) => ph.map((b) => Math.cos(a - b)));
+    function lossAndGrad() {
+      const S = sims(), tau = tauSlider.value, rows = S.map((row) => softmax(row.map((v) => v / tau)));
+      const cols = Array.from({ length: N }, (_, j) => softmax(S.map((row) => row[j] / tau)));
+      let loss = 0; const gt = Array(N).fill(0), gp = Array(N).fill(0);
+      for (let i = 0; i < N; i += 1) {
+        loss -= (Math.log(Math.max(rows[i][i], 1e-12)) + Math.log(Math.max(cols[i][i], 1e-12))) / (2 * N);
+        for (let j = 0; j < N; j += 1) {
+          const dS = ((rows[i][j] - (i === j ? 1 : 0)) + (cols[j][i] - (i === j ? 1 : 0))) / (2 * N * tau);
+          const s = Math.sin(th[i] - ph[j]);
+          gt[i] += dS * -s; gp[j] += dS * s;
+        }
+      }
+      return { S, loss, gt, gp };
+    }
+    function render() {
+      const { S, loss } = lossAndGrad();
+      const xy = (a, r) => [C + r * Math.cos(a), C - r * Math.sin(a)];
+      for (let i = 0; i < N; i += 1) {
+        const [x1, y1] = xy(th[i], R), [x2, y2] = xy(ph[i], R - 34);
+        ims[i].setAttribute("transform", `translate(${x1.toFixed(1)} ${y1.toFixed(1)})`);
+        txs[i].setAttribute("transform", `translate(${x2.toFixed(1)} ${y2.toFixed(1)})`);
+        links[i].setAttribute("x1", x1); links[i].setAttribute("y1", y1); links[i].setAttribute("x2", x2); links[i].setAttribute("y2", y2);
+      }
+      cells.forEach((cell) => {
+        const [i, j] = cell.dataset.c.split("-").map(Number), v = S[i][j];
+        cell.textContent = fmt(v, 2); cell.classList.toggle("neg", v < 0); cell.style.setProperty("--s", Math.round(Math.abs(v) * 70));
+      });
+      setText("ct-step", step); setText("ct-loss", fmt(loss, 3));
+      $("ct-meter").style.width = `${clamp(loss / 2.5 * 100, 0, 100)}%`;
+      const right = S.filter((row, i) => row.indexOf(Math.max(...row)) === i).length, status = $("ct-status");
+      status.className = `status ${right === N ? "good" : ""}`;
+      status.textContent = step === 0 ? `Before training: ${right} of ${N} images have their own caption as the best match. Press Train.`
+        : right === N ? `All ${N} images now prefer their own caption. The loss keeps falling as wrong pairs move apart.` : `${right} of ${N} images prefer their own caption.`;
+    }
+    function trainStep() {
+      const { gt, gp } = lossAndGrad(), lr = 0.15 * tauSlider.value;
+      th = th.map((a, i) => a - lr * gt[i]); ph = ph.map((a, i) => a - lr * gp[i]); step += 1; render();
+      return step < 400;
+    }
+    const player = AiLab.player($("ct-run"), "▶ Train", () => trainStep() && step % 80 !== 0, 60);
+    $("ct-run").addEventListener("click", () => (player.running ? player.stop() : player.start()));
+    $("ct-one").addEventListener("click", () => { player.stop(); trainStep(); });
+    function reset() { player.stop(); th = START.th.slice(); ph = START.ph.slice(); step = 0; tauSlider.reset(); render(); }
+    $("ct-reset").addEventListener("click", reset);
+    reset();
+  })();
+
+  /* ── 6. The 3 × 3 similarity matrix ──────────────────── */
+  (() => {
+    const mx = $("sm-mx");
+    function render() {
+      mx.innerHTML = `<span class="h"></span>${ITEMS.map((x) => `<span class="h tx" title="${esc(x.cap)}">“${x.icon} …”</span>`).join("")}` +
+        ITEMS.map((x, i) => `<button class="h im" data-row="${i}" aria-pressed="${i === LIVE.row}" aria-label="image ${x.img}">${x.icon} ${x.img}</button>` +
+          ITEMS.map((_, j) => `<span class="v${i === j ? " diag" : ""}${i === LIVE.row ? " sel" : ""}" style="--s:${Math.round(SIM[i][j] * 200)}">${fmt(SIM[i][j], 2)}</span>`).join("")).join("");
+      const row = SIM[LIVE.row], best = row.indexOf(Math.max(...row));
+      setHtml("sm-read", `${ITEMS[LIVE.row].icon} image vs the 3 captions: ${row.map((v, j) => (j === best ? `<b class="s-pred">${fmt(v, 2)}</b>` : fmt(v, 2))).join(" · ")}<br>best: “${esc(ITEMS[best].cap)}”`);
+    }
+    mx.addEventListener("click", (e) => { const b = e.target.closest("[data-row]"); if (!b) return; LIVE.row = Number(b.dataset.row); render(); refreshAll(); });
+    $("sm-reset").addEventListener("click", () => { LIVE.row = 0; render(); refreshAll(); });
+    render();
+  })();
+
+  /* ── 7. Zero-shot / search ───────────────────────────── */
+  (() => {
+    const scale = AiLab.slider($("zs-scale"), { label: "scale = 1 / τ", symbol: "", kind: "neutral", min: 1, max: 100, step: 1, value: 100, format: (v) => fmt(v, 0), onInput: (v) => { LIVE.scale = v; render(); refreshAll(); } });
+    function render() {
+      const classify = LIVE.zsMode === "classify", k = LIVE.zsPick;
+      AiLab.pressOne($("zs-mode"), "data-mode", LIVE.zsMode);
+      $("zs-pick").innerHTML = ITEMS.map((x, i) => `<button data-k="${i}" aria-pressed="${i === k}">${classify ? `${x.icon} ${x.img}` : `“${esc(x.cap)}”`}</button>`).join("");
+      const sims = classify ? SIM[k] : SIM.map((row) => row[k]);
+      const probs = softmax(sims.map((v) => v * LIVE.scale));
+      const order = sims.map((_, i) => i).sort((a, b) => sims[b] - sims[a]);
+      const list = classify ? sims.map((_, i) => i) : order;
+      $("zs-bars").innerHTML = list.map((i) => {
+        const win = i === order[0], name = classify ? `“${esc(ITEMS[i].cap)}”` : `${ITEMS[i].icon} ${ITEMS[i].img}`;
+        const width = classify ? probs[i] * 100 : sims[i] / 0.4 * 100;
+        return `<div class="${win ? "win" : ""}"><span class="name">${name}</span><span class="track"><i style="width:${fmt(clamp(width, 0, 100), 1)}%"></i></span><b>${classify ? `${fmt(probs[i] * 100, 1)}%` : `cos ${fmt(sims[i], 2)}`}</b></div>`;
+      }).join("");
+      $("zs-scale").style.visibility = classify ? "" : "hidden";
+      const status = $("zs-status"); status.className = "status";
+      status.textContent = classify
+        ? (LIVE.scale < 15 ? `Scale ${LIVE.scale}: the cosines (${sims.map((v) => fmt(v, 2)).join(", ")}) are too close together for softmax. Almost a tie.` : `Label: “${ITEMS[order[0]].cap}” with ${fmt(probs[order[0]] * 100, 1)}%.`)
+        : `Ranked by cosine. Top hit: ${ITEMS[order[0]].icon} ${ITEMS[order[0]].img}. Search needs only the order, no softmax.`;
+    }
+    $("zs-mode").addEventListener("click", (e) => { const b = e.target.closest("[data-mode]"); if (!b) return; LIVE.zsMode = b.dataset.mode; render(); });
+    $("zs-pick").addEventListener("click", (e) => { const b = e.target.closest("[data-k]"); if (!b) return; LIVE.zsPick = Number(b.dataset.k); render(); refreshAll(); });
+    $("zs-reset").addEventListener("click", () => { LIVE.zsMode = "classify"; LIVE.zsPick = 0; LIVE.scale = 100; scale.reset(); render(); refreshAll(); });
+    render();
+  })();
+
+  /* ── FORMULA EXPLAINERS ──────────────────────────────── */
+  /* Page-local figure: an H × W image cut into P × P patches, counted across and down. */
+  function patchCountFigure(stageEl, f, ui) {
+    const read = () => (typeof f.data === "function" ? f.data() : f.data);
+    const scenario = (set) => { const d = { ...read(), ...(set || {}) }; return { H: Math.max(1, d.H), W: Math.max(1, d.W), P: Math.max(1, d.P) }; };
+    const measure = (S) => { const H = Math.round(S.H), W = Math.round(S.W), P = Math.max(1, Math.round(S.P)), cols = Math.floor(W / P), rows = Math.floor(H / P); return { H, W, P, cols, rows, N: cols * rows, per: P * P * 3 }; };
+    const root = svg("svg", { class: "ex-svg", viewBox: "0 0 560 290", role: "img", "aria-label": f.label || "An image cut into patches and counted" }, stageEl);
+    const X0 = 40, Y0 = 46, BOX = 210;
+    const wCap = svg("text", { class: "ex-cap", "data-fig": "W", "text-anchor": "middle" }, root), hCap = svg("text", { class: "ex-cap", "data-fig": "H", "text-anchor": "middle" }, root);
+    const img = svg("rect", { class: "pc-img", "data-fig": "img H W" }, root), grid = svg("g", { "data-fig": "grid N" }, root);
+    const one = svg("rect", { class: "pc-one", "data-fig": "P" }, root), pCap = svg("text", { class: "ex-cap", "data-fig": "P" }, root);
+    const lines = [0, 1, 2, 3, 4].map((k) => svg("text", { class: k === 2 ? "pc-big" : "ex-num", x: 290, y: 78 + k * 40, "data-fig": ["W", "H", "N", "cls", "P"][k] }, root));
+    const clsG = svg("g", { class: "pc-cls", "data-fig": "cls" }, root); svg("rect", { x: X0, y: 8, width: 50, height: 22, rx: 5 }, clsG); svg("text", { x: X0 + 25, y: 23, "text-anchor": "middle" }, clsG).textContent = "[CLS]";
+    function draw(S, V) {
+      const M = measure(S), k = BOX / Math.max(M.H, M.W), w = M.W * k, h = M.H * k, p = M.P * k;
+      img.setAttribute("x", X0); img.setAttribute("y", Y0); img.setAttribute("width", w); img.setAttribute("height", h);
+      wCap.setAttribute("x", X0 + w / 2); wCap.setAttribute("y", Y0 + h + 18); wCap.textContent = `W = ${M.W} px`;
+      hCap.setAttribute("transform", `translate(${X0 - 12} ${Y0 + h / 2}) rotate(-90)`); hCap.textContent = `H = ${M.H} px`;
+      one.setAttribute("x", X0); one.setAttribute("y", Y0); one.setAttribute("width", Math.min(p, w)); one.setAttribute("height", Math.min(p, h)); one.style.opacity = V.p;
+      pCap.setAttribute("x", X0 + Math.min(p, w) + 5); pCap.setAttribute("y", Y0 + 13); pCap.textContent = V.p > 0.5 && V.c < 0.5 ? `P = ${M.P} px` : "";
+      grid.innerHTML = "";
+      if (V.c > 0 && M.cols <= 64 && M.rows <= 64) {
+        for (let i = 1; i < M.cols; i += 1) svg("line", { class: "pc-line", x1: X0 + i * p, x2: X0 + i * p, y1: Y0, y2: Y0 + h * V.c }, grid);
+        for (let j = 1; j < M.rows; j += 1) svg("line", { class: "pc-line", y1: Y0 + j * p, y2: Y0 + j * p, x1: X0, x2: X0 + w * V.c }, grid);
+      }
+      const text = [
+        V.r > 0 ? `across: W / P = ${M.W} / ${M.P} = ${M.cols}` : "", V.r > 0.5 ? `down:   H / P = ${M.H} / ${M.P} = ${M.rows}` : "",
+        V.n > 0 ? `N = ${M.cols} × ${M.rows} = ${M.N} patches` : "", V.k > 0 ? `+ 1 [CLS] = ${M.N + 1} tokens for the encoder` : "",
+        V.p > 0 ? `one patch = ${M.P} · ${M.P} · 3 = ${M.per} numbers` : "",
+      ];
+      lines.forEach((node, i) => { node.textContent = text[i]; });
+      clsG.style.display = V.k > 0 ? "" : "none";
+      ui.calc.innerHTML = V.n > 0 ? `N = (${M.H} · ${M.W}) / ${M.P}² = ${M.H * M.W} / ${M.P * M.P} = <b class="s-data">${M.N}</b>` : V.c > 0 ? "Cut every P pixels, across and down." : "One image, one patch size.";
+      ui.item.innerHTML = M.W % M.P || M.H % M.P ? `<span class="s-loss">${M.W} or ${M.H} is not a multiple of ${M.P}: the leftover strip is dropped. Real preprocessors resize so that it fits.</span>` : "";
+    }
+    const engine = AiLab.explain.stagedFigure({ root, order: ["p", "c", "r", "n", "k"], time: { p: 500, c: 900, r: 700, n: 600, k: 600 }, scenario, draw,
+      stages: { image: {}, patch: { p: 1 }, cut: { p: 1, c: 1 }, count: { p: 1, c: 1, r: 1 }, multiply: { p: 1, c: 1, r: 1, n: 1 }, cls: { p: 1, c: 1, r: 1, n: 1, k: 1 } } });
+    const values = () => {
+      const M = measure(scenario(engine.active)), B = measure(scenario(null));
+      return { H: String(M.H), W: String(M.W), P: String(M.P), cols: String(M.cols), rows: String(M.rows), N: String(M.N), tokens: String(M.N + 1), per: String(M.per), "N.before": String(B.N), "P.before": String(B.P), ratio: num(M.N / Math.max(B.N, 1), 2) };
+    };
+    const results = () => { const M = measure(scenario(engine.active)), B = engine.active ? measure(scenario(null)) : null; return [{ label: "N", kind: "data", digits: 0, value: M.N, before: B ? B.N : undefined }]; };
+    engine.paint();
+    return { go: engine.go, stop: engine.stop, highlight: engine.highlight, apply: engine.apply, refresh: engine.refresh, values, results, svg: root };
+  }
+
+  const S_ = { N: `<span class="s-data">N</span>`, H: `<span class="s-data">H</span>`, W: `<span class="s-data">W</span>`, P: `<span class="s-neutral">P</span>`,
+    x: `<span class="s-data">x<sub>i</sub></span>`, E: `<span class="s-param">E</span>`, pos: `<span class="s-param">p<sub>i</sub></span>`, z: `<span class="s-data">z<sub>i</sub></span>`,
+    I: `<span class="s-data">I<sub>i</sub></span>`, T: `<span class="s-vec2">T<sub>j</sub></span>`, S: `<span class="s-pred">S<sub>ij</sub></span>`, tau: `<span class="s-neutral">τ</span>`, L: `<span class="s-loss">L</span>` };
+  const frac = (a, b) => `<span class="frac"><span>${a}</span><span>${b}</span></span>`;
+
+  /* 1. Patch count */
+  EX.count = AiLab.explain($("f-count"), {
+    says: `Count how many patches fit across, how many fit down, and <b>multiply</b>. That is the number of image tokens.`,
+    readAloud: [{ say: "N", key: "N" }, "equals", { say: "H over P", key: "H" }, "times", { say: "W over P", key: "W" }, "which equals", { say: "H times W", key: "H" }, "over", { say: "P squared", key: "P" }],
+    symbols: [
+      { symbol: S_.N, name: "N", say: "N", key: "N", means: "Number of patches.", example: "196 for ViT-B/16 at 224 × 224." },
+      { symbol: `${S_.H}, ${S_.W}`, name: "H, W", say: "H, W", key: "H", means: "Image height and width in pixels.", example: "224 and 224 after preprocessing." },
+      { symbol: S_.P, name: "P", say: "P", key: "P", means: "Side of one square patch, in pixels.", example: "16 in ViT-B/16, 32 in CLIP ViT-B/32." },
+      { symbol: "—", name: "fraction bar", say: "over / divided by", means: "How many times the bottom fits in the top.", example: "224 / 16 = 14" },
+      { symbol: "P²", name: "P squared", say: "P squared", key: "P", means: "P · P: the pixels in one patch.", example: "16² = 256 pixels" },
+    ],
+    symbolsRule: `<b>Read it as area ÷ area:</b> pixels in the image divided by pixels in one patch.`,
+    parts: [
+      { key: "H", fig: "H", means: "Patches that fit down: H / P.", depends: "the preprocessor's output size" },
+      { key: "W", fig: "W", means: "Patches that fit across: W / P.", depends: "the preprocessor's output size" },
+      { key: "P", fig: "P", means: "The patch size. Smaller = more, finer tokens.", depends: "the model (fixed at training time)" },
+      { key: "N", fig: "grid N", means: "The sequence length the encoder must process.", depends: "H, W and P" },
+    ],
+    buildSteps: [
+      { math: `${S_.W} / ${S_.P}`, caption: "Patches in one row: how often P fits into the width.", step: 3, key: "W" },
+      { math: `${S_.H} / ${S_.P}`, caption: "Number of rows: how often P fits into the height.", step: 3, key: "H" },
+      { math: `${S_.N} = ${frac(S_.H, S_.P)} · ${frac(S_.W, S_.P)}`, caption: "Rows × patches per row.", step: 4, key: "N" },
+      { math: `${S_.N} = ${frac(`${S_.H} · ${S_.W}`, `${S_.P}<sup>2</sup>`)}`, caption: "The same, written as image area ÷ patch area." },
+      { math: `tokens = ${S_.N} + 1`, caption: "ViT adds one [CLS] vector in front.", step: 5 },
+    ],
+    figure: (stageEl, _unused, ui) => patchCountFigure(stageEl, { data: () => ({ H: 240, W: 240, P: LIVE.P }), label: "The toy image cut into patches and counted" }, ui),
+    steps: [
+      { stage: "image", title: "The image", html: "{H} × {W} pixels. This is the toy image of the widget above, with the patch size you picked." },
+      { stage: "patch", title: "One patch", html: "A square of {P} × {P} pixels. With 3 colors: <b>{per} numbers</b>." },
+      { stage: "cut", title: "Cut", html: "Cut every {P} pixels, across and down." },
+      { stage: "count", title: "Count each direction", html: "{W} / {P} = <b>{cols}</b> across, {H} / {P} = <b>{rows}</b> down." },
+      { stage: "multiply", title: "Multiply", html: `{cols} × {rows} = <b class="s-data">{N} patches</b>.` },
+      { stage: "cls", title: "Plus [CLS]", html: "The encoder gets {N} + 1 = <b>{tokens} tokens</b>." },
+    ],
+    whatIf: [
+      { label: "ViT-B/16 at 224", set: { H: 224, W: 224, P: 16 }, step: 5, html: `The original ViT: 14 × 14 = <b class="s-data">{N}</b> patches, {tokens} tokens. Each patch is {per} numbers.` },
+      { label: "CLIP ViT-B/32", set: { H: 224, W: 224, P: 32 }, step: 5, html: `Patch side × 2 → <b class="s-data">{N}</b> patches: 4 times fewer than /16. Cheaper, coarser.` },
+      { label: "Halve P to 8", set: { H: 224, W: 224, P: 8 }, step: 4, html: `<b class="s-data">{N}</b> patches. P is squared: half the side = 4 × the tokens, and attention's cost grows with tokens².` },
+      { label: "512 × 512, P = 16", set: { H: 512, W: 512, P: 16 }, step: 4, html: `The book's cat photo without resizing: <b class="s-data">{N}</b> patches. That is why preprocessors shrink images first.` },
+      { label: "A size that does not fit", set: { H: 240, W: 240, P: 70 }, step: 4, html: `240 / 70 = 3.4: only {cols} whole patches fit per side. Models avoid this by resizing to a multiple of P.` },
+    ],
+    whatIfReset: "Back to the widget's image",
+    why: [
+      `<b>Why patches and not pixels?</b> 224 · 224 = 50,176 pixel-tokens would cost 50,176² attention scores per layer. 196 patches cost 196².`,
+      `<b>Why does P matter so much?</b> It is squared. Small patches see fine detail but make the sequence long.`,
+    ],
+    again: [
+      { href: "../05-transformers/05-01-attention.html#cost", label: "05-01 · The bill: T × T", note: "N (+1) is the T of an image." },
+      { href: "07-02-multimodal-llms.html", label: "07-02 · BLIP-2", note: "its ViT gives 257 tokens; the Q-Former shrinks them to 32." },
+    ],
+  });
+
+  /* 2. Patch embedding: one output slot of z = x·E + p */
+  EX.embed = AiLab.explain($("f-embed"), {
+    says: `Each number of the patch embedding is a <b>weighted sum of the patch's pixels</b>, plus a number that says where the patch sits.`,
+    readAloud: [{ say: "z i", key: "z" }, "equals", { say: "x i", key: "x" }, "times", { say: "E", key: "E" }, "plus", { say: "p i", key: "pos" }],
+    symbols: [
+      { symbol: S_.z, name: "z i", say: "z i", key: "z", means: "The vector for patch i that enters the encoder.", example: "768 numbers in ViT-Base." },
+      { symbol: S_.x, name: "x i", say: "x i", key: "x", means: "Patch i, flattened to one row of pixel values.", example: "16 · 16 · 3 = 768 numbers." },
+      { symbol: S_.E, name: "E", say: "E", key: "E", means: "The projection matrix. Learned.", example: "768 × 768 in ViT-Base; 3072 × 768 in CLIP ViT-B/32." },
+      { symbol: S_.pos, name: "p i", say: "p i", key: "pos", means: "The learned position vector of place i.", example: "one of 197 rows of a small table." },
+      { symbol: "<sub>i</sub>", name: "subscript i", say: "i", means: "Which patch: 1, 2, … N.", example: "a loop index." },
+      { symbol: "·", name: "dot", say: "times", means: "Row times matrix: one dot product per output slot.", example: "<code>x @ E</code>" },
+    ],
+    symbolsRule: `<b>Row · matrix</b> = one dot product per column of the matrix. The picture shows ONE column, so one output number.`,
+    parts: [
+      { key: "x", fig: "a", means: "The pixel values of this patch.", depends: "the image" },
+      { key: "E", fig: "b", means: "One column of E: one learned 'pattern detector'.", depends: "training" },
+      { key: "pos", fig: "bias", means: "This slot of the position vector.", depends: "where the patch sits, not what it shows" },
+      { key: "z", fig: "sum result", means: "One number of the patch embedding.", depends: "all three" },
+    ],
+    buildSteps: [
+      { math: `${S_.x} = [0.9, 0.8, 0.1, 0.2]`, caption: "A toy patch: 2 × 2 gray pixels, flattened to 4 numbers (bright on top, dark below).", step: 0, key: "x" },
+      { math: `${S_.E} column = [1, 1, −1, −1]`, caption: "One column of E. This one answers: 'is the top brighter than the bottom?'", step: 0, key: "E" },
+      { math: `${S_.x} · column`, caption: "Multiply pair by pair and add up: a dot product.", step: 2 },
+      { math: `+ ${S_.pos}`, caption: "Add this slot of the position vector.", step: 3, key: "pos" },
+      { math: `${S_.z} = ${S_.x} · ${S_.E} + ${S_.pos}`, caption: "Repeat for every column of E: D output numbers. Same E for every patch.", key: "z" },
+    ],
+    figure: { kind: "dotSum", data: () => ({ a: [0.9, 0.8, 0.1, 0.2], b: [1, 1, -1, -1], bias: 0.3 }), aLabel: "x", bLabel: "E", aKind: "data", bKind: "param",
+      names: ["pixel 1", "pixel 2", "pixel 3", "pixel 4"], resultLabel: "z (1 slot)", resultKind: "data", biasLabel: "p", digits: 2, label: "One slot of a patch embedding: pixels times one column of E, plus the position" },
+    steps: [
+      { stage: "pairs", title: "Pixels and one column of E", html: "Top row: the 4 pixel values of the toy patch. Bottom row: one column of E." },
+      { stage: "multiply", title: "Multiply pair by pair", html: "Bright top pixels × (+1) push up. Dark bottom pixels × (−1) pull down only a little." },
+      { stage: "sum", title: "Add up", html: `Σ = <b>{sum}</b>. High: this patch matches the pattern "bright above dark".` },
+      { stage: "bias", title: "Add the position", html: `+ {bias} → <b class="s-data">{total}</b>. One number of z. A real z has 768 of them.` },
+    ],
+    whatIf: [
+      { label: "Flip the patch upside down", set: { a: [0.1, 0.2, 0.9, 0.8] }, step: 3, html: `Dark on top now: Σ = {sum}. The same column answers "no". The embedding really depends on what the patch shows.` },
+      { label: "A flat gray patch", set: { a: [0.5, 0.5, 0.5, 0.5] }, step: 3, html: `No contrast: the products cancel, Σ = {sum}. Only the position is left: {total}.` },
+      { label: "Same patch, another place", set: { bias: -0.6 }, step: 3, html: `Same pixels, same Σ = {sum}, but the result is {total} (was {result.before}). That difference is how the encoder knows where a patch sits.` },
+      { label: "Untrained E (all zeros)", set: { b: [0, 0, 0, 0] }, step: 3, html: `Every product is 0. All patches would look the same. E has to be learned.` },
+    ],
+    whatIfReset: "Back to the toy patch",
+    why: [
+      `<b>Why not an embedding table?</b> A table needs a finite list of possible inputs. There are more possible 16 × 16 patches than atoms in the universe.`,
+      `<b>Why only linear?</b> It is enough to get into the right width. The Transformer blocks after it do the hard work.`,
+    ],
+    again: [
+      { href: "../01-math-toolkit/01-03-matrices.html", label: "01-03 · Matrices", note: "row times matrix = one dot product per column." },
+      { href: "../04-tokens-and-embeddings/04-02-word-embeddings.html", label: "04-02 · Word embeddings", note: "the lookup that text uses instead." },
+      { href: "../05-transformers/05-02-multi-head-attention-and-transformer-block.html#positions", label: "05-02 §3 · Positions", note: "why order must be added." },
+    ],
+  });
+
+  /* 3. Cosine similarity matrix: one image against every caption */
+  const cosData = () => ({ b: I_UNIT[LIVE.row], rows: ITEMS.map((x, j) => ({ a: T_UNIT[j], label: `caption ${j + 1} (${x.icon})`, out: `S ${LIVE.row + 1}${j + 1}` })) });
+  EX.cos = AiLab.explain($("f-cos"), {
+    says: `Make both vectors length 1, then multiply slot by slot and add up. <b>One number per image–caption combination.</b>`,
+    readAloud: [{ say: "S i j", key: "S" }, "equals", "the cosine of", { say: "I i", key: "I" }, "and", { say: "T j", key: "T" }, "equals", { say: "I i dot T j", key: "I" }, "over", { say: "the length of I i times the length of T j", key: "len" }],
+    symbols: [
+      { symbol: S_.S, name: "S i j", say: "S i j", key: "S", means: "Similarity of image i and caption j.", example: "row i, column j of the matrix." },
+      { symbol: S_.I, name: "I i", say: "I i", key: "I", means: "Embedding of image i.", example: "512 numbers in CLIP ViT-B/32." },
+      { symbol: S_.T, name: "T j", say: "T j", key: "T", means: "Embedding of caption j.", example: "also 512 numbers." },
+      { symbol: "‖ ‖", name: "norm bars", say: "the length of", key: "len", means: "Length of a vector: √ of the sum of its squares.", example: "<code>x.norm(dim=-1)</code>" },
+      { symbol: "cos", name: "cosine", say: "cosine", means: "1 = same direction, 0 = unrelated, −1 = opposite.", example: "CLIP pairs: about 0.3 is already a match." },
+    ],
+    symbolsRule: `<b>Two indexes = a table.</b> i picks the row (image), j picks the column (caption).`,
+    parts: [
+      { key: "I", fig: "b", means: "The image embedding, already divided by its length.", depends: "the image encoder" },
+      { key: "T", fig: "a", means: "A caption embedding, already divided by its length.", depends: "the text encoder" },
+      { key: "len", fig: "a b", means: "Dividing by the lengths = normalizing first. The picture shows the normalized numbers.", depends: "each vector on its own" },
+      { key: "S", fig: "sum result", means: "The total: one cell of the matrix.", depends: "both vectors" },
+    ],
+    buildSteps: [
+      { math: `${S_.I} / ‖${S_.I}‖`, caption: "Normalize the image vector: divide by its length. Now it has length 1.", key: "I" },
+      { math: `${S_.T} / ‖${S_.T}‖`, caption: "The same for every caption vector.", key: "T" },
+      { math: `${S_.S} = Σ<sub>k</sub> I<sub>ik</sub> · T<sub>jk</sub>`, caption: "Dot product: multiply slot by slot, add up.", step: 2, key: "S" },
+      { math: `S = I · T<sup>⊤</sup>`, caption: "All images × all captions in one matrix product: <code>image_embeddings @ text_embeddings.T</code>." },
+    ],
+    figure: { kind: "dotSum", data: cosData, aLabel: "T", bLabel: "I", aKind: "vec2", bKind: "data", names: DIMS, resultKind: "pred", digits: 2, label: "One image embedding against each caption embedding, slot by slot" },
+    steps: [
+      { stage: "pairs", row: 0, title: "Image row vs caption 1", html: "Bottom: the picked image's embedding (click an image in the matrix widget to change it). Top: caption 1. Both have length 1." },
+      { stage: "multiply", row: 0, title: "Multiply slot by slot", html: "Only slots where <b>both</b> are large give a big product. The image-side and text-side slots give 0: the other vector is 0 there." },
+      { stage: "sum", row: 0, title: "Add up → one cell", html: `Σ = <b class="s-pred">{r1.sum}</b>: the cell for caption 1.` },
+      { stage: "sum", row: 1, title: "Caption 2", html: `Same image, next caption: <b class="s-pred">{r2.sum}</b>.` },
+      { stage: "sum", row: 2, title: "Caption 3", html: `And the third: <b class="s-pred">{r3.sum}</b>. Three sums = one row of the matrix: {r1.sum}, {r2.sum}, {r3.sum}.` },
+    ],
+    whatIf: [
+      { label: "Image vector × 10", set: { scaleB: 10 }, step: 2, html: `If you skip normalizing, a longer vector gives a bigger score ({r1.sum}) though the picture is the same. That is why the code divides by the norm first.` },
+      { label: "No modality gap", set: { fn: (row) => ({ a: unit(row.a.map((v, k) => (k > 2 ? 0 : v))), b: unit(row.b.map((v, k) => (k > 2 ? 0 : v))) }) }, step: 4, html: `Drop the image-side / text-side slots and re-normalize: scores jump to {r1.sum}, {r2.sum}, {r3.sum}. The order is the same. Low CLIP scores come from that gap, not from bad matches.` },
+      { label: "Compare a caption with itself", set: { sameAsA: true }, step: 2, html: `A length-1 vector with itself: {r1.sum}. The maximum possible.` },
+    ],
+    whatIfReset: "Back to the picked image",
+    why: [
+      `<b>Why cosine and not the plain dot product?</b> Length should not count: only the direction carries the meaning.`,
+      `<b>Why the same number of dimensions on both sides?</b> A dot product pairs slot k with slot k. Each encoder ends with a projection layer into the shared size (512).`,
+    ],
+    again: [
+      { href: "../01-math-toolkit/01-02-dot-product.html", label: "01-02 · Cosine similarity", note: "the same formula with two arrows." },
+      { href: "../06-using-llms/06-05-semantic-search-and-rag.html#dense", label: "06-05 · Dense retrieval", note: "query × documents; here image × captions." },
+    ],
+  });
+
+  /* 4. Contrastive loss: one row of the matrix through softmax + cross-entropy */
+  const lossData = () => ({ z: SIM[LIVE.row], labels: ITEMS.map((x) => `${x.icon} caption`), T: LIVE.tau, correct: LIVE.row });
+  EX.loss = AiLab.explain($("f-loss"), {
+    says: `Treat each row as a quiz: "which caption belongs to this image?" The loss is <b>−log of the probability given to the right one</b>, averaged over rows and columns.`,
+    readAloud: [
+      [{ say: "L image to text", key: "Li" }, "equals minus one over", { say: "N", key: "N" }, { say: "times the sum over i of", key: "sum" }, "log of", { say: "e to the S i i over tau", key: "Sii" }, "over", { say: "the sum over j of e to the S i j over tau", key: "Sij" }],
+      [{ say: "L", key: "L" }, "equals one half of", { say: "L image to text", key: "Li" }, "plus", { say: "L text to image", key: "Lt" }],
+    ],
+    symbols: [
+      { symbol: S_.L, name: "L", say: "L", key: "L", means: "The loss: one number for the whole batch.", example: "0.12 for the toy matrix at τ = 0.07." },
+      { symbol: `<span class="s-pred">S<sub>ii</sub></span>`, name: "S i i", say: "S i i", key: "Sii", means: "A diagonal cell: a true pair.", example: "0.33 for the puppy." },
+      { symbol: S_.S, name: "S i j", say: "S i j", key: "Sij", means: "Any cell of row i.", example: "0.33, 0.21, 0.04" },
+      { symbol: S_.tau, name: "tau", say: "tau", key: "tau", means: "Temperature. Divides the scores before softmax.", example: "0.07 → every score × 14.3" },
+      { symbol: "Σ", name: "sigma", say: "the sum of", key: "sum", means: "Add up over all rows i (outside) or all captions j (inside).", example: "a for-loop with +=" },
+      { symbol: "log", name: "natural log", say: "log", means: "log of a probability is ≤ 0; the minus sign makes the loss ≥ 0.", example: "−log(0.87) = 0.14" },
+      { symbol: "e<sup>x</sup>", name: "exp", say: "e to the", means: "Makes every score positive, keeps the order.", example: "<code>np.exp</code>" },
+    ],
+    symbolsRule: `<b>The big fraction is softmax:</b> this one's exp over the sum of everyone's exp = the probability of the right caption.`,
+    parts: [
+      { key: "Sij", fig: "z", means: "One row of the similarity matrix: the scores of one image with all captions.", depends: "both encoders" },
+      { key: "tau", fig: "temp", means: "Stretches the scores apart.", depends: "learned (CLIP) or set by you" },
+      { key: "p", symbol: "the fraction", fig: "p correct", means: "Probability that the model picks the right caption.", depends: "the whole row" },
+      { key: "Li", fig: "loss", means: "−log of that probability, averaged over the rows.", depends: "all rows" },
+      { key: "Lt", fig: "loss", means: "The same quiz per column: which image belongs to this caption?", depends: "all columns" },
+      { key: "L", fig: "loss", means: "The average of both directions.", depends: "the whole matrix" },
+    ],
+    buildSteps: [
+      { math: `row i: [ ${S_.S} ]`, caption: "Take one row: one image against all N captions.", step: 0, key: "Sij" },
+      { math: `${S_.S} / ${S_.tau}`, caption: "Divide by the temperature. Cosines are tiny; this spreads them.", step: 1, key: "tau" },
+      { math: `p<sub>ij</sub> = ${frac(`e<sup>S<sub>ij</sub>/τ</sup>`, `Σ<sub>j</sub> e<sup>S<sub>ij</sub>/τ</sup>`)}`, caption: "Softmax: scores → probabilities over the captions.", step: 4, key: "p" },
+      { math: `−log p<sub>ii</sub>`, caption: "Cross-entropy: only the probability of the correct caption counts.", step: 5, key: "Li" },
+      { math: `<span class="s-loss">L<sub>image→text</sub></span> = −${frac("1", "N")} Σ<sub>i</sub> log p<sub>ii</sub>`, caption: "Average over all rows.", key: "Li" },
+      { math: `${S_.L} = ½ ( <span class="s-loss">L<sub>image→text</sub></span> + <span class="s-loss">L<sub>text→image</sub></span> )`, caption: "Do the same down the columns and average: no direction is favored.", key: "L" },
+    ],
+    figure: { kind: "softmaxFlow", data: lossData, zLabel: "S", results: [{ token: "loss", label: "−log p (this row)", kind: "loss", digits: 3 }], label: "One row of the similarity matrix: divide by tau, softmax, minus log of the correct caption" },
+    steps: [
+      { stage: "logits", title: "One row of the matrix", html: "The picked image against the 3 captions: {z1}, {z2}, {z3}. Close together." },
+      { stage: "temper", title: "÷ τ", html: "Divide by τ = {T}: {s1}, {s2}, {s3}. Now the gaps are large." },
+      { stage: "exp", title: "exp", html: "Every score becomes positive. A gap of 1 becomes a factor 2.7." },
+      { stage: "sum", title: "Add them up", html: "The total: {total}." },
+      { stage: "divide", title: "Probabilities", html: "Each exp ÷ total: {pct1}, {pct2}, {pct3}." },
+      { stage: "loss", title: "−log of the correct one", html: `The right caption ({correct}) got {pct.correct}. This row's loss: <b class="s-loss">{loss}</b>.` },
+    ],
+    whatIf: [
+      { label: "τ = 1 (no sharpening)", set: { T: 1 }, step: 5, html: `Without the temperature the probabilities are almost equal ({pct1}, {pct2}, {pct3}). Loss {loss}, near log 3 = 1.10, although the pair IS the best match. The model could never become confident.` },
+      { label: "τ = 0.01", set: { T: 0.01 }, step: 5, html: `Very cold: the winner takes {pct.correct}. Loss {loss}. This is about where CLIP's learned temperature ends up.` },
+      { label: "Untrained: all scores equal", set: { equal: true }, step: 5, html: `No signal: each caption gets 1/3. Loss = log 3 = {loss}, at any temperature.` },
+      { label: "A better encoder: true pair + 0.2", set: { fn: (d) => ({ z: d.z.map((v, k) => (k === d.correct ? v + 0.2 : v)) }) }, step: 5, html: `Raise only the true pair's similarity: its probability goes to {pct.correct} and the loss drops to {loss} (was {loss.before}). This is what a training step does.` },
+      { label: "Wrong pairing in the data", set: { correct: "low" }, step: 5, html: `If the "correct" caption were the least similar one: probability {pct.correct}, loss {loss}. Mislabeled pairs produce large losses and pull the encoders the wrong way.` },
+    ],
+    whatIfReset: "Back to the picked image",
+    whatIfHint: "The picture shows ONE row. The full loss averages all rows and all columns.",
+    why: [
+      `<b>Why softmax over the batch?</b> It turns "similar or not" into a choice among N. Every other item in the batch is a negative example, for free.`,
+      `<b>Why both directions?</b> An image must find its caption AND a caption must find its image. Otherwise one side could cheat.`,
+      `<b>Why a temperature?</b> Cosines live in −1 … 1. e¹ / e⁻¹ is only a factor 7: not enough to be confident among 32,768 candidates.`,
+    ],
+    again: [
+      { href: "../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-cross-entropy", label: "01-06 · Cross-entropy", note: "the same loss; there the classes were words." },
+      { href: "../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-temperature", label: "01-06 · Temperature", note: "the same τ that makes sampling bold or careful." },
+      { href: "../08-training-and-finetuning/08-01-creating-text-embedding-models.html", label: "08-01 · Embedding models", note: "contrastive learning in depth, for text pairs." },
+    ],
+  });
+
+  /* 5. Zero-shot: softmax(scale · cos) */
+  const zsData = () => ({ z: SIM[LIVE.zsPick], labels: ITEMS.map((x) => x.img), T: 1 / LIVE.scale });
+  EX.zs = AiLab.explain($("f-zs"), {
+    says: `Score the image against one caption per class, stretch the scores, and softmax them into <b>probabilities over your labels</b>.`,
+    readAloud: [{ say: "the probability of label j given the image", key: "p" }, "equals softmax over j of", { say: "scale", key: "scale" }, "times", { say: "the cosine of the image and text j", key: "S" }],
+    symbols: [
+      { symbol: `<span class="s-pred">p( j | image )</span>`, name: "conditional probability", say: "the probability of j given the image", key: "p", means: "How likely label j is, for this image.", example: "0.99 for 'cat'." },
+      { symbol: "|", name: "bar", say: "given", means: "What is known: the image.", example: "p(label | image)" },
+      { symbol: `<span class="s-neutral">scale</span>`, name: "logit scale", say: "scale", key: "scale", means: "1 / τ: the stretch factor.", example: "<code>model.logit_scale.exp()</code> ≈ 100" },
+      { symbol: "softmax<sub>j</sub>", name: "softmax over j", say: "softmax over j", means: "exp each score, divide by the total, across the labels.", example: "<code>.softmax(dim=1)</code>" },
+      { symbol: `<span class="s-pred">cos( )</span>`, name: "cosine", say: "cosine", key: "S", means: "The similarity from the formula above.", example: "0.36" },
+    ],
+    symbolsRule: `<b>Same machine as training</b>, now with your labels as the "batch of captions".`,
+    parts: [
+      { key: "S", fig: "z", means: "Cosine of the image with each label's caption.", depends: "the image and how you word the labels" },
+      { key: "scale", fig: "temp", means: "Multiplying by 100 = dividing by τ = 0.01.", depends: "the model (learned)" },
+      { key: "p", fig: "p", means: "The label probabilities.", depends: "every label you offered" },
+    ],
+    buildSteps: [
+      { math: `"a photo of a {label}"`, caption: "Write one caption per class.", key: "S" },
+      { math: `cos(I, T<sub>j</sub>)`, caption: "Embed image and captions, take the cosines.", step: 0, key: "S" },
+      { math: `scale · cos`, caption: "Stretch them (the picture shows it as ÷ τ with τ = 1 / scale).", step: 1, key: "scale" },
+      { math: `softmax`, caption: "Probabilities over the labels. Take the largest.", step: 4, key: "p" },
+    ],
+    figure: { kind: "softmaxFlow", data: zsData, zLabel: "cos", label: "Zero-shot classification: cosines, times the scale, softmax" },
+    steps: [
+      { stage: "logits", title: "Cosines", html: "The picked image against the 3 label captions: {z1}, {z2}, {z3}." },
+      { stage: "temper", title: "× scale", html: "÷ τ = {T} is × scale: {s1}, {s2}, {s3}." },
+      { stage: "exp", title: "exp", html: "Positive, and far apart." },
+      { stage: "sum", title: "Total", html: "Add them: {total}." },
+      { stage: "divide", title: "Probabilities", html: `<b>{top}</b> wins with {top.pct}.` },
+    ],
+    whatIf: [
+      { label: "scale = 1", set: { T: 1 }, step: 4, html: `No stretch: {pct1}, {pct2}, {pct3}. The right label still leads, by a hair. Never read raw-cosine softmax as confidence.` },
+      { label: "An image that fits no label", set: { z: [0.12, 0.13, 0.11] }, step: 4, html: `All cosines low and close, yet softmax must hand out 100%: "{top}" gets {top.pct}. Zero-shot cannot say "none of these" unless you add such a label.` },
+      { label: "Two labels fit equally well", set: { z: [0.36, 0.36, 0.05] }, step: 4, html: `The probability splits: {pct1} and {pct2}. You get this when two of your labels mean almost the same ("cat" and "kitten"). Choose labels that exclude each other.` },
+    ],
+    whatIfReset: "Back to the picked image",
+    why: [
+      `<b>Why does this work without training?</b> CLIP was trained to match images with free text. A class name inside a caption is just more free text.`,
+      `<b>Why full sentences?</b> Training captions were sentences. "a photo of a cat" looks like the training data; the bare word "cat" less so.`,
+    ],
+    again: [
+      { href: "../06-using-llms/06-01-text-classification.html#zero-shot", label: "06-01 §4 · Zero-shot for text", note: "the same idea with a text embedding model." },
+      { href: `${HERE}#loss`, label: "Section 5 · The loss", note: "the same softmax during training." },
+    ],
+  });
+
+  /* the τ used by the loss explainer follows the training slider? No: it is CLIP's 0.07 (fixed, stated in the legend). */
+  AiLab.wireAnimations();
+</script>
+</body>
+</html>

@@ -1,0 +1,1699 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>06-03 · Prompt engineering</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Page-only colors: the three chat roles */
+    :root { --sys: #d2a8ff; --usr: var(--data); --ast: var(--pred); }
+    .c-sys { --c: var(--sys); } .s-sys { color: var(--sys); font-weight: 700; }
+    .r-system { --c: var(--sys); } .r-user { --c: var(--usr); } .r-assistant { --c: var(--ast); }
+    .calc { font: 14.5px/1.9 var(--mono); color: var(--text-dim); margin: 8px 0; overflow-wrap: anywhere; }
+    .calc b { font-size: 1.1rem; color: var(--text); }
+    .pane-title { font: 700 14px var(--sans); margin: 0 0 4px; }
+    .tok.role-out { box-shadow: 0 0 0 2.5px var(--pred); }
+    .keyline { display: flex; gap: 6px 16px; flex-wrap: wrap; font: 13px var(--mono); color: var(--text-dim); }
+    .keyline b { color: var(--c); }
+    input[type=text] { width: 100%; font: 14px var(--mono); color: var(--text); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+    input[type=text]:focus-visible { outline: 2px solid var(--accent); }
+    .field { display: grid; gap: 3px; margin: 8px 0; font-size: 13.5px; color: var(--text-dim); }
+    .field b { color: var(--c); font-family: var(--mono); }
+    .checks { display: flex; gap: 6px 18px; flex-wrap: wrap; font-size: 14px; margin: 8px 0; }
+    .checks label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+
+    /* chat messages and raw prompt text */
+    .msgs { display: grid; gap: 6px; margin: 8px 0; }
+    .msg { border-left: 4px solid var(--c); background: color-mix(in srgb, var(--c) 9%, var(--bg-sunken)); border-radius: 0 8px 8px 0; padding: 5px 10px; font-size: 14px; overflow-wrap: anywhere; }
+    .msg b { display: block; font: 700 11.5px var(--mono); color: var(--c); text-transform: uppercase; letter-spacing: .06em; }
+    .msg.auto { border-left-style: dashed; opacity: .75; }
+    .msg.out { box-shadow: 0 0 0 2px var(--pred); }
+    .raw { font: 13.5px/2 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; overflow-wrap: anywhere; min-height: 60px; }
+    .raw .tok { font-size: 12px; padding: 1px 5px; white-space: normal; }
+    .raw .role { color: var(--c); font-weight: 700; }
+    .raw .text { color: var(--c); }
+    .raw .nl { color: var(--text-dim); opacity: .55; }
+    .raw .auto { opacity: .65; font-style: italic; }
+    .raw mark { background: color-mix(in srgb, var(--c, var(--pred)) 28%, transparent); color: var(--text); border-radius: 4px; padding: 1px 3px; }
+    .out-box { border: 2px solid var(--pred); background: color-mix(in srgb, var(--pred) 9%, var(--bg-sunken)); border-radius: 8px; padding: 7px 10px; margin: 8px 0; font: 14px/1.6 var(--mono); min-height: 40px; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .out-box.wrong { border-color: var(--loss); background: color-mix(in srgb, var(--loss) 8%, var(--bg-sunken)); }
+    .out-box.idle { border-style: dashed; border-color: var(--line); background: var(--bg-sunken); color: var(--text-dim); }
+
+    /* 3. ingredients */
+    .ing { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); margin: 10px 0; }
+    .ing button { text-align: left; border-left: 5px solid var(--c); opacity: .55; }
+    .ing button[aria-pressed="true"] { opacity: 1; border-color: var(--c); background: color-mix(in srgb, var(--c) 16%, #21262d); }
+    .ing button small { display: block; font-weight: 400; color: var(--text-dim); font-size: 12px; }
+    .blocks { display: grid; gap: 5px; margin: 8px 0; min-height: 60px; }
+    .blocks div { border-left: 5px solid var(--c); background: color-mix(in srgb, var(--c) 10%, var(--bg-sunken)); border-radius: 0 8px 8px 0; padding: 4px 10px; font: 13.5px/1.5 var(--mono); overflow-wrap: anywhere; animation: fade-in .3s; }
+    .blocks div b { font: 700 11px var(--mono); color: var(--c); text-transform: uppercase; letter-spacing: .06em; margin-right: 8px; }
+    .guess { margin: 6px 0; padding-left: 20px; font-size: 14px; }
+    .guess li { margin: 2px 0; }
+    .i0 { --c: var(--tk3); } .i1 { --c: var(--tk1); } .i2 { --c: var(--tk0); } .i3 { --c: var(--tk4); } .i4 { --c: var(--tk2); } .i5 { --c: var(--tk5); } .i6 { --c: var(--data); }
+
+    /* 5. chain */
+    .chain { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin: 10px 0; }
+    .link { border: 2px solid var(--line); border-radius: 10px; padding: 8px 10px; transition: border-color .3s, opacity .3s; opacity: .45; min-width: 0; }
+    .link.on { border-color: var(--text); opacity: 1; } .link.done { opacity: 1; }
+    .link h4 { margin: 0 0 4px; font-size: 13.5px; }
+    .link .raw { font-size: 12.5px; line-height: 1.7; min-height: 84px; }
+    .link .out-box { font-size: 12.5px; min-height: 62px; }
+    .v0 { --c: var(--data); } .v1 { --c: var(--tk0); } .v2 { --c: var(--tk5); } .v3 { --c: var(--tk3); }
+
+    /* 6. votes and tree */
+    .samples { display: flex; flex-wrap: wrap; gap: 4px; min-height: 30px; margin: 8px 0; }
+    .samples span { font: 700 13px var(--mono); padding: 2px 7px; border-radius: 6px; border: 1.5px solid var(--pred); color: var(--pred); animation: tok-pop .4s; }
+    .samples span.off { border-color: var(--neutral); color: var(--neutral); }
+    .wbars { display: grid; gap: 5px; margin: 10px 0; }
+    .wbars > div { display: grid; grid-template-columns: var(--name, 6.5em) minmax(0, 1fr) var(--numw, 4.2em); gap: 8px; align-items: center; font: 13.5px var(--mono); transition: opacity .2s; }
+    .wbars .track { position: relative; height: 14px; border-radius: 7px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .wbars .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 7px; background: var(--c, var(--pred)); transition: width .15s; }
+    .wbars .track i.ghost { background: var(--neutral); opacity: .45; }
+    .wbars b { text-align: right; color: var(--c, var(--pred)); }
+    .wbars .name { color: var(--text); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .wbars > div.cut { opacity: .45; } .wbars > div.cut b { color: var(--text-dim); font-weight: 400; }
+    .wbars > div.win .name { color: var(--pred); }
+    .wbars small { color: var(--text-dim); }
+    #tt-svg { max-width: 560px; margin: 0 auto; }
+    #tt-svg .node rect { fill: var(--bg-raised); stroke: var(--neutral); stroke-width: 1.5; transition: opacity .3s, stroke .3s; }
+    #tt-svg .node text { font-size: 13.5px; fill: var(--text); text-anchor: middle; transition: opacity .3s; }
+    #tt-svg .node .score { font: 700 12px var(--mono); fill: var(--text-dim); }
+    #tt-svg .node.keep rect { stroke: var(--pred); stroke-width: 2.5; } #tt-svg .node.keep .score { fill: var(--pred); }
+    #tt-svg .node.pruned { opacity: .28; } #tt-svg .node.pruned .score { fill: var(--loss); }
+    #tt-svg .node.root rect { stroke: var(--data); } #tt-svg .node.answer rect { stroke: var(--pred); fill: color-mix(in srgb, var(--pred) 14%, var(--bg-raised)); stroke-width: 2.5; }
+    #tt-svg .edge { stroke: var(--neutral); stroke-width: 1.5; fill: none; transition: opacity .3s; } #tt-svg .edge.pruned { opacity: .2; }
+    #tt-svg .hide { display: none; }
+
+    /* 2. cheat sheet */
+    .quad { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px; margin: 10px 0; align-items: stretch; font-size: 13px; }
+    .quad .ax { color: var(--text-dim); font: 12px var(--mono); display: flex; align-items: center; justify-content: center; text-align: center; padding: 2px; }
+    .quad button { text-align: left; min-width: 0; padding: 8px 10px; }
+    .quad button small { display: block; font-weight: 400; color: var(--text-dim); font-size: 12px; }
+
+
+    /* book code blocks + page-local explainer figures (.xf) */
+    pre .cm { color: var(--text-dim); } pre .k-param { color: var(--param); } pre .k-data { color: var(--data); } pre .k-pred { color: var(--pred); } pre .k-n { color: var(--neutral); }
+    pre.code { font-size: 12.5px; line-height: 1.55; margin: 8px 0; }
+    details.bookcode { border: 1px solid var(--line); border-left: 4px solid var(--track-llm); border-radius: var(--radius); padding: 6px 12px; margin: 10px 0; background: var(--bg-raised); }
+    details.bookcode > summary { cursor: pointer; font-weight: 600; font-size: 14.5px; }
+    details.bookcode > summary small { font-weight: 400; color: var(--text-dim); }
+    details.bookcode[open] > summary { margin-bottom: 6px; }
+    .argtable td:first-child, .argtable th:first-child { white-space: nowrap; }
+    @media (max-width: 640px) { .argtable td:first-child, .argtable td:first-child code { white-space: normal; overflow-wrap: anywhere; } .argtable td:first-child { min-width: 9em; } .argtable td, .argtable th { padding-left: 5px; padding-right: 5px; font-size: 13px; } }
+    .xf { display: grid; gap: 7px; font: 13px/1.4 var(--mono); padding: 10px; text-align: left; }
+    .xf [data-fig] { transition: opacity .15s; } .xf.ex-dim [data-fig]:not(.ex-glow) { opacity: .2; }
+    .xf.xf-new .nw { animation: fade-in .7s both; } .xf.xf-new .track i.nw { animation: xf-grow .7s both; transform-origin: left; }
+    @keyframes xf-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+    .xf-rows { display: grid; gap: 5px; }
+    .xf-row { display: grid; grid-template-columns: var(--name, 5.5em) minmax(0, 1fr) var(--numw, 7.5em); gap: 8px; align-items: center; }
+    .xf-row .name { font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .xf-row .track { position: relative; height: 14px; border-radius: 7px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .xf-row .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 7px; background: var(--c, var(--pred)); }
+    .xf-row > b { text-align: right; color: var(--c, var(--text)); } .xf small { color: var(--text-dim); font-weight: 400; }
+    .xf-row.cut { opacity: .45; } .xf-row.cut > b { color: var(--loss); } .xf-row.win .name { color: var(--pred); } .xf-row.win { outline: 2px solid var(--pred); outline-offset: 2px; border-radius: 6px; }
+    .xf-line { color: var(--text-dim); min-height: 20px; overflow-wrap: anywhere; } .xf-line b { color: var(--text); }
+    .xf-chips { display: flex; flex-wrap: wrap; gap: 4px; min-height: 28px; align-items: center; }
+    .xf-chips span { padding: 2px 7px; border-radius: 6px; border: 1.5px solid var(--c, var(--pred)); color: var(--c, var(--pred)); font-weight: 700; }
+    .xf-chips span.off { --c: var(--neutral); }
+    .xf svg { display: block; width: 100%; height: auto; }
+    @media (max-width: 640px) { .xf { font-size: 12px; padding: 6px; } .xf-row { gap: 2px 6px; grid-template-columns: var(--name, 5.5em) minmax(0, 1fr); } .xf-row > b { grid-column: 1 / -1; min-height: 0; } .xf-row > b:empty { display: none; } }
+
+    /* 1b. what pipe(messages) does */
+    .pp-view { min-height: 132px; }
+    .pp-code { font: 12.5px/1.6 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-left: 4px solid var(--text); border-radius: 8px; padding: 6px 10px; margin: 8px 0; overflow-x: auto; white-space: pre; }
+    /* 3b. example prompts per use case */
+    .uc { font: 13.5px/1.7 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; min-height: 96px; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .uc mark { border-radius: 4px; padding: 1px 3px; color: var(--text); background: color-mix(in srgb, var(--c) 26%, transparent); }
+    .uc .ins { --c: var(--tk1); } .uc .dat { --c: var(--data); } .uc .ind { --c: var(--pred); }
+    @media (max-width: 640px) {
+      .wbars > div { --name: 5.2em; gap: 5px; font-size: 12.5px; }
+      .raw { font-size: 12.5px; }
+    }
+    /* 5 + 7. the two stepped scenes: their detail boxes use the shared span colors (style.css, SCENE) */
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="06-01-text-classification.html">06-01 Classification</a>
+  <a href="06-02-clustering-and-topic-modeling.html">06-02 Clustering</a>
+  <a href="06-03-prompt-engineering.html">06-03 Prompting</a>
+  <a href="06-04-advanced-text-generation.html">06-04 Chains &amp; agents</a>
+  <a href="06-05-semantic-search-and-rag.html">06-05 Search &amp; RAG</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 06 · Lesson 03 · ~45 min</span>
+  <h1>Prompt engineering</h1>
+  <p class="lede">The model's weights are frozen. The only thing you control is the <b>text you send</b> and a few <b>sampling settings</b>.
+    This lesson: what a chat prompt really looks like, what to put in it, how to make the model "think", and how to make sure the output is usable by code.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: the prompt you send · the user turn</span>
+    <span class="chip c-pred">output: what the model generates · the assistant turn · logits</span>
+    <span class="chip c-sys">system turn (page-only color)</span>
+    <span class="chip c-neutral">settings you pick (temperature τ, top_p, n samples) · special tokens</span>
+    <span class="chip c-loss">broken / invalid output</span>
+    <span class="chip c-param">the model and its weights (in the two system scenes)</span>
+    <span class="chip">prompt ingredients and variables: <span class="toks"><span class="tok">6</span><span class="tok">chip</span><span class="tok">co</span><span class="tok">lo</span><span class="tok">rs</span><span class="tok">+1</span></span> just to tell them apart</span>
+  </div>
+  <p class="muted small">Model outputs on this page are <b>illustrative</b>: written by hand to show the typical effect. The lab runs a real model.</p>
+
+  <!-- ─────────────────────────────── 1. Chat template -->
+  <h2 id="chat-template">1. A chat is one flat string</h2>
+  <p>You send a list of <b>messages</b> with roles. The model can't read lists. A <b>chat template</b> glues them into one string, with
+    <b>special tokens</b> (<a href="../04-tokens-and-embeddings/04-01-tokenization.html">04-01</a>) marking who speaks. That string is tokenized and goes through the loop from
+    <a href="../05-transformers/05-03-generating-text.html#loop">05-03</a>.</p>
+  <div class="card">
+    <div class="btn-row pick" id="ct-fmt" style="--pick: var(--neutral)">
+      <span class="muted small">template of:</span>
+      <button data-fmt="qwen">Qwen2.5 (the lab's model)</button>
+      <button data-fmt="phi3">Phi-3 (the book's model)</button>
+    </div>
+    <div class="checks">
+      <label><input type="checkbox" id="ct-sys-on" checked> system message</label>
+      <label><input type="checkbox" id="ct-multi"> a second turn (history)</label>
+      <label><input type="checkbox" id="ct-gen" checked> <code>add_generation_prompt</code></label>
+    </div>
+    <label class="field r-system" id="ct-sys-field"><span><b>system</b> sets the behavior for the whole chat</span><input type="text" id="ct-sys" value="You are a concise SRE assistant." maxlength="90"></label>
+    <label class="field r-user"><span><b>user</b> your question</span><input type="text" id="ct-user" value="A pod keeps restarting. Where do I look?" maxlength="90"></label>
+    <div class="pair">
+      <div><p class="pane-title">What you write: <code>messages</code></p><div class="msgs" id="ct-msgs"></div></div>
+      <div><p class="pane-title">What the model gets: one string</p><div class="raw" id="ct-raw"></div></div>
+    </div>
+    <div class="keyline"><span><span class="tok special">dashed</span> = special token (1 token each)</span><span><b style="color:var(--text-dim)">↵</b> = newline</span><span><b class="c-pred">green ring</b> = generated</span></div>
+    <div class="btn-row">
+      <button class="primary" id="ct-play">▶ Generate</button>
+      <button id="ct-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="ct-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>Poke the template</strong>
+    <ol>
+      <li>Press <b>Generate</b>. The reply ends with the template's <b>end token</b>. That is the stop signal (the EOS idea from 05-03).</li>
+      <li>Untick <b>add_generation_prompt</b>. The string no longer ends with "assistant, your turn". The model may continue <i>your</i> message instead.</li>
+      <li>Tick <b>a second turn</b>. The old reply is in the string too. The model has no memory: history is just more prompt (next lesson).</li>
+      <li>Qwen, no system message: its template quietly inserts a default one. Phi-3: none. Templates differ per model. Never write them by hand.</li>
+    </ol>
+  </div>
+  <div class="callout">
+    <strong>Dev analogy: a config template</strong>
+    <code>messages</code> are the values; the chat template is the Jinja/Helm template (it literally is Jinja, stored in <code>tokenizer_config.json</code>); the rendered string is the manifest the model was trained on.
+    Render it with <code>tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)</code>. A <code>pipeline</code> does this for you.
+    Wrong template = wrong wire format: the model still answers, just worse.
+  </div>
+
+  <h3 id="book-code">The book's code: <code>pipe(messages)</code> and <code>apply_chat_template</code></h3>
+  <p>The book loads Phi-3-mini exactly as in its chapter 1. Each loading argument is explained in <a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#choose">04-04 §11</a>;
+    what <code>generate</code> does inside, line by line, is in <a href="../05-transformers/05-03-generating-text.html#hf-walk">05-03 §6</a>. New in this chapter: the <b>chat template</b> step.</p>
+<pre class="code"><span class="k-param">from</span> transformers <span class="k-param">import</span> AutoModelForCausalLM, AutoTokenizer, pipeline
+
+model = AutoModelForCausalLM.from_pretrained(<span class="k-data">"microsoft/Phi-3-mini-4k-instruct"</span>,
+    device_map=<span class="k-data">"cuda"</span>, torch_dtype=<span class="k-data">"auto"</span>, trust_remote_code=True)
+tokenizer = AutoTokenizer.from_pretrained(<span class="k-data">"microsoft/Phi-3-mini-4k-instruct"</span>)
+
+pipe = pipeline(<span class="k-data">"text-generation"</span>, model=model, tokenizer=tokenizer,
+    return_full_text=False,     <span class="cm"># give back only the new text</span>
+    max_new_tokens=500,         <span class="cm"># hard stop after 500 generated tokens</span>
+    do_sample=False)            <span class="cm"># greedy: the same answer every run</span>
+
+messages = [{<span class="k-data">"role"</span>: <span class="k-data">"user"</span>, <span class="k-data">"content"</span>: <span class="k-data">"Create a funny joke about chickens."</span>}]
+output = pipe(messages)                         <span class="cm"># a list with one dict per prompt</span>
+print(output[0][<span class="k-data">"generated_text"</span>])
+<span class="k-pred">Why don't chickens like to go to the gym? Because they can't crack the egg-sistence of it!</span>
+
+<span class="cm"># Look under the hood: what string did the model really get?</span>
+prompt = pipe.tokenizer.apply_chat_template(messages, tokenize=False)
+print(prompt)
+<span class="k-pred">&lt;s&gt;&lt;|user|&gt;
+Create a funny joke about chickens.&lt;|end|&gt;
+&lt;|assistant|&gt;</span></pre>
+  <div class="card">
+    <p class="pane-title">What <code>pipe(messages)</code> does, step by step</p>
+    <div class="flow dimmable" id="pp-flow">
+      <div class="box c-data" data-st="0"><b>messages</b><small>a list of dicts</small></div><span class="arrow" data-st="1">→</span>
+      <div class="box c-neutral" data-st="1"><b>chat template</b><small>list → one string</small></div><span class="arrow" data-st="2">→</span>
+      <div class="box c-neutral" data-st="2"><b>tokenizer</b><small>string → ids</small></div><span class="arrow" data-st="3">→</span>
+      <div class="box c-pred" data-st="3"><b>generate</b><small>the loop of 05-03</small></div><span class="arrow" data-st="4">→</span>
+      <div class="box c-pred" data-st="4"><b>decode</b><small>ids → text</small></div>
+    </div>
+    <div class="pp-code" id="pp-code"></div>
+    <div class="raw pp-view" id="pp-view"></div>
+    <div class="checks"><label><input type="checkbox" id="pp-full"> <code>return_full_text=True</code></label></div>
+    <div class="btn-row">
+      <button class="primary" id="pp-play">▶ Play</button>
+      <button id="pp-step">Step ▶</button>
+      <button id="pp-back">◀ Back</button>
+      <button id="pp-reset">↺ Reset</button>
+      <span class="stepper-count" id="pp-count"></span>
+    </div>
+    <p class="status muted" id="pp-status"></p>
+  </div>
+  <div class="table-scroll"><table class="argtable">
+    <tr><th>call / argument</th><th>book's value</th><th>what it does</th></tr>
+    <tr><td><code>pipe(messages)</code></td><td>a list of <code>{"role", "content"}</code></td><td>template → tokenize → generate → decode, in one call. Roles: <code>system</code>, <code>user</code>, <code>assistant</code>.</td></tr>
+    <tr><td><code>output[0]["generated_text"]</code></td><td></td><td>the result is a list (one item per prompt) of dicts. The text sits under this key.</td></tr>
+    <tr><td><code>apply_chat_template(messages, tokenize=False)</code></td><td></td><td>runs only the template step and returns the <b>string</b>. <code>tokenize=True</code> (the default) returns token ids instead.</td></tr>
+    <tr><td><code>add_generation_prompt=True</code></td><td>not passed</td><td>ends the string with the assistant header ("your turn"). Pass it yourself. The book's printout already ends with <code>&lt;|assistant|&gt;</code> because the Phi-3 template of that time added it after every user turn; most templates (Qwen's) do not.</td></tr>
+    <tr><td><code>return_full_text</code></td><td><code>False</code></td><td><code>True</code> = prompt + answer. <code>False</code> = only the answer.</td></tr>
+    <tr><td><code>max_new_tokens</code></td><td><code>500</code></td><td>the most tokens one call may generate. Too low = the answer is cut off (section 7 shows the damage).</td></tr>
+    <tr><td><code>do_sample</code></td><td><code>False</code></td><td><code>False</code> = greedy. <code>True</code> = roll the dice; needed for the three below.</td></tr>
+    <tr><td><code>temperature</code></td><td><code>pipe(messages, do_sample=True, temperature=1)</code></td><td><span class="s-neutral">τ</span>. Reshapes the probabilities (next section).</td></tr>
+    <tr><td><code>top_p</code></td><td><code>pipe(messages, do_sample=True, top_p=1)</code></td><td>nucleus sampling: keep the smallest pool of tokens whose probabilities add up to top_p. 1 = all tokens.</td></tr>
+    <tr><td><code>top_k</code></td><td>e.g. <code>100</code></td><td>keep exactly the k most likely tokens.</td></tr>
+  </table></div>
+  <p class="muted small">Arguments given to <code>pipeline(…)</code> are the <b>defaults</b>. Arguments given in the call, <code>pipe(messages, do_sample=True, temperature=1)</code>, override them for that one call. Each run with sampling gives a new joke.
+    Build such calls and see the output change in the <a href="../05-transformers/05-03-generating-text.html#hf-generate">05-03 call builder</a>.
+    <b>Which model?</b> The book's advice (start small: Phi-3-mini, 3.8B, runs in 8 GB of VRAM) is in <a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#choose">04-04 §11</a>.</p>
+
+  <!-- ─────────────────────────────── 2. Controlling output -->
+  <h2 id="cheat-sheet">2. The two dials: temperature τ and top_p</h2>
+  <p>From <a href="../05-transformers/05-03-generating-text.html#decoding">05-03</a>: <span class="s-neutral">τ</span> reshapes the distribution (low = peaky), <code>top_p</code> cuts the pool of tokens.
+    Both need <code>do_sample=True</code>. The book's rule of thumb is a 2 × 2 table. Click a cell.</p>
+  <div class="card">
+    <div class="quad pick" id="cs-quad" style="--pick: var(--neutral)">
+      <span class="ax"></span><span class="ax">top_p low<br>small pool</span><span class="ax">top_p high<br>large pool</span>
+      <span class="ax">τ low</span>
+      <button data-cs="email"><b>Email generation</b><small>predictable, focused, conservative</small></button>
+      <button data-cs="translate"><b>Translation</b><small>deterministic, but with a wider vocabulary</small></button>
+      <span class="ax">τ high</span>
+      <button data-cs="creative"><b>Creative writing</b><small>creative, but still coherent</small></button>
+      <button data-cs="brainstorm"><b>Brainstorming</b><small>very diverse, unexpected</small></button>
+    </div>
+    <p class="calc" style="margin-bottom:0">prompt: <b>The server is</b> <span class="tok special">___</span> <span id="cs-set"></span></p>
+    <div class="wbars" id="cs-bars" style="--numw: 3.6em"></div>
+    <p class="status muted" id="cs-status"></p>
+    <div class="btn-row"><button id="cs-reset">↺ Reset</button></div>
+  </div>
+  <p class="small"><b>The book's example values:</b> a higher temperature, <b>τ ≈ 0.8</b>, generally gives more diverse output; a lower one, <b>τ ≈ 0.2</b>, gives more deterministic output. τ = 0 always picks the most likely token.</p>
+  <p class="muted small">"Low" and "high" in this widget: τ = 0.3 / 1.3 and top_p = 0.5 / 1.0 (our values, more extreme than the book's 0.2 / 0.8 so the bars differ clearly). Same 10-token toy distribution as the 05-03 playground. τ = 0 (or <code>do_sample=False</code>) = greedy: same answer every time.</p>
+
+  <!-- ─────────────────────────────── 3. Ingredients -->
+  <h2 id="ingredients">3. The ingredients of a prompt</h2>
+  <p>An LLM is a prediction machine: it continues your text. With only a few words, it must <b>guess</b> the task.
+    The smallest useful prompt has an <b>instruction</b> and the <b>data</b> it refers to. An <b>output indicator</b> (ending with <code>Sentiment:</code>) steers the first token.
+    Bigger prompts are built from modular blocks. Toggle them.</p>
+  <div class="card">
+    <div class="ing" id="ig-pick"></div>
+    <div class="btn-row pick" id="ig-order" style="--pick: var(--neutral)">
+      <button data-pre="basic">basic: instruction + data</button>
+      <button data-pre="all">all 7</button>
+      <button data-pre="none">nothing</button>
+      <span class="muted small">instruction:</span>
+      <button data-ord="first">first</button><button data-ord="last">last</button>
+      <button id="ig-reset">↺ Reset</button>
+    </div>
+    <div class="pair">
+      <div><p class="pane-title">The assembled prompt <span class="muted small" id="ig-size"></span></p><div class="blocks" id="ig-blocks"></div></div>
+      <div><p class="pane-title">What the model still has to guess</p><ul class="guess" id="ig-guess"></ul><p class="status" id="ig-status"></p></div>
+    </div>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>ingredient</th><th>answers the question</th></tr>
+    <tr><td><b>Persona</b></td><td>What role should the LLM take on? ("You are an expert in …")</td></tr>
+    <tr><td><b>Instruction</b></td><td>What is the task? As specific as possible.</td></tr>
+    <tr><td><b>Context</b></td><td>Why do you ask? What is the situation?</td></tr>
+    <tr><td><b>Format</b></td><td>What shape should the output have? Vital when code reads it.</td></tr>
+    <tr><td><b>Audience</b></td><td>Who reads it? Sets the level ("explain it like I'm 5").</td></tr>
+    <tr><td><b>Tone</b></td><td>Which voice? Formal, friendly, calm.</td></tr>
+    <tr><td><b>Data</b></td><td>The text the task is about. When it comes from a user, a web page or a document, it is <b>untrusted</b>: it can carry instructions of its own (prompt injection: <a href="../09-mlops/09-03-evaluation-monitoring-and-safety.html#defense">09-03 §7</a>).</td></tr>
+  </table></div>
+  <div class="grid">
+    <div class="card"><h4>Specificity</h4><p>"Summarize" → "Summarize in 3 bullets, formal tone". The less room to guess, the less surprise. The most important rule.</p></div>
+    <div class="card"><h4>Hallucination</h4><p>LLMs state wrong facts with confidence. Allow an exit: "If you don't know, say <i>I don't know</i>."</p></div>
+    <div class="card"><h4>Order</h4><p>Put the instruction <b>first or last</b>. The middle of a long prompt gets less attention (primacy and recency effect).</p></div>
+  </div>
+  <p class="muted small">This is <b>instruction-based prompting</b>. Same blocks for every task: classification, search, summarization, code generation, named entity recognition. Prompting is iterative: change one block, look at the output, repeat. There is no perfect prompt.
+    "Lost in the middle" is a measured effect (Liu et al., 2023), not folklore.</p>
+
+  <h3 id="use-cases">One prompt shape per use case</h3>
+  <p>Each task asks a different question, and the <span class="s-neutral">instruction</span> can sit before or after the <span class="s-data">data</span>. Asking for a summary never gives you a classification.</p>
+  <div class="card">
+    <div class="btn-row pick" id="uc-pick" style="--pick: var(--data)">
+      <button data-uc="classify">classification</button>
+      <button data-uc="search">search</button>
+      <button data-uc="summarize">summarization</button>
+      <button data-uc="code">code generation</button>
+      <button data-uc="ner">named entity recognition</button>
+    </div>
+    <div class="btn-row pick" id="uc-pos" style="--pick: var(--neutral)">
+      <span class="muted small">instruction:</span>
+      <button data-pos="first">first</button><button data-pos="last">last</button>
+      <button id="uc-reset">↺ Reset</button>
+    </div>
+    <div class="uc" id="uc-view"></div>
+    <div class="keyline"><span><b style="--c: var(--tk1)">■</b> instruction</span><span><b style="--c: var(--data)">■</b> data</span><span><b style="--c: var(--pred)">■</b> output indicator</span></div>
+    <p class="status muted" id="uc-status"></p>
+    <p class="muted small">The book's Figure 6-10 shows such a gallery; these five prompts are this course's own examples.</p>
+  </div>
+  <div class="grid">
+    <div class="card"><h4>Why "Text: … Sentiment:" works</h4><p class="small">The model was never trained on <i>your</i> exact layout. But instruction tuning (<a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#base-instruct">04-04 §4</a>) showed it so many instructions that it <b>generalizes</b> to a new structure. The output indicator stops it from writing a full sentence.</p></div>
+    <div class="card"><h4>Prompts are model-specific</h4><p class="small">A prompt that works on one model can fail on another: different training data, different purpose. Prompt engineering is partly <b>reverse engineering</b> what a model learned. Re-test your prompts when you switch models.</p></div>
+    <div class="card"><h4>Creative extras</h4><p class="small">Any component may help. A known one: <b>emotional stimuli</b>, such as "This is very important for my career." (the EmotionPrompt paper). Odd, cheap, sometimes effective. Measure it.</p></div>
+    <div class="card"><h4>Prompts as tools</h4><p class="small">Prompting is not only for answers. The same skill is used to <b>evaluate</b> another model's output (an LLM as a judge, <a href="06-05-semantic-search-and-rag.html#rag-evaluation">06-05 §8</a>) and to build <b>safeguards</b> (a prompt that checks input or output for policy violations).</p></div>
+  </div>
+  <details class="bookcode">
+    <summary>📖 The book's code: a complex prompt from 7 strings <small>(click to open)</small></summary>
+<pre class="code"><span class="cm"># Prompt components</span>
+persona = <span class="k-data">"You are an expert in Large Language models. You excel at breaking down complex papers into digestible summaries.\n"</span>
+instruction = <span class="k-data">"Summarize the key findings of the paper provided.\n"</span>
+context = <span class="k-data">"Your summary should extract the most crucial points that can help researchers quickly understand the most vital information of the paper.\n"</span>
+data_format = <span class="k-data">"Create a bullet-point summary that outlines the method. Follow this up with a concise paragraph that encapsulates the main results.\n"</span>
+audience = <span class="k-data">"The summary is designed for busy researchers that quickly need to grasp the newest trends in Large Language Models.\n"</span>
+tone = <span class="k-data">"The tone should be professional and clear.\n"</span>
+text = <span class="k-data">"MY TEXT TO SUMMARIZE"</span>
+data = <span class="k-data">f"Text to summarize: {text}"</span>
+
+<span class="cm"># The full prompt - remove and add pieces to view its impact on the generated output</span>
+query = persona + instruction + context + data_format + audience + tone + data
+messages = [{<span class="k-data">"role"</span>: <span class="k-data">"user"</span>, <span class="k-data">"content"</span>: query}]
+print(tokenizer.apply_chat_template(messages, tokenize=False))   <span class="cm"># see the final string</span>
+outputs = pipe(messages)
+print(outputs[0][<span class="k-data">"generated_text"</span>])</pre>
+    <p class="muted small">Plain string concatenation: the toggles above, as Python. The book's variable for "format" is <code>data_format</code>. Drop a string from <code>query</code>, run again, compare. The lab does this in <code>build_prompt</code>.</p>
+  </details>
+
+  <!-- ─────────────────────────────── 4. In-context learning -->
+  <h2 id="in-context">4. In-context learning: show, don't tell</h2>
+  <p>Instead of describing the task, <b>show examples</b> in the prompt. No training, no weight changes: the examples are just context. Each example is a fake <span class="s-data">user</span> → <span class="s-pred">assistant</span> turn.</p>
+  <div class="card">
+    <div class="btn-row pick" id="ic-pick" style="--pick: var(--data)">
+      <button data-ic="0">zero-shot · 0 examples</button>
+      <button data-ic="1">one-shot · 1 example</button>
+      <button data-ic="3">few-shot · 3 examples</button>
+      <button id="ic-reset">↺ Reset</button>
+    </div>
+    <div class="pair">
+      <div><p class="pane-title">The messages <span class="muted small" id="ic-size"></span></p><div class="msgs" id="ic-msgs"></div></div>
+      <div><p class="pane-title">Toy output <span class="muted small">(illustrative)</span></p><div class="out-box" id="ic-out"></div><p class="status" id="ic-status"></p></div>
+    </div>
+  </div>
+  <p class="muted small">Zero-shot = no examples, one-shot = one, few-shot = two or more. Examples teach the <b>format</b> and the <b>label set</b> faster than any description. Cost: every example is sent (and paid for) on every call. And the model can still ignore them: it samples.</p>
+  <details class="bookcode">
+    <summary>📖 The book's code: a one-shot prompt with a made-up word <small>(click to open)</small></summary>
+<pre class="code"><span class="cm"># Use a single example of using the made-up word in a sentence</span>
+one_shot_prompt = [
+    {<span class="k-data">"role"</span>: <span class="k-data">"user"</span>,      <span class="k-data">"content"</span>: <span class="k-data">"A 'Gigamuru' is a type of Japanese musical instrument. An example of a sentence that uses the word Gigamuru is:"</span>},
+    {<span class="k-data">"role"</span>: <span class="k-data">"assistant"</span>, <span class="k-data">"content"</span>: <span class="k-data">"I have a Gigamuru that my uncle gave me as a gift. I love to play it at home."</span>},
+    {<span class="k-data">"role"</span>: <span class="k-data">"user"</span>,      <span class="k-data">"content"</span>: <span class="k-data">"To 'screeg' something is to swing a sword at it. An example of a sentence that uses the word screeg is:"</span>},
+]
+print(tokenizer.apply_chat_template(one_shot_prompt, tokenize=False))
+<span class="k-pred">&lt;s&gt;&lt;|user|&gt;
+A 'Gigamuru' is a type of Japanese musical instrument. An example of a sentence that uses the word Gigamuru is:&lt;|end|&gt;
+&lt;|assistant|&gt;
+I have a Gigamuru that my uncle gave me as a gift. I love to play it at home.&lt;|end|&gt;
+&lt;|user|&gt;
+To 'screeg' something is to swing a sword at it. An example of a sentence that uses the word screeg is:&lt;|end|&gt;
+&lt;|assistant|&gt;</span>
+
+outputs = pipe(one_shot_prompt)
+print(outputs[0][<span class="k-data">"generated_text"</span>])
+<span class="k-pred">During the intense duel, the knight skillfully screeged his opponent's shield, forcing him to defend himself.</span></pre>
+    <p class="muted small">The example is a <b>fake</b> user → assistant turn that you wrote. The roles tell the model which text is the question and which is the pattern to copy. The book's example (from the GPT-3 paper); the widget above uses alert priorities instead.</p>
+  </details>
+
+  <!-- ─────────────────────────────── 5. Chain prompting -->
+  <h2 id="chain-prompting">5. Chain prompting: break up the problem</h2>
+  <p>One huge prompt asks for everything at once. A <b>chain</b> splits the job: the <span class="s-pred">output</span> of one prompt becomes <span class="s-data">input</span> of the next.</p>
+  <div class="card">
+    <div class="chain" id="ch-links"></div>
+    <div class="btn-row">
+      <button class="primary" id="ch-play">▶ Play</button>
+      <button id="ch-step">Step ▶</button>
+      <button id="ch-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="ch-status"></p>
+  </div>
+  <div class="callout">
+    <strong>Dev analogy: a pipeline of small stages</strong>
+    Like <code>build → test → deploy</code>, or Unix pipes. Each stage does one thing, can have its <b>own settings</b> (short <code>max_new_tokens</code> for the summary, longer for the update),
+    and you can inspect or validate what flows between them. Other uses: a second call that <b>double-checks</b> the first (response validation), <b>parallel prompts</b> merged by a final call, long stories built part by part.
+    Lesson <a href="06-04-advanced-text-generation.html#chains">06-04</a> automates this.
+  </div>
+  <p class="muted small"><b>Why it works:</b> in one big prompt the model splits its attention over every sub-question. In a chain, each call sees <b>one</b> small question and spends the whole forward pass on it.</p>
+  <h3 id="chain-breaks">The same chain as a system: where it breaks</h3>
+  <p>The widget above shows the text. This one shows the <b>flow</b>: three calls of one model, what travels between them, and what happens when link 1 gets it wrong.</p>
+  <div class="card">
+    <div id="cs-scene"></div>
+    <p class="muted small" style="margin-bottom:0">The prompts and the good outputs are the widget's. The wrong summary and what follows from it are <b>illustrative</b>, written by hand like every output on this page.
+      Token counts: the filled-in prompts and outputs of this page, counted here with the rule of thumb 1 word ≈ 1.3 tokens. The check as a second LLM call is the book's "double-check" idea; its prompt is ours.</p>
+  </div>
+  <details class="bookcode">
+    <summary>📖 The book's code: name + slogan → sales pitch <small>(click to open)</small></summary>
+<pre class="code"><span class="cm"># Create name and slogan for a product</span>
+product_prompt = [{<span class="k-data">"role"</span>: <span class="k-data">"user"</span>, <span class="k-data">"content"</span>: <span class="k-data">"Create a name and slogan for a chatbot that leverages LLMs."</span>}]
+outputs = pipe(product_prompt)
+product_description = outputs[0][<span class="k-data">"generated_text"</span>]      <span class="cm"># output 1 is now a Python string</span>
+<span class="k-pred">Name: 'MindMeld Messenger'
+Slogan: 'Unleashing Intelligent Conversations, One Response at a Time'</span>
+
+<span class="cm"># Based on a name and slogan for a product, generate a sales pitch</span>
+sales_prompt = [{<span class="k-data">"role"</span>: <span class="k-data">"user"</span>, <span class="k-data">"content"</span>: <span class="k-data">f"Generate a very short sales pitch for the following product: '{product_description}'"</span>}]
+outputs = pipe(sales_prompt)                                <span class="cm"># output 1 is pasted into prompt 2 by the f-string</span>
+sales_pitch = outputs[0][<span class="k-data">"generated_text"</span>]
+<span class="k-pred">Introducing MindMeld Messenger - your ultimate communication partner! …</span></pre>
+    <p class="muted small">The chain is one f-string: <code>{product_description}</code>. Two calls, two results you can inspect. The widget above uses an incident report instead of a product.</p>
+  </details>
+
+  <!-- ─────────────────────────────── 6. Reasoning -->
+  <h2 id="reasoning">6. Reasoning: make the model think before it answers</h2>
+  <p>Plain generation is like fast, automatic thinking (<b>system 1</b>): the answer must come out in the very next tokens. These tricks imitate slow, deliberate thinking (<b>system 2</b>). The two names come from Daniel Kahneman's book <i>Thinking, Fast and Slow</i> (2011).</p>
+  <div class="callout warn">
+    <strong>"Reasoning" in quotes</strong>
+    The book stresses the word <b>resembles</b>. What looks like reasoning is, as far as we know, <b>memorized training data + pattern matching</b>. The output can still be complex and useful, so everyone calls it "reasoning capabilities".
+    Practical meaning: these tricks raise the odds of a right answer. They never prove one.
+  </div>
+
+  <h3 id="cot">Chain-of-thought: think first</h3>
+  <p>Ask for the reasoning <b>before</b> the answer. Every reasoning token becomes input for the next step (the loop from 05-03). The model can read its own notes: a scratchpad.</p>
+  <div class="card">
+    <div class="btn-row pick" id="ct2-pick" style="--pick: var(--data)">
+      <button data-cot="direct">direct answer</button>
+      <button data-cot="few">chain-of-thought with an example</button>
+      <button data-cot="zero">zero-shot: "Let's think step-by-step"</button>
+    </div>
+    <div class="msgs" id="ct2-msgs"></div>
+    <div class="out-box idle" id="ct2-out"></div>
+    <div class="btn-row">
+      <button class="primary" id="ct2-play">▶ Generate</button>
+      <button id="ct2-reset">↺ Reset</button>
+    </div>
+    <p class="status" id="ct2-status"></p>
+    <p class="muted small">Illustrative. The right answer is 12 − 3 + 5 = 14. Small models often slip on the direct version; strong models may get it right either way.</p>
+  </div>
+  <p class="muted small">Why it helps: without the steps, the whole calculation must happen inside one forward pass. With them, the work is spread over many tokens, each a small, easy prediction. "Show your work."
+    Other phrasings work too ("Take a deep breath and think step-by-step", "Let's work through this problem step-by-step").</p>
+  <details class="bookcode">
+    <summary>📖 The book's code: chain-of-thought, with an example and zero-shot <small>(click to open)</small></summary>
+<pre class="code"><span class="cm"># Chain-of-thought: one worked example, then the real question</span>
+cot_prompt = [
+    {<span class="k-data">"role"</span>: <span class="k-data">"user"</span>,      <span class="k-data">"content"</span>: <span class="k-data">"Roger has 5 tennis balls. He buys 2 more cans of tennis balls. Each can has 3 tennis balls. How many tennis balls does he have now?"</span>},
+    {<span class="k-data">"role"</span>: <span class="k-data">"assistant"</span>, <span class="k-data">"content"</span>: <span class="k-data">"Roger started with 5 balls. 2 cans of 3 tennis balls each is 6 tennis balls. 5 + 6 = 11. The answer is 11."</span>},
+    {<span class="k-data">"role"</span>: <span class="k-data">"user"</span>,      <span class="k-data">"content"</span>: <span class="k-data">"The cafeteria had 23 apples. If they used 20 to make lunch and bought 6 more, how many apples do they have?"</span>},
+]
+outputs = pipe(cot_prompt)
+<span class="k-pred">The cafeteria started with 23 apples. They used 20 apples, so they had 23 - 20 = 3 apples left.
+Then they bought 6 more apples, so they now have 3 + 6 = 9 apples. The answer is 9.</span>
+
+<span class="cm"># Zero-shot chain-of-thought: no example, one phrase</span>
+zeroshot_cot_prompt = [
+    {<span class="k-data">"role"</span>: <span class="k-data">"user"</span>, <span class="k-data">"content"</span>: <span class="k-data">"The cafeteria had 23 apples. If they used 20 to make lunch and bought 6 more, how many apples do they have? Let's think step-by-step."</span>},
+]
+outputs = pipe(zeroshot_cot_prompt)
+<span class="k-pred">Step 1: Start with the initial number of apples, which is 23.
+Step 2: Subtract the number of apples used to make lunch, which is 20. So, 23 - 20 = 3 apples remaining.
+Step 3: Add the number of apples bought, which is 6. So, 3 + 6 = 9 apples.
+The cafeteria now has 9 apples.</span></pre>
+    <p class="muted small">Nothing new in the API: the reasoning lives in the <b>content</b> of the messages. The assistant example shows the habit "steps first, then <i>The answer is …</i>". The widget above uses pods instead of apples.</p>
+  </details>
+
+  <p class="muted small"><b>Sources:</b> chain-of-thought with worked examples: Wei et al., <i>"Chain-of-thought prompting elicits reasoning in large language models"</i> (2022) ·
+    zero-shot "Let's think step-by-step": Kojima et al., <i>"Large language models are zero-shot reasoners"</i> (2022) ·
+    the variant "Take a deep breath and think step-by-step": Yang et al., <i>"Large language models as optimizers"</i> (2023).</p>
+
+  <h3 id="self-consistency">Self-consistency: sample several answers, take the majority</h3>
+  <p>With <span class="s-neutral">τ</span> &gt; 0 the same prompt gives different answers: luck. So ask <span class="s-neutral">n</span> times and let the answers <b>vote</b>. Only the final answer counts, not the reasoning path.</p>
+  <div class="formula wrap" id="sc-formula">
+    <span class="eq"><span class="s-pred" data-sym="ans">answer</span> = <span data-sym="mode">most common of</span></span>
+    <span class="eq cont"><span data-sym="set">{ <span class="s-pred">a<sub>1</sub></span>, <span class="s-pred">a<sub>2</sub></span>, …, <span class="s-pred">a<sub><span class="s-neutral" data-sym="n">n</span></sub></span> }</span></span>
+    <span class="eq"><span class="s-pred" data-sym="ai">a<sub>i</sub></span> <span data-sym="draw">~</span> <span data-sym="llm">LLM(prompt, <span class="s-neutral" data-sym="tau">τ</span> &gt; 0)</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">a<sub>i</sub></dt><dd>the final answer of sample i (one full generation). An output, so green.</dd>
+    <dt class="s-neutral">τ</dt><dd>temperature. Must be above 0: at τ = 0 all n samples are identical and the vote is pointless.</dd>
+    <dt class="s-neutral">n</dt><dd>number of samples. Cost and time grow n times.</dd>
+    <dt>~</dt><dd>"is sampled from": a weighted dice roll, as in 05-03.</dd>
+  </dl>
+  <div class="card">
+    <div class="controls"><div id="sc-t"></div><div id="sc-n"></div></div>
+    <div class="samples" id="sc-samples"></div>
+    <div class="wbars" id="sc-bars" style="--name: 3em; --numw: 6.5em"></div>
+    <p class="calc" id="sc-read"></p>
+    <div class="btn-row">
+      <button class="primary" id="sc-run">▶ Sample n answers</button>
+      <button id="sc-reset">↺ Reset</button>
+    </div>
+    <p class="status" id="sc-status"></p>
+    <p class="muted small">Toy: the model's final answers to the pod question are 14, 15, 9 or 17, with fixed logits. "majority right" = estimated from 4,000 simulated votes.</p>
+  </div>
+  <div class="tryit">
+    <strong>Count the votes</strong>
+    <ol>
+      <li><b>n = 1</b>, τ = 1: press a few times. Right half of the time: a coin flip.</li>
+      <li><b>n = 15</b>: single samples are still wrong half of the time, but 14 wins the vote about 85% of the time. n = 25: about 94%.</li>
+      <li><b>τ = 0.1</b>: all samples say 14. No diversity, nothing to vote on. You paid n times for one answer.</li>
+      <li><b>τ = 3</b>: the answers are close to random. Even 25 votes are right only about half of the time. Voting fixes luck, not a model that doesn't know.</li>
+    </ol>
+  </div>
+
+  <p class="muted small"><b>From the book:</b> each sample may use <b>different</b> <code>temperature</code> and <code>top_p</code> values to make the answers more diverse. Add chain-of-thought to every sample, and vote on the <b>final answer only</b>. Price: n times slower.</p>
+  <details class="bookcode">
+    <summary>📖 Self-consistency as code <small>(the book describes it without code; this is the loop)</small></summary>
+<pre class="code"><span class="k-param">import</span> re
+<span class="k-param">from</span> collections <span class="k-param">import</span> Counter
+
+answers = []
+<span class="k-param">for</span> temperature, top_p <span class="k-param">in</span> [(0.6, 0.9), (0.8, 0.9), (1.0, 1.0), (0.8, 1.0), (0.6, 1.0)]:   <span class="cm"># n = 5 samples, varied dials</span>
+    out = pipe(cot_prompt, do_sample=True, temperature=temperature, top_p=top_p)
+    text = out[0][<span class="k-data">"generated_text"</span>]                           <span class="cm"># a full reasoning path</span>
+    found = re.search(<span class="k-data">r"answer is (-?\d+)"</span>, text)            <span class="cm"># keep only the final answer</span>
+    <span class="k-param">if</span> found: answers.append(found.group(1))
+
+answer, votes = Counter(answers).most_common(1)[0]           <span class="cm"># the majority</span>
+print(answers, <span class="k-data">"→"</span>, answer)
+<span class="k-pred">['9', '9', '3', '9', '9'] → 9</span></pre>
+    <p class="muted small"><code>cot_prompt</code> is the book's cafeteria prompt from above. The printed list is illustrative. The lab builds <code>extract_answer</code> and <code>majority_vote</code>.</p>
+  </details>
+
+  <p class="muted small"><b>Source:</b> Wang et al., <i>"Self-consistency improves chain of thought reasoning in language models"</i> (2022).</p>
+
+  <h3 id="tree-of-thought">Tree-of-thought: explore, rate, prune</h3>
+  <p>For problems with several steps: at each step generate <b>several thoughts</b>, let the model <b>rate</b> them, keep the best, drop the rest, go deeper.</p>
+  <div class="card">
+    <div class="stage"><svg id="tt-svg" viewBox="0 0 400 330" role="img" aria-label="Tree of thoughts"></svg></div>
+    <div class="btn-row">
+      <button class="primary" id="tt-play">▶ Play</button>
+      <button id="tt-step">Step ▶</button>
+      <button id="tt-reset">↺ Reset</button>
+      <span class="readout" style="margin:0">LLM calls: <b class="s-neutral" id="tt-calls">0</b></span>
+    </div>
+    <p class="status muted" id="tt-status"></p>
+  </div>
+  <p class="muted small"><b>Source:</b> Yao et al., <i>"Tree of thoughts: Deliberate problem solving with large language models"</i> (2023).</p>
+  <p class="muted small">Good when several paths must be weighed: planning, writing a story, creative ideas. Price: many LLM calls. Cheap version, in <b>one</b> prompt (zero-shot tree-of-thought): ask the model to imagine three experts who each write one step, compare notes, and drop out when they see they're wrong.</p>
+  <details class="bookcode">
+    <summary>📖 The book's code: zero-shot tree-of-thought, the "three experts" prompt <small>(click to open)</small></summary>
+<pre class="code">zeroshot_tot_prompt = [
+    {<span class="k-data">"role"</span>: <span class="k-data">"user"</span>, <span class="k-data">"content"</span>: <span class="k-data">"Imagine three different experts are answering this question. All experts will write down 1 step of their thinking, then share it with the group. Then all experts will go on to the next step, etc. If any expert realizes they're wrong at any point then they leave. The question is 'The cafeteria had 23 apples. If they used 20 to make lunch and bought 6 more, how many apples do they have?' Make sure to discuss the results."</span>},
+]
+outputs = pipe(zeroshot_tot_prompt)
+<span class="k-pred">Expert 1: Step 1 - Start with the initial number of apples: 23 apples.
+Expert 2: Step 1 - Subtract the apples used for lunch: 23 - 20 = 3 apples remaining.
+Expert 3: Step 1 - Add the newly bought apples: 3 + 6 = 9 apples.
+…
+All experts agree on the final count: The cafeteria has 9 apples.</span></pre>
+    <p class="muted small">One call plays the whole tree: "experts" = branches, "share with the group" = rate, "they leave" = prune. Weaker than a real tree (the model grades itself in the same breath), but n times cheaper.</p>
+  </details>
+  <div class="table-scroll"><table>
+    <tr><th>technique</th><th>idea</th><th>LLM calls</th></tr>
+    <tr><td><b>Chain-of-thought</b></td><td>reason step by step, then answer</td><td>1 (longer output)</td></tr>
+    <tr><td><b>Self-consistency</b></td><td>sample n answers, majority vote</td><td>n</td></tr>
+    <tr><td><b>Tree-of-thought</b></td><td>branch into thoughts, rate, prune, go deeper</td><td>many (or 1 with the "experts" prompt)</td></tr>
+  </table></div>
+
+  <!-- ─────────────────────────────── 7. Output verification -->
+  <h2 id="verification">7. Output verification: can code trust the output?</h2>
+  <p>In production, a parser reads the output, not a person. Reasons to verify: <b>structured output</b> (it must be JSON), <b>valid output</b> (one of the allowed choices, not a third), <b>ethics</b> (no profanity, no personally identifiable information (PII), no <b>bias</b> or <b>cultural stereotypes</b>), <b>accuracy</b> (factually right, coherent, no hallucination).
+    On ethics the book warns: <b>some open source generative models have no guardrails</b>. They generate without regard for safety or ethics, so the checking is your job.
+    Three ways to control it: <b>examples</b>, <b>grammar</b>, and fine-tuning (Module 08). The first two as one system, with what breaks and what fixes it: <a href="#verify-loop">the scene at the end of this section</a>.</p>
+
+  <h3 id="examples">Way 1 · Examples: show the format</h3>
+  <div class="card">
+    <div class="btn-row pick" id="js-pick" style="--pick: var(--data)">
+      <button data-js="none">"…in JSON format."</button>
+      <button data-js="shot">+ a format example (one-shot)</button>
+      <button data-js="unlucky">+ example, unlucky sample</button>
+    </div>
+    <div class="pair">
+      <div><p class="pane-title">Prompt</p><div class="raw r-user" id="js-prompt"></div></div>
+      <div><p class="pane-title">Toy output <span class="muted small">(illustrative)</span></p><div class="out-box" id="js-out"></div></div>
+    </div>
+    <ul class="guess" id="js-checks" style="list-style:none;padding-left:0;font-family:var(--mono)"></ul>
+    <p class="muted small">The three checks run for real in your browser (<code>JSON.parse</code>). In Python: <code>json.loads</code>, then check the keys and the allowed values. If a check fails: retry, or send the error back to the model.</p>
+  </div>
+  <p class="muted small">Examples <b>guide</b>; they can't <b>forbid</b>. Whether the model follows the format is still up to the dice, and some models follow instructions better than others.
+    Packages like <b>Guidance</b>, <b>Guardrails</b> and <b>LMQL</b> add control: a second LLM call that checks the first against your rules, or they write the fixed parts of the format themselves and let the model fill in only the unknown values.</p>
+  <details class="bookcode">
+    <summary>📖 The book's code: JSON by asking (truncated) vs JSON by example <small>(click to open)</small></summary>
+<pre class="code"><span class="cm"># Zero-shot learning: providing no examples</span>
+zeroshot_prompt = [{<span class="k-data">"role"</span>: <span class="k-data">"user"</span>, <span class="k-data">"content"</span>: <span class="k-data">"Create a character profile for an RPG game in JSON format."</span>}]
+outputs = pipe(zeroshot_prompt)
+<span class="k-pred">```json
+{
+  "characterProfile": {
+    "name": "Eldrin Stormbringer",
+    "class": "Warlock",
+    …
+    "attributes": {
+      "strength": 10,
+      …
+      "charisma</span>
+
+<span class="cm"># One-shot learning: providing an example of the output structure</span>
+one_shot_template = <span class="k-data">"""Create a short character profile for an RPG game. Make sure to only use this format:
+
+{
+  "description": "A SHORT DESCRIPTION",
+  "name": "THE CHARACTER'S NAME",
+  "armor": "ONE PIECE OF ARMOR",
+  "weapon": "ONE OR MORE WEAPONS"
+}
+"""</span>
+one_shot_prompt = [{<span class="k-data">"role"</span>: <span class="k-data">"user"</span>, <span class="k-data">"content"</span>: one_shot_template}]
+outputs = pipe(one_shot_prompt)
+<span class="k-pred">{
+  "description": "A cunning rogue with a mysterious past, skilled in stealth and deception.",
+  "name": "Lysandra Shadowstep",
+  "armor": "Leather Cloak of the Night",
+  "weapon": "Dagger of Whispers, Throwing Knives"
+}</span></pre>
+    <p class="small"><b>What the book says:</b> the first output is <b>truncated</b>. The model stopped generating right after starting the "charisma" attribute, so this is not valid JSON. It also contains attributes we may not want. The format template fixes both: fixed keys, short output.</p>
+    <p class="muted small"><b>Our explanation (the book gives no cause):</b> most likely the generation hit the pipeline's <code>max_new_tokens=500</code> limit (section 1). A long nested profile inside a <code>```json</code> fence can use 500 tokens before the braces close.</p>
+  </details>
+
+  <h3 id="constrained">Way 2 · Grammar: constrained sampling</h3>
+  <p>Go one step lower: into the sampling step. Before the dice roll, every token the grammar doesn't allow gets logit <b>−∞</b>. Softmax turns −∞ into probability 0. It <b>can't</b> be picked.</p>
+  <div class="formula wrap" id="cg-formula">
+    <span class="eq"><span class="s-pred" data-sym="zm">z′<sub>i</sub></span> = <span class="s-pred" data-sym="z">z<sub>i</sub></span> <span data-sym="ok">if token i is allowed</span>, else <span class="s-loss" data-sym="inf">−∞</span></span>
+    <span class="eq"><span class="s-pred" data-sym="p">p<sub>i</sub></span> = <span data-sym="soft">softmax</span>(<span class="s-pred" data-sym="zm">z′<sub>i</sub></span> / <span class="s-neutral" data-sym="tau">τ</span>)</span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">z<sub>i</sub></dt><dd>logit of token i from the LM head (05-03).</dd>
+    <dt class="s-pred">z′<sub>i</sub></dt><dd>the masked logit. e<sup>−∞</sup> = 0, so the token drops out and the rest renormalizes to sum 1.</dd>
+    <dt class="s-neutral">τ</dt><dd>temperature. Still applies: the mask picks <i>which</i> tokens, τ and top_p shape the dice among them.</dd>
+    <dt>allowed</dt><dd>decided by the <b>grammar</b>: a rule set that knows which tokens may come next at this point.</dd>
+  </dl>
+  <div class="card">
+    <p class="calc" style="margin-top:0">prompt: <b>Sentiment of "the deploy went fine":</b> <span class="tok special" id="cg-blank">___</span></p>
+    <div class="btn-row pick" id="cg-pick" style="--pick: var(--neutral)">
+      <button data-cg="off">no grammar</button>
+      <button data-cg="on">grammar: positive | neutral | negative</button>
+    </div>
+    <div class="controls"><div id="cg-t"></div></div>
+    <div class="wbars" id="cg-bars" style="--numw: 12.5em"></div>
+    <div class="keyline"><span><b class="c-neutral">gray bar</b> = before the mask</span><span><b class="c-pred">green bar</b> = after mask + renormalize</span></div>
+    <p class="calc" id="cg-read"></p>
+    <div class="btn-row">
+      <button class="primary" id="cg-one">🎲 Sample 1 token</button>
+      <button id="cg-many">▶ Sample 200</button>
+      <button id="cg-reset">↺ Reset</button>
+    </div>
+    <p class="status" id="cg-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>Mask the logits</strong>
+    <ol>
+      <li><b>no grammar</b> → Sample 200. Almost half of the picks are not a label ("The", "It", …). A parser expecting 3 labels breaks.</li>
+      <li><b>grammar on</b> → Sample 200. 0 illegal picks. The three labels keep their <b>ratios</b>: 0.34 : 0.08 : 0.12 becomes 63% : 15% : 22%.</li>
+      <li>Grammar on, <b>τ = 0.2</b>: "positive" nearly always. The mask and τ work together.</li>
+    </ol>
+  </div>
+  <p>A grammar for a whole format is a small <b>state machine</b>: the allowed set changes after every token.</p>
+  <div class="table-scroll"><table>
+    <tr><th>generated so far</th><th>tokens the JSON grammar allows next</th></tr>
+    <tr><td><code>(nothing)</code></td><td><span class="tok special">{</span> <span class="tok special">[</span> (an object or a list must open)</td></tr>
+    <tr><td><code>{</code></td><td><span class="tok special">"</span> (a key) or <span class="tok special">}</span></td></tr>
+    <tr><td><code>{"sev"</code></td><td><span class="tok special">:</span> only</td></tr>
+    <tr><td><code>{"sev": 2</code></td><td>a digit, <span class="tok special">,</span> or <span class="tok special">}</span>. Never a letter.</td></tr>
+  </table></div>
+  <p class="muted small">Dev analogy: schema validation moved from "after the response" to "inside the generator": invalid states can't be written at all. A grammar guarantees the <b>shape</b>, not the truth of the content.</p>
+
+  <h3 id="json-mode">The book's code: JSON mode in <code>llama-cpp-python</code></h3>
+  <p><code>llama-cpp-python</code> is a second way to run a model, next to <code>transformers</code>. It loads <b>GGUF</b> files (the llama.cpp format, usually quantized: <a href="06-04-advanced-text-generation.html#quantization">06-04 §1</a>) and has a JSON grammar built in.</p>
+<pre class="code"><span class="cm"># 1. Free the VRAM first: the transformers model is still on the GPU</span>
+<span class="k-param">import</span> gc, torch
+<span class="k-param">del</span> model, tokenizer, pipe        <span class="cm"># drop the Python references</span>
+gc.collect()                      <span class="cm"># let Python really free the objects</span>
+torch.cuda.empty_cache()          <span class="cm"># hand PyTorch's cached GPU memory back to the driver</span>
+
+<span class="cm"># 2. Load Phi-3 again, as a GGUF file</span>
+<span class="k-param">from</span> llama_cpp.llama <span class="k-param">import</span> Llama
+llm = Llama.from_pretrained(
+    repo_id=<span class="k-data">"microsoft/Phi-3-mini-4k-instruct-gguf"</span>,   <span class="cm"># the Hub repo that holds the GGUF files</span>
+    filename=<span class="k-data">"*fp16.gguf"</span>,       <span class="cm"># which file: a pattern. fp16 = the 16-bit variant</span>
+    n_gpu_layers=-1,              <span class="cm"># −1 = run ALL layers on the GPU (0 = CPU only)</span>
+    n_ctx=2048,                   <span class="cm"># context size in tokens: prompt + answer must fit</span>
+    verbose=False,
+)
+
+<span class="cm"># 3. Generate with the built-in JSON grammar</span>
+output = llm.create_chat_completion(
+    messages=[{<span class="k-data">"role"</span>: <span class="k-data">"user"</span>, <span class="k-data">"content"</span>: <span class="k-data">"Create a warrior for an RPG in JSON format."</span>}],
+    response_format={<span class="k-data">"type"</span>: <span class="k-data">"json_object"</span>},      <span class="cm"># ← turns on constrained sampling with a JSON grammar</span>
+    temperature=0,                                <span class="cm"># greedy among the allowed tokens</span>
+)[<span class="k-data">'choices'</span>][0][<span class="k-data">'message'</span>][<span class="k-data">"content"</span>]              <span class="cm"># same response shape as the OpenAI API</span>
+
+<span class="cm"># 4. Check it: json.loads raises an error if it is not valid JSON</span>
+<span class="k-param">import</span> json
+json_output = json.dumps(json.loads(output), indent=4)
+print(json_output)
+<span class="k-pred">{
+    "name": "Eldrin Stormbringer",
+    "class": "Warrior",
+    "level": 10,
+    "attributes": { "strength": 18, "dexterity": 12, … },
+    …
+}</span></pre>
+  <div class="table-scroll"><table class="argtable">
+    <tr><th>line</th><th>what it does</th><th>dev analogy</th></tr>
+    <tr><td><code>del</code> + <code>gc.collect()</code> + <code>empty_cache()</code></td><td>two models don't fit in 8–10 GB. All three steps are needed: references gone → objects freed → GPU cache released. (Or restart the notebook.)</td><td>close the old connection pool before opening a new one</td></tr>
+    <tr><td><code>Llama.from_pretrained(repo_id, filename)</code></td><td>downloads one GGUF file from the Hub (cached) and loads it</td><td>pull one artifact by name pattern</td></tr>
+    <tr><td><code>n_gpu_layers=-1</code></td><td>how many Transformer blocks live on the GPU. −1 = all. A smaller number splits the model between GPU and CPU RAM (slower, but it runs).</td><td>how much of the work is offloaded</td></tr>
+    <tr><td><code>n_ctx=2048</code></td><td>the context window llama.cpp allocates. Phi-3-mini-4k could take 4,096; less = less VRAM for the KV cache (<a href="../05-transformers/05-03-generating-text.html#kv-cache">05-03 §5</a>).</td><td>a buffer size</td></tr>
+    <tr><td><code>create_chat_completion(messages=…)</code></td><td>applies the chat template stored <b>inside the GGUF file</b>, generates, returns a dict</td><td>the OpenAI-style chat endpoint</td></tr>
+    <tr><td><code>response_format={"type": "json_object"}</code></td><td>masks, at every step, each token that would break JSON (the state machine above)</td><td>schema validation inside the writer</td></tr>
+  </table></div>
+  <details class="bookcode">
+    <summary>➕ Beyond the book: your own grammar <small>(the 3-label mask from the widget, in two libraries)</small></summary>
+<pre class="code"><span class="cm"># llama-cpp-python: a grammar in GBNF notation ("root" = the whole output)</span>
+<span class="k-param">from</span> llama_cpp <span class="k-param">import</span> LlamaGrammar
+grammar = LlamaGrammar.from_string(<span class="k-data">r'root ::= "positive" | "neutral" | "negative"'</span>)
+out = llm.create_chat_completion(
+    messages=[{<span class="k-data">"role"</span>: <span class="k-data">"user"</span>, <span class="k-data">"content"</span>: <span class="k-data">'Sentiment of "the deploy went fine"? One word.'</span>}],
+    grammar=grammar, temperature=0)
+<span class="k-pred">positive</span>
+
+<span class="cm"># Guidance: you write the fixed text, the model fills only the holes</span>
+<span class="k-param">from</span> guidance <span class="k-param">import</span> models, select
+lm = models.LlamaCpp(<span class="k-data">"Phi-3-mini-4k-instruct-fp16.gguf"</span>, n_gpu_layers=-1)
+lm += <span class="k-data">'Sentiment of "the deploy went fine": '</span> + select([<span class="k-data">"positive"</span>, <span class="k-data">"neutral"</span>, <span class="k-data">"negative"</span>], name=<span class="k-data">"label"</span>)
+print(lm[<span class="k-data">"label"</span>])
+<span class="k-pred">positive</span></pre>
+    <p class="muted small">The book names Guidance, Guardrails and LMQL but shows only the JSON mode. Both snippets do what the formula says: every token outside the three labels gets −∞. Neither library is installed in the lab's venv; the lab codes the mask in NumPy.</p>
+  </details>
+
+  <h3 id="verify-loop">Put together: check after, or constrain inside</h3>
+  <p>Both ways in one system, on the one-token label task of the widget above. Follow one request, break it twice, fix it twice.</p>
+  <div class="card">
+    <div id="vf-scene"></div>
+    <p class="muted small" style="margin-bottom:0">All percentages are recomputed here from the toy distribution of the <a href="#constrained">constrained-sampling widget</a> (8 candidate tokens). "Right" = the label "positive", which a person would give this sentence.
+      <b>Illustrative</b>: the limit of 3 tries, and the wording of the error message that is sent back.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Hands-On Large Language Models, Chapter 6</strong>
+    Alammar &amp; Grootendorst, <i>"Prompt Engineering"</i>: "Using Text Generation Models" (chat template, <code>temperature</code>, <code>top_p</code>, Table 6-1), "Intro to Prompt Engineering" (the basic ingredients, instruction-based prompting),
+    "Advanced Prompt Engineering" (the potential complexity of a prompt, in-context learning, chain prompting), "Reasoning with Generative Models" (chain-of-thought, self-consistency, tree-of-thought),
+    "Output Verification" (providing examples, grammar: constrained sampling). The book's code is on this page in full (the "📖 The book's code" boxes).
+    <b>Substitutions:</b> the book runs Phi-3-mini (3.8B); the lab runs the much smaller Qwen2.5-0.5B-Instruct. The widgets use devops examples (alerts, incidents, pods) where the book uses chickens, a made-up word, a chatbot product and cafeteria apples; the book's own examples are in the code boxes.
+    Extra here, not in the book: the logit-mask formula, GBNF and Guidance snippets, the self-consistency loop.
+    <br><b>Sources the book cites:</b> Liu et al., <i>"Lost in the middle: How language models use long contexts"</i> (2023): put key instructions at the start or end ·
+    Li et al., <i>"EmotionPrompt"</i> (2023): emotional stimuli ·
+    Brown et al., <i>"Language models are few-shot learners"</i> (NeurIPS 2020, the GPT-3 paper): in-context learning ·
+    Kahneman, <i>Thinking, Fast and Slow</i> (2011): system 1 / system 2 ·
+    Wei et al., <i>"Chain-of-thought prompting elicits reasoning in large language models"</i> (NeurIPS 2022) ·
+    Kojima et al., <i>"Large language models are zero-shot reasoners"</i> (NeurIPS 2022) ·
+    Yang et al., <i>"Large language models as optimizers"</i> (2023) ·
+    Wang et al., <i>"Self-consistency improves chain of thought reasoning in language models"</i> (2022) ·
+    Yao et al., <i>"Tree of thoughts: Deliberate problem solving with large language models"</i> (2023) ·
+    the blog post <i>"Using tree-of-thought prompting to boost ChatGPT's reasoning"</i>: the single-prompt "three experts" version.
+    <b>Next in the book:</b> ch 7, memory and tools (<a href="06-04-advanced-text-generation.html">06-04</a>).
+    <a href="https://github.com/HandsOnLLM/Hands-On-Large-Language-Models">Chapter notebooks</a>
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Chat template</b>: messages (system / user / assistant) → one string with special tokens. Ends with the assistant header; generation stops at the end token.</li>
+      <li><b>τ and top_p</b>: low/low = predictable, high/high = brainstorming. Both need sampling on.</li>
+      <li><b>Ingredients</b>: persona, instruction, context, format, audience, tone, data. Be specific; instruction first or last; allow "I don't know".</li>
+      <li><b>In-context learning</b>: zero-, one-, few-shot. Examples in the prompt, no training.</li>
+      <li><b>Chain prompting</b>: several small prompts, each output feeding the next.</li>
+      <li><b>Chain-of-thought</b>: reasoning before the answer (examples, or "Let's think step-by-step"). <b>Self-consistency</b>: n samples with τ &gt; 0, majority vote. <b>Tree-of-thought</b>: branch, rate, prune.</li>
+      <li><b>Output verification</b>: examples guide the format; a <b>grammar</b> masks illegal tokens to −∞ before sampling (constrained sampling). Always validate what you parse.</li>
+      <li><b>In code</b>: <code>pipe(messages)</code> = <code>apply_chat_template</code> → tokenize → generate → decode. Sampling dials go in the call. <code>llama-cpp-python</code> + <code>response_format={"type": "json_object"}</code> = JSON grammar on a GGUF model.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/06-03_prompt_engineering.py</code></strong>
+    You code a chat template by hand (checked against the real Qwen tokenizer when it is on disk), a few-shot prompt builder, the majority vote, a JSON output validator and the logit mask for constrained sampling.
+    New: the book's Phi-3 template, its 7-component prompt, and self-consistency with a different <span class="s-neutral">τ</span> per sample.
+    Optional parts: <code>pipe(messages)</code> and <code>apply_chat_template</code> on a real LLM if the model is downloaded; JSON mode if <code>llama-cpp-python</code> is installed (it is not; that part skips politely).
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="06-02-clustering-and-topic-modeling.html"><small>◀ Previous</small>06-02 · Clustering</a>
+    <a class="next" href="06-04-advanced-text-generation.html"><small>Next ▶</small>06-04 · Chains &amp; agents</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, fmt, num, player, pressOne, slider, chip, esc, svg } = AiLab;
+  const pct = (p) => `${fmt(p * 100, 1)}%`;
+  const softmax = (scores, T = 1) => { const s = scores.map((z) => z / T), top = Math.max(...s), e = s.map((z) => Math.exp(z - top)), sum = e.reduce((a, b) => a + b, 0); return e.map((v) => v / sum); };
+  const draw1 = (probabilities, dice = Math.random()) => { let index = 0; while (index < probabilities.length - 1 && dice > probabilities[index]) { dice -= probabilities[index]; index += 1; } return index; };
+  const msgHtml = (m, cls = "") => `<div class="msg r-${m.role} ${cls}"><b>${m.role}${m.note ? ` <span class="muted" style="text-transform:none;letter-spacing:0">· ${m.note}</span>` : ""}</b>${esc(m.content)}</div>`;
+  const words = (text) => text.trim().split(/\s+/).length;
+  const roughTokens = (text) => Math.round(words(text) * 1.3);        /* rule of thumb: 1 word ≈ 1.3 tokens */
+
+  /* Page-local explainer figure: a small HTML picture, redrawn for every stage.
+   * calc(set) → the numbers (set = the active "what if", or null) · draw(c, at) → html (class "nw" = what this stage adds) */
+  const stageFig = ({ stages, calc, draw, caption, values, results }) => (stageEl, f, ui) => {
+    let set = null, at = 0, glow = [], timer = 0, pending = null;
+    function paint(fresh) {
+      const c = calc(set);
+      stageEl.innerHTML = `<div class="xf${glow.length ? " ex-dim" : ""}${fresh ? " xf-new" : ""}">${draw(c, at, set)}</div>`;
+      stageEl.querySelectorAll("[data-fig]").forEach((node) => node.classList.toggle("ex-glow", node.dataset.fig.split(" ").some((name) => glow.includes(name))));
+      ui.calc.innerHTML = caption ? caption(c, at) : "";
+    }
+    const finish = (value) => { clearTimeout(timer); if (pending) { const resolve = pending; pending = null; resolve(value); } };
+    return {
+      go(step, animate) { finish(false); at = Math.max(0, stages.indexOf(step.stage)); paint(animate); return animate ? new Promise((resolve) => { pending = resolve; timer = setTimeout(() => finish(true), 900); }) : Promise.resolve(true); },
+      stop() { finish(false); }, refresh() { paint(false); },
+      highlight(layers) { glow = layers; paint(false); },
+      apply(change) { set = change || null; paint(true); },
+      values() { return values ? values(calc(set), calc(null), set) : {}; },
+      results() { return results ? results(calc(set), calc(null), set) : []; },
+    };
+  };
+  const nw = (on) => (on ? " nw" : "");
+
+  /* ── 1b. What pipe(messages) does (the book's chicken joke, Phi-3 template) ── */
+  {
+    const Q = "Create a funny joke about chickens.", A = "Why don't chickens like to go to the gym? Because they can't crack the egg-sistence of it!";
+    const sp = (text) => chip(text, "special"), NL = `<span class="nl">↵</span><br>`;
+    const PROMPT = `${sp("<s>")}${sp("<|user|>")}${NL}<span class="text r-user">${esc(Q)}</span>${sp("<|end|>")}${NL}${sp("<|assistant|>")}${NL}`;
+    const STEPS = [
+      { code: `messages = [{"role": "user", "content": "${Q}"}]\noutput = pipe(messages)`, view: () => msgHtml({ role: "user", content: Q }),
+        say: "You pass a list of messages. Everything below happens inside this one call." },
+      { code: `prompt = pipe.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)`, view: () => PROMPT,
+        say: "The chat template (Jinja, stored with the tokenizer) glues the list into ONE string. It ends with the assistant header: your turn, model." },
+      { code: `input_ids = pipe.tokenizer(prompt, return_tensors="pt").input_ids.to("cuda")`,
+        view: () => `<span class="toks">${["<s>", "<|user|>", "_Create", "_a", "_funny", "_joke", "_about", "_ch", "ick", "ens", ".", "<|end|>", "<|assistant|>"].map((t) => chip(t, t.startsWith("<") ? "special" : "")).join(" ")}</span><br><span class="muted small">13 chips shown; each special token is exactly 1 id. The real split may differ a little.</span>`,
+        say: "The tokenizer turns the string into token ids, on the GPU. Special tokens are single ids." },
+      { code: `new_ids = pipe.model.generate(input_ids, max_new_tokens=500, do_sample=False)`,
+        view: () => `${PROMPT}<mark class="r-assistant">${esc(A)}</mark>${chip("<|end|>", "special role-out")}`,
+        say: "generate() runs the loop of 05-03: one token per step, appended to the input. It stops at <|end|> (or after 500 new tokens)." },
+      { code: `text = pipe.tokenizer.decode(new_ids, skip_special_tokens=True)\nprint(output[0]["generated_text"])`,
+        view: (full) => (full ? `<span class="text r-user">${esc(Q)}</span> <mark class="r-assistant">${esc(A)}</mark>` : `<mark class="r-assistant">${esc(A)}</mark>`),
+        say: "" },
+    ];
+    let at = 0;
+    function draw() {
+      const s = STEPS[at], full = $("pp-full").checked;
+      $("pp-flow").querySelectorAll("[data-st]").forEach((part) => part.classList.toggle("on", Number(part.dataset.st) === at));
+      $("pp-code").textContent = s.code;
+      $("pp-view").innerHTML = s.view(full);
+      setText("pp-count", `step ${at + 1} / ${STEPS.length}`);
+      setText("pp-status", s.say || (full ? "return_full_text=True: you get the prompt text back too, then the answer. Handy for debugging, annoying for parsing."
+        : "return_full_text=False: only the new text. This is the string in output[0][\"generated_text\"]."));
+      $("pp-back").disabled = at === 0; $("pp-step").disabled = at === STEPS.length - 1;
+    }
+    const play = player($("pp-play"), "▶ Play", () => { if (at >= STEPS.length - 1) return false; at += 1; draw(); return at < STEPS.length - 1; }, 1500);
+    $("pp-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (at >= STEPS.length - 1) { at = 0; draw(); } play.start(); });
+    $("pp-step").addEventListener("click", () => { play.stop(); if (at < STEPS.length - 1) at += 1; draw(); });
+    $("pp-back").addEventListener("click", () => { play.stop(); if (at > 0) at -= 1; draw(); });
+    $("pp-reset").addEventListener("click", () => { play.stop(); at = 0; $("pp-full").checked = false; draw(); });
+    $("pp-full").addEventListener("change", () => { play.stop(); at = STEPS.length - 1; draw(); });
+    draw();
+  }
+
+  /* ── 3b. One prompt shape per use case ── */
+  {
+    const CASES = {
+      classify: { ins: "Classify the alert as P1, P2 or P3.", dat: "Text: disk on db-2 is 91% full", ind: "Priority:", note: "The output indicator \"Priority:\" asks for a label, not a sentence." },
+      search: { ins: "Find the runbook section that answers the question. Reply with its title only.", dat: "Question: how do I restore a Postgres backup?\nSections: Backups · Scaling · Certificates", ind: "Section:", note: "Search: the instruction names what to look for and what to return." },
+      summarize: { ins: "Summarize the incident in one sentence for the status page.", dat: "Text: 14:02 checkout pods OOMKilled after deploy v2.31; rollback 14:20", ind: "Summary:", note: "Summarization: say how long and for whom." },
+      code: { ins: "Write a Python function that returns the p95 of a list of latencies.", dat: "Signature: def p95(latencies: list[float]) -> float", ind: "```python", note: "Code generation: a signature is data too. Ending with an open code fence steers the first token." },
+      ner: { ins: "List every service name and every version number in the text.", dat: "Text: checkout v2.31 was rolled back; cart v1.9 is healthy", ind: "Entities:", note: "Named entity recognition: say which kinds of entities you want." },
+    };
+    let which = "classify", pos = "first";
+    function draw() {
+      const c = CASES[which], ins = `<mark class="ins">${esc(c.ins)}</mark>`, dat = `<mark class="dat">${esc(c.dat)}</mark>`, ind = `<mark class="ind">${esc(c.ind)}</mark>`;
+      $("uc-view").innerHTML = (pos === "first" ? [ins, dat, ind] : [dat, ins, ind]).join("\n");
+      setText("uc-status", `${c.note} Instruction ${pos === "first" ? "first: the model reads the data knowing the task." : "last: fresh in memory when generation starts. Good for long data."}`);
+      pressOne($("uc-pick"), "data-uc", which); pressOne($("uc-pos"), "data-pos", pos);
+    }
+    $("uc-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-uc]"); if (button) { which = button.dataset.uc; draw(); } });
+    $("uc-pos").addEventListener("click", (event) => { const button = event.target.closest("[data-pos]"); if (button) { pos = button.dataset.pos; draw(); } });
+    $("uc-reset").addEventListener("click", () => { which = "classify"; pos = "first"; draw(); });
+    draw();
+  }
+
+  /* ── 1. Chat template builder ── */
+  {
+    const FORMATS = {
+      qwen: { bos: "", head: (role) => [{ k: "sp", text: "<|im_start|>" }, { k: "role", role }], end: "<|im_end|>", defaultSystem: "You are Qwen, created by Alibaba Cloud. You are a helpful assistant." },
+      phi3: { bos: "<s>", head: (role) => [{ k: "sp", text: `<|${role}|>` }], end: "<|end|>", defaultSystem: "" },
+    };
+    const REPLY = { one: ["Check", "_the", "_pod", "_logs", "_first", "."], two: ["Raise", "_its", "_memory", "_limit", "."] };
+    let format = "qwen", shown = 0;                  /* shown = generated tokens visible (the last one is the end token) */
+    const multi = () => $("ct-multi").checked, gen = () => $("ct-gen").checked;
+    function messages() {
+      const list = [];
+      if ($("ct-sys-on").checked) list.push({ role: "system", content: $("ct-sys").value || " " });
+      list.push({ role: "user", content: $("ct-user").value || " " });
+      if (multi()) list.push({ role: "assistant", content: "Check the pod logs first." }, { role: "user", content: "They say OOMKilled. Now what?" });
+      return list;
+    }
+    function draw() {
+      const f = FORMATS[format], list = messages(), reply = multi() ? REPLY.two : REPLY.one, parts = [];
+      const full = f.defaultSystem && list[0].role !== "system" ? [{ role: "system", content: f.defaultSystem, auto: true }, ...list] : list;
+      if (f.bos) parts.push({ k: "sp", text: f.bos });
+      for (const m of full) parts.push(...f.head(m.role), { k: "nl" }, { k: "text", role: m.role, text: m.content, auto: m.auto }, { k: "sp", text: f.end }, { k: "nl" });
+      if (gen()) parts.push(...f.head("assistant"), { k: "nl" });
+      const specials = parts.filter((p) => p.k === "sp").length;
+      let html = parts.map((p) => (p.k === "sp" ? `<span class="tok special">${esc(p.text)}</span>` : p.k === "role" ? `<span class="role r-${p.role}">${p.role}</span>`
+        : p.k === "nl" ? `<span class="nl">↵</span><br>` : `<span class="text r-${p.role}${p.auto ? " auto" : ""}">${esc(p.text)}</span>`)).join("");
+      const made = Math.min(shown, reply.length), ended = shown > reply.length;
+      html += reply.slice(0, made).map((t, i) => chip(t, `tk${i % 6} role-out${i === shown - 1 ? " fresh" : ""}`)).join("") + (ended ? `<span class="tok special role-out fresh">${esc(f.end)}</span>` : "");
+      $("ct-raw").innerHTML = html;
+      $("ct-msgs").innerHTML = list.map((m) => msgHtml(m)).join("") + (ended ? msgHtml({ role: "assistant", content: reply.join("").replace(/_/g, " ") }, "out") : "");
+      $("ct-sys-field").style.display = $("ct-sys-on").checked ? "" : "none";
+      $("ct-play").disabled = !gen();
+      pressOne($("ct-fmt"), "data-fmt", format);
+      setText("ct-status", !gen() ? "No assistant header at the end: the model can't tell that it is its turn. Tick add_generation_prompt to generate."
+        : ended ? `Stop: the model generated ${f.end}. The app cuts the reply there and shows it as the assistant message.`
+        : shown ? `Generating: token ${made} of the reply. Each one is appended and fed back in.`
+        : `${list.length} message${list.length > 1 ? "s" : ""} → 1 string with ${specials} special tokens${f.defaultSystem && full.length > list.length ? " (and a default system message added by the template)" : ""}. It ends with the assistant header: "your turn".`);
+    }
+    const play = player($("ct-play"), "▶ Generate", () => { const total = (multi() ? REPLY.two : REPLY.one).length + 1; if (shown >= total) return false; shown += 1; draw(); return shown < total; }, 380);
+    const changed = () => { play.stop(); shown = 0; draw(); };
+    $("ct-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } shown = 0; play.start(); });
+    $("ct-fmt").addEventListener("click", (event) => { const button = event.target.closest("[data-fmt]"); if (button) { format = button.dataset.fmt; changed(); } });
+    for (const id of ["ct-sys-on", "ct-multi", "ct-gen"]) $(id).addEventListener("change", changed);
+    for (const id of ["ct-sys", "ct-user"]) $(id).addEventListener("input", changed);
+    $("ct-reset").addEventListener("click", () => { format = "qwen"; $("ct-sys-on").checked = true; $("ct-multi").checked = false; $("ct-gen").checked = true;
+      $("ct-sys").value = $("ct-sys").defaultValue; $("ct-user").value = $("ct-user").defaultValue; changed(); });
+    changed();
+  }
+
+  /* ── 2. τ / top_p cheat sheet ── */
+  {
+    const WORDS = ["down", "running", "up", "slow", "overloaded", "back", "not", "on", "a", "banana"];
+    const LOGITS = [0.30, 0.22, 0.15, 0.10, 0.08, 0.06, 0.04, 0.03, 0.015, 0.005].map((p) => Math.log(p));
+    const CASES = { email: { T: 0.3, P: 0.5, name: "Email generation" }, translate: { T: 0.3, P: 1, name: "Translation" }, creative: { T: 1.3, P: 0.5, name: "Creative writing" }, brainstorm: { T: 1.3, P: 1, name: "Brainstorming" } };
+    function draw(key) {
+      const c = CASES[key], base = softmax(LOGITS, c.T), order = base.map((_, i) => i).sort((a, b) => base[b] - base[a]), keep = base.map(() => false);
+      let cumulative = 0;
+      for (const i of order) { if (cumulative >= c.P - 1e-9) break; keep[i] = true; cumulative += base[i]; }      /* the nucleus, as in 05-03 */
+      const mass = base.reduce((sum, p, i) => sum + (keep[i] ? p : 0), 0), kept = keep.filter(Boolean).length;
+      $("cs-bars").innerHTML = WORDS.map((word, i) => `<div class="${keep[i] ? "" : "cut"}"><span class="name">${word}</span>
+        <span class="track"><i class="ghost" style="width:${base[i] * 100}%"></i><i style="width:${keep[i] ? (base[i] / mass) * 100 : 0}%"></i></span><b>${keep[i] ? `${Math.round((base[i] / mass) * 100)}%` : "0"}</b></div>`).join("");
+      setHtml("cs-set", `<span class="muted small">· τ = ${c.T}, top_p = ${num(c.P, 1)}</span>`);
+      setText("cs-status", `${c.name}: ${kept} of 10 tokens can be picked. ${c.T < 1 ? "Low τ makes the top token dominate." : "High τ flattens the bars: less likely tokens get a real chance."} ${c.P < 1 ? "Low top_p cuts the tail." : "top_p = 1 keeps every token."}`);
+      pressOne($("cs-quad"), "data-cs", key);
+    }
+    $("cs-quad").addEventListener("click", (event) => { const button = event.target.closest("[data-cs]"); if (button) draw(button.dataset.cs); });
+    $("cs-reset").addEventListener("click", () => draw("email"));
+    draw("email");
+  }
+
+  /* ── 3. Ingredients ── */
+  {
+    const PARTS = [
+      { key: "persona", hint: "who the LLM is", text: "You are a senior site reliability engineer who writes clear incident summaries.", guess: "which expertise to imitate" },
+      { key: "instruction", hint: "the task", text: "Summarize the incident below.", guess: "what to do with the text at all: it will just continue it" },
+      { key: "context", hint: "why you ask", text: "The summary goes into the weekly reliability review, so it must show the cause and the fix.", guess: "why you want it, so what matters most" },
+      { key: "format", hint: "shape of the output", text: "Use 3 bullet points, then one line that starts with \"Action:\".", guess: "the shape: how long? bullets? JSON?" },
+      { key: "audience", hint: "who reads it", text: "The readers are managers with no Kubernetes background.", guess: "how technical to be" },
+      { key: "tone", hint: "which voice", text: "Keep the tone calm and factual.", guess: "the voice: formal, chatty, alarmed?" },
+      { key: "data", hint: "the text itself", text: "Incident: at 14:02 the checkout pods ran out of memory after deploy v2.31. Rollback at 14:20 fixed it.", guess: "the facts: it may invent an incident (hallucination)" },
+    ];
+    let on, order;
+    function draw() {
+      const picked = PARTS.map((p, i) => ({ ...p, i })).filter((p) => on[p.i]);
+      const instruction = picked.find((p) => p.key === "instruction"), rest = picked.filter((p) => p.key !== "instruction");
+      const list = !instruction ? rest : order === "first" ? [...rest.filter((p) => p.key === "persona"), instruction, ...rest.filter((p) => p.key !== "persona")] : [...rest, instruction];
+      $("ig-blocks").innerHTML = list.map((p) => `<div class="i${p.i}"><b>${p.key}</b>${esc(p.text)}</div>`).join("") || `<span class="muted small">Empty prompt. Toggle a block.</span>`;
+      $("ig-pick").querySelectorAll("button").forEach((button, i) => button.setAttribute("aria-pressed", on[i]));
+      const missing = PARTS.filter((_, i) => !on[i]);
+      $("ig-guess").innerHTML = missing.map((p) => `<li><b>${p.key}</b>: ${p.guess}</li>`).join("") || "<li>Nothing left to guess from this list.</li>";
+      setText("ig-size", list.length ? `· ${list.length} of 7 blocks · ≈ ${list.reduce((sum, p) => sum + roughTokens(p.text), 0)} tokens` : "");
+      const status = $("ig-status"), count = missing.length;
+      status.className = `status ${count === 0 ? "good" : count <= 3 && on[1] && on[6] ? "slow" : "bad"}`;
+      status.textContent = !on[1] && !on[6] ? "No instruction, no data: the model just continues whatever text is there."
+        : !on[1] ? "Data without an instruction: the model will probably continue the incident report."
+        : !on[6] ? "An instruction without data: there is nothing to summarize."
+        : count === 0 ? "Fully specified. Longer prompt, far less guessing."
+        : `Works, with ${count} thing${count > 1 ? "s" : ""} left to chance. Add a block when the output misses in that way.`;
+      const preset = on.every(Boolean) ? "all" : on.every((v, i) => v === (i === 1 || i === 6)) ? "basic" : on.every((v) => !v) ? "none" : "";
+      pressOne($("ig-order"), "data-pre", preset); pressOne($("ig-order"), "data-ord", order);
+    }
+    $("ig-pick").innerHTML = PARTS.map((p, i) => `<button class="i${i}" data-ig="${i}">${p.key[0].toUpperCase()}${p.key.slice(1)}<small>${p.hint}</small></button>`).join("");
+    const load = (preset) => { on = PARTS.map((_, i) => (preset === "all" ? true : preset === "basic" ? i === 1 || i === 6 : false)); draw(); };
+    $("ig-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-ig]"); if (!button) return; on[Number(button.dataset.ig)] = !on[Number(button.dataset.ig)]; draw(); });
+    $("ig-order").addEventListener("click", (event) => {
+      const button = event.target.closest("button"); if (!button) return;
+      if (button.dataset.pre) load(button.dataset.pre); else if (button.dataset.ord) { order = button.dataset.ord; draw(); }
+    });
+    $("ig-reset").addEventListener("click", () => { order = "first"; load("basic"); });
+    order = "first"; load("basic");
+  }
+
+  /* ── 4. In-context learning ── */
+  {
+    const TASK = "Label the alert as P1, P2 or P3.\nAlert: ";
+    const SHOTS = [["checkout returns HTTP 500 for all users", "P1"], ["a typo on the internal wiki page", "P3"], ["one of three replicas is restarting", "P2"]];
+    const QUERY = "disk on db-2 is 91% full";
+    const OUT = {
+      0: { text: "This alert shows that the disk is almost full, which can become a serious problem if nobody acts. I would treat it as fairly urgent, so it is probably a high priority issue that…", cls: "bad",
+        note: "✗ Reasonable words, wrong shape. No label a program could read, and it rambles until max_new_tokens." },
+      1: { text: "P1", cls: "slow", note: "✓ Format copied from the example. ✗ The label too: P1 is the only label it has ever seen answered." },
+      3: { text: "P2", cls: "good", note: "✓ Format and ✓ a sensible label. The examples showed the whole label set and where the lines are." },
+    };
+    let shots = 0;
+    function draw() {
+      const list = [];
+      SHOTS.slice(0, shots).forEach(([alert, label], i) => list.push({ role: "user", content: TASK + alert, note: `example ${i + 1}` }, { role: "assistant", content: label, note: `example ${i + 1}` }));
+      list.push({ role: "user", content: TASK + QUERY, note: "the real question" });
+      $("ic-msgs").innerHTML = list.map((m) => msgHtml(m)).join("");
+      const o = OUT[shots];
+      $("ic-out").textContent = o.text; $("ic-out").className = `out-box ${o.cls === "bad" ? "wrong" : ""}`;
+      $("ic-status").className = `status ${o.cls}`; $("ic-status").textContent = o.note;
+      setText("ic-size", `· ${list.length} message${list.length > 1 ? "s" : ""} · ≈ ${list.reduce((sum, m) => sum + roughTokens(m.content) + 4, 0)} prompt tokens`);
+      pressOne($("ic-pick"), "data-ic", String(shots));
+    }
+    $("ic-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-ic]"); if (button) { shots = Number(button.dataset.ic); draw(); } });
+    $("ic-reset").addEventListener("click", () => { shots = 0; draw(); });
+    draw();
+  }
+
+  /* ── 5. Chain prompting ── */
+  {
+    const VARS = { incident: "14:02 checkout pods OOMKilled after deploy v2.31; rollback 14:20" };
+    const LINKS = [
+      { title: "1 · Summarize", template: "Summarize this incident in one line: {incident}", key: "summary", out: "Checkout pods ran out of memory after deploy v2.31 until a rollback." },
+      { title: "2 · Find the cause", template: "Name the most likely root cause. Incident: {summary}", key: "cause", out: "A memory leak introduced in v2.31." },
+      { title: "3 · Write the update", template: "Write a short status-page update. What happened: {summary} Cause: {cause}", key: "update", out: "Checkout was briefly unavailable after a faulty release. We rolled it back and are fixing a memory leak." },
+    ];
+    const COLOR = { incident: "v0", summary: "v1", cause: "v2", update: "v3" };
+    let tick = 0;                                   /* 3 ticks per link: 1 = prompt filled · 2 = LLM runs · 3 = output stored */
+    function draw() {
+      const have = { ...VARS };
+      $("ch-links").innerHTML = LINKS.map((link, i) => {
+        const stage = Math.max(0, Math.min(3, tick - i * 3)), filled = stage >= 1;
+        const prompt = esc(link.template).replace(/\{(\w+)\}/g, (_, name) => (filled ? `<mark class="${COLOR[name]}">${esc(have[name])}</mark>` : `<mark class="${COLOR[name]}">{${name}}</mark>`));
+        if (stage === 3) have[link.key] = link.out;
+        return `<div class="link ${stage > 0 && stage < 3 ? "on" : stage === 3 ? "done" : ""}"><h4>${link.title}</h4><div class="raw r-user">${prompt}</div>
+          <div class="out-box ${stage === 3 ? "" : "idle"}">${stage === 3 ? `<mark class="${COLOR[link.key]}">${esc(link.out)}</mark>` : stage === 2 ? "LLM is generating…" : `→ {${link.key}}`}</div></div>`;
+      }).join("");
+      const i = Math.min(LINKS.length - 1, Math.floor((tick - 1) / 3)), stage = tick - i * 3;
+      setText("ch-status", tick === 0 ? "Input: one incident line. Three prompts are waiting, each with a {placeholder}."
+        : tick >= LINKS.length * 3 ? "Done: 3 LLM calls, 3 small outputs you can log, check and reuse one by one."
+        : stage === 1 ? `Prompt ${i + 1}: the placeholder${i === 2 ? "s are" : " is"} filled with ${i === 0 ? "the input" : "earlier output"}.`
+        : stage === 2 ? `LLM call ${i + 1}: a normal generation, nothing special.` : `Output ${i + 1} is stored as {${LINKS[i].key}}. It feeds the next prompt.`);
+    }
+    const step = () => { if (tick >= LINKS.length * 3) return false; tick += 1; draw(); return tick < LINKS.length * 3; };
+    const play = player($("ch-play"), "▶ Play", step, 900);
+    $("ch-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (tick >= LINKS.length * 3) tick = 0; play.start(); });
+    $("ch-step").addEventListener("click", () => { play.stop(); step(); });
+    $("ch-reset").addEventListener("click", () => { play.stop(); tick = 0; draw(); });
+    draw();
+
+    /* ── 5b. the chain as a stepped system scene (AiLab.scene): the same LINKS, plus one wrong summary and a check ── */
+    {
+      const fill = (template, vars) => template.replace(/\{(\w+)\}/g, (_, name) => vars[name]);
+      const GOOD = { ...VARS }; LINKS.forEach((link) => { GOOD[link.key] = link.out; });
+      /* illustrative: link 1 mixes up deploy and rollback; links 2 and 3 only see what link 1 wrote */
+      const BAD = { ...VARS, summary: "Checkout pods ran out of memory after the rollback of v2.31.", cause: "The rollback of v2.31 introduced a memory leak.",
+        update: "Checkout was briefly unavailable after a faulty rollback. We are undoing the rollback." };
+      const CHECK = "Does the summary agree with the incident? Answer yes or no. Incident: {incident} Summary: {summary}";
+      const prompts = (vars) => LINKS.map((link) => fill(link.template, vars));
+      const P = prompts(GOOD), PB = prompts(BAD), CK_BAD = fill(CHECK, BAD), CK_GOOD = fill(CHECK, GOOD);
+      const sum = (texts) => texts.reduce((total, text) => total + roughTokens(text), 0);
+      const outs = (vars) => LINKS.map((link) => vars[link.key]);
+      const O = outs(GOOD), OB = outs(BAD);
+      const run = (i) => ({ calls: i, tin: sum(P.slice(0, i)), tout: sum(O.slice(0, i)) });                /* the good chain after i links */
+      const FIXED = { calls: 6, tin: sum([P[0], CK_BAD, P[0], CK_GOOD, P[1], P[2]]), tout: sum([OB[0], "no", O[0], "yes", O[1], O[2]]) };
+      const numbers = (r, wrong, bad = []) => {
+        const cell = (id, value) => (bad.includes(id) ? { value, tone: "loss" } : value);
+        return { calls: cell("calls", r.calls), tin: cell("tin", r.tin), tout: cell("tout", r.tout), wrong: cell("wrong", wrong) };
+      };
+      const show = (prompt, out, cls = "out") => `<span class="in">${esc(prompt)}</span>\n<span class="${cls}">→ ${esc(out)}</span>`;
+      const note = (text) => `<span class="srv">${text}</span>`;
+      const TEXT = [
+        `${note("incident =")} <span class="in">${esc(VARS.incident)}</span>\n${note(`prompt 1: ${esc(LINKS[0].template)}\nprompt 2: ${esc(LINKS[1].template)}\nprompt 3: ${esc(LINKS[2].template)}`)}`,
+        `${note("call 1")}\n${show(P[0], O[0])}\n${note("stored as {summary}")}`,
+        `${note("call 2: the incident line itself is NOT in this prompt")}\n${show(P[1], O[1])}\n${note("stored as {cause}")}`,
+        `${note("call 3: two earlier outputs in one prompt")}\n${show(P[2], O[2])}`,
+        `${note("call 1")} ${show(PB[0], OB[0], "bad")}\n${note("call 2")} ${show(PB[1], OB[1], "bad")}\n${note("call 3")} <span class="bad">→ ${esc(OB[2])}</span>`,
+        `${note("call 2 = the check")}\n${show(CK_BAD, "no", "bad")}\n${note("→ run call 1 again (call 3), check again (call 4)")}\n<span class="out">→ ${esc(O[0])}\n→ yes</span>\n${note("only now call 5 (cause) and call 6 (update)")}`,
+        `${note("summary = pipe(prompt_1)          # inspect it, log it, check it\ncause   = pipe(prompt_2(summary))\nupdate  = pipe(prompt_3(summary, cause))")}\n<span class="out">→ ${esc(O[2])}</span>`,
+      ];
+
+      AiLab.scene($("cs-scene"), {
+        id: "chain", label: "A prompt chain: an incident line, three calls of one LLM, a status page, and a check between call 1 and call 2",
+        size: { w: 620, h: 400 }, narrow: "column",
+        nodes: [
+          { id: "inc", x: 58, y: 230, kind: "data", icon: "doc", label: "Incident", sub: "1 line of input" },
+          { id: "c1", x: 190, y: 230, kind: "param", icon: "model", label: "Call 1", sub: "summarize", badgeAt: [0, 84] },
+          /* in the column the check sits where the data passes it; while it is hidden it takes no room (collapse): Call 2 sits right under Call 1 */
+          { id: "check", x: 256, y: 84, kind: "neutral", icon: "shield", label: "Check", sub: "agrees with the input?", labelAt: "above", badgeAt: [92, 0], narrow: { collapse: true } },
+          { id: "c2", x: 322, y: 230, kind: "param", icon: "model", label: "Call 2", sub: "find the cause", badgeAt: [0, 84] },
+          { id: "c3", x: 454, y: 230, kind: "param", icon: "model", label: "Call 3", sub: "write the update", badgeAt: [0, 84] },
+          { id: "page", x: 572, y: 230, kind: "pred", icon: "text", label: "Status page", sub: "what users read", badgeAt: [-20, -50] },
+        ],
+        wires: [
+          { id: "i-1", from: "inc", to: "c1", labelOffset: [0, -16] },
+          { id: "1-2", from: "c1", to: "c2", labelOffset: [0, -16], narrow: { straight: true } },
+          { id: "2-3", from: "c2", to: "c3", labelOffset: [0, -16] },
+          { id: "3-p", from: "c3", to: "page", labelOffset: [0, -16] },
+          { id: "1-3", from: "c1", to: "c3", via: [[190, 366], [454, 366]], labelAt: 0.5, labelOffset: [0, -12] },
+          { id: "1-k", from: "c1", to: "check", both: true, labelOffset: [-44, -4] },
+          { id: "k-2", from: "check", to: "c2", labelOffset: [40, -4] },
+          { id: "i-k", from: "inc", to: "check", via: [[58, 84]], dashed: true, labelAt: 0.6, labelOffset: [0, -12] },
+        ],
+        packets: {
+          inp: { kind: "data", label: "the input · a filled-in prompt" },
+          gen: { kind: "pred", label: "a generated output, stored as a variable" },
+          err: { kind: "loss", label: "a wrong output" },
+        },
+        metrics: [
+          { id: "calls", label: "LLM calls" },
+          { id: "tin", label: "Prompt tokens", kind: "data" },
+          { id: "tout", label: "Output tokens", kind: "pred" },
+          { id: "wrong", label: "Wrong outputs" },
+        ],
+        detailTitle: "Prompt → output",
+        state: { nodes: { check: { hidden: true } } },
+        steps: [
+          { name: "Input", title: "One input, three small prompts",
+            body: ["One incident line comes in. Three prompt templates wait, each with a <code>{placeholder}</code>.", "It is the same model every time: “Call 1, 2, 3” are three calls, not three models."],
+            tip: "The box under the picture shows the real text of each prompt and output.",
+            metrics: numbers(run(0), 0), detail: TEXT[0],
+            state: { focus: ["inc", "c1"], flows: [{ wire: "i-1", packet: "inp", count: 1, period: 2.4 }] } },
+          { name: "Summarize", title: "Call 1 writes {summary}",
+            body: ["The incident line is pasted into prompt 1. A normal generation follows, nothing special.", "The output is a plain string. Your code stores it in a variable."],
+            changes: [["+", "<code>{summary}</code>"], ["~", `Prompt tokens 0 → ${run(1).tin}`], ["~", `Output tokens 0 → ${run(1).tout}`]],
+            metrics: numbers(run(1), 0), detail: TEXT[1],
+            state: { focus: ["inc", "c1", "c2"], nodes: { c1: { badge: "{summary}", badgeTone: "pred" } }, wires: { "i-1": { label: "{incident}" } },
+              flows: [{ wire: "i-1", packet: "inp", count: 2, period: 2 }, { wire: "1-2", packet: "gen", count: 1, period: 2, phase: 0.5 }] } },
+          { name: "Cause", title: "Call 2 sees only the summary",
+            body: ["Prompt 2 gets <code>{summary}</code>, not the incident line. One small question, the whole forward pass for it.", "So call 2 knows exactly what call 1 wrote, and nothing more."],
+            changes: [["+", "<code>{cause}</code>"], ["~", `LLM calls 1 → 2`], ["~", `Prompt tokens ${run(1).tin} → ${run(2).tin}`]],
+            metrics: numbers(run(2), 0), detail: TEXT[2],
+            state: { focus: ["c1", "c2", "c3"], nodes: { c1: { badge: "{summary}", badgeTone: "pred" }, c2: { badge: "{cause}", badgeTone: "pred" } }, wires: { "1-2": { label: "{summary}" } },
+              flows: [{ wire: "1-2", packet: "gen", count: 2, period: 2 }, { wire: "2-3", packet: "gen", count: 1, period: 2, phase: 0.5 }] } },
+          { name: "Update", title: "Call 3 uses both outputs",
+            body: ["Outputs are variables: any later prompt can use them. Prompt 3 takes <code>{summary}</code> and <code>{cause}</code>.", "Its output is what leaves the chain: the status-page update."],
+            changes: [["+", "the update, on the status page"], ["~", `LLM calls 2 → 3`], ["~", `Output tokens ${run(2).tout} → ${run(3).tout}`]],
+            metrics: numbers(run(3), 0), detail: TEXT[3],
+            state: { focus: ["c1", "c2", "c3", "page"], nodes: { c1: { badge: "{summary}", badgeTone: "pred" }, c2: { badge: "{cause}", badgeTone: "pred" }, page: { badge: "published", badgeTone: "pred" } },
+              wires: { "2-3": { label: "{cause}" }, "1-3": { label: "{summary}" } },
+              flows: [{ wire: "1-3", packet: "gen", count: 2, period: 2.6 }, { wire: "2-3", packet: "gen", count: 1, period: 2 }, { wire: "3-p", packet: "gen", count: 1, period: 2, phase: 0.5 }] } },
+          { name: "Bad link", tag: "problem", title: "Break it: link 1 gets it wrong",
+            body: ["Call 1 mixes up the deploy and the rollback. Call 2 only sees that summary, so it blames the rollback. Call 3 announces that the rollback is being undone.", "Nothing crashed. Every output reads well. All three are wrong."],
+            tip: { label: "Key idea", html: "A chain passes errors on, and each link makes them sound more certain." },
+            changes: [["!", "<code>{summary}</code>: “after the rollback”"], ["!", "<code>{cause}</code> and the update inherit it"], ["~", "Wrong outputs 0 → 3"]],
+            metrics: numbers({ calls: 3, tin: sum(PB), tout: sum(OB) }, 3, ["wrong"]), detail: TEXT[4],
+            state: { nodes: { c1: { tone: "loss", badge: "wrong {summary}", badgeTone: "loss" }, c2: { badge: "wrong {cause}", badgeTone: "loss" }, page: { badge: "wrong, and live", badgeTone: "loss" } },
+              wires: { "1-2": { tone: "loss" }, "2-3": { tone: "loss" }, "1-3": { tone: "loss" }, "3-p": { tone: "loss" } },
+              flows: [{ wire: "i-1", packet: "inp", count: 1, period: 2 }, { wire: "1-2", packet: "err", count: 2, period: 2 }, { wire: "1-3", packet: "err", count: 2, period: 2.6 }, { wire: "2-3", packet: "err", count: 2, period: 2 }, { wire: "3-p", packet: "err", count: 2, period: 2 }] } },
+          { name: "Check", tag: "fix", title: "Fix: check between the links",
+            body: ["One more call compares the summary with the incident line and answers yes or no. “No” → call 1 runs again. Only a “yes” lets the summary pass.", "A few cheap extra calls stop the error at link 1."],
+            tip: "Cheaper still: plain code. Is “v2.31” in the summary? Is it one line? Use an LLM check only for meaning.",
+            changes: [["+", "a check after call 1"], ["~", `LLM calls 3 → ${FIXED.calls}: 1 retry, 2 checks`], ["~", `Prompt tokens ${sum(PB)} → ${FIXED.tin}`], ["~", "Wrong outputs 3 → 0"]],
+            metrics: numbers(FIXED, 0), detail: TEXT[5],
+            state: { nodes: { check: { hidden: false, badge: "no → retry" }, c1: { badge: "runs twice" }, page: { badge: "published", badgeTone: "pred" } },
+              wires: { "1-2": { hidden: true }, "1-k": { label: "{summary}" }, "k-2": { label: "yes" } },
+              flows: [{ wire: "i-1", packet: "inp", count: 1, period: 2 }, { wire: "i-k", packet: "inp", count: 1, period: 3 }, { wire: "1-k", packet: "err", count: 1, period: 2.4 }, { wire: "-1-k", packet: "err", count: 1, period: 2.4, phase: 0.5 },
+                { wire: "1-k", packet: "gen", count: 1, period: 2.4, phase: 0.5 }, { wire: "k-2", packet: "gen", count: 1, period: 2 }, { wire: "1-3", packet: "gen", count: 1, period: 2.6 }, { wire: "2-3", packet: "gen", count: 1, period: 2 }, { wire: "3-p", packet: "gen", count: 1, period: 2 }] } },
+          { name: "Recap", tag: "idea", title: "Small stages you can inspect",
+            body: ["Each link does one thing and hands a plain string to the next.", "That string is the place to log, to test, and to stop a wrong result before it travels on.", "One big prompt has no such place."],
+            tip: { label: "Key idea", html: "The price is more calls. The gain: each call is small, and you see every result in between." },
+            metrics: numbers(run(3), 0), detail: TEXT[6],
+            state: { flows: [{ wire: "i-1", packet: "inp", count: 1, period: 2.4 }, { path: ["1-2", "2-3", "3-p"], packet: "gen", count: 3, period: 4 }, { wire: "1-3", packet: "gen", count: 1, period: 3 }] } },
+        ],
+      });
+    }
+  }
+
+  /* ── 6a. Chain-of-thought ── */
+  {
+    const Q = "A deploy targets 12 pods. 3 fail and are rolled back. Then autoscaling adds 5 pods on the new version. How many pods run the new version?";
+    const EXAMPLE = [{ role: "user", content: "A queue holds 8 jobs. 5 finish and 4 new ones arrive. How many jobs are in the queue?", note: "example" },
+      { role: "assistant", content: "It started with 8. 5 finish: 8 − 5 = 3. 4 arrive: 3 + 4 = 7. The answer is 7.", note: "example with reasoning" }];
+    const MODES = {
+      direct: { msgs: [{ role: "user", content: Q }], out: "15", ok: false, note: "✗ Wrong. The answer had to appear in the first token, with no room to calculate." },
+      few: { msgs: [...EXAMPLE, { role: "user", content: Q }], out: "It started with 12. 3 fail: 12 − 3 = 9. 5 are added: 9 + 5 = 14. The answer is 14.", ok: true, note: "✓ It copied the example's habit: reason first, then answer." },
+      zero: { msgs: [{ role: "user", content: `${Q} Let's think step-by-step.` }], out: "Step 1: start with 12 pods.\nStep 2: 3 fail, so 12 − 3 = 9.\nStep 3: 5 more are added, so 9 + 5 = 14.\n14 pods run the new version.", ok: true,
+        note: "✓ No example needed: one phrase switched the model to \"show your work\"." },
+    };
+    let mode = "direct", shown = 0;
+    const parts = () => MODES[mode].out.split(/(?<=\s)/);
+    function draw() {
+      const m = MODES[mode], list = parts(), done = shown >= list.length;
+      $("ct2-msgs").innerHTML = m.msgs.map((msg) => msgHtml(msg)).join("");
+      const out = $("ct2-out");
+      out.textContent = shown ? list.slice(0, shown).join("") : "Press Generate.";
+      out.className = `out-box ${!shown ? "idle" : done && !m.ok ? "wrong" : ""}`;
+      $("ct2-status").className = `status ${done ? (m.ok ? "good" : "bad") : "muted"}`;
+      $("ct2-status").textContent = done ? `${m.note} ${list.length} word${list.length > 1 ? "s" : ""} generated.` : shown ? "Each word it writes becomes context for the next one." : "";
+      pressOne($("ct2-pick"), "data-cot", mode);
+    }
+    const play = player($("ct2-play"), "▶ Generate", () => { if (shown >= parts().length) return false; shown += 1; draw(); return shown < parts().length; }, 110);
+    $("ct2-play").addEventListener("click", () => { if (play.running) { play.stop(); shown = parts().length; draw(); return; } shown = 0; play.start(); });
+    $("ct2-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-cot]"); if (button) { play.stop(); mode = button.dataset.cot; shown = 0; draw(); } });
+    $("ct2-reset").addEventListener("click", () => { play.stop(); mode = "direct"; shown = 0; draw(); });
+    draw();
+  }
+
+  /* ── 6b. Self-consistency ── */
+  {
+    const ANSWERS = ["14", "15", "9", "17"], LOGITS = [1.6, 0.7, 0.5, 0.3], RIGHT = 0;
+    let picks = [], left = 0, scEx = null;
+    const probs = () => softmax(LOGITS, tS.value);
+    const winner = (counts) => { const top = Math.max(...counts), best = counts.flatMap((c, i) => (c === top ? [i] : [])); return top > 0 && best.length === 1 ? best[0] : -1; };   /* −1 = tie */
+    function majorityRight(p, n) {                    /* Monte Carlo with a fixed seed: same number on every reload */
+      const random = AiLab.rng(11), TRIALS = 4000; let right = 0;
+      for (let t = 0; t < TRIALS; t += 1) { const counts = [0, 0, 0, 0]; for (let i = 0; i < n; i += 1) counts[draw1(p, random())] += 1; if (winner(counts) === RIGHT) right += 1; }
+      return right / TRIALS;
+    }
+    function draw() {
+      const p = probs(), n = nS.value, counts = ANSWERS.map((_, i) => picks.filter((a) => a === i).length), lead = winner(counts), done = picks.length >= n;
+      $("sc-samples").innerHTML = picks.map((a, i) => `<span class="${a === RIGHT ? "" : "off"}" title="sample ${i + 1}">${ANSWERS[a]}</span>`).join("") || `<span class="muted small" style="border:0;animation:none;font-weight:400">No samples yet.</span>`;
+      $("sc-bars").innerHTML = ANSWERS.map((answer, i) => `<div class="${done && lead === i ? "win" : ""}"><span class="name">"${answer}"</span>
+        <span class="track"><i class="ghost" style="width:${p[i] * 100}%"></i><i style="width:${picks.length ? (counts[i] / n) * 100 : 0}%"></i></span>
+        <b><small>p ${fmt(p[i], 2)} ·</small> ${counts[i]}×</b></div>`).join("");
+      setHtml("sc-read", `one sample is right <b>${pct(p[RIGHT])}</b> of the time · the majority of ${n} is right <b>${pct(majorityRight(p, n))}</b> · cost: <b>${n}×</b> one call`);
+      const status = $("sc-status");
+      status.className = `status ${!done ? "muted" : lead === RIGHT ? "good" : "bad"}`;
+      status.textContent = !picks.length ? "Gray bar = p, the chance of each answer at this τ. Green bar and 3× = votes."
+        : !done ? `${picks.length} of ${n} sampled…`
+        : lead === -1 ? "A tie: no majority. Sample more (or break the tie with one more call)."
+        : `Majority: "${ANSWERS[lead]}" with ${counts[lead]} of ${n} votes. ${lead === RIGHT ? "Correct." : "Wrong: the luck was bad this time. Press again."}`;
+      if (scEx) scEx.refresh();
+    }
+    const run = player($("sc-run"), "▶ Sample n answers", () => { if (left <= 0) return false; picks.push(draw1(probs())); left -= 1; draw(); return left > 0; }, 140);
+    const clear = () => { run.stop(); picks = []; left = 0; draw(); };
+    const tS = slider($("sc-t"), { symbol: "τ", label: "temperature", min: 0.1, max: 3, step: 0.1, value: 1, format: (v) => fmt(v, 1), onInput: clear });
+    const nS = slider($("sc-n"), { symbol: "n", label: "samples (LLM calls)", min: 1, max: 25, step: 2, value: 9, format: (v) => String(v), onInput: clear });
+    $("sc-run").addEventListener("click", () => { if (run.running) { run.stop(); while (left > 0) { picks.push(draw1(probs())); left -= 1; } draw(); return; } picks = []; left = nS.value; run.start(); });
+    $("sc-reset").addEventListener("click", () => { tS.reset(); nS.reset(); clear(); });
+    clear();
+
+    /* 👁 explainer: the majority vote, with the widget's live τ and n */
+    const A = (text) => `<span class="s-pred">${text}</span>`, G = (text) => `<span class="s-neutral">${text}</span>`;
+    const scFigure = stageFig({
+      stages: ["one", "many", "count", "win"],
+      calc(set) {
+        const tau = set && set.tau !== undefined ? set.tau : tS.value, n = set && set.n !== undefined ? set.n : nS.value, p = softmax(LOGITS, tau), random = AiLab.rng(set && set.seed ? set.seed : 10);
+        const drawn = Array.from({ length: n }, () => draw1(p, random())), counts = ANSWERS.map((_, i) => drawn.filter((a) => a === i).length);
+        return { tau, n, p, drawn, counts, lead: winner(counts), maj: majorityRight(p, n) };
+      },
+      draw(c, at) {
+        const shown = at === 0 ? c.drawn.slice(0, 1) : c.drawn;
+        return `<div class="xf-line">${at === 0 ? "sample 1" : `${c.n} sample${c.n > 1 ? "s" : ""}`} at τ = ${fmt(c.tau, 1)}</div>
+          <div class="xf-chips" data-fig="set ai">${shown.map((a, i) => `<span class="${a === RIGHT ? "" : "off"}${nw(at === 1 && i > 0 || at === 0)}" style="animation-delay:${Math.min(i * 40, 600)}ms">${ANSWERS[a]}</span>`).join("")}</div>
+          <div class="xf-rows" data-fig="count" style="--name: 3em; --numw: 5em">${ANSWERS.map((answer, i) => `<div class="xf-row${at >= 3 && c.lead === i ? " win" : ""}"><span class="name">"${answer}"</span>
+            <span class="track">${at >= 2 ? `<i class="${nw(at === 2).trim()}" style="width:${(c.counts[i] / c.n) * 100}%"></i>` : ""}</span><b>${at >= 2 ? `${c.counts[i]}×` : ""}</b></div>`).join("")}</div>
+          <div class="xf-line" data-fig="ans">${at >= 3 ? (c.lead < 0 ? `<b class="s-loss${nw(true)}">a tie: no majority</b>` : `answer = <b class="s-pred${nw(true)}">${ANSWERS[c.lead]}</b> ${c.lead === RIGHT ? "✓ correct" : "✗ wrong (the truth is 14)"}`) : "&nbsp;"}</div>`;
+      },
+      caption: (c, at) => ["one roll of the dice", "the same prompt, n times", "count the votes per answer", "the most common answer wins"][at],
+      values(c, base) {
+        return { n: c.n, tau: c.tau, first: ANSWERS[c.drawn[0]], p1: pct(c.p[RIGHT]), maj: pct(c.maj), "maj.before": pct(base.maj), top: c.lead < 0 ? "nobody (a tie)" : ANSWERS[c.lead], votes: c.lead < 0 ? Math.max(...c.counts) : c.counts[c.lead],
+          right: c.counts[RIGHT], tally: ANSWERS.map((a, i) => `${a}: ${c.counts[i]}`).join(" · "), "#digits": { n: 0, tau: 1, votes: 0, right: 0 } };
+      },
+    });
+    scEx = AiLab.explain($("sc-formula"), {
+      says: `Ask the <b>same</b> question ${G("n")} times with the dice on. The answer that comes back <b>most often</b> wins.`,
+      readAloud: [
+        [{ say: "answer", key: "ans" }, "equals", { say: "the most common of", key: "mode" }, { say: "a one, a two, up to a n", key: "set" }],
+        [{ say: "a i", key: "ai" }, { say: "is sampled from", key: "draw" }, { say: "the L-L-M, at temperature tau above zero", key: "llm" }],
+      ],
+      symbols: [
+        { symbol: A("a<sub>i</sub>"), name: "answer of sample i", say: "a i", key: "ai", means: "The final answer of one full generation.", example: "The text after “The answer is”: <code>\"14\"</code>." },
+        { symbol: G("n"), name: "number of samples", say: "n", key: "n", means: "How many times you call the model.", example: "A loop counter. Cost and time grow n times." },
+        { symbol: "{ … }", name: "the collection", say: "the set of", key: "set", means: "All n answers. Duplicates stay: they are the votes.", example: "A Python <code>list</code>, not a <code>set</code>." },
+        { symbol: "~", name: "tilde", say: "is sampled from", key: "draw", means: "A random draw from a distribution.", example: "<code>random.choices(answers, weights=p)</code>" },
+        { symbol: G("τ"), name: "temperature", say: "tau", key: "tau", means: "How flat the dice are. 0 = no dice.", example: "<code>pipe(…, do_sample=True, temperature=0.8)</code>" },
+        { symbol: "most common", name: "the mode", say: "the most common of", key: "mode", means: "The value with the highest count.", example: "<code>Counter(answers).most_common(1)</code>, or SQL <code>GROUP BY … ORDER BY COUNT(*) DESC LIMIT 1</code>." },
+      ],
+      symbolsRule: `<b>Reading rule:</b> read the second line first (how one answer is made), then the first line (what to do with n of them).`,
+      parts: [
+        { key: "ai", fig: "ai", means: "One answer. Random: run it again, get another.", depends: "the prompt, the model, τ and luck" },
+        { key: "llm", symbol: "LLM(…)", fig: "ai", means: "One full generation: reasoning, then a final answer.", depends: "the prompt and the frozen weights" },
+        { key: "tau", fig: "ai", means: "Makes the n samples differ.", depends: "your setting. The book: vary τ and top_p per sample" },
+        { key: "set", symbol: "{ a<sub>1</sub> … a<sub>n</sub> }", fig: "set", means: "The n answers, side by side.", depends: "n and the dice" },
+        { key: "mode", symbol: "most common", fig: "count", means: "Count each distinct answer; take the biggest count.", depends: "only the final answers, not the reasoning text" },
+        { key: "ans", fig: "ans", means: "What you return to the user.", depends: "the vote" },
+      ],
+      buildSteps: [
+        { math: `${A("a<sub>1</sub>")} ~ LLM(prompt, ${G("τ")} &gt; 0)`, caption: "One sample. With dice, it is right only some of the time.", step: 0, key: "ai" },
+        { math: `${A("a<sub>1</sub>")}, ${A("a<sub>2</sub>")}, …, ${A("a<sub>n</sub>")}`, caption: "Repeat n times. Same prompt, independent dice.", step: 1, key: "set" },
+        { math: `count(v) = how many ${A("a<sub>i</sub>")} equal v`, caption: "Group equal answers and count them. Wrong answers scatter; the right one piles up.", step: 2, key: "mode" },
+        { math: `${A("answer")} = the v with the biggest count`, caption: "The mode. A tie means: no majority, sample more.", step: 3, key: "ans" },
+      ],
+      figure: scFigure,
+      figureTitle: "Watch the vote",
+      steps: [
+        { stage: "one", title: `${A("a<sub>1</sub>")}: one sample`, html: `One generation at τ = {tau}. This time: <b>{first}</b>. A single sample is right {p1} of the time.` },
+        { stage: "many", title: `{n} samples`, html: `The same prompt, {n} calls. Green = 14 (correct), gray = something else.` },
+        { stage: "count", title: `Count the votes`, html: `{tally}. The reasoning text is thrown away; only the final answers are counted.` },
+        { stage: "win", title: `${A("answer")} = the most common`, html: `Winner: <b>{top}</b> with {votes} of {n} votes. Over many runs, the majority of {n} is right {maj} of the time (one sample: {p1}).` },
+      ],
+      whatIf: [
+        { label: "n = 1", set: { n: 1 }, step: 3, html: `One vote is no vote: the "majority" is that single sample. Right {p1} of the time.` },
+        { label: "n = 25", set: { n: 25 }, step: 3, html: `More votes, less luck: the majority is right {maj} of the time (before: {maj.before}). The price: 25 calls.` },
+        { label: "τ = 0.1 (almost no dice)", set: { tau: 0.1 }, step: 3, html: `Every sample says the same thing ({tally}). You paid {n} times for one answer. If that answer is wrong, the vote can't fix it.` },
+        { label: "τ = 3 (wild dice)", set: { tau: 3 }, step: 3, html: `The answers scatter ({tally}). A single sample is right only {p1} of the time, the majority {maj}. Voting fixes luck, not ignorance.` },
+        { label: "Unlucky dice (another run)", set: { seed: 5 }, step: 3, html: `Same settings, another run: {tally} → <b>{top}</b>. The vote is still random, just less so than one sample. More samples make a bad run rarer.` },
+      ],
+      whatIfReset: "Back to the widget's τ and n",
+      why: [
+        `<b>Why does a vote help?</b> If the right answer is the single most likely one, wrong answers split their votes over many values. The more samples, the surer the right pile is the tallest.`,
+        `<b>Why τ &gt; 0?</b> Greedy decoding gives n identical samples. No diversity, nothing to vote on.`,
+        `<b>Why only the final answer?</b> Two correct reasoning paths use different words. Texts can't be counted; answers can.`,
+      ],
+      again: [
+        { href: "../05-transformers/05-03-generating-text.html#decoding", label: "05-03 §2 · Decoding", note: "where the dice come from: τ, top_k, top_p." },
+        { href: "../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-temperature", label: "01-06 · Temperature", note: "how τ flattens or sharpens a distribution." },
+        { href: "#tree-of-thought", label: "Tree-of-thought", note: "voting inside the reasoning, at every step, not only at the end." },
+      ],
+    });
+  }
+
+  /* ── 6c. Tree-of-thought ── */
+  {
+    const NODES = [
+      { id: "root", x: 200, y: 30, w: 250, lines: ["Problem: p99 latency doubled", "after deploy v2.31. Plan?"], cls: "root", from: 0 },
+      { id: "a", x: 68, y: 122, w: 124, lines: ["Roll back v2.31"], score: "0.8", parent: "root", from: 1, keepAt: 3 },
+      { id: "b", x: 200, y: 122, w: 124, lines: ["Add more pods"], score: "0.5", parent: "root", from: 1, pruneAt: 3 },
+      { id: "c", x: 332, y: 122, w: 124, lines: ["Restart the DB"], score: "0.2", parent: "root", from: 1, pruneAt: 3 },
+      { id: "a1", x: 68, y: 218, w: 124, lines: ["Roll back all", "pods at once"], score: "0.6", parent: "a", from: 4, pruneAt: 6 },
+      { id: "a2", x: 222, y: 218, w: 150, lines: ["Canary rollback,", "then diff configs"], score: "0.9", parent: "a", from: 4, keepAt: 6 },
+      { id: "ans", x: 222, y: 300, w: 230, lines: ["Answer: canary rollback + diff"], cls: "answer", parent: "a2", from: 7 },
+    ];
+    const SCORE_AT = { a: 2, b: 2, c: 2, a1: 5, a2: 5 }, CALLS = [0, 3, 6, 6, 8, 10, 10, 10], LAST = 7, H = 44;
+    const TEXT = ["A problem that needs several steps.", "Step 1: the model proposes 3 different thoughts (3 calls).", "The model rates each thought from 0 to 1 (3 more calls).",
+      "Prune: keep the best thought, drop the others.", "Go deeper: 2 next thoughts under the survivor.", "Rate again.", "Prune again.", "The best path is the answer. 10 LLM calls instead of 1."];
+    const root = $("tt-svg"), byId = Object.fromEntries(NODES.map((n) => [n.id, n]));
+    for (const n of NODES) {
+      if (n.parent) { const p = byId[n.parent]; n.edge = svg("path", { class: "edge", d: `M${p.x},${p.y + H / 2} C${p.x},${p.y + 48} ${n.x},${n.y - 48} ${n.x},${n.y - H / 2}` }, root); }
+    }
+    for (const n of NODES) {
+      n.g = svg("g", { class: `node ${n.cls || ""}` }, root);
+      svg("rect", { x: n.x - n.w / 2, y: n.y - H / 2, width: n.w, height: H, rx: 9 }, n.g);
+      const top = n.lines.length === 2 ? n.y - 4 : n.score ? n.y - 3 : n.y + 4;
+      n.lines.forEach((line, i) => { svg("text", { x: n.x, y: top + i * 15 }, n.g).textContent = line; });
+      if (n.score) { n.badge = svg("text", { class: "score", x: n.lines.length === 2 ? n.x + n.w / 2 - 4 : n.x, y: n.lines.length === 2 ? n.y - H / 2 - 4 : n.y + 15, "text-anchor": n.lines.length === 2 ? "end" : "middle" }, n.g); n.badge.textContent = `rated ${n.score}`; }
+    }
+    let at = 0;
+    function draw() {
+      for (const n of NODES) {
+        const visible = at >= n.from, pruned = n.pruneAt && at >= n.pruneAt, keep = n.keepAt && at >= n.keepAt;
+        n.g.setAttribute("class", `node ${n.cls || ""} ${visible ? "" : "hide"} ${pruned ? "pruned" : ""} ${keep ? "keep" : ""}`);
+        if (n.edge) n.edge.setAttribute("class", `edge ${visible ? "" : "hide"} ${pruned ? "pruned" : ""}`);
+        if (n.badge) n.badge.setAttribute("class", `score ${at >= SCORE_AT[n.id] ? "" : "hide"}`);
+      }
+      setText("tt-calls", CALLS[at]); setText("tt-status", TEXT[at]);
+    }
+    const step = () => { if (at >= LAST) return false; at += 1; draw(); return at < LAST; };
+    const play = player($("tt-play"), "▶ Play", step, 1100);
+    $("tt-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (at >= LAST) at = 0; play.start(); });
+    $("tt-step").addEventListener("click", () => { play.stop(); step(); });
+    $("tt-reset").addEventListener("click", () => { play.stop(); at = 0; draw(); });
+    draw();
+  }
+
+  /* ── 7a. Examples → JSON, checked for real ── */
+  {
+    const ASK = "Describe this incident in JSON format: checkout pods ran out of memory after deploy v2.31.";
+    const SHOT = `${ASK}\nUse only this format:\n{"service": "NAME", "severity": "P1, P2 or P3", "summary": "ONE SENTENCE"}`;
+    const CASES = {
+      none: { prompt: ASK, out: "```json\n{\n  \"incident\": {\n    \"service\": \"checkout\",\n    \"severity\": \"high\",\n    \"details\": {\n      \"started\": \"14:02\",\n      \"impact" },
+      shot: { prompt: SHOT, out: "{\"service\": \"checkout\", \"severity\": \"P1\", \"summary\": \"Pods ran out of memory after deploy v2.31.\"}" },
+      unlucky: { prompt: SHOT, out: "{\"service\": \"checkout\", \"severity\": \"critical\", \"summary\": \"Pods ran out of memory after deploy v2.31.\"}" },
+    };
+    const KEYS = ["service", "severity", "summary"], ALLOWED = ["P1", "P2", "P3"];
+    let which = "none";
+    function draw() {
+      const c = CASES[which];
+      let parsed = false, object = {};
+      try { object = JSON.parse(c.out); parsed = object !== undefined && typeof object === "object"; } catch (error) { parsed = false; }
+      const keysOk = parsed && KEYS.every((key) => key in object), valueOk = keysOk && ALLOWED.includes(object.severity);
+      $("js-prompt").innerHTML = `<span class="text r-user">${esc(c.prompt).replace(/\n/g, "<br>")}</span>`;
+      $("js-out").textContent = c.out; $("js-out").className = `out-box ${valueOk ? "" : "wrong"}`;
+      const row = (ok, skipped, yes, no) => `<li class="${skipped ? "muted" : ok ? "s-pred" : "s-loss"}">${skipped ? "– " : ok ? "✓ " : "✗ "}${skipped ? no.split(":")[0] + ": skipped" : ok ? yes : no}</li>`;
+      $("js-checks").innerHTML = row(parsed, false, "structured output: it parses as JSON", "structured output: not valid JSON (a markdown fence, and cut off by max_new_tokens)") +
+        row(keysOk, !parsed, "the keys service, severity, summary are all there", "keys: some are missing") +
+        row(valueOk, !keysOk, `valid output: severity "${esc(String(object.severity))}" is one of P1 / P2 / P3`, `valid output: severity "${esc(String(object.severity))}" is not one of P1 / P2 / P3`);
+      pressOne($("js-pick"), "data-js", which);
+    }
+    $("js-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-js]"); if (button) { which = button.dataset.js; draw(); } });
+    draw();
+  }
+
+  /* ── 7b. Constrained sampling: mask → softmax → sample ── */
+  {
+    const WORDS = ["positive", "The", "negative", "It", "neutral", "good", "I", "banana"], P0 = [0.34, 0.22, 0.12, 0.10, 0.08, 0.07, 0.05, 0.02];
+    const LOGITS = P0.map((p) => Math.log(p) + 7), LEGAL = WORDS.map((word) => ["positive", "neutral", "negative"].includes(word));
+    let grammar = false, counts, total, cgEx = null;
+    function now() {
+      const before = softmax(LOGITS, tS.value), masked = LOGITS.map((z, i) => (grammar && !LEGAL[i] ? -Infinity : z));
+      return { before, after: softmax(masked, tS.value), masked };
+    }
+    function draw() {
+      const d = now();
+      $("cg-bars").innerHTML = WORDS.map((word, i) => { const cut = grammar && !LEGAL[i]; return `<div class="${cut ? "cut" : ""}"><span class="name">${word}</span>
+        <span class="track"><i class="ghost" style="width:${d.before[i] * 100}%"></i><i style="width:${d.after[i] * 100}%"></i></span>
+        <b><small>z′ = ${cut ? "−∞" : fmt(LOGITS[i], 2)} →</small> ${cut ? "0" : pct(d.after[i])}${total ? ` <small>· ${counts[i]}×</small>` : ""}</b></div>`; }).join("");
+      const legalMass = d.before.reduce((sum, p, i) => sum + (LEGAL[i] ? p : 0), 0), illegal = counts.reduce((sum, c, i) => sum + (LEGAL[i] ? 0 : c), 0);
+      setHtml("cg-read", grammar ? `5 tokens masked to −∞ · the 3 legal ones had mass <b>${fmt(legalMass, 2)}</b> · each is divided by ${fmt(legalMass, 2)} → sums to 1`
+        : `no mask: <b>${pct(1 - legalMass)}</b> of the probability sits on tokens that are not a label`);
+      const status = $("cg-status");
+      status.className = `status ${!total ? "muted" : illegal ? "bad" : "good"}`;
+      status.textContent = !total ? (grammar ? "Only 3 tokens can be picked now." : "Any token can be picked.") : `${total} sample${total > 1 ? "s" : ""}: ${illegal} illegal pick${illegal === 1 ? "" : "s"}${illegal ? " → the parser would fail on those." : ". Every output is a valid label."}`;
+      pressOne($("cg-pick"), "data-cg", grammar ? "on" : "off");
+      if (cgEx) cgEx.refresh();
+    }
+    function clear() { many.stop(); counts = WORDS.map(() => 0); total = 0; $("cg-blank").textContent = "___"; }
+    function once() { const i = draw1(now().after); counts[i] += 1; total += 1; $("cg-blank").textContent = WORDS[i]; }
+    const tS = slider($("cg-t"), { symbol: "τ", label: "temperature", min: 0.1, max: 2.5, step: 0.05, value: 1, onInput: () => { clear(); draw(); } });
+    let left = 0;
+    const many = player($("cg-many"), "▶ Sample 200", () => { for (let i = 0; i < 10 && left > 0; i += 1, left -= 1) once(); draw(); return left > 0; }, 60);
+    $("cg-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-cg]"); if (button) { grammar = button.dataset.cg === "on"; clear(); draw(); } });
+    $("cg-one").addEventListener("click", () => { many.stop(); once(); draw(); });
+    $("cg-many").addEventListener("click", () => { if (many.running) { many.stop(); return; } clear(); left = 200; many.start(); });
+    $("cg-reset").addEventListener("click", () => { grammar = false; tS.reset(); clear(); draw(); });
+    clear(); draw();
+
+    /* 👁 explainer: mask → ÷ τ → exp → share. Uses the widget's live τ. */
+    const Z = (text) => `<span class="s-pred">${text}</span>`, G = (text) => `<span class="s-neutral">${text}</span>`, INF = `<span class="s-loss">−∞</span>`;
+    const cgFigure = stageFig({
+      stages: ["logits", "mask", "temper", "exp", "share"],
+      calc(set) {
+        const tau = set && set.tau !== undefined ? set.tau : tS.value, allowed = set && set.allowed ? set.allowed : ["positive", "neutral", "negative"], mask = !(set && set.mask === false);
+        const ok = WORDS.map((word) => !mask || allowed.includes(word)), s = LOGITS.map((z, i) => (ok[i] ? z / tau : -Infinity)), top = Math.max(...s);
+        const e = s.map((v) => Math.exp(v - top)), sum = e.reduce((a, b) => a + b, 0), p = e.map((v) => v / sum), free = softmax(LOGITS, tau);
+        return { tau, ok, s, e, p, free, mass: free.reduce((a, v, i) => a + (ok[i] ? v : 0), 0), best: p.indexOf(Math.max(...p)), cut: ok.filter((x) => !x).length };
+      },
+      draw(c, at) {
+        const zMax = Math.max(...LOGITS), sMax = Math.max(...c.s.filter(Number.isFinite));
+        return `<div class="xf-rows" style="--name: 5.2em; --numw: 8.6em">${WORDS.map((word, i) => {
+          const gone = at >= 1 && !c.ok[i];
+          const width = gone ? 0 : at <= 1 ? LOGITS[i] / zMax : at === 2 ? c.s[i] / sMax : at === 3 ? c.e[i] : c.p[i];
+          const text = at === 0 ? `<small>z =</small> ${fmt(LOGITS[i], 2)}` : gone ? (at <= 2 ? "−∞" : at === 3 ? `<small><i>e</i><sup>−∞</sup> =</small> 0` : "0%")
+            : at === 1 ? `<small>z′ =</small> ${fmt(LOGITS[i], 2)}` : at === 2 ? `<small>z′/τ =</small> ${fmt(c.s[i], 2)}` : at === 3 ? `<small>× </small>${fmt(c.e[i], 3)}` : pct(c.p[i]);
+          return `<div class="xf-row${gone ? " cut" : ""}${at === 4 && i === c.best ? " win" : ""}" data-fig="${c.ok[i] ? "ok" : "inf"} z zm p" style="--c: var(${at <= 2 ? "--neutral" : at === 3 ? "--warn" : "--pred"})">
+            <span class="name">${word}</span><span class="track"><i class="${nw(true).trim()}" style="width:${Math.max(0, width) * 100}%"></i></span><b>${text}</b></div>`; }).join("")}</div>
+          <div class="xf-line" data-fig="soft">${at >= 4 ? `the ${WORDS.length - c.cut} allowed tokens share 100%${c.cut ? `; before the mask they held ${pct(c.mass)}` : ""}` : at === 3 ? "bars: relative to the biggest. <i>e</i><sup>−∞</sup> is exactly 0" : "&nbsp;"}</div>`;
+      },
+      caption: (c, at) => ["raw scores from the LM head", `${c.cut} tokens forbidden by the grammar`, `every score divided by τ = ${fmt(c.tau, 2)}`, "exp: positive numbers; −∞ becomes 0", "divide by the total: probabilities"][at],
+      values(c, base) {
+        return { tau: c.tau, cut: c.cut, kept: WORDS.length - c.cut, mass: pct(c.mass), top: WORDS[c.best], "top.p": pct(c.p[c.best]), pos: pct(c.p[0]), "pos.before": pct(base.p[0]), neg: pct(c.p[2]), neu: pct(c.p[4]),
+          the: pct(c.p[1]), "the.free": pct(c.free[1]), labels: pct(c.p[0] + c.p[2] + c.p[4]), zpos: LOGITS[0], zthe: LOGITS[1], "#digits": { cut: 0, kept: 0 } };
+      },
+    });
+    cgEx = AiLab.explain($("cg-formula"), {
+      says: `Before the dice roll, give every forbidden token the score ${INF}. Softmax turns ${INF} into probability <b>0</b>. The rest share 100%.`,
+      readAloud: [
+        [{ say: "z prime i", key: "zm" }, "equals", { say: "z i", key: "z" }, { say: "if token i is allowed", key: "ok" }, "else", { say: "minus infinity", key: "inf" }],
+        [{ say: "p i", key: "p" }, "equals", { say: "softmax of", key: "soft" }, { say: "z prime i", key: "zm" }, "over", { say: "tau", key: "tau" }],
+      ],
+      symbols: [
+        { symbol: Z("z<sub>i</sub>"), name: "logit", say: "z i", key: "z", means: "The model's raw score for token i.", example: "One number per vocabulary token (05-03)." },
+        { symbol: Z("z′<sub>i</sub>"), name: "masked logit", say: "z prime i", key: "zm", means: "The score after the grammar had its say. The ′ just means “the new version of”.", example: "<code>np.where(allowed, z, -np.inf)</code>" },
+        { symbol: INF, name: "minus infinity", say: "minus infinity", key: "inf", means: "Smaller than any number. <i>e</i><sup>−∞</sup> = 0.", example: "<code>float(\"-inf\")</code>. Like weight 0 in a load balancer: never chosen." },
+        { symbol: "allowed", name: "the grammar's verdict", say: "allowed", key: "ok", means: "May this token come next, given what was generated so far?", example: "A state machine: after <code>{</code> only <code>\"</code> or <code>}</code>." },
+        { symbol: G("τ"), name: "temperature", say: "tau", key: "tau", means: "Divides every score before softmax.", example: "Dividing −∞ by τ is still −∞." },
+        { symbol: "softmax", name: "softmax", say: "softmax", key: "soft", means: "exp of every score, divided by their total.", example: "<a href=\"../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-softmax\">01-06 §3</a>" },
+        { symbol: Z("p<sub>i</sub>"), name: "probability", say: "p i", key: "p", means: "Token i's chance in the dice roll.", example: "All p add up to 1." },
+      ],
+      symbolsRule: `<b>Reading rule:</b> line 1 edits the scores (a filter). Line 2 is the normal sampling math from 05-03, run on the edited scores.`,
+      parts: [
+        { key: "z", fig: "z", means: "What the model wants to say.", depends: "the prompt and the weights" },
+        { key: "ok", symbol: "allowed", fig: "ok", means: "What the grammar permits right now.", depends: "the grammar and the tokens generated so far" },
+        { key: "inf", fig: "inf", means: "The score of a forbidden token.", depends: "nothing: it is a constant" },
+        { key: "zm", fig: "zm", means: "Model's wish ∩ grammar's rule.", depends: "z and the verdict" },
+        { key: "tau", symbol: G("τ"), fig: "ok", means: "Shapes the dice among the survivors.", depends: "your setting" },
+        { key: "p", fig: "p", means: "The final dice. Forbidden = exactly 0.", depends: "all allowed scores together" },
+      ],
+      buildSteps: [
+        { math: `${Z("p<sub>i</sub>")} = softmax(${Z("z<sub>i</sub>")} / ${G("τ")})`, caption: "Normal sampling: every token has some chance, also “The” and “banana”.", step: 0, key: "z" },
+        { math: `drop the forbidden tokens, rescale the rest`, caption: "The goal: probability 0 for forbidden tokens, and the others must again add up to 1." },
+        { math: `<i>e</i><sup>${INF}</sup> = 0`, caption: "The trick: softmax starts with exp. A score of −∞ gives exactly 0. No special case needed.", step: 3, key: "inf" },
+        { math: `${Z("z′<sub>i</sub>")} = ${Z("z<sub>i</sub>")} if allowed, else ${INF}`, caption: "So: overwrite the forbidden scores, leave the others alone.", step: 1, key: "zm" },
+        { math: `${Z("p<sub>i</sub>")} = softmax(${Z("z′<sub>i</sub>")} / ${G("τ")})`, caption: "Run the usual math. The total now only counts allowed tokens, so they renormalize by themselves.", step: 4, key: "p" },
+      ],
+      figure: cgFigure,
+      steps: [
+        { stage: "logits", title: `${Z("z")}: the raw scores`, html: `8 candidate tokens. “positive” leads with {zpos}, but “The” ({zthe}) is close: the model would like to start a sentence.` },
+        { stage: "mask", title: `Mask: forbidden → ${INF}`, html: `The grammar allows {kept} tokens. The other {cut} get ${INF}. Their old score no longer matters.` },
+        { stage: "temper", title: `÷ ${G("τ")}`, html: `Every surviving score ÷ {tau}. −∞ stays −∞.` },
+        { stage: "exp", title: `exp`, html: `<i>e</i> to each score. Allowed tokens become positive numbers; masked ones become 0.` },
+        { stage: "share", title: `${Z("p")}: shares of the total`, html: `Divide by the total. <b>{top}</b> gets {top.p}. “The” had {the.free} without the mask; now {the}.` },
+      ],
+      whatIf: [
+        { label: "No grammar", set: { mask: false }, step: 4, html: `Nothing is masked: “The” gets {the}, and the three labels together only {labels}. The rest of the time the parser gets something that is not a label.` },
+        { label: "τ = 0.2", set: { tau: 0.2 }, step: 4, html: `Low temperature sharpens the dice <b>among the allowed tokens</b>: “positive” {pos} (before: {pos.before}). The mask and τ work together.` },
+        { label: "τ = 2.5", set: { tau: 2.5 }, step: 4, html: `High temperature flattens the three: positive {pos}, negative {neg}, neutral {neu}. Still 0% for everything else: no τ can undo −∞.` },
+        { label: "Forbid “positive” too", set: { allowed: ["neutral", "negative"] }, step: 4, html: `The model's favorite is masked. It must choose between the rest: <b>{top}</b> at {top.p}. A grammar guarantees the <b>shape</b>, not that the content is right.` },
+        { label: "Only one token allowed", set: { allowed: ["neutral"] }, step: 4, html: `One survivor gets 100%, whatever its score was. The model's opinion is ignored completely.` },
+      ],
+      whatIfReset: "Back to the 3-label grammar",
+      why: [
+        `<b>Why −∞ and not “delete the token”?</b> The vocabulary keeps its size and indexes. One vectorized line edits the scores; the sampling code stays untouched.`,
+        `<b>Why before softmax?</b> Masking after softmax would leave probabilities that don't add up to 1. Masking before it renormalizes for free.`,
+        `<b>Why does τ still matter?</b> The grammar says which tokens; the model and τ still say how likely each allowed one is.`,
+      ],
+      again: [
+        { href: "../05-transformers/05-01-attention.html", label: "05-01 · The causal mask", note: "the same trick inside attention: future positions get −∞ before softmax." },
+        { href: "../05-transformers/05-03-generating-text.html#decoding", label: "05-03 §2 · top-k and top-p", note: "also masks: they forbid the unlikely tokens instead of the ungrammatical ones." },
+        { href: "#json-mode", label: "JSON mode", note: "this formula, run at every step with a JSON grammar." },
+      ],
+    });
+
+    /* ── 7c. both ways as one stepped system scene (AiLab.scene). Every percentage comes from LOGITS above (the widget's 8 tokens). ── */
+    {
+      const TRIES = 3, TAU_LOW = 0.2, RIGHT = WORDS.indexOf("positive");
+      const free = softmax(LOGITS, 1), mask = (tau) => softmax(LOGITS.map((z, i) => (LEGAL[i] ? z : -Infinity)), tau);
+      const VALID = free.reduce((total, p, i) => total + (LEGAL[i] ? p : 0), 0), FAIL = 1 - VALID;          /* one draw, no grammar */
+      const CALLS = Array.from({ length: TRIES }, (_, k) => FAIL ** k).reduce((a, b) => a + b, 0);          /* average calls with up to TRIES tries */
+      const VALID_RETRY = 1 - FAIL ** TRIES, RIGHT_RETRY = free[RIGHT] * CALLS;
+      const G1 = mask(1), G2 = mask(TAU_LOW);
+      const p1 = (p) => fmt(p * 100, 1), p0 = (p) => String(Math.round(p * 100)), at = (word) => WORDS.indexOf(word);
+      const numbers = (valid, right, calls, tau, bad = []) => {
+        const cell = (id, value) => (bad.includes(id) ? { value, tone: "loss" } : value);
+        return { valid: cell("valid", valid), right: cell("right", right), calls: cell("calls", calls), tau: cell("tau", tau) };
+      };
+      const onLabel = (share) => ({ bar: share, barText: `on a label: ${p0(share)}%` });
+      const ranked = WORDS.map((word, i) => [word, free[i]]).sort((a, b) => b[1] - a[1]);
+      const LABELS = `{"positive", "neutral", "negative"}`;
+      const CODE = [
+        `<span class="in">prompt = 'Sentiment of "the deploy went fine":'</span>\n<span class="srv">LABELS = ${LABELS}\nroute(label)        # downstream code: knows these three strings, nothing else</span>`,
+        `<span class="srv">p = softmax(z / τ), τ = 1</span>\n<span class="out">${ranked.slice(0, 5).map(([word, p]) => `${word} ${p0(p)}%`).join(" · ")} · …</span>\n<span class="srv">on a label: ${p0(free[at("positive")])} + ${p0(free[at("negative")])} + ${p0(free[at("neutral")])} = ${p0(VALID)}%   ·   on anything else: ${p0(FAIL)}%</span>\n<span class="out">out = "positive"</span>`,
+        `<span class="out">out = "positive"</span>\n<span class="srv">if out in LABELS:        # True\n    route(out)</span>\n<span class="srv"># JSON output: json.loads(out), then the keys, then the allowed values</span>`,
+        `<span class="bad">out = "The"</span>             <span class="srv"># ${p0(free[at("The")])}% of the draws; the model wanted to write “The sentiment is …”</span>\n<span class="srv">out in LABELS → </span><span class="bad">False</span>\n<span class="srv"># without the check:</span> <span class="bad">ROUTES["The"] → KeyError</span><span class="srv">, or a silent default label</span>`,
+        `<span class="srv">for attempt in range(${TRIES}):\n    out = pipe(messages)[0]["generated_text"].strip()\n    if out in LABELS: break\n    messages += [{"role": "user", "content": f'"{out}" is not a label. One word: positive, neutral or negative.'}]\nelse: raise ValueError("no valid label")</span>\n<span class="out">valid within ${TRIES} tries: 1 − ${fmt(FAIL, 2)}³ = ${p1(VALID_RETRY)}%</span>`,
+        `<span class="srv">grammar = LlamaGrammar.from_string(r'root ::= "positive" | "neutral" | "negative"')</span>\n<span class="srv">z′ = z if the token is allowed, else −∞     # ${LEGAL.filter((ok) => !ok).length} of ${WORDS.length} tokens masked</span>\n<span class="out">positive ${p0(free[RIGHT])}% ÷ ${p0(VALID)}% = ${p0(G1[RIGHT])}% · negative ${p0(G1[at("negative")])}% · neutral ${p0(G1[at("neutral")])}% · The 0% · It 0%</span>`,
+        `<span class="srv">200 requests, grammar on, τ = 1 (expected counts):</span>\n<span class="out">positive ${Math.round(200 * G1[RIGHT])}</span> <span class="srv">·</span> <span class="bad">negative ${Math.round(200 * G1[at("negative")])} · neutral ${Math.round(200 * G1[at("neutral")])}</span>\n<span class="srv">out in LABELS → True, every time. The check cannot see a wrong label.</span>`,
+        `<span class="srv">llm.create_chat_completion(messages=…, grammar=grammar, temperature=0)     # greedy among the allowed tokens</span>\n<span class="srv">τ = ${TAU_LOW}:</span> <span class="out">positive ${p1(G2[RIGHT])}%</span> <span class="srv">· negative ${p1(G2[at("negative")])}% · neutral ${p1(G2[at("neutral")])}%</span>\n<span class="srv">τ → 0:</span>  <span class="out">positive, always</span>`,
+        `<span class="srv">check after:      valid ${p1(VALID_RETRY)}% · ${fmt(CALLS, 2)} calls per request · any model, any API\nconstrain inside: valid 100%  · 1 call per request   · needs a grammar or a JSON / schema mode\nlow τ:            the most likely allowed answer, every time</span>\n<span class="out">shape guaranteed. Truth: still to be measured on a test set.</span>`,
+      ];
+
+      AiLab.scene($("vf-scene"), {
+        id: "verify", label: "Output verification: a prompt, the LLM, an optional grammar, the sampler, a validator with a retry path, and the code that needs a label",
+        size: { w: 620, h: 430 }, narrow: "column",
+        nodes: [
+          { id: "prompt", x: 58, y: 250, kind: "data", icon: "chat", label: "Prompt", sub: "from your code" },
+          { id: "llm", x: 182, y: 250, kind: "param", icon: "model", label: "LLM", sub: "scores every token" },
+          /* in the column the grammar sits where the logits pass it; while it is hidden it takes no room (collapse): the sampler sits right under the LLM */
+          { id: "grammar", x: 256, y: 96, kind: "neutral", icon: "table", label: "Grammar", sub: "3 labels allowed", labelAt: "above", badgeAt: [-96, 0], narrow: { collapse: true } },
+          { id: "sampler", x: 330, y: 250, kind: "neutral", icon: "knobs", label: "Sampler", sub: "τ = 1", bar: { label: "on a label: –", kind: "pred", w: 96 } },
+          { id: "check", x: 456, y: 250, kind: "neutral", icon: "shield", label: "Validator", sub: "is it a label?", badgeAt: [0, -50] },
+          { id: "app", x: 566, y: 250, kind: "neutral", icon: "server", label: "Router", sub: "needs 1 of 3", badgeAt: [-14, -50] },
+        ],
+        wires: [
+          { id: "p-l", from: "prompt", to: "llm", labelOffset: [0, -16] },
+          { id: "l-s", from: "llm", to: "sampler", labelOffset: [0, -16], narrow: { straight: true } },
+          { id: "l-g", from: "llm", to: "grammar", labelOffset: [-36, -4] },
+          { id: "g-s", from: "grammar", to: "sampler", labelOffset: [40, -4] },
+          { id: "s-c", from: "sampler", to: "check", labelOffset: [0, -16] },
+          { id: "c-a", from: "check", to: "app", labelOffset: [0, -16] },
+          { id: "retry", from: "check", to: "prompt", via: [[456, 400], [58, 400]], labelAt: 0.5, labelOffset: [0, -12] },
+        ],
+        packets: {
+          ask: { kind: "data", label: "the prompt" },
+          out: { kind: "pred", label: "scores · the sampled output" },
+          bad: { kind: "loss", label: "a bad output (not a label, or the wrong one) · the error sent back" },
+        },
+        legend: [{ kind: "pred", label: "share of the probability on the 3 labels", shape: "bar" }],
+        metrics: [
+          { id: "valid", label: "Valid output", unit: "%", digits: 1, kind: "pred" },
+          { id: "right", label: "Right label", unit: "%", digits: 1, kind: "pred" },
+          { id: "calls", label: "LLM calls", format: (v) => fmt(v, 2).replace(/\.00$/, "") },
+          { id: "tau", label: "Temperature", digits: 1 },
+        ],
+        detailTitle: "What the code sees",
+        state: { nodes: { grammar: { hidden: true } }, wires: { retry: { hidden: true } } },
+        steps: [
+          { name: "Ask", title: "One request, one label wanted",
+            body: ["Your code asks for the sentiment of one sentence. Downstream, a router knows exactly three strings: positive, neutral, negative.", "Anything else is useless to it."],
+            tip: "The numbers on top are averages over many such requests.",
+            metrics: numbers("–", "–", 0, 1), detail: CODE[0],
+            state: { focus: ["prompt", "llm"], flows: [{ wire: "p-l", packet: "ask", count: 1, period: 2.4 }] } },
+          { name: "Sample", title: "The model scores, the sampler rolls",
+            body: ["The LLM gives every token a score. The sampler turns the scores into probabilities and draws one token.", `Only ${p0(VALID)}% of the probability sits on the three labels. This time the dice say “positive”.`],
+            changes: [["+", "output: “positive”"], ["~", `Valid output – → ${p0(VALID)}%`], ["~", `Right label – → ${p0(free[RIGHT])}%`]],
+            metrics: numbers(VALID * 100, free[RIGHT] * 100, 1, 1), detail: CODE[1],
+            state: { focus: ["llm", "sampler", "check"], nodes: { sampler: { badge: "positive", badgeTone: "pred", ...onLabel(VALID) } }, wires: { "l-s": { label: "scores" } },
+              flows: [{ wire: "p-l", packet: "ask", count: 1, period: 2.4 }, { wire: "l-s", packet: "out", count: 3, period: 1.8 }, { wire: "s-c", packet: "out", count: 1, period: 1.8, phase: 0.5 }] } },
+          { name: "Check", title: "Way 1: check after generating",
+            body: ["A validator in your code tests the output before anyone uses it: is it one of the three labels?", "“positive” passes. The router gets a string it knows."],
+            tip: "For JSON the same idea has three checks: it parses, the keys are there, the values are allowed.",
+            changes: [["+", "a check between model and router"]],
+            metrics: numbers(VALID * 100, free[RIGHT] * 100, 1, 1), detail: CODE[2],
+            state: { focus: ["sampler", "check", "app"], nodes: { sampler: { ...onLabel(VALID) }, check: { badge: "✓ a label", badgeTone: "pred" } },
+              flows: [{ wire: "s-c", packet: "out", count: 1, period: 1.8 }, { wire: "c-a", packet: "out", count: 1, period: 1.8, phase: 0.5 }] } },
+          { name: "Bad pick", tag: "problem", title: "Break it: the dice say “The”",
+            body: [`Next request, same prompt. The model starts a sentence: “The”. That is ${p0(free[at("The")])}% of the draws; ${p0(FAIL)}% of all draws are not a label.`, "The validator stops it. Without one, the router crashes or files the ticket under a default."],
+            tip: { label: "Key idea", html: "Sampling is a roll of the dice. A format you only asked for is a format you get most of the time." },
+            changes: [["!", "output “The”: not a label"], ["!", `${p0(FAIL)}% of the requests end here`]],
+            metrics: numbers(VALID * 100, free[RIGHT] * 100, 1, 1, ["valid"]), detail: CODE[3],
+            state: { focus: ["llm", "sampler", "check", "app"], nodes: { sampler: { badge: "The", badgeTone: "loss", ...onLabel(VALID) }, check: { tone: "loss", badge: "✗ no label", badgeTone: "loss" }, app: { badge: "nothing", badgeTone: "loss" } },
+              wires: { "s-c": { tone: "loss" }, "c-a": { cut: true } },
+              flows: [{ wire: "l-s", packet: "out", count: 3, period: 1.8 }, { wire: "s-c", packet: "bad", count: 2, period: 1.8 }] } },
+          { name: "Retry", tag: "fix", title: `Fix 1: ask again, up to ${TRIES} times`,
+            body: ["On a failed check your code sends the prompt again, with the error added. Each try is a new roll.", `After ${TRIES} tries ${p1(VALID_RETRY)}% of the requests have a label. ${p1(1 - VALID_RETRY)}% still have none, and a request now costs ${fmt(CALLS, 2)} calls on average.`],
+            tip: "A format example in the prompt (way 1) raises the odds per try. It cannot make them 100%.",
+            changes: [["+", "a retry path, with the error message"], ["~", `Valid output ${p0(VALID)}% → ${p1(VALID_RETRY)}%`], ["~", `LLM calls 1 → ${fmt(CALLS, 2)}`]],
+            metrics: numbers(VALID_RETRY * 100, RIGHT_RETRY * 100, CALLS, 1), detail: CODE[4],
+            state: { nodes: { sampler: { ...onLabel(VALID) }, check: { badge: `✗ → retry (max ${TRIES})` } }, wires: { retry: { hidden: false, label: "prompt + error" } },
+              flows: [{ wire: "p-l", packet: "ask", count: 2, period: 2 }, { wire: "l-s", packet: "out", count: 3, period: 1.8 }, { wire: "s-c", packet: "bad", count: 1, period: 1.8 }, { wire: "s-c", packet: "out", count: 1, period: 1.8, phase: 0.5 },
+                { wire: "retry", packet: "bad", count: 2, period: 3 }, { wire: "c-a", packet: "out", count: 1, period: 1.8, phase: 0.3 }] } },
+          { name: "Grammar", tag: "fix", title: "Fix 2: forbid every other token",
+            body: ["A grammar sits between the scores and the sampler. Every token that is not a label gets the score −∞, so its probability is 0.", "The dice can only land on a label: 100% valid, in one call. Keep the validator as a cheap safety net."],
+            tip: "<code>response_format={\"type\": \"json_object\"}</code> is the same thing with a JSON grammar.",
+            changes: [["+", "a grammar before the sampler"], ["~", `Valid output ${p1(VALID_RETRY)}% → 100%`], ["~", `LLM calls ${fmt(CALLS, 2)} → 1`], ["-", "retries"]],
+            metrics: numbers(100, G1[RIGHT] * 100, 1, 1), detail: CODE[5],
+            state: { nodes: { grammar: { hidden: false, badge: "the rest: −∞" }, sampler: { badge: "positive", badgeTone: "pred", ...onLabel(1) }, check: { badge: "✓ always", badgeTone: "pred" } },
+              wires: { "l-s": { hidden: true }, "l-g": { label: "scores" }, "g-s": { label: "masked" } },
+              flows: [{ wire: "p-l", packet: "ask", count: 1, period: 2.4 }, { path: ["l-g", "g-s"], packet: "out", count: 3, period: 2.4 }, { path: ["s-c", "c-a"], packet: "out", count: 2, period: 2.4 }] } },
+          { name: "Wrong", tag: "problem", title: "Break it: valid, but wrong",
+            body: [`The grammar fixed the shape, not the content. The three labels keep their ratios: ${p0(G1[RIGHT])}% positive, ${p0(G1[at("negative")])}% negative, ${p0(G1[at("neutral")])}% neutral.`, `So ${p0(1 - G1[RIGHT])}% of the requests file “the deploy went fine” under the wrong label, and every check passes.`],
+            tip: { label: "Key idea", html: "A grammar guarantees the shape. It says nothing about the truth." },
+            changes: [["!", "output “negative”: a valid label, the wrong one"], ["~", `Right label: only ${p0(G1[RIGHT])}%`]],
+            metrics: numbers(100, G1[RIGHT] * 100, 1, 1, ["right"]), detail: CODE[6],
+            state: { nodes: { grammar: { hidden: false }, sampler: { tone: "loss", badge: "negative", badgeTone: "loss", ...onLabel(1) }, check: { badge: "✓ a label", badgeTone: "pred" }, app: { badge: "wrong queue", badgeTone: "loss" } },
+              wires: { "l-s": { hidden: true }, "s-c": { tone: "loss" }, "c-a": { tone: "loss" } },
+              flows: [{ path: ["l-g", "g-s"], packet: "out", count: 3, period: 2.4 }, { path: ["s-c", "c-a"], packet: "bad", count: 2, period: 2.4 }] } },
+          { name: "Low τ", tag: "fix", title: "Fix: turn the temperature down",
+            body: [`At τ = ${TAU_LOW} the best-scoring label takes almost everything: ${p1(G2[RIGHT])}% positive. Greedy decoding (<code>temperature=0</code>) always takes it.`, "Output that code reads should be the most likely answer, not a varied one."],
+            tip: "If the model's best guess is wrong, no setting helps. That needs a better prompt, examples or fine-tuning.",
+            changes: [["~", `τ 1 → ${TAU_LOW}`], ["~", `Right label ${p0(G1[RIGHT])}% → ${p1(G2[RIGHT])}%`]],
+            metrics: numbers(100, G2[RIGHT] * 100, 1, TAU_LOW), detail: CODE[7],
+            state: { nodes: { grammar: { hidden: false }, sampler: { sub: `τ = ${TAU_LOW}`, badge: "positive", badgeTone: "pred", ...onLabel(1) }, check: { badge: "✓ a label", badgeTone: "pred" } },
+              wires: { "l-s": { hidden: true } },
+              flows: [{ wire: "p-l", packet: "ask", count: 1, period: 2.4 }, { path: ["l-g", "g-s"], packet: "out", count: 3, period: 2.4 }, { path: ["s-c", "c-a"], packet: "out", count: 2, period: 2.4 }] } },
+          { name: "Recap", tag: "idea", title: "Shape first, then content",
+            body: ["<b>Check after</b>: works with any model and any API. It costs retries and can still fail.", "<b>Constrain inside</b>: always the right shape, in one call. You need a grammar or a JSON mode.", "<b>Low τ</b>: the same, most likely answer every time."],
+            tip: { label: "Key idea", html: "None of the three makes the answer true. Measure that on a test set (06-01 §7)." },
+            metrics: numbers(100, G2[RIGHT] * 100, 1, TAU_LOW), detail: CODE[8],
+            state: { nodes: { grammar: { hidden: false }, sampler: { sub: `τ = ${TAU_LOW}`, ...onLabel(1) } }, wires: { "l-s": { hidden: true } },
+              flows: [{ wire: "p-l", packet: "ask", count: 1, period: 2.4 }, { path: ["l-g", "g-s"], packet: "out", count: 3, period: 2.4 }, { path: ["s-c", "c-a"], packet: "out", count: 2, period: 2.4 }] } },
+        ],
+      });
+    }
+  }
+
+  AiLab.wireAnimations();
+</script>
+</body>
+</html>

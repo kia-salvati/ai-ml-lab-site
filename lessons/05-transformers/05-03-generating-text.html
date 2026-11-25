@@ -1,0 +1,1759 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>05-03 · Generating text, one token at a time</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Module 05 colors (fixed for the whole module): query pink, key cyan, value lilac */
+    :root { --q: #f778ba; --k: #56d4dd; --v: #d2a8ff; }
+    .c-q { --c: var(--q); } .c-k { --c: var(--k); } .c-v { --c: var(--v); }
+    .s-q { color: var(--q); font-weight: 700; } .s-k { color: var(--k); font-weight: 700; } .s-v { color: var(--v); font-weight: 700; }
+    .calc { font: 14.5px/1.9 var(--mono); color: var(--text-dim); margin: 8px 0; overflow-wrap: anywhere; }
+    .calc b { font-size: 1.1rem; color: var(--text); }
+    .toks.roomy { gap: 6px; margin: 8px 0; }
+    .tok.role-out { box-shadow: 0 0 0 2.5px var(--pred); }
+
+    /* bar rows: name | track | number(s) */
+    .wbars { display: grid; gap: 5px; margin: 10px 0; }
+    .wbars > div { display: grid; grid-template-columns: var(--name, 6.5em) minmax(0, 1fr) var(--numw, 4.2em); gap: 8px; align-items: center; font: 13.5px var(--mono); transition: opacity .2s; }
+    .wbars .track { position: relative; height: 14px; border-radius: 7px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .wbars .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 7px; background: var(--c, var(--pred)); transition: width .15s; }
+    .wbars .track i.ghost { background: var(--neutral); opacity: .45; }
+    .wbars b { text-align: right; color: var(--c, var(--pred)); }
+    .wbars .name { color: var(--text); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .wbars > div.cut { opacity: .42; } .wbars > div.cut b { color: var(--text-dim); font-weight: 400; }
+    .wbars > div.win .name { color: var(--pred); }
+    .wbars small { color: var(--text-dim); }
+
+    /* 1. the loop */
+    .flow .box { min-width: 0; padding: 6px 9px; } .flow .box b { font-size: 13.5px; }
+    .lp-out { min-height: 34px; }
+
+    /* 3. two panes */
+    .runs { display: grid; gap: 6px; min-height: 120px; align-content: start; }
+    .runs .toks { padding: 4px 0; border-top: 1px solid var(--line); }
+    .runs .tok { font-size: 12px; padding: 2px 5px; }
+    .pane-title { font: 700 14px var(--sans); margin: 0 0 4px; }
+
+    /* 4. streams */
+    .streams { display: grid; grid-template-columns: 4.6em repeat(8, minmax(0, 1fr)); gap: 4px; align-items: center; margin: 10px 0; font: 12px var(--mono); color: var(--text-dim); }
+    .streams .lab { text-align: right; padding-right: 4px; }
+    .streams .cell { height: 26px; border-radius: 6px; border: 1.5px solid var(--line); background: var(--bg-sunken); transition: background .25s, border-color .25s, box-shadow .25s; }
+    .streams .cell.done { border-color: color-mix(in srgb, var(--neutral) 70%, var(--line)); background: color-mix(in srgb, var(--neutral) 22%, var(--bg-sunken)); }
+    .streams .cell.hot { border-color: var(--text); background: color-mix(in srgb, var(--text) 80%, var(--bg-sunken)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--text) 35%, transparent); }
+    .streams .slot { display: flex; justify-content: center; min-width: 0; min-height: 26px; }
+    .streams .tok { font-size: 11px; padding: 2px 3px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+    .streams .lab .short { display: none; }
+    span.win { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; border: 2px dashed var(--data); border-radius: 9px; }
+
+    /* 5. KV cache */
+    .kvrow { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 3px; margin: 8px 0; }
+    .kvrow i { display: block; height: 34px; border-radius: 5px; border: 1.5px solid var(--line); background: var(--bg-sunken); font: 700 11px/31px var(--mono); font-style: normal;
+      text-align: center; color: var(--text-dim); transition: background .2s, border-color .2s; }
+    .kvrow i.seen { border-color: var(--neutral); }
+    .kvrow i.stored { border-color: var(--k); background: linear-gradient(90deg, color-mix(in srgb, var(--k) 45%, var(--bg-sunken)) 50%, color-mix(in srgb, var(--v) 45%, var(--bg-sunken)) 50%); color: var(--text); }
+    .kvrow i.hot { border-color: var(--text); background: var(--text); color: #0d1117; }
+    .count { font: 700 1.5rem var(--mono); }
+    .vram { position: relative; display: flex; height: 26px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; margin: 24px 0 6px; }
+    .vram i { display: block; height: 100%; transition: width .2s; }
+    .vram .w { background: var(--param); } .vram .c { background: linear-gradient(90deg, var(--k), var(--v)); } .vram .o { background: var(--neutral); opacity: .5; }
+    .vram-wrap { position: relative; }
+    .vram-mark { position: absolute; top: 17px; bottom: -2px; width: 0; border-left: 2.5px dashed var(--text); transition: left .2s; }
+    /* the label slides from "starts at the mark" (mark at the left edge) to "ends at the mark" (right edge), so it never leaves the bar */
+    .vram-mark span { position: absolute; top: -18px; left: 0; transform: translateX(calc(var(--at, .5) * -100%)); padding: 0 4px; font: 700 11.5px var(--mono); color: var(--text); white-space: nowrap; }
+    .keyline { display: flex; gap: 6px 16px; flex-wrap: wrap; font: 13px var(--mono); color: var(--text-dim); }
+    .keyline b { color: var(--c); }
+    .picks2 { display: flex; gap: 6px 20px; flex-wrap: wrap; align-items: center; }
+
+    /* 5. the generate() scene: the detail box */
+    .arith b { color: var(--text); } .arith .kv { color: var(--k); }   /* .kv = this page's cache color; .bad: shared (style.css, SCENE) */
+    /* 6. Hugging Face code */
+    pre.code { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; margin: 10px 0; }
+    .cm { color: var(--text-dim); } .k-data { color: var(--data); } .k-set { color: var(--neutral); font-weight: 700; }
+    .walk { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); align-items: start; margin: 10px 0; }
+    .codelines { display: grid; gap: 1px; padding: 6px 0; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius); }
+    .codelines button { display: grid; grid-template-columns: 1.4em minmax(0, 1fr); gap: 8px; text-align: left; font: 400 12.5px/1.5 var(--mono); color: var(--text); background: transparent;
+      border: 0; border-left: 3px solid transparent; border-radius: 0; padding: 5px 10px 5px 6px; white-space: pre-wrap; overflow-wrap: anywhere; opacity: .5; }
+    .codelines button > i { font-style: normal; color: var(--text-dim); text-align: right; }
+    .codelines button.past { opacity: .8; }
+    .codelines button.on { opacity: 1; border-left-color: var(--text); background: color-mix(in srgb, var(--text) 10%, transparent); }
+    .codelines .sep { font: 12px var(--mono); color: var(--text-dim); padding: 6px 10px 2px 12px; }
+    .hwpic { display: grid; gap: 6px; }
+    .hp { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; align-items: center; padding: 6px 9px; border: 1.5px solid var(--line); border-radius: 9px;
+      background: var(--bg-sunken); transition: opacity .25s, border-color .25s, box-shadow .25s; }
+    .hp > .hp-lab { grid-column: 1 / -1; font: 700 11.5px var(--mono); color: var(--c, var(--text-dim)); overflow-wrap: anywhere; }
+    .hp > .hp-main { min-width: 0; font-size: 13.5px; }
+    .hp.off { opacity: .28; }
+    .hp.on { border-color: var(--c, var(--text)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--text)) 25%, transparent); }
+    .shape { font: 700 12.5px var(--mono); color: var(--c, var(--text)); white-space: nowrap; padding: 1px 6px; border: 1px dashed var(--c, var(--line)); border-radius: 6px; }
+    .idcol { display: inline-grid; justify-items: center; gap: 2px; }
+    .idcol small { font: 700 10.5px var(--mono); color: var(--data); }
+    .scells { display: grid; grid-template-columns: 4.4em repeat(var(--t), minmax(0, 1fr)); gap: 3px; align-items: center; font: 10.5px var(--mono); color: var(--text-dim); }
+    .scells i { display: block; height: 12px; border-radius: 4px; border: 1.5px solid var(--line); background: var(--bg-sunken); transition: background .3s, border-color .3s; }
+    .scells i.e { border-color: var(--param); background: color-mix(in srgb, var(--param) 45%, var(--bg-sunken)); }
+    .scells i.b { border-color: var(--neutral); background: color-mix(in srgb, var(--neutral) 35%, var(--bg-sunken)); }
+    .scells i.h { border-color: var(--data); background: color-mix(in srgb, var(--data) 50%, var(--bg-sunken)); }
+    .scells i.last { box-shadow: 0 0 0 2px var(--text); }
+    .tree { display: grid; padding: 6px 0; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius); align-content: start; }
+    .tree button, .tree > span { text-align: left; font: 400 12px/1.5 var(--mono); color: var(--text-dim); padding: 2px 8px 2px calc(8px + var(--d) * 1em); overflow-wrap: anywhere; }
+    .tree button { background: transparent; border: 0; border-left: 3px solid transparent; border-radius: 0; }
+    .tree button b { color: var(--c, var(--text)); }
+    .tree button[aria-pressed="true"] { background: color-mix(in srgb, var(--c, var(--text)) 16%, transparent); border-left-color: var(--c, var(--text)); color: var(--text); }
+    .mdl .nd { cursor: pointer; transition: opacity .2s; }
+    .mdl .nd rect, .mdl .nd circle { fill: color-mix(in srgb, var(--c) 14%, var(--bg-sunken)); stroke: var(--c); stroke-width: 2; }
+    .mdl .nd text { fill: var(--text); font: 600 12px var(--sans); pointer-events: none; }
+    .mdl .nd text.sub { fill: var(--text-dim); font: 10px var(--mono); }
+    .mdl .nd.on rect, .mdl .nd.on circle { stroke-width: 3.5; fill: color-mix(in srgb, var(--c) 40%, var(--bg-sunken)); }
+    .mdl.dim .nd:not(.on) { opacity: .4; }
+    .mdl .bus { stroke: var(--data); stroke-width: 3; fill: none; }
+    .mdl .wire { stroke: var(--text-dim); stroke-width: 1.5; fill: none; }
+    .mdl .frame { fill: none; stroke: var(--neutral); stroke-dasharray: 5 4; stroke-width: 1.5; }
+    #tr-info { min-height: 150px; font-size: 14px; }
+    .idrow { display: flex; flex-wrap: wrap; gap: 4px; align-items: start; margin: 8px 0; }
+    .tok-id.new { color: var(--pred); border-color: var(--pred); background: color-mix(in srgb, var(--pred) 14%, transparent); }
+    .cut-mark { align-self: center; color: var(--text); font-size: 18px; padding: 0 2px 14px; }
+    .kvrow.r20 { grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 2px; } .kvrow.r20 i { height: 24px; }
+    /* explainer figures of section 6 */
+    .hfig, .shp { display: grid; gap: 6px; padding: 8px 6px; }
+    .hfig [data-fig], .shp [data-fig] { transition: opacity .15s; }
+    .hfig.ex-dim [data-fig]:not(.ex-glow), .shp.ex-dim [data-fig]:not(.ex-glow) { opacity: .22; }
+    .hf-h { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font: 700 12.5px var(--mono); color: var(--data); }
+    .hf-h small { color: var(--text-dim); font-weight: 400; }
+    .hf-cells { display: inline-flex; gap: 2px; } .hf-cells i { width: 14px; height: 14px; border-radius: 3px; background: var(--data); }
+    .hf-w { font: 700 12.5px var(--mono); color: var(--param); }
+    .hf-sum { font: 12.5px var(--mono); color: var(--text-dim); min-height: 20px; overflow-wrap: anywhere; } .hf-sum b { color: var(--text); }
+    .hfig .wbars b { white-space: nowrap; }
+    .shp-row { display: grid; grid-template-columns: repeat(var(--t), minmax(0, 1fr)); gap: 3px; align-items: end; min-height: 74px; }
+    .shp-row i { display: flex; align-items: center; justify-content: center; height: var(--hgt); border-radius: 5px; border: 1.5px solid var(--c); overflow: hidden;
+      background: color-mix(in srgb, var(--c) 30%, var(--bg-sunken)); font: 700 10.5px var(--mono); font-style: normal; color: var(--text); transition: height .4s, opacity .3s; }
+    .shp-row i.off { opacity: .18; }
+    .shp-axis { font: 12px var(--mono); color: var(--text-dim); text-align: center; }
+    .shp-shape { font: 700 1.3rem var(--mono); text-align: center; }
+    .formula small { font: 600 12px var(--mono); }
+
+    @media (max-width: 760px) { .walk { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 640px) {
+      .codelines button { font-size: 11.5px; } .tree button, .tree > span { font-size: 11px; padding-left: calc(6px + var(--d) * .55em); }
+      .hfig .wbars { --numw: 10.6em !important; } .hfig .wbars b { font-size: 11px; }
+      .wbars > div { --name: 5.2em; gap: 5px; font-size: 12.5px; }
+      .streams { grid-template-columns: 2.6em repeat(8, minmax(0, 1fr)); gap: 2px; font-size: 11.5px; }
+      .streams .lab .long { display: none; } .streams .lab .short { display: inline; }
+      .streams .tok { font-size: 11px; padding: 3px 0; border-width: 0; letter-spacing: -.3px; }
+      .kvrow i { font-size: 10px; }
+    }
+    /* the book's email run */
+    .mail { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: stretch; margin: 8px 0; }
+    .mail .pane { border: 1.5px solid var(--c); border-radius: var(--radius); padding: 8px 10px; background: color-mix(in srgb, var(--c) 8%, transparent); min-width: 0; }
+    .mail .pane small { display: block; font: 700 11.5px var(--mono); color: var(--c); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
+    .mail .pane p { margin: 0; font: 14px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .mail .arrow { align-self: center; color: var(--text-dim); font: 12.5px var(--mono); text-align: center; }
+    .mail .cutoff { color: var(--loss); font-weight: 700; }
+    .mail .typed { border-right: 2px solid var(--pred); }
+    @media (max-width: 640px) { .mail { grid-template-columns: minmax(0, 1fr); } .mail .pane p { font-size: 13px; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="05-01-attention.html">05-01 Attention</a>
+  <a href="05-02-multi-head-attention-and-transformer-block.html">05-02 Transformer block</a>
+  <a href="05-03-generating-text.html">05-03 Generating text</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 05 · Lesson 03 · ~65 min</span>
+  <h1>Generating text, one token at a time</h1>
+  <p class="lede">An LLM never writes a sentence. It predicts <b>one next token</b>, appends it, and runs again. This lesson is that loop:
+    how one token is <b>chosen</b>, when the loop <b>stops</b>, the <b>cache</b> that makes it fast enough to use, and the <b>Hugging Face code</b> that runs it for real.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data: the prompt and generated tokens</span>
+    <span class="chip c-pred">output: logits, probabilities, the chosen token</span>
+    <span class="chip c-param">parameters: the model's weights (in VRAM)</span>
+    <span class="chip c-k">K · cached keys</span>
+    <span class="chip c-v">V · cached values</span>
+    <span class="chip c-neutral">settings you pick (temperature τ, top_k, top_p, max_new_tokens) · a Transformer block · work without the cache</span>
+    <span class="chip c-loss">something is wrong: too slow, cut off, out of memory</span>
+    <span class="chip">white = being computed right now</span>
+    <span class="chip">token chips <span class="toks"><span class="tok">6</span><span class="tok">co</span><span class="tok">lo</span><span class="tok">rs</span><span class="tok">in</span><span class="tok">turn</span></span> as in 04-01</span>
+  </div>
+
+  <!-- ─────────────────────────────── 1. The loop -->
+  <h2 id="loop">1. The loop</h2>
+  <p>One <b>forward pass</b> (<a href="05-02-multi-head-attention-and-transformer-block.html#full-model">05-02</a>) turns the tokens so far into <span class="s-pred">logits</span>: one score for every token in the vocabulary.
+    Softmax turns them into <span class="s-pred">probabilities</span>. Pick one token. Append it. Go again.</p>
+  <div class="card">
+    <div class="flow dimmable" id="lp-flow">
+      <div class="box c-data" data-st="0"><b>tokens so far</b><small>prompt + generated</small></div><span class="arrow" data-st="1">→</span>
+      <div class="box c-neutral" data-st="1"><b>Transformer LLM</b><small>one forward pass</small></div><span class="arrow" data-st="2">→</span>
+      <div class="box c-pred" data-st="2"><b>logits → softmax</b><small>a score per vocab token</small></div><span class="arrow" data-st="3">→</span>
+      <div class="box c-pred" data-st="3"><b>pick one token</b><small>decoding strategy</small></div><span class="arrow" data-st="4">↺</span>
+      <div class="box c-data" data-st="4"><b>append</b><small>it is input now</small></div>
+    </div>
+    <div class="toks roomy lp-out" id="lp-toks"></div>
+    <div class="wbars" id="lp-bars" style="--numw: 9.5em"></div>
+    <div class="btn-row">
+      <button class="primary" id="lp-play">▶ Play</button>
+      <button id="lp-step">Step ▶</button>
+      <button id="lp-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="lp-status"></p>
+    <p class="muted small">Toy: a 13-token vocabulary where the next token depends only on the last one (a bigram table). A real LLM reads the whole context and scores ~50,000 tokens.</p>
+  </div>
+  <h3 id="email">The book's running example: an email</h3>
+  <p>From the outside an LLM is <b>text in, text out</b>. The book's prompt asks Phi-3-mini for an email. The loop above is what runs inside the one call.</p>
+<pre class="code">prompt = "Write an email apologizing to Sarah for the tragic gardening mishap. Explain how it happened."
+output = generator(prompt)                 <span class="cm"># generator = the text-generation pipeline of §6, max_new_tokens=50</span>
+print(output[0]['generated_text'])         <span class="cm"># a list with one dict per prompt → [0], then the text</span></pre>
+  <div class="card">
+    <div class="mail">
+      <div class="pane c-data"><small>text in · the prompt</small><p>Write an email apologizing to Sarah for the tragic gardening mishap. Explain how it happened.</p></div>
+      <span class="arrow">LLM →<br>50 passes</span>
+      <div class="pane c-pred"><small>text out · printed by the book</small><p id="em-out"></p></div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="em-play">▶ Generate</button>
+      <button id="em-reset">↺ Reset</button>
+    </div>
+    <p class="status" id="em-status"></p>
+    <p class="muted small" style="margin-bottom:0">The output text is the book's (ch 3), not re-run here. It arrives piece by piece, one forward pass each. The pieces shown are words, to keep it readable; the real ones are tokens (<a href="#hf-generate">§6</a> has the ids).
+      "Solution 1:" is something this model happened to write first.</p>
+  </div>
+  <ul>
+    <li><b>It stops mid-sentence</b> ("my deep"). Nothing broke: the cap <code>max_new_tokens=50</code> was reached (<a href="#repetition">§3, stop conditions</a>). Raise it and the email continues to its end.</li>
+    <li><b>One token per pass.</b> The model never writes the email "at once". 50 tokens = 50 forward passes.</li>
+  </ul>
+
+  <div class="callout">
+    <strong>Autoregressive = it eats its own output</strong>
+    Each generated token becomes input for the next step. The model itself is a pure function: tokens in → logits out. The <b>loop lives outside the network</b>, in plain code:
+    a <code>while</code> loop around a function call. That is also why APIs can <b>stream</b>: every pass yields one token.
+  </div>
+
+  <!-- ─────────────────────────────── 2. Decoding -->
+  <h2 id="decoding">2. Choosing a single token: the decoding strategy</h2>
+  <p>The model gives a distribution. <b>You</b> decide how to pick from it. These are the knobs on every LLM API.</p>
+  <div class="table-scroll"><table>
+    <tr><th>strategy</th><th>what it does</th><th>parameter</th></tr>
+    <tr><td><b>Greedy decoding</b></td><td>always take the highest-probability token. Same output every run.</td><td><code>do_sample=False</code> (or temperature 0)</td></tr>
+    <tr><td><b>Sampling</b></td><td>roll dice weighted by the probabilities: a 40% token wins 40% of the time.</td><td><code>do_sample=True</code></td></tr>
+    <tr><td><b>Temperature</b></td><td>reshape the distribution first: low = peaky, high = flat.</td><td><code>temperature</code></td></tr>
+    <tr><td><b>top-k</b></td><td>only the k most probable tokens may be picked.</td><td><code>top_k</code></td></tr>
+    <tr><td><b>top-p</b> (nucleus sampling)</td><td>only the smallest group of top tokens whose probabilities add up to p (the nucleus).</td><td><code>top_p</code></td></tr>
+  </table></div>
+
+  <div class="formula wrap">
+    <span class="eq"><span class="s-pred">p<sub>i</sub></span> = softmax(<span class="s-pred">z<sub>i</sub></span> / <span class="s-neutral">τ</span>)</span>
+    <span class="eq">keep = top_k ∩ nucleus(top_p)</span>
+    <span class="eq"><span class="s-pred">p′<sub>i</sub></span> = <span class="frac"><span><span class="s-pred">p<sub>i</sub></span></span><span>Σ<sub>kept</sub> <span class="s-pred">p<sub>j</sub></span></span></span> if kept, else 0</span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">z<sub>i</sub></dt><dd>logit of token i, straight from the LM head. An output, so green.</dd>
+    <dt class="s-neutral">τ</dt><dd><b>temperature</b> (tau), from <a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>. Divides the logits before softmax. A setting, so gray.
+      Written τ here because T is the number of tokens in 05-01 and 05-02.</dd>
+    <dt class="s-pred">p<sub>i</sub></dt><dd>probability of token i after temperature.</dd>
+    <dt>kept</dt><dd>the tokens that survive top_k and top_p. Everything else is cut to 0.</dd>
+    <dt class="s-pred">p′<sub>i</sub></dt><dd>the final probabilities: the kept ones, <b>renormalized</b> so they add up to 1 again. The dice use these.</dd>
+  </dl>
+
+  <div class="card">
+    <p class="calc" style="margin-top:0">prompt: <b>The server is</b> <span class="tok special" id="dc-blank">___</span></p>
+    <div class="btn-row pick" id="dc-pick" style="--pick: var(--neutral)">
+      <button data-dc="greedy">greedy</button>
+      <button data-dc="plain">sampling, τ = 1</button>
+      <button data-dc="cool">τ = 0.5</button>
+      <button data-dc="hot">τ = 1.8</button>
+      <button data-dc="topk">top_k = 3</button>
+      <button data-dc="topp">top_p = 0.9</button>
+    </div>
+    <div class="controls"><div id="dc-t"></div><div id="dc-k"></div><div id="dc-p"></div></div>
+    <div class="wbars" id="dc-bars" style="--numw: 10.5em"></div>
+    <div class="keyline"><span><b class="c-neutral">gray bar</b> = after temperature</span><span><b class="c-pred">green bar</b> = final, renormalized</span></div>
+    <p class="calc" id="dc-read"></p>
+    <div class="btn-row">
+      <button class="primary" id="dc-one">🎲 Sample 1 token</button>
+      <button id="dc-many">▶ Sample 200</button>
+      <button id="dc-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="dc-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>Turn each knob</strong>
+    <ol>
+      <li><b>greedy</b> → Sample 200. "down" 200 times. No dice.</li>
+      <li><b>sampling, τ = 1</b> → Sample 200. "banana" (0.5%) shows up about once. Over a long text, the junk tail gets picked often.</li>
+      <li><b>top_k = 3</b>: always exactly 3 survivors, whether the model is sure or not.</li>
+      <li><b>top_p = 0.9</b>: 6 survivors (0.91 of the mass). Now set <b>τ = 0.5</b> too: the distribution gets peaky and the nucleus shrinks to 4. top_p adapts; top_k can't.</li>
+      <li>Drag <b>top_p</b> down slowly. The tail grays out and the green bars grow: same shape, rescaled to sum to 1.</li>
+    </ol>
+  </div>
+  <p class="muted small">Order used here and in Hugging Face <code>generate</code>: temperature → top_k → top_p → sample. Rule of thumb from the book (ch 6, Table 6-1): low temperature + low top_p for predictable output (its example: email generation); high + high for brainstorming; high τ + low top_p for creative writing; low τ + high top_p for translation. Our own extra examples for low + low: code, facts.</p>
+
+  <!-- ─────────────────────────────── 3. Greedy vs sampling -->
+  <h2 id="repetition">3. Greedy repeats. Sampling varies. Both must stop.</h2>
+  <p>Same toy model, same prompt <span class="tok tk0">the</span>, two strategies.</p>
+  <div class="card">
+    <div class="controls"><div id="gn-t"></div><div id="gn-p"></div><div id="gn-max"></div></div>
+    <div class="pair">
+      <div><p class="pane-title">Greedy <span class="muted small">(do_sample=False)</span></p><div class="runs" id="gn-greedy"></div><p class="status" id="gn-gs"></p></div>
+      <div><p class="pane-title">Sampling <span class="muted small">(do_sample=True)</span></p><div class="runs" id="gn-sample"></div><p class="status" id="gn-ss"></p></div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="gn-run">▶ Generate</button>
+      <button id="gn-reset">↺ Reset</button>
+      <span class="muted small">Each click = one more run of both.</span>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Run it 3 times</strong>
+    <ol>
+      <li><b>Greedy</b>: every run is identical, and it loops: "the pod is down ." forever. After "." the token "the" (0.65) always beats the end token (0.35).</li>
+      <li><b>Sampling</b>: every run differs. Sometimes the end token gets picked and the text stops by itself.</li>
+      <li>Set <b>temperature 2.0</b> and <b>top_p 1.0</b>: more variety, stranger sentences.</li>
+    </ol>
+  </div>
+  <h3>Stop conditions</h3>
+  <div class="grid">
+    <div class="card"><h4><span class="tok special">&lt;|endoftext|&gt;</span> EOS token</h4>
+      <p>A special token in the vocabulary (<a href="../04-tokens-and-embeddings/04-01-tokenization.html">04-01</a>). The model learned to predict it where texts end. When it is picked, the loop breaks. The "natural" stop.</p></div>
+    <div class="card"><h4><code>max_new_tokens</code></h4>
+      <p>A hard cap on loop turns. Your timeout. Hit it and the text is cut mid-sentence, like the book's email that stops after 50 tokens.</p></div>
+  </div>
+  <p class="muted small">Also a stop: the context is full (next section). Greedy loops like the one above are why chat models are rarely run fully greedy on long outputs.</p>
+
+  <!-- ─────────────────────────────── 4. Prefill, decode, context -->
+  <h2 id="parallel">4. The prompt runs in parallel. New tokens come one by one.</h2>
+  <p>Every token gets its own <b>stream</b> through the stack of blocks. Streams of the prompt are computed <b>at the same time</b> (one big matrix multiply: a GPU's favorite job).
+    Generated tokens can't be: token 6 doesn't exist until token 5 is picked.</p>
+  <div class="card">
+    <div class="streams" id="pf-grid"></div>
+    <div class="btn-row">
+      <button class="primary" id="pf-play">▶ Play</button>
+      <button id="pf-step">Step ▶</button>
+      <button id="pf-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="pf-status"></p>
+  </div>
+  <ul>
+    <li><b>Prefill</b>: the whole prompt, one forward pass, all streams in parallel. Its cost shows up as "time to first token".</li>
+    <li><b>Decode</b>: one new token per forward pass. Its speed is "tokens per second".</li>
+    <li>Only the <b>last</b> stream's output goes to the LM head. The other streams still matter: the last one attends to them.</li>
+  </ul>
+
+  <h3>Context size: a sliding limit</h3>
+  <p>A model has a fixed number of streams: its <b>context size</b> (context length, context window). A 4K model sees at most 4,096 tokens: prompt <b>plus</b> everything generated so far.</p>
+  <div class="card">
+    <div class="controls"><div id="cx-c"></div><div id="cx-t"></div></div>
+    <div class="toks roomy" id="cx-view"></div>
+    <div class="btn-row">
+      <button class="primary" id="cx-play">▶ Play</button>
+      <button id="cx-reset">↺ Reset</button>
+    </div>
+    <p class="status" id="cx-status"></p>
+  </div>
+  <p class="muted small">Dev analogy: a fixed-size ring buffer. What to do when it is full is the app's job: stop, drop the oldest tokens, or summarize them. The model simply can't see what fell out.</p>
+
+  <!-- ─────────────────────────────── 5. KV cache -->
+  <h2 id="kv-cache">5. The KV cache</h2>
+  <p>Naive loop: every step re-runs the forward pass over <b>all</b> tokens so far. But an old token's <span class="s-k">keys</span> and <span class="s-v">values</span> never change: with the causal mask, it can't see the tokens after it.
+    So compute them once and <b>cache</b> them. Each new step only computes the newest stream.</p>
+  <div class="card">
+    <div class="pair">
+      <div>
+        <p class="pane-title">No cache <span class="muted small">(use_cache=False)</span></p>
+        <div class="kvrow" id="kv-a"></div>
+        <p class="readout">K/V computed: <b class="count s-neutral" id="kv-na">0</b> <span class="muted" id="kv-ta"></span></p>
+      </div>
+      <div>
+        <p class="pane-title">KV cache <span class="muted small">(use_cache=True, the default)</span></p>
+        <div class="kvrow" id="kv-b"></div>
+        <p class="readout">K/V computed: <b class="count s-pred" id="kv-nb">0</b> <span class="muted" id="kv-tb"></span></p>
+      </div>
+    </div>
+    <div class="keyline"><span><b style="color:var(--text)">white</b> = computed in this step</span><span><b class="c-k">cyan</b> | <b class="c-v">lilac</b> = K and V sitting in the cache</span><span>cells 1-4 = prompt, 5-12 = generated</span></div>
+    <div class="btn-row">
+      <button class="primary" id="kv-play">▶ Play</button>
+      <button id="kv-step">Step ▶</button>
+      <button id="kv-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="kv-status"></p>
+  </div>
+  <div class="callout">
+    <strong>Dev analogy: memoization (or a CDN cache)</strong>
+    Same input → same output, so store it. <code>@lru_cache</code> on "K and V of token 7 in layer 3". The cache never needs invalidating as long as the earlier tokens stay the same: the past of a causal model never changes.
+    You trade <b>memory</b> for <b>time</b>, as always.
+  </div>
+
+  <h3>Count the work</h3>
+  <div class="formula wrap">
+    <span class="eq">no cache: <span class="s-neutral">P + (P+1) + … + (P+n−1)</span></span>
+    <span class="eq cont">= <span class="s-neutral">n·P + n(n−1)/2</span></span>
+    <span class="eq">cache: <span class="s-pred">P + n − 1</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">P</dt><dd>prompt tokens.</dd>
+    <dt class="s-neutral">n</dt><dd>new tokens to generate.</dd>
+    <dt>unit</dt><dd>one token stream through all blocks (its K and V in every layer).</dd>
+  </dl>
+  <div class="card">
+    <div class="controls"><div id="kc-p"></div><div id="kc-n"></div></div>
+    <div class="wbars" id="kc-bars" style="--name: 5.5em; --numw: 7.5em"></div>
+    <p class="calc" id="kc-read"></p>
+    <div class="btn-row"><button id="kc-reset">↺ Reset</button></div>
+  </div>
+  <p class="muted small">n² vs n. The book times it on a T4 GPU: 100 tokens take 21.8 s without the cache and 4.5 s with it. (Less than the token count suggests: every step has fixed overhead, and the new token still attends over all cached keys.)</p>
+
+  <h3>What the cache costs: memory</h3>
+  <div class="formula wrap">
+    <span class="eq">bytes per token</span>
+    <span class="eq cont">= <span class="s-neutral">2</span> × <span class="s-neutral">N</span> × <span class="s-k">n<sub>kv</sub></span> × <span class="s-neutral">d<sub>head</sub></span></span>
+    <span class="eq cont">× <span class="s-neutral">bytes per number</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">2</dt><dd>one <span class="s-k">K</span> and one <span class="s-v">V</span>.</dd>
+    <dt class="s-neutral">N</dt><dd>layers. Every block has its own attention, so its own K and V.</dd>
+    <dt class="s-k">n<sub>kv</sub></dt><dd>K/V heads per layer. Multi-head: n<sub>kv</sub> = h, so n<sub>kv</sub> × d<sub>head</sub> = d_model. <a href="05-02-multi-head-attention-and-transformer-block.html#gqa">Grouped-query attention</a>: fewer.</dd>
+    <dt class="s-neutral">bytes</dt><dd>2 for 16-bit floats (the usual on a GPU), 4 for 32-bit.</dd>
+  </dl>
+  <div class="card">
+    <div class="btn-row pick" id="km-pick" style="--pick: var(--k)">
+      <button data-km="gpt2">GPT-2 small</button>
+      <button data-km="phi3">Phi-3 mini</button>
+      <button data-km="llama2">Llama-2 7B</button>
+      <button data-km="llama3">Llama-3 8B (GQA)</button>
+      <button id="km-reset">↺ Reset</button>
+    </div>
+    <div class="controls"><div id="km-n"></div><div id="km-kv"></div><div id="km-dh"></div><div id="km-t"></div></div>
+    <div class="picks2">
+      <span class="btn-row pick" id="km-wb" style="--pick: var(--param)"><span class="muted small">weights:</span>
+        <button data-wb="16">16-bit</button><button data-wb="8">8-bit</button><button data-wb="4">4-bit</button></span>
+      <span class="btn-row pick" id="km-cb" style="--pick: var(--k)"><span class="muted small">cache:</span>
+        <button data-cb="2">16-bit</button><button data-cb="4">32-bit</button></span>
+    </div>
+    <p class="calc" id="km-read"></p>
+    <div class="vram-wrap" style="padding-top:1px">
+      <div class="vram"><i class="w" id="km-bw"></i><i class="c" id="km-bc"></i><i class="o" id="km-bo"></i></div>
+      <div class="vram-mark" id="km-mark"><span>9.6 GB usable · 10 GB card</span></div>
+    </div>
+    <div class="keyline"><span><b class="c-param">orange</b> = model weights</span><span><b class="c-k">cyan→lilac</b> = KV cache</span><span><b class="c-neutral">gray</b> = ~0.8 GB working memory</span></div>
+    <p class="status" id="km-status"></p>
+    <p class="muted small">Approximate, for one conversation (batch size 1). Real numbers vary with the runtime, quantization format and batch size. The dashed line is the usable 9.6 GB, not the 10 GB on the box: the driver keeps ~0.4 GB (<a href="../09-mlops/09-01-gpus-memory-and-throughput.html#vram">09-01 §4</a>). 1 GB = 1024³ bytes here.</p>
+  </div>
+  <div class="tryit">
+    <strong>Will it fit on an RTX 3080 (10 GB, ~9.6 GB usable), this course's reference GPU?</strong>
+    <ol>
+      <li><b>Llama-2 7B</b>, 16-bit weights: ≈ 12.6 GB. Doesn't fit before a single token is cached. Switch to <b>4-bit</b>: fits.</li>
+      <li>Its cache: 0.5 MB per token. A full 4,096-token context = 2 GB. The cache is not small change.</li>
+      <li><b>Llama-3 8B (GQA)</b>: 8 K/V heads instead of 32 → 4× less cache per token, with a context twice as long.</li>
+      <li><b>Phi-3 mini</b> at 16-bit: weights 7.1 GB + 1.5 GB cache at 4K. Fits, with little to spare.</li>
+    </ol>
+  </div>
+
+  <h3 id="one-call">All of it at once: one <code>generate</code> call on your GPU</h3>
+  <p>Sections 4 and 5 as one system: the prompt goes in <b>once</b>, new tokens come out <b>one by one</b>, and the <span class="s-k">KV cache</span> grows next to the weights.
+    Step through it. Then break it twice.</p>
+  <div class="card">
+    <div id="run-scene"></div>
+    <p class="muted small" id="run-note" style="margin-bottom:0"></p>
+  </div>
+
+  <!-- ─────────────────────────────── 6. Hugging Face code -->
+  <h2 id="hf-code">6. The loop in Hugging Face code</h2>
+  <p>Sections 1–5 were pictures. Here are the <b>real objects</b>. The book's first program (<a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#choose">04-04 §11</a>) hid the loop inside one <code>pipeline</code> call. Now we open it.</p>
+  <div class="callout warn">
+    <strong>Substitution</strong>
+    The book runs <b>Phi-3-mini</b> (3.8 B parameters, ≈ 7 GB download). The lab runs <b>Qwen2.5-0.5B-Instruct</b> (0.5 B, ≈ 954 MB) because of disk space.
+    Same code, same mechanics, different sizes. Every picture below has both: <b>the book's numbers</b> and <b>ours</b>.
+  </div>
+
+  <h3 id="hf-walk">Eight lines, one token</h3>
+  <p>The book's ch 3 example: <span class="s-data">"The capital of France is"</span> → <span class="s-pred">Paris</span>. Each line lights its part of the loop from <a href="#loop">section 1</a>.</p>
+  <div class="card">
+    <div class="btn-row pick" id="hw-model" style="--pick: var(--neutral)">
+      <span class="muted small">numbers for:</span>
+      <button data-hw="book">the book · Phi-3-mini</button>
+      <button data-hw="ours">this course · Qwen2.5-0.5B</button>
+    </div>
+    <div class="flow dimmable" id="hw-flow">
+      <div class="box c-data" data-st="0"><b>tokens so far</b><small>prompt + generated</small></div><span class="arrow" data-st="1">→</span>
+      <div class="box c-neutral" data-st="1"><b>Transformer LLM</b><small>one forward pass</small></div><span class="arrow" data-st="2">→</span>
+      <div class="box c-pred" data-st="2"><b>logits</b><small>a score per vocab token</small></div><span class="arrow" data-st="3">→</span>
+      <div class="box c-pred" data-st="3"><b>pick one token</b><small>decoding strategy</small></div><span class="arrow" data-st="4">↺</span>
+      <div class="box c-data" data-st="4"><b>append</b><small>it is input now</small></div>
+    </div>
+    <div class="walk">
+      <div class="codelines" id="hw-code"></div>
+      <div class="hwpic" id="hw-pic"></div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="hw-play">▶ Play</button>
+      <button id="hw-step">Step ▶</button>
+      <button id="hw-back">◀ Back</button>
+      <button id="hw-reset">↺ Reset</button>
+      <span class="stepper-count" id="hw-count"></span>
+    </div>
+    <p class="status muted" id="hw-status"></p>
+    <p class="muted small" id="hw-seen"></p>
+    <p class="muted small">Token ids: <code>&lt;s&gt;</code> = 1 is from the book (ch 2). The other ids and the bar heights are <b>illustrative</b>; the lab prints the real ones. You can also click a code line.</p>
+  </div>
+  <ul>
+    <li><b>Lines 1–2</b> run once. <b>Lines 5–8</b> are one turn of the loop. <code>model.generate()</code> repeats them and appends each new id to <code>input_ids</code>.</li>
+    <li><b>No softmax needed for greedy</b>: the biggest logit is also the biggest probability. Softmax only matters when you sample.</li>
+    <li><code>return_tensors="pt"</code> = give back a <b>P</b>y<b>T</b>orch tensor, not a Python list. <code>.to("cuda")</code> = copy it to the GPU, where the weights are (<a href="../03-neural-networks/03-05-training-loop-in-pytorch.html">03-05</a>).</li>
+  </ul>
+
+  <h3 id="hf-load">Loading: what each argument does</h3>
+  <p>The annotated call is in <a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#choose">04-04 §11</a>. Here is what happens behind each argument.</p>
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr))">
+    <div class="card"><h4><code>Auto…from_pretrained(repo)</code></h4>
+      <p>A <b>factory</b>. It reads the repo's <code>config.json</code>, picks the right class (<code>Phi3ForCausalLM</code>, <code>Qwen2ForCausalLM</code>) and fills it with the saved weights.
+        First call downloads into <code>~/.cache/huggingface</code>; later calls read the cache. Like <code>docker pull</code>.</p>
+      <p class="muted small"><code>AutoTokenizer</code> does the same for the vocabulary and rules (a few MB). <b>CausalLM</b> = next-token model.</p></div>
+    <div class="card"><h4><code class="k-set">device_map="cuda"</code></h4>
+      <p><b>Where</b> the weights live. <code>"cuda"</code> = your NVIDIA GPU's VRAM. <code>"cpu"</code> = RAM (slow). <code>"auto"</code> = fill the GPU, spill the rest to RAM.</p>
+      <p class="muted small">Inputs must sit on the same device, hence <code>input_ids.to("cuda")</code>. Otherwise: "Expected all tensors to be on the same device".</p></div>
+    <div class="card"><h4><code class="k-set">torch_dtype="auto"</code></h4>
+      <p><b>How many bytes</b> per weight. <code>"auto"</code> = keep the type the weights were saved in: 16-bit floats for Phi-3 and Qwen. Forcing <code>torch.float32</code> doubles the VRAM.</p>
+      <p class="muted small">Our transformers 5.23 calls it <code>dtype</code>; <code>torch_dtype</code> still works, with a warning. The lab uses <code>dtype</code>.</p></div>
+    <div class="card"><h4><code class="k-set">trust_remote_code=True</code></h4>
+      <p>Lets <b>Python code from the repo</b> run on your machine. In 2024 the Phi-3 class shipped inside its repo, so the book needed it.</p>
+      <p class="muted small">Dev analogy: <code>curl … | bash</code>. Only for repos you trust. Today Phi-3 and Qwen2 are built into transformers: leave it out.</p></div>
+  </div>
+  <div class="formula wrap" id="hf-mem-formula">
+    <span class="eq"><span class="s-param" data-sym="mem">weights in VRAM</span></span>
+    <span class="eq cont">= <span class="s-param" data-sym="n">parameters</span> × <span class="s-neutral" data-sym="bytes">bytes per number</span></span>
+  </div>
+  <div class="card">
+    <div class="picks2">
+      <span class="btn-row pick" id="wm-model" style="--pick: var(--param)"><span class="muted small">model:</span>
+        <button data-wm="book">Phi-3-mini (book)</button><button data-wm="ours">Qwen2.5-0.5B (ours)</button></span>
+      <span class="btn-row pick" id="wm-dtype" style="--pick: var(--neutral)"><span class="muted small">torch_dtype:</span>
+        <button data-wd="2">"auto" → 16-bit</button><button data-wd="4">torch.float32</button></span>
+    </div>
+    <p class="calc" id="wm-read"></p>
+    <div class="vram-wrap" style="padding-top:1px">
+      <div class="vram"><i class="w" id="wm-bar"></i></div>
+      <div class="vram-mark" id="wm-mark"><span>9.6 GB usable · 10 GB card</span></div>
+    </div>
+    <p class="status" id="wm-status"></p>
+    <p class="muted small">Weights only. The KV cache and working memory come on top: the full calculator is in <a href="#kv-cache">section 5</a>. 1 GB = 1024³ bytes.</p>
+  </div>
+
+  <h3 id="hf-tree"><code>print(model)</code>: the module tree</h3>
+  <p>A PyTorch model is a tree of modules. <code>print(model)</code> shows it. <b>Click a line</b>: its box lights up in the 05-02 picture.</p>
+  <div class="card">
+    <div class="btn-row pick" id="tr-model" style="--pick: var(--neutral)">
+      <button data-tr="book">the book's printout · Phi-3-mini</button>
+      <button data-tr="ours">ours · Qwen2.5-0.5B</button>
+    </div>
+    <div class="two-col">
+      <div class="tree" id="tr-tree"></div>
+      <div>
+        <div class="stage" style="margin-top:0">
+          <svg class="mdl" id="tr-svg" viewBox="0 0 300 500" role="img" aria-label="The model as a stack: embed_tokens, N blocks with norm, attention, norm, MLP, final norm, lm_head">
+            <text x="60" y="14" text-anchor="middle" style="fill:var(--data)">input_ids</text>
+            <path class="bus" d="M60,20 V28 M60,62 V384 M60,414 V428"/>
+            <path class="wire" d="M60,110 H130 M200,124 V136 M200,180 V200 H72 M60,240 H130 M200,254 V266 M200,310 V330 H72"/>
+            <rect class="frame" x="10" y="78" width="280" height="282" rx="10"/>
+            <text id="tr-times" x="284" y="92" text-anchor="end"></text>
+            <g class="nd c-param" data-node="embed"><rect x="20" y="28" width="260" height="34" rx="8"/><text x="150" y="44" text-anchor="middle">embed_tokens</text><text class="sub" id="tr-s-embed" x="150" y="57" text-anchor="middle"></text></g>
+            <g class="nd c-neutral" data-node="n1"><rect x="130" y="96" width="150" height="28" rx="8"/><text x="205" y="114" text-anchor="middle">input_layernorm</text></g>
+            <g class="nd c-q" data-node="attn"><rect x="110" y="136" width="170" height="44" rx="8"/><text x="195" y="154" text-anchor="middle">self_attn</text><text class="sub" id="tr-s-attn" x="195" y="170" text-anchor="middle"></text></g>
+            <g class="nd c-data" data-node="add1"><circle cx="60" cy="200" r="11"/><text x="60" y="205" text-anchor="middle">+</text></g>
+            <g class="nd c-neutral" data-node="n2"><rect x="130" y="226" width="150" height="28" rx="8"/><text x="205" y="244" text-anchor="middle" style="font-size:10.5px">post_attention_layernorm</text></g>
+            <g class="nd c-param" data-node="mlp"><rect x="110" y="266" width="170" height="44" rx="8"/><text x="195" y="284" text-anchor="middle">mlp</text><text class="sub" id="tr-s-mlp" x="195" y="300" text-anchor="middle"></text></g>
+            <g class="nd c-data" data-node="add2"><circle cx="60" cy="330" r="11"/><text x="60" y="335" text-anchor="middle">+</text></g>
+            <g class="nd c-neutral" data-node="nf"><rect x="20" y="384" width="260" height="30" rx="8"/><text x="150" y="403" text-anchor="middle">norm</text></g>
+            <g class="nd c-param" data-node="head"><rect x="20" y="428" width="260" height="34" rx="8"/><text x="150" y="444" text-anchor="middle">lm_head</text><text class="sub" id="tr-s-head" x="150" y="457" text-anchor="middle"></text></g>
+            <path class="bus" d="M60,462 V474" style="stroke:var(--pred)"/>
+            <text x="60" y="490" text-anchor="middle" style="fill:var(--pred)">logits</text>
+          </svg>
+        </div>
+        <div class="stepper-panel" id="tr-info"></div>
+      </div>
+    </div>
+    <p class="muted small">Colors as in <a href="05-02-multi-head-attention-and-transformer-block.html#block">05-02 §4</a>: blue line = residual stream, pink = attention, orange = weights, gray = norm.
+      Phi-3 tree: copied from the book. Qwen tree: printed by our transformers 5.23 from the model's config (no weights needed); the lab prints it from the real model.</p>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>what differs</th><th>Phi-3-mini (book)</th><th>Qwen2.5-0.5B (ours)</th></tr>
+    <tr><td>blocks <code>N</code></td><td>32</td><td>24</td></tr>
+    <tr><td><code>d_model</code> · vocabulary</td><td>3,072 · 32,064</td><td>896 · 151,936</td></tr>
+    <tr><td>q, k, v matrices</td><td>one fused <code>qkv_proj</code>: 3,072 → 9,216 (3 × 3,072). 32 heads × 96.</td>
+      <td>three layers. <code>q_proj</code> 896 → 896 (14 heads × 64). <code>k_proj</code>, <code>v_proj</code> 896 → <b class="s-k">128</b> (2 K/V heads × 64): <a href="05-02-multi-head-attention-and-transformer-block.html#gqa">GQA</a></td></tr>
+    <tr><td>MLP</td><td>fused <code>gate_up_proj</code> → 16,384 (2 × 8,192), <code>down_proj</code></td><td><code>gate_proj</code> + <code>up_proj</code> → 4,864 each, <code>down_proj</code></td></tr>
+    <tr><td><code>lm_head</code></td><td>its own matrix (98.5 M weights)</td><td><b>tied</b>: the same matrix as <code>embed_tokens</code>, counted once</td></tr>
+    <tr><td>KV cache per token (16-bit)</td><td>2 × 32 × 32 × 96 × 2 = 393,216 bytes</td><td>2 × 24 × 2 × 64 × 2 = 12,288 bytes (32× less)</td></tr>
+    <tr><td>parameters</td><td>3,821,079,552</td><td>494,032,768</td></tr>
+  </table></div>
+
+  <h3 id="hf-head">The LM head: one vector in, one score per token out</h3>
+  <p>After the last block, each token has a <span class="s-data">hidden state</span>: a vector of <code>d_model</code> numbers. The LM head is <b>one Linear layer</b> that turns the <b>last</b> token's vector into <span class="s-pred">logits</span>: one score per vocabulary token.</p>
+  <div class="formula wrap" id="hf-head-formula">
+    <span class="eq"><span class="s-pred" data-sym="z">z</span> = <span class="s-param" data-sym="W">W<sub>head</sub></span> · <span class="s-data" data-sym="h">h<sub>last</sub></span></span>
+    <span class="eq"><span class="s-pred" data-sym="p">p<sub>i</sub></span> = <span class="frac"><span data-sym="exp"><i>e</i><sup><span class="s-pred">z<sub>i</sub></span></sup></span><span data-sym="sum">Σ<sub>j</sub> <i>e</i><sup><span class="s-pred">z<sub>j</sub></span></sup></span></span></span>
+    <span class="eq"><span class="s-pred" data-sym="win">next = argmax<sub>i</sub> z<sub>i</sub></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">h<sub>last</sub></dt><dd>hidden state of the last position: <code>model_output[0][0, -1]</code>. 3,072 numbers (ours: 896).</dd>
+    <dt class="s-param">W<sub>head</sub></dt><dd>the <code>lm_head</code> weights: V rows × d_model columns. Row i = "what a context that wants token i looks like".</dd>
+    <dt class="s-pred">z</dt><dd>the logits: V scores. z<sub>i</sub> = row i · h<sub>last</sub>, a dot product (<a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>).</dd>
+    <dt class="s-pred">p<sub>i</sub></dt><dd>softmax (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>): scores → probabilities that add up to 1. With temperature: divide z by τ first (<a href="#decoding">section 2</a>).</dd>
+    <dt class="s-pred">argmax</dt><dd>the index of the biggest score. That index <b>is</b> the token id. <code>tokenizer.decode</code> turns it into text.</dd>
+  </dl>
+  <p class="muted small"><b>Other heads.</b> The LM head is one of several heads you can put on the same stack of blocks: a <b>sequence classification head</b> gives one label for the whole text (<a href="../06-using-llms/06-01-text-classification.html">06-01</a>);
+    a <b>token classification head</b> gives one label per token (for example: which tokens are names).</p>
+
+  <h3 id="hf-shapes">Shapes at every step</h3>
+  <p>Every tensor carries its shape. Read it as <b>[batch, tokens, numbers per token]</b>. Debugging LLM code is mostly checking these.</p>
+  <div class="formula wrap" id="hf-shape-formula">
+    <span class="eq"><span class="s-data" data-sym="ids">[<span data-sym="B">B</span>, <span data-sym="T">T</span>]</span> <small class="s-neutral">embed + N blocks</small> →</span>
+    <span class="eq"><span class="s-data" data-sym="hid">[B, T, <span data-sym="d">d<sub>model</sub></span>]</span> <small class="s-neutral">lm_head</small> →</span>
+    <span class="eq"><span class="s-pred" data-sym="log">[B, T, <span data-sym="V">V</span>]</span> <small class="s-neutral">[0, −1]</small> →</span>
+    <span class="eq"><span class="s-pred" data-sym="last">[V]</span></span>
+  </div>
+  <div class="table-scroll"><table class="nums">
+    <tr><th>code</th><th>what it is</th><th class="r">the book · Phi-3-mini</th><th class="r">ours · Qwen2.5-0.5B</th></tr>
+    <tr><td><code>input_ids.shape</code></td><td>token ids</td><td class="r s-data">[1, 6]</td><td class="r s-data">[1, 5]</td></tr>
+    <tr><td><code>model_output[0].shape</code></td><td>hidden states after the last block</td><td class="r s-data">[1, 6, 3072]</td><td class="r s-data">[1, 5, 896]</td></tr>
+    <tr><td><code>lm_head_output.shape</code></td><td>logits for every position</td><td class="r s-pred">[1, 6, 32064]</td><td class="r s-pred">[1, 5, 151936]</td></tr>
+    <tr><td><code>lm_head_output[0, -1].shape</code></td><td>logits of the last position</td><td class="r s-pred">[32064]</td><td class="r s-pred">[151936]</td></tr>
+    <tr><td><code>….argmax(-1)</code></td><td>one token id</td><td class="r s-pred">[ ] (a single number)</td><td class="r s-pred">[ ]</td></tr>
+  </table></div>
+  <p class="muted small">Book numbers: printed in ch 3. Why 6 tokens for 5 words? Phi-3's tokenizer adds <code>&lt;s&gt;</code> (begin of text) in front. Qwen's adds nothing, so we expect 5; the lab prints the real shape.
+    <code>[0, -1]</code> = batch item 0, last position. Python's −1 = "the last one".</p>
+
+  <h3 id="hf-generate"><code>generate</code> and <code>pipeline</code>: the loop, wrapped</h3>
+  <p><code>model.generate</code> is the <code>while</code> loop from section 1. <b>Ids in, ids out.</b> The output is the prompt <b>plus</b> the new tokens.</p>
+<pre class="code">prompt = <span class="k-data">"Write an email apologizing to Sarah for the tragic gardening mishap. Explain how it happened.&lt;|assistant|&gt;"</span>   <span class="cm"># the book's ch 2 prompt</span>
+input_ids = tokenizer(prompt, return_tensors=<span class="k-data">"pt"</span>).input_ids.to(<span class="k-data">"cuda"</span>)
+out = model.generate(input_ids=input_ids, <span class="k-set">max_new_tokens</span>=20)    <span class="cm"># shape [1, prompt + new] = [1, 25 + 20]. The book names it generation_output</span>
+tokenizer.decode(out[0])                                         <span class="cm"># all of it: the prompt comes back too</span>
+tokenizer.decode(out[0, input_ids.shape[1]:])                    <span class="cm"># only the new tokens (what the labs do)</span></pre>
+  <div class="card">
+    <p class="pane-title">The book's run (ch 2): <code>generation_output[0]</code></p>
+    <div class="idrow" id="go-ids"></div>
+    <div class="keyline"><span><b class="c-data">blue</b> = the prompt's ids, echoed back</span><span><b class="c-pred">green</b> = new ids from the loop</span><span>slice at <code>input_ids.shape[1]</code></span></div>
+    <p class="muted small">All 45 ids are the book's printout: 25 prompt ids (1 = <code>&lt;s&gt;</code>, 32001 = <code>&lt;|assistant|&gt;</code>) + 20 new ones.
+      3323 = "Sub", 622 = "ject", 29901 = ":". <code>decode(3323)</code> → Sub, <code>decode(622)</code> → ject, <code>decode([3323, 622])</code> → Subject: one id or a list.
+      Pieces under the other green ids: the book names the first three; 363, 278, 292, 728, 481 repeat pieces of the prompt; the rest are read off the output text. The prompt's 25 pieces: <a href="../04-tokens-and-embeddings/04-01-tokenization.html#real-run">04-01 §5</a>.</p>
+    <p class="pane-title" style="margin-top:10px"><code>print(tokenizer.decode(generation_output[0]))</code> prints:</p>
+    <div class="mail" style="grid-template-columns:minmax(0,1fr)">
+      <div class="pane c-neutral"><p><span class="s-data">&lt;s&gt; Write an email apologizing to Sarah for the tragic gardening mishap. Explain how it happened.&lt;|assistant|&gt;</span> <b class="s-pred">Subject: My Sincere Apologies for the Gardening Mishap
+
+Dear</b></p></div>
+    </div>
+    <p class="muted small" style="margin-bottom:0"><b class="s-data">Blue</b> = the prompt, echoed. <b class="s-pred">Green</b> = the 20 new tokens (the book prints them in bold). It stops after "Dear": the cap of 20 was reached.
+      The model never saw the text. It got <code>input_ids</code>, and gave ids back. <code>&lt;|assistant|&gt;</code> at the end of the prompt is Phi-3's "your turn" mark (chat templates: <a href="../06-using-llms/06-03-prompt-engineering.html">06-03</a>).</p>
+  </div>
+  <p><code>pipeline("text-generation")</code> wraps four steps into one call:</p>
+  <div class="flow">
+    <div class="box c-data"><b>messages</b><small>chat template (<a href="../06-using-llms/06-03-prompt-engineering.html">06-03</a>)</small></div><span class="arrow">→</span>
+    <div class="box c-data"><b>tokenizer</b><small>text → ids</small></div><span class="arrow">→</span>
+    <div class="box c-neutral"><b>model.generate</b><small>the loop</small></div><span class="arrow">→</span>
+    <div class="box c-neutral"><b>cut the prompt</b><small>return_full_text=False</small></div><span class="arrow">→</span>
+    <div class="box c-pred"><b>decode</b><small>ids → text</small></div>
+  </div>
+  <p>Both take the same generation arguments. <b>Build a call</b>, then try the same settings in the section 2 playground.</p>
+  <div class="card">
+    <div class="picks2">
+      <span class="btn-row pick" id="gb-api" style="--pick: var(--neutral)"><span class="muted small">call:</span>
+        <button data-api="pipe">pipeline</button><button data-api="gen">model.generate</button></span>
+      <span class="btn-row pick" id="gb-sample" style="--pick: var(--neutral)"><span class="muted small">do_sample:</span>
+        <button data-ds="0">False</button><button data-ds="1">True</button></span>
+      <span class="btn-row pick" id="gb-full" style="--pick: var(--neutral)"><span class="muted small">return_full_text:</span>
+        <button data-rf="0">False</button><button data-rf="1">True</button></span>
+    </div>
+    <div class="controls"><div id="gb-t"></div><div id="gb-p"></div><div id="gb-k"></div><div id="gb-max"></div></div>
+    <pre class="code" id="gb-code"></pre>
+    <p class="calc" id="gb-out"></p>
+    <p class="status" id="gb-status"></p>
+    <div class="btn-row">
+      <button class="primary" id="gb-try">▲ Try these in the section 2 playground</button>
+      <button id="gb-reset">↺ Reset</button>
+    </div>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>argument</th><th>what it does</th><th>seen in</th></tr>
+    <tr><td><code>max_new_tokens</code></td><td>cap on loop turns. The prompt does not count.</td><td><a href="#repetition">§3 Stop conditions</a></td></tr>
+    <tr><td><code>do_sample</code></td><td><code>False</code> = greedy (argmax). <code>True</code> = roll the dice.</td><td><a href="#decoding">§2 playground</a>: greedy / sampling</td></tr>
+    <tr><td><code>temperature</code> (τ)</td><td>divide the logits by τ before softmax. Needs <code>do_sample=True</code>.</td><td><a href="#decoding">§2 playground</a>: τ slider</td></tr>
+    <tr><td><code>top_p</code></td><td>keep the smallest top group with mass ≥ p. 1 = all tokens.</td><td><a href="#decoding">§2 playground</a>: top_p slider</td></tr>
+    <tr><td><code>top_k</code></td><td>keep exactly k tokens. The book's example: 100.</td><td><a href="#decoding">§2 playground</a>: top_k slider</td></tr>
+    <tr><td><code>return_full_text</code></td><td><b>pipeline only.</b> <code>False</code> = give back only the new text. <code>generate</code> always returns prompt + new ids.</td><td>the id row above</td></tr>
+    <tr><td><code>use_cache</code></td><td>KV cache on (default) or off.</td><td><a href="#kv-cache">§5</a>, and below</td></tr>
+  </table></div>
+  <p class="muted small">Book examples (ch 6): <code>pipe(messages, do_sample=True, temperature=1)</code> and <code>pipe(messages, do_sample=True, top_p=1)</code>: a new joke on every run.
+    Unset arguments come from the repo's <code>generation_config.json</code>, so a model can ship with sampling already on. The lab prints <code>model.generation_config</code>.</p>
+
+  <h3 id="hf-cache"><code>use_cache</code>: time it</h3>
+  <p>The book generates <b>100 tokens</b> twice with Phi-3-mini on a Colab T4 GPU. The same race as <a href="#kv-cache">section 5</a>, with a clock. Three notebook cells:</p>
+<pre class="code">prompt = "Write a very long email apologizing to Sarah for the tragic gardening mishap. Explain how it happened."
+input_ids = tokenizer(prompt, return_tensors="pt").input_ids
+input_ids = input_ids.to("cuda")
+
+<span class="k-set">%%timeit -n 1</span>                                                                    <span class="cm"># cell 2 · must be the cell's first line</span>
+generation_output = model.generate(input_ids=input_ids, max_new_tokens=100, <span class="k-set">use_cache</span>=True)     <span class="cm"># book: 4.5 s</span>
+
+<span class="k-set">%%timeit -n 1</span>                                                                    <span class="cm"># cell 3</span>
+generation_output = model.generate(input_ids=input_ids, max_new_tokens=100, <span class="k-set">use_cache</span>=False)    <span class="cm"># book: 21.8 s</span></pre>
+  <div class="table-scroll"><table>
+    <tr><th>piece</th><th>what it does</th></tr>
+    <tr><td><code>%%timeit</code></td><td>A Jupyter / Colab <b>cell magic</b>, not Python. It runs the <b>whole cell</b> several times and reports the average time (mean ± spread). It only works in a notebook.</td></tr>
+    <tr><td><code>-n 1</code></td><td>1 run per measurement round. Without it, timeit picks a loop count itself, and a 20-second cell would run for minutes. It still repeats the round 7 times by default; add <code>-r 1</code> for a single run.</td></tr>
+    <tr><td>in a <code>.py</code> file</td><td><code>t = time.perf_counter(); …; time.perf_counter() - t</code>. The lab does that. Substitution: same measurement, no notebook needed.</td></tr>
+    <tr><td>"a very long email"</td><td>The prompt asks for a long email, so the model is unlikely to stop early with EOS: both runs should produce the full 100 tokens. (The reason is this course's reading; the book does not give one.)</td></tr>
+  </table></div>
+  <div class="card">
+    <div class="pair">
+      <div>
+        <p class="pane-title">use_cache=False</p>
+        <div class="kvrow r20" id="rc-a"></div>
+        <p class="readout"><b class="count s-neutral" id="rc-ta">0.0 s</b> <span class="muted" id="rc-na"></span></p>
+      </div>
+      <div>
+        <p class="pane-title">use_cache=True <span class="muted small">(the default)</span></p>
+        <div class="kvrow r20" id="rc-b"></div>
+        <p class="readout"><b class="count s-pred" id="rc-tb">0.0 s</b> <span class="muted" id="rc-nb"></span></p>
+      </div>
+    </div>
+    <div class="keyline"><span>1 cell = 5 tokens</span><span><b style="color:var(--text)">white</b> = computed in this step</span><span><b class="c-k">cyan</b> | <b class="c-v">lilac</b> = read from the cache</span></div>
+    <div class="btn-row">
+      <button class="primary" id="rc-play">▶ Race</button>
+      <button id="rc-reset">↺ Reset</button>
+      <span class="muted small">Clock runs 5× faster than real time.</span>
+    </div>
+    <p class="calc" id="rc-read"></p>
+    <p class="muted small">The two totals (4.5 s, 21.8 s) are the book's measurements. The pace in between is illustrative: without the cache every step is slower than the one before.</p>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>100 new tokens</th><th>use_cache=True</th><th>use_cache=False</th><th>gap</th><th>source</th></tr>
+    <tr><td>Phi-3-mini · T4 (16 GB)</td><td><b class="s-pred">4.5 s</b></td><td><b>21.8 s</b></td><td>4.8×</td><td>measured by the book</td></tr>
+    <tr><td>Phi-3-mini · RTX 3080 (10 GB)</td><td>≈ 2 s</td><td>≈ 7–10 s</td><td>≈ 4×</td><td>estimate, not measured</td></tr>
+    <tr><td>Qwen2.5-0.5B · RTX 3080</td><td>≈ 1.5–3 s</td><td>≈ 2–5 s</td><td>≈ 1.2–2×</td><td>estimate; the lab measures it</td></tr>
+  </table></div>
+  <p class="muted small"><b>Why the small model shows a small gap:</b> each pass through a tiny model is mostly fixed overhead (Python, launching GPU work), not math. Re-running 120 short streams costs the GPU little.
+    The gap grows with model size and with length: try 400 tokens in the lab. Phi-3-mini at 16-bit needs ≈ 7.1 GB + cache: it fits the 10 GB card, with little to spare.</p>
+
+  <div class="callout why" id="why-stream">
+    <strong>Why APIs stream</strong>
+    Even with the cache, 100 tokens take <b>4.5 seconds</b>. The book's point: for a person staring at an empty screen, about four seconds is already a long wait.
+    So LLM APIs <b>stream</b>: they send each token the moment the loop produces it, instead of waiting for the whole answer.
+    The total time is the same. The <b>time to the first token</b> drops to about one forward pass. Backend view: a chunked response (server-sent events), not one big body.
+    In transformers: <code>TextStreamer</code> (pass <code>streamer=…</code> to <code>generate</code>; not in the book's chapter).
+  </div>
+
+  <div class="callout book">
+    <strong>Hands-On Large Language Models, Chapters 3 and 6</strong>
+    Alammar &amp; Grootendorst. <b>Ch 3</b> <i>"Looking Inside Large Language Models"</i>: "The Inputs and Outputs of a Trained Transformer LLM" (the loop, autoregressive), "The Components of the Forward Pass" (tokenizer, blocks, LM head),
+    "Choosing a Single Token from the Probability Distribution (Sampling/Decoding)", "Parallel Token Processing and Context Size", "Speeding Up Generation by Caching Keys and Values".
+    Section 6 is the chapter's <b>code</b>: the setup block, <code>print(model)</code>, <code>lm_head</code> → "Paris", the shapes, the <code>use_cache</code> timing; plus the raw <code>generate</code> → <code>decode</code> round trip of <b>ch 2</b>.
+    <b>Ch 6</b> <i>"Prompt Engineering"</i>, section "Controlling Model Output": <code>temperature</code>, <code>top_p</code>, <code>top_k</code>, with a table of use cases.
+    The book's email run (prompt, <code>input_ids</code>, both printed outputs) is on this page as printed in the book: <a href="#email">§1</a> and <a href="#hf-generate">§6</a>.
+    <b>Sources:</b> the loop, the blocks and the LM head go back to <i>"Attention is all you need"</i> (Vaswani et al., 2017); GPT-style generation to <i>"Improving language understanding by generative pre-training"</i> (Radford et al., 2018).
+    Further reading by the book's first author: <a href="https://jalammar.github.io/illustrated-transformer/"><i>The Illustrated Transformer</i></a> and <a href="https://jalammar.github.io/illustrated-gpt2/"><i>The Illustrated GPT-2</i></a> (the second is not named in the chapter).
+    <b>Substitutions:</b> the lab runs Qwen2.5-0.5B, not Phi-3-mini; the Qwen tree, its shapes and the RTX 3080 timings are ours; the token ids in "Eight lines, one token" (except 1) and the "Paris" bar heights are illustrative; the 45 ids of the email run are the book's. Not in the book, added here: <code>dtype</code> rename, tied <code>lm_head</code>, <code>generation_config.json</code>, the VRAM-per-dtype bar.
+    <a href="https://github.com/HandsOnLLM/Hands-On-Large-Language-Models">Chapter notebooks</a>
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><b>Autoregressive loop</b>: forward pass → logits → softmax → pick one token → append → repeat. One token per pass.</li>
+      <li><b>Greedy decoding</b>: always the top token. Deterministic; can loop.</li>
+      <li><b>Sampling</b>: dice weighted by probability. <b>temperature</b> reshapes (low = peaky, high = flat). <b>top_k</b> keeps k tokens. <b>top_p</b> keeps the smallest set with mass ≥ p. Then renormalize.</li>
+      <li><b>Stop</b>: the EOS token, or <code>max_new_tokens</code>.</li>
+      <li><b>Prefill</b> = the prompt, all streams in parallel. <b>Decode</b> = one new token per pass.</li>
+      <li><b>Context size</b> = the number of streams. Prompt + output must fit.</li>
+      <li><b>In code</b>: <code>tokenizer</code> → <code>input_ids</code> [1, T] → <code>model.model</code> → [1, T, d_model] → <code>model.lm_head</code> → logits [1, T, V] → <code>[0, -1].argmax(-1)</code> → <code>decode</code>. <code>generate</code> is that in a loop; its output starts with the prompt's ids. <code>pipeline</code> adds the chat template and the decoding.</li>
+      <li><b><code>print(model)</code></b> lists the parts: <code>embed_tokens</code>, N × (attention + MLP + 2 norms), <code>norm</code>, <code>lm_head</code>. Parts, not wiring.</li>
+      <li><b>KV cache</b>: store each token's K and V in every layer. Work drops from n² to n. Cost: 2 × layers × n<sub>kv</sub> × d<sub>head</sub> × bytes per token of VRAM.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/05-03_generating_text.py</code></strong>
+    You code softmax with temperature, greedy, top-k and top-p filtering, a seeded sampler, the generation loop over this lesson's toy table (with EOS and max_new_tokens), and the KV-cache memory calculator.
+    New: the shape bookkeeping of section 6 (shapes, a NumPy LM head, top-k next tokens, slicing off the prompt, weights in GB), and an <b>optional real-model part</b>: load Qwen2.5-0.5B (≈ 954 MB, only with your OK: <code>AILAB_DOWNLOAD=1</code>), print its tree, find the top-5 next tokens, generate, and time <code>use_cache</code>.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="05-02-multi-head-attention-and-transformer-block.html"><small>◀ Previous</small>05-02 · Transformer block</a>
+    <a class="next" href="../../index.html#m06"><small>Next ▶</small>Module 06 · Using LLMs</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, fmt, num, player, pressOne, slider, chip, esc } = AiLab;
+  const big = (n) => Math.round(n).toLocaleString("en-US");
+  const pct = (p) => `${fmt(p * 100, 1)}%`;
+  const softmax = (scores, T = 1) => { const s = scores.map((z) => z / T), top = Math.max(...s), e = s.map((z) => Math.exp(z - top)), sum = e.reduce((a, b) => a + b, 0); return e.map((v) => v / sum); };
+
+  /* Decoding: temperature → top_k → top_p → renormalize. Returns what every token got and why it was cut. */
+  function decode(logits, { T = 1, topK = Infinity, topP = 1, sample = true }) {
+    const base = softmax(logits, T), order = base.map((_, i) => i).sort((a, b) => base[b] - base[a]);
+    const keep = base.map(() => true), why = base.map(() => "");
+    if (!sample) order.forEach((i, rank) => { if (rank > 0) { keep[i] = false; why[i] = "not the top"; } });
+    else {
+      order.forEach((i, rank) => { if (rank >= topK) { keep[i] = false; why[i] = "cut by top_k"; } });
+      const afterK = order.filter((i) => keep[i]).reduce((sum, i) => sum + base[i], 0);
+      let cumulative = 0;                      /* nucleus: the smallest top set whose mass reaches top_p */
+      for (const i of order) {
+        if (!keep[i]) continue;
+        if (cumulative >= topP - 1e-9) { keep[i] = false; why[i] = "cut by top_p"; }
+        cumulative += base[i] / afterK;
+      }
+    }
+    const mass = base.reduce((sum, p, i) => sum + (keep[i] ? p : 0), 0);
+    return { base, keep, why, mass, final: base.map((p, i) => (keep[i] ? p / mass : 0)), order };
+  }
+  function draw1(probabilities) {
+    let dice = Math.random(), index = 0;
+    while (index < probabilities.length - 1 && dice > probabilities[index]) { dice -= probabilities[index]; index += 1; }
+    return index;
+  }
+
+  /* ── The toy language model: a bigram table. Row = last token, entries = next-token probabilities. ── */
+  const EOS = "<|endoftext|>";
+  const BIGRAM = {
+    the: { pod: 0.5, node: 0.3, disk: 0.2 },
+    pod: { is: 0.55, was: 0.25, restarted: 0.2 },
+    node: { is: 0.5, was: 0.3, restarted: 0.2 },
+    disk: { is: 0.6, was: 0.4 },
+    is: { down: 0.45, slow: 0.35, full: 0.2 },
+    was: { restarted: 0.4, down: 0.3, slow: 0.3 },
+    down: { ".": 0.5, and: 0.35, [EOS]: 0.15 },
+    slow: { ".": 0.45, and: 0.4, [EOS]: 0.15 },
+    full: { ".": 0.5, and: 0.3, [EOS]: 0.2 },
+    restarted: { ".": 0.5, [EOS]: 0.3, and: 0.2 },
+    ".": { the: 0.65, [EOS]: 0.35 },
+    and: { the: 0.75, is: 0.25 },
+  };
+  const VOCAB = [...Object.keys(BIGRAM), EOS];
+  const tokChip = (word, cls = "") => (word === EOS ? `<span class="tok special ${cls}">${esc(EOS)}</span>` : chip(word, `tk${VOCAB.indexOf(word) % 6} ${cls}`.trim()));
+  /* the "forward pass" of the toy: logits of the candidates after the last token. Any shift of the logits gives the same softmax. */
+  const toyLogits = (last) => { const row = BIGRAM[last], words = Object.keys(row); return { words, logits: words.map((w) => Math.log(row[w]) + 4) }; };
+  function generate(prompt, options, maxNew) {
+    const tokens = [...prompt]; let reason = "max_new_tokens";
+    for (let step = 0; step < maxNew; step += 1) {
+      const { words, logits } = toyLogits(tokens[tokens.length - 1]), d = decode(logits, options);
+      const next = words[options.sample ? draw1(d.final) : d.order[0]];
+      tokens.push(next);
+      if (next === EOS) { reason = "EOS"; break; }
+    }
+    return { tokens, reason };
+  }
+
+  /* ── 1. The loop, one stage at a time (greedy) ── */
+  {
+    const PROMPT = ["the", "pod"], MAX_NEW = 8, STAGES = 4;       /* stage 1 forward pass · 2 logits → softmax · 3 pick · 4 append */
+    let tokens, stage, fresh;
+    function draw() {
+      $("lp-flow").querySelectorAll("[data-st]").forEach((part) => part.classList.toggle("on", Number(part.dataset.st) === stage));
+      $("lp-toks").innerHTML = tokens.map((word, i) => tokChip(word, `${i >= PROMPT.length ? "role-out" : ""}${fresh && i === tokens.length - 1 ? " fresh" : ""}`.trim())).join("");
+      const made = tokens.length - PROMPT.length, done = made >= MAX_NEW && stage === 0, bars = $("lp-bars");
+      if (stage >= 2 && stage <= 3) {
+        const { words, logits } = toyLogits(tokens[tokens.length - 1]), p = softmax(logits), best = p.indexOf(Math.max(...p));
+        bars.innerHTML = words.map((word, i) => `<div class="${stage === 3 ? (i === best ? "win" : "cut") : ""}"><span class="name">${esc(word)}</span>
+          <span class="track"><i style="width:${p[i] * 100}%"></i></span><b><small>z = ${fmt(logits[i], 2)} →</small> ${fmt(p[i], 2)}</b></div>`).join("") +
+          `<div class="cut"><span class="name">all others</span><span class="track"></span><b><small>z = very low →</small> 0.00</b></div>`;
+      } else bars.innerHTML = "";
+      const last = tokens[tokens.length - 1];
+      setText("lp-status", done ? `Stopped: max_new_tokens = ${MAX_NEW} reached. ${MAX_NEW} forward passes for ${MAX_NEW} tokens. Notice the text started to repeat.`
+        : ["Press Play. The prompt is 2 tokens.", `Forward pass ${made + 1}: all ${tokens.length} tokens go through the model.`,
+          `Logits for the next token → softmax → probabilities that add up to 1.`, `Pick one. Here: the highest (greedy decoding).`,
+          `Append "${last}". It is part of the input now. Loop.`][stage]);
+    }
+    function step() {
+      fresh = false;
+      if (tokens.length - PROMPT.length >= MAX_NEW && (stage === 4 || stage === 0)) { stage = 0; draw(); return false; }
+      stage = stage === STAGES ? 1 : stage + 1;
+      if (stage === 4) { const { words, logits } = toyLogits(tokens[tokens.length - 1]), p = softmax(logits); tokens.push(words[p.indexOf(Math.max(...p))]); fresh = true; }
+      draw(); return true;
+    }
+    function reset() { tokens = [...PROMPT]; stage = 0; fresh = false; draw(); }
+    const play = player($("lp-play"), "▶ Play", step, 800);
+    $("lp-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (tokens.length - PROMPT.length >= MAX_NEW) reset(); play.start(); });
+    $("lp-step").addEventListener("click", () => { play.stop(); step(); });
+    $("lp-reset").addEventListener("click", () => { play.stop(); reset(); });
+    reset();
+  }
+
+  /* ── 2. Decoding playground ── */
+  let applyDecoding = null;      /* section 6's call builder sends its settings here */
+  {
+    const WORDS = ["down", "running", "up", "slow", "overloaded", "back", "not", "on", "a", "banana"];
+    const P0 = [0.30, 0.22, 0.15, 0.10, 0.08, 0.06, 0.04, 0.03, 0.015, 0.005], LOGITS = P0.map((p) => Math.log(p) + 6);
+    const PRESETS = { greedy: { sample: false, T: 1, k: 10, p: 1 }, plain: { sample: true, T: 1, k: 10, p: 1 }, cool: { sample: true, T: 0.5, k: 10, p: 1 },
+      hot: { sample: true, T: 1.8, k: 10, p: 1 }, topk: { sample: true, T: 1, k: 3, p: 1 }, topp: { sample: true, T: 1, k: 10, p: 0.9 } };
+    let sample = true, counts, total;
+    const now = () => decode(LOGITS, { T: tS.value, topK: kS.value, topP: pS.value, sample });
+    function draw() {
+      const d = now(), kept = d.keep.filter(Boolean).length;
+      $("dc-bars").innerHTML = WORDS.map((word, i) => `<div class="${d.keep[i] ? "" : "cut"}"><span class="name">${word}</span>
+        <span class="track"><i class="ghost" style="width:${d.base[i] * 100}%"></i><i style="width:${d.final[i] * 100}%"></i></span>
+        <b><small>${pct(d.base[i])} →</small> ${d.keep[i] ? pct(d.final[i]) : "0"}${total ? ` <small>· ${counts[i]}×</small>` : ""}</b></div>`).join("");
+      setHtml("dc-read", sample
+        ? `kept <b>${kept}</b> of ${WORDS.length} tokens · their mass = <b>${fmt(d.mass, 3)}</b> · each kept bar is divided by ${fmt(d.mass, 3)} → sums to 1`
+        : `greedy: <b>1</b> token, no dice. temperature, top_k and top_p are ignored.`);
+      const match = Object.keys(PRESETS).find((key) => { const p = PRESETS[key]; return p.sample === sample && (!sample || (p.T === tS.value && p.k === kS.value && p.p === pS.value)); });
+      pressOne($("dc-pick"), "data-dc", match || "");
+      const cutNote = d.why.filter((w) => w === "cut by top_k").length, cutP = d.why.filter((w) => w === "cut by top_p").length;
+      setText("dc-status", total ? `${total} samples. "banana" picked ${counts[9]}×.`
+        : !sample ? "The top token always wins." : cutNote || cutP ? `top_k cut ${cutNote}, top_p cut ${cutP}. The tail can't be picked at all.` : "Nothing is cut: every token can be picked, even the junk tail.");
+    }
+    function clear() { many.stop(); counts = WORDS.map(() => 0); total = 0; $("dc-blank").textContent = "___"; }
+    function once() { const d = now(), i = sample ? draw1(d.final) : d.order[0]; counts[i] += 1; total += 1; $("dc-blank").textContent = WORDS[i]; }
+    const changed = () => { sample = true; clear(); draw(); };
+    const tS = slider($("dc-t"), { symbol: "τ", label: "temperature", min: 0.1, max: 2.5, step: 0.05, value: 1, onInput: changed });
+    const kS = slider($("dc-k"), { label: "top_k (10 = off)", min: 1, max: 10, step: 1, value: 10, format: (v) => String(v), onInput: changed });
+    const pS = slider($("dc-p"), { label: "top_p (1 = off)", min: 0.05, max: 1, step: 0.01, value: 1, onInput: changed });
+    function load(key) { const p = PRESETS[key]; sample = p.sample; tS.set(p.T); kS.set(p.k); pS.set(p.p); clear(); draw(); }
+    let left = 0;
+    const many = player($("dc-many"), "▶ Sample 200", () => { for (let i = 0; i < 10 && left > 0; i += 1, left -= 1) once(); draw(); return left > 0; }, 60);
+    $("dc-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-dc]"); if (button) load(button.dataset.dc); });
+    $("dc-one").addEventListener("click", () => { many.stop(); once(); draw(); });
+    $("dc-many").addEventListener("click", () => { if (many.running) { many.stop(); return; } clear(); left = 200; many.start(); });
+    $("dc-reset").addEventListener("click", () => load("plain"));
+    applyDecoding = (s) => { sample = s.sample; tS.set(s.T); kS.set(s.k); pS.set(s.p); clear(); draw(); };
+    load("plain");
+  }
+
+  /* ── 3. Greedy vs sampling on the toy model ── */
+  {
+    const KEEP = 4;
+    let greedy = [], sampled = [], shown = 0;
+    const line = (run, limit, live) => `<span class="toks">${run.tokens.slice(0, limit).map((word, i) => tokChip(word, live && i === limit - 1 ? "fresh" : "")).join("")}</span>`;
+    function draw() {
+      for (const [id, runs] of [["gn-greedy", greedy], ["gn-sample", sampled]])
+        $(id).innerHTML = runs.map((run, i) => (i === runs.length - 1 ? line(run, Math.min(shown, run.tokens.length), shown <= run.tokens.length) : line(run, run.tokens.length, false))).join("") || `<span class="muted small">Press Generate.</span>`;
+      const g = greedy[greedy.length - 1], s = sampled[sampled.length - 1], gs = $("gn-gs"), ss = $("gn-ss");
+      const finished = (run) => run && shown >= run.tokens.length;
+      gs.className = "status bad"; ss.className = "status good";
+      gs.textContent = finished(g) ? `${greedy.length} run${greedy.length > 1 ? "s, all identical" : ""}. Stopped by max_new_tokens. It never ends by itself.` : "";
+      ss.textContent = finished(s) ? `Last run: ${s.tokens.length - 1} new tokens, stopped by ${s.reason === "EOS" ? "the EOS token" : "max_new_tokens"}.` : "";
+    }
+    const reveal = player($("gn-run"), "▶ Generate", () => {
+      shown += 1; draw();
+      return shown < Math.max(greedy[greedy.length - 1].tokens.length, sampled[sampled.length - 1].tokens.length);
+    }, 90);
+    function run() {
+      if (reveal.running) { reveal.stop(); shown = 999; draw(); return; }      /* a click while it types = show the rest at once */
+      greedy = [...greedy, generate(["the"], { sample: false }, maxS.value)].slice(-KEEP);
+      sampled = [...sampled, generate(["the"], { sample: true, T: tS.value, topP: pS.value }, maxS.value)].slice(-KEEP);
+      shown = 1; reveal.start();
+    }
+    const clear = () => { reveal.stop(); greedy = []; sampled = []; shown = 0; draw(); };
+    const tS = slider($("gn-t"), { symbol: "τ", label: "temperature (sampling)", min: 0.2, max: 2.5, step: 0.1, value: 1, format: (v) => fmt(v, 1), onInput: clear });
+    const pS = slider($("gn-p"), { label: "top_p (sampling)", min: 0.1, max: 1, step: 0.05, value: 0.9, onInput: clear });
+    const maxS = slider($("gn-max"), { label: "max_new_tokens", min: 5, max: 40, step: 1, value: 20, format: (v) => String(v), onInput: clear });
+    $("gn-run").addEventListener("click", run);
+    $("gn-reset").addEventListener("click", () => { tS.reset(); pS.reset(); maxS.reset(); clear(); });
+    clear();
+  }
+
+  /* ── 4a. Prefill (parallel) then decode (one by one) ── */
+  {
+    const WORDS = ["why", "is", "the", "pod", "slow", "today", "?", "EOS"], P = 4, END = 7, SLOTS = 8, BLOCKS = 3;
+    const show = (word, cls) => (word === "EOS" ? `<span class="tok special ${cls}">EOS</span>` : tokChip(word, cls));
+    const lab = (long, short) => `<span class="lab"><span class="long">${long}</span><span class="short">${short}</span></span>`;   /* short labels on a phone */
+    let have = 0;                 /* streams computed so far: 0, then P after the prefill, then +1 per decode step. The EOS token gets no stream. */
+    function draw() {
+      const hot = (col) => (have === P ? col < P : col === have - 1);
+      const visible = have === 0 ? P : have + 1;                 /* the prompt, then every picked token */
+      let html = lab("tokens", "tok") + Array.from({ length: SLOTS }, (_, col) =>
+        `<span class="slot">${col < visible ? show(WORDS[col], col >= P ? `role-out${col === have ? " fresh" : ""}` : "") : ""}</span>`).join("");
+      for (let block = 1; block <= BLOCKS; block += 1)
+        html += lab(`block ${block}`, `B${block}`) + Array.from({ length: SLOTS }, (_, col) => `<span class="cell ${col < have ? (hot(col) ? "hot" : "done") : ""}"></span>`).join("");
+      html += lab("LM head", "head") + Array.from({ length: SLOTS }, (_, col) => `<span class="slot">${have > 0 && col === have - 1 ? "▼" : ""}</span>`).join("");
+      $("pf-grid").innerHTML = html;
+      setText("pf-status", have === 0 ? "A 4-token prompt is waiting."
+        : have === P ? `Prefill: 4 streams computed in parallel, in 1 forward pass. The last stream predicts "${WORDS[P]}".`
+        : have < END ? `Decode step ${have - P}: 1 new stream ("${WORDS[have - 1]}"). It attends to the ${have - 1} older streams and predicts "${WORDS[have]}".`
+        : `Decode step ${have - P}: the stream of "?" predicts the EOS token → stop. 1 prefill pass + ${END - P} decode passes made 4 tokens.`);
+    }
+    const step = () => { if (have >= END) return false; have = have === 0 ? P : have + 1; draw(); return have < END; };
+    const play = player($("pf-play"), "▶ Play", step, 1000);
+    $("pf-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (have >= END) have = 0; play.start(); });
+    $("pf-step").addEventListener("click", () => { play.stop(); step(); });
+    $("pf-reset").addEventListener("click", () => { play.stop(); have = 0; draw(); });
+    draw();
+  }
+
+  /* ── 4b. Context size: a sliding window ── */
+  {
+    const TEXT = "the pod was slow and the node is full . restart the pod and the disk is down .".split(" ");
+    function draw() {
+      const C = cS.value, t = tS.value, out = Math.max(0, t - C);
+      const gone = TEXT.slice(0, out).map((word) => tokChip(word, "ghost")).join("");
+      $("cx-view").innerHTML = `${gone}<span class="win">${TEXT.slice(out, t).map((word) => tokChip(word)).join("")}</span>`;
+      const status = $("cx-status");
+      status.className = `status ${out ? "bad" : t === C ? "slow" : "good"}`;
+      status.textContent = out ? `${t} tokens, context size ${C}: the ${out} oldest fell out. The model can't see ${out === 1 ? "it" : "them"} anymore.`
+        : t === C ? `Context full: ${t} of ${C}. The next token pushes the oldest one out (or generation stops).` : `${t} of ${C} streams used. Everything is visible.`;
+    }
+    const cS = slider($("cx-c"), { label: "context size", min: 4, max: 12, step: 1, value: 8, format: (v) => `${v} tokens`, onInput: () => { play.stop(); draw(); } });
+    const tS = slider($("cx-t"), { label: "tokens so far (prompt + generated)", min: 1, max: TEXT.length, step: 1, value: 5, format: (v) => String(v), onInput: () => { play.stop(); draw(); } });
+    const play = player($("cx-play"), "▶ Play", () => { if (tS.value >= TEXT.length) return false; tS.set(tS.value + 1); draw(); return tS.value < TEXT.length; }, 450);
+    $("cx-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (tS.value >= TEXT.length) tS.set(1); play.start(); });
+    $("cx-reset").addEventListener("click", () => { play.stop(); cS.reset(); tS.reset(); draw(); });
+    draw();
+  }
+
+  /* ── 5a. KV cache: recompute everything vs compute only the new token ── */
+  {
+    const P = 4, NEW = 8, CELLS = P + NEW;
+    let step = 0, countA = 0, countB = 0;           /* step s generates token P + s; the sequence fed in has P + s − 1 tokens */
+    function draw() {
+      const length = step === 0 ? 0 : P + step - 1;
+      const row = (cache) => Array.from({ length: CELLS }, (_, i) => {
+        let cls = "";
+        if (i < length) cls = !cache ? "hot" : (step === 1 || i === length - 1) ? "hot" : "stored";
+        else if (i < P) cls = "seen";
+        return `<i class="${cls}">${i + 1}</i>`;
+      }).join("");
+      $("kv-a").innerHTML = row(false); $("kv-b").innerHTML = row(true);
+      setText("kv-na", countA); setText("kv-nb", countB);
+      setText("kv-ta", step ? `(+${length} this step)` : ""); setText("kv-tb", step ? `(+${step === 1 ? P : 1} this step)` : "");
+      setText("kv-status", step === 0 ? `Prompt: ${P} tokens. Generate ${NEW} more.`
+        : step === 1 ? `Step 1 (prefill): both compute the ${P} prompt tokens. The right side stores every K and V.`
+        : step < NEW ? `Step ${step}: left recomputes all ${length} tokens. Right reads ${length - 1} from the cache and computes 1.`
+        : `Done. ${NEW} tokens generated: ${countA} K/V computations without the cache, ${countB} with it.`);
+    }
+    function next() {
+      if (step >= NEW) return false;
+      step += 1; countA += P + step - 1; countB += step === 1 ? P : 1;
+      draw(); return step < NEW;
+    }
+    const reset = () => { step = 0; countA = 0; countB = 0; draw(); };
+    const play = player($("kv-play"), "▶ Play", next, 800);
+    $("kv-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (step >= NEW) reset(); play.start(); });
+    $("kv-step").addEventListener("click", () => { play.stop(); next(); });
+    $("kv-reset").addEventListener("click", () => { play.stop(); reset(); });
+    reset();
+  }
+
+  /* ── 5b. Count the work ── */
+  {
+    function draw() {
+      const P = pS.value, n = nS.value, without = n * P + (n * (n - 1)) / 2, cached = P + n - 1;
+      $("kc-bars").innerHTML = `<div><span class="name">no cache</span><span class="track"><i class="c-neutral" style="width:100%"></i></span><b class="c-neutral">${big(without)}</b></div>
+        <div><span class="name">KV cache</span><span class="track"><i style="width:${Math.max(0.4, (cached / without) * 100)}%"></i></span><b>${big(cached)}</b></div>`;
+      setHtml("kc-read", `${n}·${P} + ${n}·${n - 1}/2 = <b>${big(without)}</b> &nbsp;vs&nbsp; ${P} + ${n} − 1 = <b>${big(cached)}</b> &nbsp;→&nbsp; ${without / cached < 1.05 ? "<b>same</b> work" : `<b>${num(without / cached, 1)}×</b> less work`}`);
+    }
+    const pS = slider($("kc-p"), { symbol: "P", label: "prompt tokens", min: 1, max: 2000, step: 1, value: 20, format: big, onInput: draw });
+    const nS = slider($("kc-n"), { symbol: "n", label: "new tokens", min: 1, max: 2000, step: 1, value: 100, format: big, onInput: draw });
+    $("kc-reset").addEventListener("click", () => { pS.reset(); nS.reset(); draw(); });
+    draw();
+  }
+
+  /* ── 5c. KV-cache memory and the 10 GB card ── */
+  {
+    const GB = 2 ** 30, CARD = 10, USABLE = 9.6, OVERHEAD = 0.8;   /* GB on the box · GB that CUDA can use (09-01 §4): the limit line */
+    const PRESETS = {
+      gpt2: { name: "GPT-2 small", n: 12, kv: 12, dh: 64, t: 1024, params: 124.4e6 },
+      phi3: { name: "Phi-3 mini", n: 32, kv: 32, dh: 96, t: 4096, params: 3.82e9 },
+      llama2: { name: "Llama-2 7B", n: 32, kv: 32, dh: 128, t: 4096, params: 6.74e9 },
+      llama3: { name: "Llama-3 8B", n: 32, kv: 8, dh: 128, t: 8192, params: 8.03e9 },
+    };
+    let model = "llama2", weightBits = 16, cacheBytes = 2;
+    const size = (bytes) => (bytes >= GB ? `${fmt(bytes / GB, 2)} GB` : bytes >= 2 ** 20 ? `${fmt(bytes / 2 ** 20, 1)} MB` : `${fmt(bytes / 1024, 1)} KB`);
+    function draw() {
+      const m = PRESETS[model], exact = m.n === nS.value && m.kv === kvS.value && m.dh === dhS.value && m.t === tS.value, perToken = 2 * nS.value * kvS.value * dhS.value * cacheBytes, cache = perToken * tS.value;
+      const weights = (m.params * weightBits) / 8, total = weights + cache + OVERHEAD * GB, scale = Math.max(CARD * 1.15, (total / GB) * 1.04);
+      setHtml("km-read", `per token: 2 × ${nS.value} × ${kvS.value} × ${dhS.value} × ${cacheBytes} = <b>${big(perToken)} bytes</b> (${size(perToken)})<br>` +
+        `× ${big(tS.value)} tokens = <b class="s-k">${size(cache)}</b> of cache &nbsp;+&nbsp; <b class="s-param">${size(weights)}</b> ${exact ? `of ${m.name} weights` : `weights of the last preset (${m.name})`} (${fmt(m.params / 1e9, 2)} B × ${weightBits} bits)`);
+      $("km-bw").style.width = `${(weights / GB / scale) * 100}%`; $("km-bc").style.width = `${(cache / GB / scale) * 100}%`; $("km-bo").style.width = `${(OVERHEAD / scale) * 100}%`;
+      $("km-mark").style.left = `${(USABLE / scale) * 100}%`; $("km-mark").style.setProperty("--at", (USABLE / scale).toFixed(4));
+      const status = $("km-status"), fits = total / GB <= USABLE;
+      status.className = `status ${fits ? "good" : "bad"}`;
+      status.textContent = fits ? `≈ ${fmt(total / GB, 1)} GB in total: fits in the ${USABLE} usable GB of your ${CARD} GB card, ${fmt(USABLE - total / GB, 1)} GB to spare.`
+        : `≈ ${fmt(total / GB, 1)} GB in total: ${fmt(total / GB - USABLE, 1)} GB more than the ${USABLE} usable GB of a ${CARD} GB card.`;
+      pressOne($("km-pick"), "data-km", exact ? model : "");
+      pressOne($("km-wb"), "data-wb", String(weightBits)); pressOne($("km-cb"), "data-cb", String(cacheBytes));
+    }
+    const whole = (v) => big(v);
+    const nS = slider($("km-n"), { symbol: "N", label: "layers", min: 1, max: 80, step: 1, value: 32, format: whole, onInput: draw });
+    const kvS = slider($("km-kv"), { label: "K/V heads per layer", kind: "neutral", min: 1, max: 64, step: 1, value: 32, format: whole, onInput: draw });
+    const dhS = slider($("km-dh"), { label: "d_head", min: 16, max: 256, step: 8, value: 128, format: whole, onInput: draw });
+    const tS = slider($("km-t"), { label: "tokens in the cache", min: 128, max: 32768, step: 128, value: 4096, format: whole, onInput: draw });
+    $("km-kv").classList.replace("c-neutral", "c-k");
+    function load(key) { model = key; const p = PRESETS[key]; nS.set(p.n); kvS.set(p.kv); dhS.set(p.dh); tS.set(p.t); draw(); }
+    $("km-pick").addEventListener("click", (event) => { const button = event.target.closest("[data-km]"); if (button) load(button.dataset.km); });
+    $("km-wb").addEventListener("click", (event) => { const button = event.target.closest("[data-wb]"); if (!button) return; weightBits = Number(button.dataset.wb); draw(); });
+    $("km-cb").addEventListener("click", (event) => { const button = event.target.closest("[data-cb]"); if (!button) return; cacheBytes = Number(button.dataset.cb); draw(); });
+    $("km-reset").addEventListener("click", () => { weightBits = 16; cacheBytes = 2; load("llama2"); });
+    load("llama2");
+  }
+
+  /* ══ 6. The loop in Hugging Face code ══
+     HF.book = the book's model and numbers (ch 3), HF.ours = the lab's model. Token ids (except <s> = 1) and CAND are illustrative. */
+  const HF = {
+    book: { short: "Phi-3-mini", repo: "microsoft/Phi-3-mini-4k-instruct", cls: "Phi3", trust: true,
+      toks: ["<s>", "The", "_capital", "_of", "_France", "_is"], ids: [1, 450, 7483, 310, 3444, 338], out: "Paris", outId: 3681,
+      d: 3072, V: 32064, N: 32, f: 8192, heads: 32, dh: 96, kv: 32, params: 3821079552 },
+    ours: { short: "Qwen2.5-0.5B", repo: "Qwen/Qwen2.5-0.5B-Instruct", cls: "Qwen2", trust: false,
+      toks: ["The", "_capital", "_of", "_France", "_is"], ids: [785, 6722, 315, 9625, 374], out: "_Paris", outId: 12095,
+      d: 896, V: 151936, N: 24, f: 4864, heads: 14, dh: 64, kv: 2, params: 494032768 },
+  };
+  const CAND = { names: ["Paris", "the", "a", "located", "known"], logits: [5.0, 2.5, 1.8, 1.4, 1.1] };
+  const GIB = 2 ** 30;
+  const pickOn = (id, attr, handler) => $(id).addEventListener("click", (event) => { const button = event.target.closest(`[${attr}]`); if (button) handler(button.getAttribute(attr)); });
+
+  /* ── 6a. Eight lines, one token ── */
+  {
+    const str = (text) => `<span class="k-data">"${text}"</span>`, arg = (name) => `<span class="k-set">${name}</span>`;
+    const LINES = [
+      { code: (m) => `tokenizer = AutoTokenizer.from_pretrained(${str(m.repo)})`, on: ["tok"], loop: -1,
+        text: (m) => `Setup. Load the tokenizer: a vocabulary of ${big(m.V)} tokens and the splitting rules. A few MB.`,
+        seen: `<a href="../04-tokens-and-embeddings/04-01-tokenization.html">04-01 · Tokenization</a>` },
+      { code: (m) => `model = AutoModelForCausalLM.from_pretrained(${str(m.repo)}, ${arg("device_map")}=${str("cuda")}, ${arg("torch_dtype")}=${str("auto")}${m.trust ? `, ${arg("trust_remote_code")}=True` : ""})`,
+        on: ["body", "head"], loop: -1,
+        text: (m) => `Setup. Load ${fmt(m.params / 1e9, 2)} billion weights into VRAM: ${fmt((m.params * 2) / GIB, 2)} GB at 16-bit. Two parts: model.model (the body) and model.lm_head.`,
+        seen: `<a href="05-02-multi-head-attention-and-transformer-block.html#full-model">05-02 §5 · Stack N blocks</a>, <a href="#hf-load">the arguments below</a>` },
+      { code: () => `prompt = ${str("The capital of France is")}`, on: ["text"], loop: 0,
+        text: () => `The prompt is plain text. The model can't read text.`, seen: `<a href="#loop">§1 · tokens so far</a>` },
+      { code: () => `input_ids = tokenizer(prompt, return_tensors=${str("pt")}).input_ids.to(${str("cuda")})`, on: ["tok"], loop: 0,
+        text: (m) => `Text → token ids, as a tensor on the GPU. Shape [1, ${m.toks.length}]: 1 prompt (the batch), ${m.toks.length} tokens${m.toks[0] === "<s>" ? " (<s> + 5 words)" : " (Qwen adds no <s>)"}.`,
+        seen: `<a href="../04-tokens-and-embeddings/04-01-tokenization.html">04-01 · Token IDs</a>` },
+      { code: () => `model_output = model.model(input_ids)`, on: ["body"], loop: 1,
+        text: (m) => `One forward pass through the body: embed_tokens, ${m.N} blocks, final norm. All ${m.toks.length} streams in parallel. Out: one vector of ${big(m.d)} numbers per token.`,
+        seen: `<a href="05-01-attention.html#matrix">05-01 · attention</a> inside every block, <a href="05-02-multi-head-attention-and-transformer-block.html#block">05-02 §4 · the block</a>, <a href="#parallel">§4 · streams</a>` },
+      { code: () => `lm_head_output = model.lm_head(model_output[0])`, on: ["head"], loop: 2,
+        text: (m) => `The LM head turns every ${big(m.d)}-vector into ${big(m.V)} scores: the logits. model_output[0] = the hidden states (the first item of the output object).`,
+        seen: `<a href="#loop">§1 · logits</a>, <a href="#hf-head">the LM head below</a>` },
+      { code: () => `token_id = lm_head_output[0, -1].argmax(-1)`, on: ["pick"], loop: 3,
+        text: (m) => `[0, -1] = prompt 0, last position: ${big(m.V)} scores. argmax = the index of the biggest one. That index is the token id: ${m.outId}. This is greedy decoding.`,
+        seen: `<a href="#decoding">§2 · greedy</a>, <a href="#parallel">§4 · only the last stream feeds the LM head</a>` },
+      { code: (m) => `tokenizer.decode(token_id)     <span class="cm"># → '${m.out.replace("_", " ")}'</span>`, on: ["dec"], loop: 4,
+        text: () => `Token id → text: "Paris". One turn of the loop is done. model.generate() appends the id to input_ids and repeats lines 5–8.`,
+        seen: `<a href="#loop">§1 · append</a>` },
+    ];
+    const SEP = { 0: "# setup: runs once", 2: "# one turn of the loop" };
+    let model = "book", k = 0;                     /* k = lines run so far (0 … 8) */
+    const tokChip6 = (word, i, extra = "") => (word === "<s>" ? `<span class="tok special ${extra}">&lt;s&gt;</span>` : chip(word, `tk${i % 6} ${extra}`.trim()));
+    function draw() {
+      const m = HF[model], T = m.toks.length, line = k ? LINES[k - 1] : null, on = line ? line.on : [];
+      pressOne($("hw-model"), "data-hw", model);
+      $("hw-flow").querySelectorAll("[data-st]").forEach((part) => part.classList.toggle("on", Boolean(line) && Number(part.dataset.st) === line.loop));
+      $("hw-code").innerHTML = LINES.map((entry, i) => `${SEP[i] ? `<span class="sep">${SEP[i]}</span>` : ""}
+        <button type="button" data-ln="${i + 1}" class="${i + 1 === k ? "on" : i + 1 < k ? "past" : ""}" aria-label="line ${i + 1}"><i>${i + 1}</i><span>${entry.code(m)}</span></button>`).join("");
+      const row = (part, from, color, label, body, shape) => `<div class="hp c-${color}${k < from ? " off" : ""}${on.includes(part) ? " on" : ""}">
+        <span class="hp-lab">${label}</span><div class="hp-main">${body}</div>${shape ? `<span class="shape">${shape}</span>` : "<span></span>"}</div>`;
+      const cells = (cls, lit, last) => Array.from({ length: T }, (_, i) => `<i class="${lit ? cls : ""}${last && lit && i === T - 1 ? " last" : ""}"></i>`).join("");
+      const ran = k >= 5, p = softmax(CAND.logits);
+      const bars = `<div class="wbars" style="--name: 4.4em; --numw: 5.4em; --c: var(--pred); margin: 2px 0">${CAND.names.map((name, i) =>
+        `<div class="${k >= 7 ? (i === 0 ? "win" : "cut") : ""}"><span class="name">${name}</span><span class="track"><i style="width:${(CAND.logits[i] / 5) * 100}%"></i></span><b><small>z =</small> ${fmt(CAND.logits[i], 1)}</b></div>`).join("")}</div>`;
+      $("hw-pic").innerHTML =
+        row("text", 3, "data", "prompt · a Python string", `<span class="s-data">"The capital of France is"</span>`, "") +
+        row("tok", 1, "data", "tokenizer → input_ids", k >= 4
+          ? `<span class="toks">${m.toks.map((word, i) => `<span class="idcol">${tokChip6(word, i)}<small>${m.ids[i]}</small></span>`).join("")}</span>`
+          : `<span class="muted small">vocabulary: ${big(m.V)} tokens</span>`, k >= 4 ? `[1, ${T}]` : "") +
+        row("body", 2, "neutral", `model.model · embed_tokens → ${m.N} blocks → norm`, `<div class="scells" style="--t: ${T}">
+            <span>embed</span>${cells("e", ran)}<span>block 1</span>${cells("b", ran)}<span>… ${m.N}</span>${cells("b", ran)}<span>output</span>${cells("h", ran, true)}</div>`,
+          ran ? `[1, ${T}, ${m.d}]` : "") +
+        row("head", 2, "param", `model.lm_head · Linear ${big(m.d)} → ${big(m.V)}`, k >= 6 ? `${bars}<span class="muted small">last position, top 5 of ${big(m.V)} scores</span>`
+          : `<span class="muted small">a matrix: ${big(m.V)} rows × ${big(m.d)} columns</span>`, k >= 6 ? `[1, ${T}, ${m.V}]` : "") +
+        row("pick", 7, "pred", "[0, -1].argmax(-1) → token_id", k >= 7 ? `<b class="s-pred">${m.outId}</b> <span class="muted small">= index of the biggest of ${big(m.V)} scores (p = ${fmt(p[0], 2)})</span>`
+          : `<span class="muted small">one token id</span>`, k >= 7 ? "[ ]" : "") +
+        row("dec", 8, "pred", "tokenizer.decode(token_id)", `<span class="toks">${m.toks.map((word, i) => tokChip6(word, i, "ghost")).join("")}${k >= 8 ? chip(m.out, `tk${T % 6} role-out fresh`) : `<span class="tok special">?</span>`}</span>`, "");
+      setText("hw-count", `line ${k} / ${LINES.length}`);
+      setText("hw-status", line ? line.text(m) : "Press Play. Eight lines of code, one new token.");
+      setHtml("hw-seen", line ? `You saw this picture in: ${line.seen}` : "");
+      $("hw-back").disabled = k === 0; $("hw-step").disabled = k >= LINES.length;
+    }
+    const step = () => { if (k >= LINES.length) return false; k += 1; draw(); return k < LINES.length; };
+    const play = player($("hw-play"), "▶ Play", step, 2200);
+    $("hw-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (k >= LINES.length) k = 0; play.start(); });
+    $("hw-step").addEventListener("click", () => { play.stop(); step(); });
+    $("hw-back").addEventListener("click", () => { play.stop(); k = Math.max(0, k - 1); draw(); });
+    $("hw-reset").addEventListener("click", () => { play.stop(); k = 0; draw(); });
+    pickOn("hw-code", "data-ln", (value) => { play.stop(); k = Number(value); draw(); });
+    pickOn("hw-model", "data-hw", (value) => { model = value; draw(); });
+    draw();
+  }
+
+  /* ── 6b. torch_dtype → VRAM for the weights ── */
+  {
+    const CARD = 10, USABLE = 9.6;   /* GB on the box · GB that CUDA can use (09-01 §4): the limit line */
+    let model = "book", bytes = 2;
+    function draw() {
+      const m = HF[model], gb = (m.params * bytes) / GIB, scale = Math.max(CARD * 1.15, gb * 1.06), fits = gb <= USABLE;
+      pressOne($("wm-model"), "data-wm", model); pressOne($("wm-dtype"), "data-wd", String(bytes));
+      setHtml("wm-read", `${big(m.params)} parameters × ${bytes} bytes = ${big(m.params * bytes)} bytes = <b class="s-param">${fmt(gb, 2)} GB</b>`);
+      $("wm-bar").style.width = `${(gb / scale) * 100}%`;
+      $("wm-mark").style.left = `${(USABLE / scale) * 100}%`; $("wm-mark").style.setProperty("--at", (USABLE / scale).toFixed(4));
+      const status = $("wm-status");
+      status.className = `status ${fits ? "good" : "bad"}`;
+      status.textContent = fits ? `${m.short} at ${bytes * 8}-bit: the weights fit in the ${USABLE} usable GB of your ${CARD} GB card, ${fmt(USABLE - gb, 1)} GB left for the KV cache and working memory.`
+        : `${m.short} at ${bytes * 8}-bit: ${fmt(gb - USABLE, 1)} GB more than the ${USABLE} usable GB of a ${CARD} GB card. The load fails with "CUDA out of memory".`;
+    }
+    pickOn("wm-model", "data-wm", (value) => { model = value; draw(); });
+    pickOn("wm-dtype", "data-wd", (value) => { bytes = Number(value); draw(); });
+    draw();
+  }
+
+  /* ── 6c. print(model): the module tree ↔ the 05-02 picture ── */
+  {
+    const lin = (inF, outF, bias = false) => `Linear(in_features=${inF}, out_features=${outF}, bias=${bias ? "True" : "False"})`;
+    const TREES = {
+      book: [[0, "Phi3ForCausalLM(", "root"], [1, "(model): Phi3Model(", "model"], [2, "(embed_tokens): Embedding(32064, 3072, padding_idx=32000)", "embed"],
+        [2, "(embed_dropout): Dropout(p=0.0, inplace=False)", "drop"], [2, "(layers): ModuleList(", "layers"], [3, "(0-31): 32 x Phi3DecoderLayer(", "layer"],
+        [4, "(self_attn): Phi3Attention(", "attn"], [5, `(o_proj): ${lin(3072, 3072)}`, "o"], [5, `(qkv_proj): ${lin(3072, 9216)}`, "qkv"], [5, "(rotary_emb): Phi3RotaryEmbedding()", "rope"], [4, ")"],
+        [4, "(mlp): Phi3MLP(", "mlp"], [5, `(gate_up_proj): ${lin(3072, 16384)}`, "gateup"], [5, `(down_proj): ${lin(8192, 3072)}`, "down"], [5, "(activation_fn): SiLU()", "act"], [4, ")"],
+        [4, "(input_layernorm): Phi3RMSNorm()", "norm1"], [4, "(resid_attn_dropout): Dropout(p=0.0, inplace=False)", "drop1"], [4, "(resid_mlp_dropout): Dropout(p=0.0, inplace=False)", "drop2"],
+        [4, "(post_attention_layernorm): Phi3RMSNorm()", "norm2"], [3, ")"], [2, ")"], [2, "(norm): Phi3RMSNorm()", "normf"], [1, ")"], [1, `(lm_head): ${lin(3072, 32064)}`, "head"], [0, ")"]],
+      ours: [[0, "Qwen2ForCausalLM(", "root"], [1, "(model): Qwen2Model(", "model"], [2, "(embed_tokens): Embedding(151936, 896)", "embed"], [2, "(layers): ModuleList(", "layers"],
+        [3, "(0-23): 24 x Qwen2DecoderLayer(", "layer"], [4, "(self_attn): Qwen2Attention(", "attn"], [5, `(q_proj): ${lin(896, 896, true)}`, "q"], [5, `(k_proj): ${lin(896, 128, true)}`, "k"],
+        [5, `(v_proj): ${lin(896, 128, true)}`, "v"], [5, `(o_proj): ${lin(896, 896)}`, "o"], [4, ")"],
+        [4, "(mlp): Qwen2MLP(", "mlp"], [5, `(gate_proj): ${lin(896, 4864)}`, "gate"], [5, `(up_proj): ${lin(896, 4864)}`, "up"], [5, `(down_proj): ${lin(4864, 896)}`, "down"], [5, "(act_fn): SiLUActivation()", "act"], [4, ")"],
+        [4, "(input_layernorm): Qwen2RMSNorm((896,), eps=1e-06)", "norm1"], [4, "(post_attention_layernorm): Qwen2RMSNorm((896,), eps=1e-06)", "norm2"], [3, ")"], [2, ")"],
+        [2, "(norm): Qwen2RMSNorm((896,), eps=1e-06)", "normf"], [2, "(rotary_emb): Qwen2RotaryEmbedding()", "rope"], [1, ")"], [1, `(lm_head): ${lin(896, 151936)}`, "head"], [0, ")"]],
+    };
+    const L52 = "05-02-multi-head-attention-and-transformer-block.html", ALL = ["embed", "n1", "attn", "add1", "n2", "mlp", "add2", "nf", "head"], BLOCK = ALL.slice(1, 7);
+    /* key → { node(s) in the picture, color, title, text, parameters } */
+    function info(key, which) {
+      const m = HF[which], book = which === "book", { d, V, f, N } = m, kvd = m.kv * m.dh;
+      const attn = book ? d * 3 * d + d * d : (d * d + d) + 2 * (d * kvd + kvd) + d * d, mlp = book ? d * 2 * f + f * d : 3 * d * f, layer = attn + mlp + 2 * d;
+      const body = V * d + N * layer + d, total = body + (book ? V * d : 0);
+      const all = {
+        root: { nodes: ALL, c: "neutral", title: "The whole model", params: total,
+          text: `Two children: <code>model</code> (the body) and <code>lm_head</code>. The line of a parent shows its <b>class</b>; the lines below it are its parts.` },
+        model: { nodes: ALL.slice(0, 8), c: "neutral", title: "The body", params: body,
+          text: `Embeddings → ${N} blocks → final norm. <code>model.model(input_ids)[0]</code> gives one vector per token: [1, T, ${d}]. <a href="${L52}#full-model">05-02 §5</a>` },
+        embed: { nodes: ["embed"], c: "param", title: "Token embedding table", params: V * d,
+          text: `A lookup table: ${big(V)} rows × ${big(d)} columns. Token id → its row. [1, T] → [1, T, ${d}]. <a href="../04-tokens-and-embeddings/04-02-word-embeddings.html#lookup">04-02 §1</a>${book ? " · <code>padding_idx</code> = the row of the padding token." : ""}` },
+        drop: { nodes: ["embed"], c: "neutral", title: "Dropout (off)", params: 0,
+          text: `Zeroes random numbers <b>during training</b>, against overfitting (<a href="../02-classic-ml/02-05-overfitting-and-regularization.html">02-05</a>). <code>p=0.0</code> → it does nothing. The book says: skip it.` },
+        layers: { nodes: BLOCK, c: "neutral", title: "ModuleList: a list of blocks", params: N * layer,
+          text: `A Python list of ${N} layers. They are identical in shape, so PyTorch folds them into one line: <code>(0-${N - 1}): ${N} x</code>. Each has its <b>own</b> weights.` },
+        layer: { nodes: BLOCK, c: "neutral", title: "One Transformer block", params: layer,
+          text: `norm → attention → add, norm → MLP → add. The pre-norm block of <a href="${L52}#block">05-02 §4</a>. The numbers change, the shape [1, T, ${d}] never does.` },
+        attn: { nodes: ["attn"], c: "q", title: "Self-attention", params: attn,
+          text: `Tokens mix here (<a href="05-01-attention.html#qkv">05-01</a>). ${m.heads} heads × ${m.dh} = ${m.heads * m.dh}. ${book ? "" : `Only ${m.kv} K/V heads: grouped-query attention.`} <a href="${L52}#multi-head">05-02 §1</a>` },
+        qkv: { nodes: ["attn"], c: "q", title: "W_Q, W_K, W_V in one matrix", params: d * 3 * d,
+          text: `The three projection matrices of <a href="05-01-attention.html#projections">05-01 §2</a>, fused: 3 × ${big(d)} = ${big(3 * d)} outputs, then sliced into q, k and v. One big multiply is faster than three.` },
+        q: { nodes: ["attn"], c: "q", title: "W_Q: the queries", params: d * d + d,
+          text: `${big(d)} → ${m.heads} heads × ${m.dh} = ${m.heads * m.dh}. One query per head. <a href="05-01-attention.html#projections">05-01 §2</a>` },
+        k: { nodes: ["attn"], c: "k", title: "W_K: the keys (GQA)", params: d * kvd + kvd,
+          text: `${big(d)} → only <b>${kvd}</b> = ${m.kv} K/V heads × ${m.dh}. ${m.heads / m.kv} query heads share each key head: <a href="${L52}#gqa">grouped-query attention</a>. The KV cache shrinks ${m.heads / m.kv}×.` },
+        v: { nodes: ["attn"], c: "v", title: "W_V: the values (GQA)", params: d * kvd + kvd,
+          text: `Same as the keys: ${big(d)} → ${kvd}. K and V are what the KV cache stores (<a href="#kv-cache">section 5</a>).` },
+        o: { nodes: ["attn"], c: "q", title: "W_O: the output projection", params: d * d,
+          text: `Glues the heads' results back into one ${big(d)}-vector for the residual stream. <a href="${L52}#multi-head">05-02 §1</a>${book ? " · Listed before <code>qkv_proj</code>, but it runs after it: the tree shows parts, not order." : ""}` },
+        rope: { nodes: ["attn"], c: "neutral", title: "Rotary positions (RoPE)", params: 0,
+          text: `Rotates q and k by their position, inside attention. No weights. <a href="${L52}#positions">05-02 §3</a>${book ? "" : " · Our version keeps one shared copy at the model level."}` },
+        mlp: { nodes: ["mlp"], c: "param", title: "Feedforward (MLP)", params: mlp,
+          text: `Each token alone: widen ${big(d)} → ${big(f)}, activate, narrow back. The book: feedforward = "MLP". SwiGLU: <code>down(SiLU(gate) × up)</code>. <a href="${L52}#block">05-02 §4</a>` },
+        gateup: { nodes: ["mlp"], c: "param", title: "gate + up, fused", params: d * 2 * f,
+          text: `Two layers in one matrix: ${big(2 * f)} = 2 × ${big(f)}. One half is the gate, the other half the value. That is why <code>down_proj</code> takes only ${big(f)}.` },
+        gate: { nodes: ["mlp"], c: "param", title: "gate_proj", params: d * f, text: `${big(d)} → ${big(f)}. After SiLU it decides how much of <code>up_proj</code>'s output passes.` },
+        up: { nodes: ["mlp"], c: "param", title: "up_proj", params: d * f, text: `${big(d)} → ${big(f)}. The widened values, multiplied by the gate.` },
+        down: { nodes: ["mlp"], c: "param", title: "down_proj", params: f * d, text: `${big(f)} → ${big(d)}: back to the width of the residual stream.` },
+        act: { nodes: ["mlp"], c: "neutral", title: "SiLU activation", params: 0,
+          text: `x · sigmoid(x): a smooth ReLU (<a href="../03-neural-networks/03-02-activation-functions.html">03-02</a>). No weights.` },
+        norm1: { nodes: ["n1"], c: "neutral", title: "RMSNorm before attention", params: d,
+          text: `Keeps the numbers in range before attention reads them. One gain per dimension. <a href="${L52}#block">05-02 §4 · Norm</a>` },
+        norm2: { nodes: ["n2"], c: "neutral", title: "RMSNorm before the MLP", params: d, text: `The second norm of the block. "post_attention" = it comes after attention, before the MLP.` },
+        drop1: { nodes: ["add1"], c: "neutral", title: "Dropout before the first add (off)", params: 0, text: `Sits on attention's output, right before the residual add. <code>p=0.0</code>: off.` },
+        drop2: { nodes: ["add2"], c: "neutral", title: "Dropout before the second add (off)", params: 0, text: `Sits on the MLP's output, right before the residual add. <code>p=0.0</code>: off.` },
+        res: { nodes: ["add1", "add2"], c: "data", title: "The residual add: not in the tree", params: 0,
+          text: `<code>x = x + sublayer(x)</code> is a plain <b>+</b> in the block's <code>forward()</code> code. It has no weights and is no module, so <code>print(model)</code> can't show it. The tree lists <b>parts</b>, not the wiring.` },
+        normf: { nodes: ["nf"], c: "neutral", title: "Final norm", params: d, text: `After the last block, before the LM head. <a href="${L52}#full-model">05-02 §5</a>` },
+        head: { nodes: ["head"], c: "param", title: "The LM head", params: book ? V * d : 0,
+          text: `One Linear layer: ${big(d)} numbers in, ${big(V)} scores out: the logits. ${book ? "" : `<b>Tied</b>: it reuses the ${big(V * d)} weights of <code>embed_tokens</code>, so it adds 0.`} <a href="#hf-head">Below</a>` },
+      };
+      return all[key];
+    }
+    const NODE_KEY = { embed: "embed", n1: "norm1", attn: "attn", add1: "res", n2: "norm2", mlp: "mlp", add2: "res", nf: "normf", head: "head" };
+    let which = "book", selected = "layer";
+    function draw() {
+      const m = HF[which], item = info(selected, which);
+      pressOne($("tr-model"), "data-tr", which);
+      $("tr-tree").innerHTML = TREES[which].map(([depth, text, key]) => (key
+        ? `<button type="button" data-k="${key}" style="--d: ${depth}" class="c-${info(key, which).c}" aria-pressed="${key === selected}">${esc(text).replace(/^\(([\w-]+)\)/, "(<b>$1</b>)")}</button>`
+        : `<span style="--d: ${depth}">${text}</span>`)).join("");
+      $("tr-svg").classList.add("dim");
+      $("tr-svg").querySelectorAll(".nd").forEach((node) => node.classList.toggle("on", item.nodes.includes(node.dataset.node)));
+      setText("tr-times", `× ${m.N} ${m.cls}DecoderLayer`);
+      setText("tr-s-embed", `${big(m.V)} × ${big(m.d)}`); setText("tr-s-head", `${big(m.d)} → ${big(m.V)}`);
+      setText("tr-s-attn", which === "book" ? "qkv_proj · o_proj" : "q · k · v · o_proj"); setText("tr-s-mlp", which === "book" ? "gate_up · SiLU · down" : "gate · up · SiLU · down");
+      setHtml("tr-info", `<h4 class="s-${item.c}">${item.title}</h4><p style="margin:.3em 0">${item.text}</p>
+        <p class="calc" style="margin:0">parameters: <b>${big(item.params)}</b>${item.params ? ` <span class="muted">= ${fmt((item.params / m.params) * 100, item.params / m.params < 0.01 ? 4 : 1)}% of ${fmt(m.params / 1e9, 2)} B</span>` : ""}</p>`);
+    }
+    pickOn("tr-tree", "data-k", (value) => { selected = value; draw(); });
+    pickOn("tr-model", "data-tr", (value) => { which = value; if (!TREES[which].some((row) => row[2] === selected) && selected !== "res") selected = "layer"; draw(); });
+    $("tr-svg").addEventListener("click", (event) => { const node = event.target.closest("[data-node]"); if (node) { selected = NODE_KEY[node.dataset.node]; draw(); } });
+    draw();
+  }
+
+  /* ── 1b. The book's email: text in → text out, piece by piece ── */
+  {
+    const TEXT = "Solution 1:\n\nSubject: My Sincere Apologies for the Gardening Mishap\n\nDear Sarah,\n\nI hope this message finds you well. I am writing to express my deep";
+    const PIECES = TEXT.match(/\s*\S+/g);
+    let shown = PIECES.length, timer = null;
+    function draw() {
+      const done = shown >= PIECES.length;
+      setHtml("em-out", `<span${done ? "" : ' class="typed"'}>${PIECES.slice(0, shown).join("")}</span>${done ? ' <span class="cutoff">▮ max_new_tokens</span>' : ""}`);
+      setHtml("em-status", shown === 0 ? "Prompt in. No output yet." : done ? "Stopped by the cap of 50 new tokens, in the middle of a sentence. No EOS token was produced."
+        : `pass → pick → append: <b>${PIECES[shown - 1].trim()}</b>`);
+    }
+    const stop = () => { clearInterval(timer); timer = null; $("em-play").textContent = "▶ Generate"; };
+    $("em-play").addEventListener("click", () => {
+      if (timer) { stop(); return; }
+      if (shown >= PIECES.length) shown = 0;
+      draw(); $("em-play").textContent = "❚❚ Pause";
+      timer = setInterval(() => { shown += 1; draw(); if (shown >= PIECES.length) stop(); }, 170);
+    });
+    $("em-reset").addEventListener("click", () => { stop(); shown = PIECES.length; draw(); });
+    draw();
+  }
+
+  /* ── 6f. generate: ids in, ids out · the call builder ── */
+  {
+    const PROMPT_IDS = [1, 14350, 385, 4876, 27746, 5281, 304, 19235, 363, 278, 25305, 293, 16423, 292, 286, 728, 481, 29889, 12027, 7420, 920, 372, 9559, 29889, 32001];
+    const NEW_IDS = [[3323, "Sub"], [622, "ject"], [29901, ":"], [1619, "My"], [317, "S"], [3742, "inc"], [406, "ere"], [6225, "Ap"], [11763, "ologies"], [363, "for"], [278, "the"], [19906, "Garden"], [292, "ing"], [341, "M"], [728, "ish"], [481, "ap"], [13, "\\n"], [13, "\\n"], [29928, "D"], [799, "ear"]];
+    $("go-ids").innerHTML = PROMPT_IDS.map((id) => `<span class="idcol"><span class="tok-id">${id}</span><small>&nbsp;</small></span>`).join("") + `<span class="cut-mark">✂</span>` +
+      NEW_IDS.map(([id, word]) => `<span class="idcol"><span class="tok-id new">${id}</span><small class="s-pred">${word || "&nbsp;"}</small></span>`).join("");
+
+    let api = "pipe", sample = false, full = false;
+    const arg = (name, value) => `<span class="k-set">${name}</span>=${value}`;
+    function draw() {
+      pressOne($("gb-api"), "data-api", api); pressOne($("gb-sample"), "data-ds", sample ? "1" : "0"); pressOne($("gb-full"), "data-rf", full ? "1" : "0");
+      for (const id of ["gb-t", "gb-p", "gb-k"]) $(id).style.opacity = sample ? 1 : 0.35;
+      const knobs = [arg("max_new_tokens", maxS.value), arg("do_sample", sample ? "True" : "False")];
+      if (sample) knobs.push(arg("temperature", num(tS.value, 2)), arg("top_p", num(pS.value, 2)), arg("top_k", kS.value));
+      $("gb-code").innerHTML = api === "pipe"
+        ? `output = generator(messages, ${knobs.join(", ")}, ${arg("return_full_text", full ? "True" : "False")})\nprint(output[0][<span class="k-data">"generated_text"</span>])`
+        : `out = model.generate(input_ids=input_ids, ${knobs.join(", ")})\nprint(tokenizer.decode(out[0${full ? "" : ", input_ids.shape[1]:"}]))      <span class="cm"># generate has no return_full_text: ${full ? "decode everything" : "you slice the prompt off"}</span>`;
+      setHtml("gb-out", `comes back: ${full ? `<span class="s-data">The capital of France is</span>` : ""}<span class="s-pred"> Paris.</span> <span class="muted">${full ? "(prompt + new text)" : "(only the new text)"}</span>`);
+      const status = $("gb-status");
+      status.className = `status ${sample ? "slow" : "good"}`;
+      status.textContent = sample ? `Sampling: a different text on every run. τ = ${num(tS.value, 2)} reshapes, top_k keeps ${kS.value} tokens at most, top_p keeps the nucleus of ${num(pS.value, 2)}.`
+        : `Greedy: the same text on every run. temperature, top_p and top_k are ignored (transformers warns if you pass them).`;
+    }
+    const tS = slider($("gb-t"), { symbol: "τ", label: "temperature", min: 0.1, max: 2, step: 0.05, value: 0.8, onInput: draw });
+    const pS = slider($("gb-p"), { label: "top_p", min: 0.05, max: 1, step: 0.01, value: 0.9, onInput: draw });
+    const kS = slider($("gb-k"), { label: "top_k", min: 1, max: 100, step: 1, value: 50, format: (v) => String(v), onInput: draw });
+    const maxS = slider($("gb-max"), { label: "max_new_tokens", min: 5, max: 500, step: 5, value: 50, format: (v) => String(v), onInput: draw });
+    pickOn("gb-api", "data-api", (value) => { api = value; draw(); });
+    pickOn("gb-sample", "data-ds", (value) => { sample = value === "1"; draw(); });
+    pickOn("gb-full", "data-rf", (value) => { full = value === "1"; draw(); });
+    $("gb-reset").addEventListener("click", () => { api = "pipe"; sample = false; full = false; tS.reset(); pS.reset(); kS.reset(); maxS.reset(); draw(); });
+    $("gb-try").addEventListener("click", () => {
+      if (applyDecoding) applyDecoding({ sample, T: tS.value, k: Math.min(10, kS.value), p: pS.value });
+      $("decoding").scrollIntoView();
+    });
+    draw();
+  }
+
+  /* ── 6g. use_cache: the book's timing as a race ── */
+  {
+    const TOTAL = 100, CELLS = 20, SLOW = 21.8, FAST = 4.5, TICK = 0.5;         /* seconds are the book's (T4 GPU, Phi-3-mini) */
+    let clock = 0;
+    const doneFast = (t) => Math.min(TOTAL, Math.floor((TOTAL * t) / FAST));
+    /* no cache: token k takes longer than token k−1.  t(x) = SLOW · (0.35·x + 0.65·x²), x = k / 100 (illustrative pace, exact total) */
+    const doneSlow = (t) => Math.min(TOTAL, Math.floor(TOTAL * ((-0.35 + Math.sqrt(0.35 ** 2 + (4 * 0.65 * t) / SLOW)) / (2 * 0.65))));
+    function draw() {
+      const a = doneSlow(clock), b = doneFast(clock);
+      const row = (tokens, cache) => Array.from({ length: CELLS }, (_, i) => {
+        const filled = i < Math.ceil(tokens / (TOTAL / CELLS)), newest = i === Math.ceil(tokens / (TOTAL / CELLS)) - 1, running = tokens < TOTAL;
+        return `<i class="${!filled ? "" : cache ? (newest && running ? "hot" : "stored") : running ? "hot" : "seen"}"></i>`;
+      }).join("");
+      $("rc-a").innerHTML = row(a, false); $("rc-b").innerHTML = row(b, true);
+      setText("rc-ta", `${fmt(Math.min(clock, SLOW), 1)} s`); setText("rc-tb", `${fmt(Math.min(clock, FAST), 1)} s`);
+      setText("rc-na", `${a} / ${TOTAL} tokens${a >= TOTAL ? " · done" : ""}`); setText("rc-nb", `${b} / ${TOTAL} tokens${b >= TOTAL ? " · done" : ""}`);
+      setHtml("rc-read", clock === 0 ? "Press Race. Both generate the same 100 tokens."
+        : a < TOTAL ? (b >= TOTAL ? `The cache run finished at <b class="s-pred">4.5 s</b>. Without the cache: every step recomputes all tokens so far.` : "Left: all cells flash white on every step. Right: one new cell per step.")
+        : `<b>21.8 s</b> ÷ <b class="s-pred">4.5 s</b> = <b>${fmt(SLOW / FAST, 1)}×</b> faster with the cache &nbsp;·&nbsp; ${fmt(TOTAL / FAST, 0)} tokens/s vs ${fmt(TOTAL / SLOW, 1)} tokens/s`);
+    }
+    const play = player($("rc-play"), "▶ Race", () => { clock = Math.min(SLOW, clock + TICK); draw(); return clock < SLOW; }, 100);
+    $("rc-play").addEventListener("click", () => { if (play.running) { play.stop(); return; } if (clock >= SLOW) clock = 0; play.start(); });
+    $("rc-reset").addEventListener("click", () => { play.stop(); clock = 0; draw(); });
+    draw();
+  }
+
+  /* ── 5d. One generate() call on the RTX 3080: a stepped system scene (AiLab.scene). Every number is computed here:
+        the model = HF.book (Phi-3-mini), the timings = 09-01 §5's step-time model, the memory = this page's KV formula + 09-01 §4's budget. ── */
+  {
+    const M = HF.book, BW = 650, PEAK = 63, FIXED = 2, USABLE = 9.6, WORK = 0.8;       /* GB/s · TFLOP/s (16-bit) · ms per step · GB · GB (activations + CUDA) */
+    const WEIGHTS = (M.params * 2) / GIB, READ = (WEIGHTS / BW) * 1000;                /* 16-bit weights in GB; ms to read them once */
+    const mathMs = (tokens) => ((2 * M.params * tokens) / (PEAK * 1e12)) * 1000;       /* 2 FLOPs per weight per token */
+    const stepMs = (tokens) => Math.max(READ, mathMs(tokens)) + FIXED;                 /* one forward pass over `tokens` streams */
+    const KV_TOKEN = 2 * M.N * M.kv * M.dh * 2;                                        /* bytes per cached token (section 5's formula, 16-bit) */
+    const kvGB = (tokens) => (tokens * KV_TOKEN) / GIB, kvMB = (tokens) => (tokens * KV_TOKEN) / 2 ** 20;
+    const FREE = USABLE - WEIGHTS - WORK, ROOM = Math.floor((FREE * GIB) / KV_TOKEN);  /* GB left for the cache; tokens that fit in it */
+    const P = 1000, N = 500, CACHED = P + N - 1;                                       /* illustrative: a long prompt, a 500-token answer */
+    const PREFILL = stepMs(P), DECODE = stepMs(1), TPS = 1000 / DECODE, TOTAL = PREFILL + (N - 1) * DECODE;
+    let NOCACHE = 0; for (let length = P; length < P + N; length += 1) NOCACHE += stepMs(length);       /* every step runs the whole prefix */
+    const SLOW_FIRST = 1000 / stepMs(P), SLOW_LAST = 1000 / stepMs(CACHED);
+    const WORK_NO = N * P + (N * (N - 1)) / 2, WORK_KV = P + N - 1;                    /* section 5's "count the work" */
+    const CRASH_OUT = ROOM - P + 1, CRASH_S = (PREFILL + (CRASH_OUT - 1) * DECODE) / 1000;   /* the output token whose K and V no longer fit */
+    const LIMIT = 4096, LIMIT_OUT = LIMIT - P, W4 = (M.params * 0.5) / GIB;            /* the 4k model's context; 4-bit weights in GB */
+    const vram = (tokens) => WEIGHTS + WORK + kvGB(tokens);
+    const f1 = (v) => fmt(v, 1), f2 = (v) => fmt(v, 2), KB = KV_TOKEN / 1024;
+    const cache = (tokens, text) => ({ bar: Math.min(1, kvGB(tokens) / FREE), barText: text || `${big(tokens)} tokens · ${big(kvMB(tokens))} MB` });
+    const numbers = (ttft, tps, tokens, out, bad = []) => {
+      const cell = (id, value) => (bad.includes(id) ? { value, tone: "loss" } : value);
+      return { ttft: cell("ttft", ttft), tps: cell("tps", tps), kv: cell("kv", kvMB(tokens)), vram: cell("vram", vram(tokens)), out: cell("out", out) };
+    };
+    const B = `${fmt(M.params / 1e9, 2)} B`;
+    const ARITH = [
+      `weights  ${B} × 2 bytes      = <b>${f2(WEIGHTS)} GB</b>\nworking  activations + CUDA  = ${f2(WORK)} GB\nusable   RTX 3080, headless  = ${f2(USABLE)} GB\nfree for the <span class="kv">KV cache</span>       = <b>${f2(FREE)} GB</b>`,
+      `math   2 × ${B} × ${big(P)} tokens ÷ ${PEAK} TFLOP/s = ${f1(mathMs(P))} ms\nfixed  per pass = ${FIXED} ms\n<b>TTFT   ${f1(mathMs(P))} + ${FIXED} = ${big(PREFILL)} ms</b>\n<span class="kv">cache  ${big(P)} × ${big(KB)} KB = ${big(kvMB(P))} MB</span>`,
+      `read   ${f2(WEIGHTS)} GB ÷ ${BW} GB/s = ${f1(READ)} ms\nmath   1 token: ${f1(mathMs(1))} ms\nstep   max(${f1(READ)}, ${f1(mathMs(1))}) + ${FIXED} = ${f1(DECODE)} ms\n<b>speed  1,000 ÷ ${f1(DECODE)} = ${big(TPS)} tokens/s</b>`,
+      `streams  P + n − 1 = ${big(P)} + ${N} − 1 = ${big(CACHED)}\n<span class="kv">cache    ${big(CACHED)} × ${big(KB)} KB = ${big(kvMB(CACHED))} MB</span>\n<b>time     ${big(PREFILL)} + ${N - 1} × ${f1(DECODE)} ms = ${f2(TOTAL / 1000)} s</b>\nVRAM     ${f2(WEIGHTS)} + ${f2(WORK)} + ${f2(kvGB(CACHED))} = ${f2(vram(CACHED))} GB`,
+      `step for token 1:   ${big(P)} tokens → ${big(stepMs(P))} ms\nstep for token ${N}: ${big(CACHED)} tokens → ${big(stepMs(CACHED))} ms\n<span class="bad">time     ${f1(NOCACHE / 1000)} s (was ${f1(TOTAL / 1000)} s): ${f1(NOCACHE / TOTAL)}× slower</span>\nstreams  n·P + n(n−1)/2 = ${big(WORK_NO)} (was ${big(WORK_KV)})`,
+      `model.generate(**inputs, max_new_tokens=${N})\n<span class="kv">use_cache=True is the default: nothing to set</span>\n<b>time   ${f1(TOTAL / 1000)} s, ${big(TPS)} tokens/s</b>\nprice  ${big(kvMB(CACHED))} MB of VRAM`,
+      `room   ${f2(FREE)} GB ÷ ${big(KB)} KB = ${big(ROOM)} tokens\ntoken  ${big(P)} prompt + ${big(CRASH_OUT)} new → one too many\n<span class="bad">torch.OutOfMemoryError: CUDA out of memory.\nafter ${big(CRASH_S)} s of normal speed</span>`,
+      `<span class="kv">cache  ${big(LIMIT)} × ${big(KB)} KB = ${f2(kvGB(LIMIT))} GB at most</span>\n<b>VRAM   ${f2(WEIGHTS)} + ${f2(WORK)} + ${f2(kvGB(LIMIT))} = ${f2(vram(LIMIT))} GB ≤ ${USABLE}</b>\nmax_new_tokens = ${big(LIMIT)} − ${big(P)} = ${big(LIMIT_OUT)}\nthe loop stops there: finish reason "length"`,
+      `TTFT      = prefill ≈ ${f2(mathMs(1))} ms × prompt tokens + ${FIXED}\ntokens/s  = 1 ÷ (weights ÷ bandwidth + ${FIXED} ms)\n<span class="kv">KV cache  = ${big(KB)} KB × tokens in the context</span>\n<b>VRAM      = weights + cache + ${f1(WORK)} GB ≤ ${USABLE} GB</b>`,
+    ];
+    const decodeFlows = [{ wire: "-m-o", packet: "tok", count: 1, period: 2.2, phase: 0.5 }, { wire: "-m-c", packet: "kv", count: 3, period: 1.5 }, { wire: "m-c", packet: "kv", count: 1, period: 1.5, phase: 0.5 },
+      { wire: "m-o", packet: "tok", count: 2, period: 2.2 }];
+
+    AiLab.scene($("run-scene"), {
+      id: "run", label: "One generate call: the prompt, the model's weights on the GPU, the KV cache next to them in VRAM, and the output text",
+      size: { w: 620, h: 400 }, narrow: "column",
+      nodes: [
+        { id: "prompt", x: 78, y: 300, kind: "data", icon: "text", label: "Prompt", sub: `${big(P)} token ids` },
+        { id: "model", x: 262, y: 204, kind: "param", icon: "gpu", label: "Phi-3-mini", sub: `weights · ${f1(WEIGHTS)} GB`, badgeAt: [-84, -40] },
+        { id: "cache", x: 452, y: 96, kind: "k", icon: "memory", shape: "cylinder", label: "KV cache", sub: "in VRAM too", labelAt: "above", bar: { label: "empty", kind: "k", w: 118 }, barAt: [0, 58] },
+        { id: "out", x: 520, y: 318, kind: "pred", icon: "chat", label: "Output", sub: "text, streamed", badgeAt: [0, -52] },
+      ],
+      wires: [
+        { id: "p-m", from: "prompt", to: "model", labelOffset: [-40, -22] },
+        { id: "m-c", from: "model", to: "cache", both: true, labelOffset: [-44, -20] },
+        { id: "m-o", from: "model", to: "out", both: true, labelOffset: [20, -20] },
+      ],
+      packets: {
+        ids: { kind: "data", label: "prompt tokens" },
+        kv: { kind: "k", label: "K and V: written to the cache, read back" },
+        tok: { kind: "pred", label: "new token: out, then back in as input" },
+      },
+      legend: [{ kind: "k", label: `cache fill (full = ${f2(FREE)} GB free VRAM)`, shape: "bar" }],
+      metrics: [
+        { id: "ttft", label: "TTFT", unit: "ms" },
+        { id: "tps", label: "Tokens/s" },
+        { id: "kv", label: "KV cache", kind: "k", format: (v) => `${big(v)} MB` },
+        { id: "vram", label: `VRAM of ${USABLE}`, unit: "GB", digits: 2 },
+        { id: "out", label: "Tokens out", kind: "pred" },
+      ],
+      detailTitle: "The arithmetic", detailClass: "arith",
+      steps: [
+        { name: "Loaded", title: "Weights loaded, prompt ready",
+          body: [`Phi-3-mini's weights sit in VRAM: ${f2(WEIGHTS)} GB in 16-bit. After ${f1(WORK)} GB of working memory, <b>${f2(FREE)} GB</b> stay free.`,
+            `The tokenizer made ${big(P)} token ids: a long prompt, like a pasted log.`],
+          tip: "The weights are a fixed cost. The cache is the part that grows.",
+          metrics: numbers("–", "–", 0, 0), detail: ARITH[0],
+          state: { focus: ["prompt", "model"], nodes: { model: { badge: "loaded" }, cache: { bar: 0, barText: "empty" } }, wires: { "p-m": { label: `${big(P)} ids` } },
+            flows: [{ wire: "p-m", packet: "ids", count: 5, spread: 0.3, period: 2.6 }] } },
+        { name: "Prefill", title: "Prefill: the whole prompt in one pass",
+          body: [`All ${big(P)} streams run <b>in parallel</b> (<a href="#parallel">section 4</a>). Here the math sets the time: ${f1(mathMs(P))} + ${FIXED} ms.`,
+            `Each token's <span class="s-k">K</span> and <span class="s-v">V</span> from all ${M.N} layers go into the cache. The last stream gives token 1.`],
+          tip: { label: "Key number", html: `<b>TTFT</b> (time to first token) = the prefill = ${big(PREFILL)} ms. Twice the prompt, twice the wait.` },
+          changes: [["+", `KV cache: ${big(P)} tokens = ${big(kvMB(P))} MB`], ["+", "token 1"], ["~", `TTFT – → ${big(PREFILL)} ms`], ["~", `VRAM ${f2(vram(0))} → ${f2(vram(P))} GB`]],
+          metrics: numbers(PREFILL, "–", P, 1), detail: ARITH[1],
+          state: { focus: ["prompt", "model", "cache", "out"], nodes: { model: { badge: "prefill · 1 pass" }, cache: cache(P) }, wires: { "p-m": { label: `${big(P)} at once` }, "m-c": { label: "write K, V" }, "m-o": { label: "token 1" } },
+            flows: [{ wire: "p-m", packet: "ids", count: 6, spread: 0.3, period: 2.2 }, { wire: "m-c", packet: "kv", count: 5, spread: 0.3, period: 2.2, phase: 0.4 }, { wire: "m-o", packet: "tok", count: 1, period: 3.2 }] } },
+        { name: "Decode", title: "Decode: one new token per pass",
+          body: [`Only the <b>newest</b> token goes back in. Its attention reads the ${big(P)} cached K and V; nothing old is recomputed.`,
+            `Now memory sets the time: each pass reads all ${f2(WEIGHTS)} GB of weights once. ${f1(READ)} + ${FIXED} ms.`],
+          tip: `1 ÷ ${f1(DECODE)} ms ≈ <b>${big(TPS)} tokens/s</b>. The ceiling is bandwidth ÷ bytes of weights (<a href="../09-mlops/09-01-gpus-memory-and-throughput.html#bound">09-01 §3</a>).`,
+          changes: [["+", `Speed ${big(TPS)} tokens/s`], ["~", "Tokens out 1 → 2"], ["~", `KV cache ${big(P)} → ${big(P + 1)} tokens: + ${big(KB)} KB per step`]],
+          metrics: numbers(PREFILL, TPS, P + 1, 2), detail: ARITH[2],
+          state: { focus: ["model", "cache", "out"], nodes: { model: { badge: "decode · step 2" }, cache: cache(P + 1) }, wires: { "m-c": { label: `read ${big(P)} · write 1` }, "m-o": { label: "1 per step" } }, flows: decodeFlows } },
+        { name: "Loop", title: `${N} tokens later`,
+          body: [`The loop ran ${N - 2} more times. Each pass added one token's K and V: ${big(KB)} KB.`,
+            "Speed did not drop: a pass still computes <b>one</b> stream. Only the cache grew."],
+          tip: `${big(PREFILL)} ms + ${N - 1} × ${f1(DECODE)} ms ≈ ${f1(TOTAL / 1000)} s for the whole answer.`,
+          changes: [["~", `Tokens out 2 → ${N}`], ["~", `KV cache ${big(kvMB(P))} → ${big(kvMB(CACHED))} MB`], ["~", `VRAM ${f2(vram(P))} → ${f2(vram(CACHED))} GB`]],
+          metrics: numbers(PREFILL, TPS, CACHED, N), detail: ARITH[3],
+          state: { focus: ["model", "cache", "out"], nodes: { model: { badge: `decode · step ${N}` }, cache: cache(CACHED), out: { badge: `${N} tokens · ${f1(TOTAL / 1000)} s`, badgeTone: "pred" } }, wires: { "m-c": { label: `read ${big(CACHED - 1)} · write 1` } }, flows: decodeFlows } },
+        { name: "No cache", tag: "problem", title: "Break it: use_cache=False",
+          body: [`Nothing is stored. Every step runs the <b>whole</b> prefix again: ${big(P)} tokens for token 1, ${big(CACHED)} for token ${N}.`,
+            `Each step is slower than the last: ${f1(SLOW_FIRST)} tokens/s at the start, ${f1(SLOW_LAST)} at the end. ${big(NOCACHE / 1000)} s in all.`],
+          tip: `${big(WORK_NO / WORK_KV)}× the work, yet only ${big(NOCACHE / TOTAL)}× the time: a cached step still has to read all the weights.`,
+          changes: [["!", "every step recomputes the prefix"], ["~", `Speed ${big(TPS)} → ${f1(SLOW_FIRST)} … ${f1(SLOW_LAST)} tokens/s`], ["~", `${N} tokens: ${f1(TOTAL / 1000)} → ${f1(NOCACHE / 1000)} s`], ["-", `KV cache: ${big(kvMB(CACHED))} → 0 MB`]],
+          metrics: { ...numbers(PREFILL, 0, 0, N, ["tps"]), tps: { value: `${f1(SLOW_FIRST)} → ${f1(SLOW_LAST)}`, tone: "loss" } }, detail: ARITH[4],
+          state: { focus: ["prompt", "model", "out"], nodes: { model: { tone: "loss", badge: "recompute all" }, cache: { bar: 0, barText: "off" }, out: { badge: `${N} tokens · ${f1(NOCACHE / 1000)} s`, badgeTone: "loss" } },
+            wires: { "p-m": { label: "the whole prefix, every step", tone: "loss" }, "m-c": { cut: true } },
+            flows: [{ wire: "p-m", packet: "ids", count: 9, period: 2 }, { wire: "-m-o", packet: "tok", count: 3, period: 4.4, phase: 0.5 }, { wire: "m-o", packet: "tok", count: 1, period: 4.4 }] } },
+        { name: "Cache on", tag: "fix", title: "Fix: keep the cache on",
+          body: [`<code>use_cache=True</code> is the default of <code>generate</code>. An old token's K and V never change, so store them once.`,
+            `Back to ${big(TPS)} tokens/s at every step. The price: ${big(kvMB(CACHED))} MB of VRAM.`],
+          tip: "Memory for time, as always. The next step shows where that trade ends.",
+          changes: [["+", "<code>use_cache=True</code>"], ["~", `Speed ${f1(SLOW_LAST)} → ${big(TPS)} tokens/s`], ["~", `${N} tokens: ${f1(NOCACHE / 1000)} → ${f1(TOTAL / 1000)} s`], ["~", `KV cache 0 → ${big(kvMB(CACHED))} MB`]],
+          metrics: numbers(PREFILL, TPS, CACHED, N), detail: ARITH[5],
+          state: { focus: ["model", "cache", "out"], nodes: { model: { badge: "decode" }, cache: cache(CACHED), out: { badge: `${N} tokens · ${f1(TOTAL / 1000)} s`, badgeTone: "pred" } }, wires: { "m-c": { label: `read ${big(CACHED - 1)} · write 1` } }, flows: decodeFlows } },
+        { name: "Long chat", tag: "problem", title: "Break it: the context keeps growing",
+          body: [`Same weights with a 128K context (Phi-3-mini-128k), and a very long answer. Every token adds ${big(KB)} KB.`,
+            `The free ${f2(FREE)} GB hold ${big(ROOM)} tokens. Output token ${big(CRASH_OUT)} does not fit: the call dies.`],
+          tip: `No slowdown warns you: ${big(TPS)} tokens/s for ${big(CRASH_S)} s, then an exception. No swap, no eviction (<a href="../09-mlops/09-01-gpus-memory-and-throughput.html#vram">09-01 §4</a>).`,
+          changes: [["!", "CUDA out of memory"], ["~", `KV cache ${big(kvMB(CACHED))} → ${big(kvMB(ROOM))} MB: full`], ["~", `VRAM ${f2(vram(CACHED))} → ${f2(vram(ROOM))} GB`]],
+          metrics: { ...numbers(PREFILL, 0, ROOM, CRASH_OUT - 1, ["kv", "vram"]), tps: { value: "crashed", tone: "loss" } }, detail: ARITH[6],
+          state: { focus: ["model", "cache", "out"], nodes: { model: { badge: "CUDA out of memory", badgeTone: "loss" }, cache: { tone: "loss", bar: 1, barText: `${big(ROOM)} tokens · full` }, out: { badge: `cut off at ${big(CRASH_OUT - 1)}`, badgeTone: "loss" } },
+            wires: { "m-c": { label: "no room to write", tone: "loss" }, "m-o": { cut: true } },
+            flows: [{ wire: "m-c", packet: "kv", count: 4, period: 1.4 }] } },
+        { name: "Cap it", tag: "fix", title: "Fix: cap the context",
+          body: [`Budget for the worst case: weights + cache at the <b>full</b> context. At ${big(LIMIT)} tokens that is ${f2(vram(LIMIT))} GB: it fits.`,
+            `So load the 4k model, or set <code>max_new_tokens</code> to ${big(LIMIT)} minus the prompt. The loop then <b>stops</b> instead of crashing.`],
+          tip: `More room: 4-bit weights are ${f2(W4)} GB instead of ${f2(WEIGHTS)} (<a href="../06-using-llms/06-04-advanced-text-generation.html">06-04</a>), and grouped-query attention stores fewer K and V per token (<a href="05-02-multi-head-attention-and-transformer-block.html#gqa">05-02 §2</a>).`,
+          changes: [["+", `context ≤ ${big(LIMIT)} tokens`], ["~", `KV cache ≤ ${big(kvMB(LIMIT))} MB`], ["~", `VRAM ≤ ${f2(vram(LIMIT))} of ${USABLE} GB`]],
+          metrics: numbers(PREFILL, TPS, LIMIT, LIMIT_OUT), detail: ARITH[7],
+          state: { focus: ["model", "cache", "out"], nodes: { model: { badge: `context ≤ ${big(LIMIT)}`, badgeTone: "neutral" }, cache: cache(LIMIT, `${big(LIMIT)} tokens · ${f2(kvGB(LIMIT))} GB`), out: { badge: `stops at ${big(LIMIT_OUT)}`, badgeTone: "pred" } },
+            wires: { "m-c": { label: `read ${big(LIMIT - 1)} · write 1` } }, flows: decodeFlows } },
+        { name: "Recap", tag: "idea", title: "Two clocks and one budget",
+          body: ["<b>TTFT</b> = the prefill: one parallel pass, longer with every prompt token.",
+            "<b>Tokens/s</b> = the decode loop: one read of the weights per token, thanks to the cache.",
+            "<b>VRAM</b> = weights + cache. The cache grows with every token in the context."],
+          tip: { label: "Key idea", html: `The cache buys speed with memory. Size it for the longest context you allow, not the average one.` },
+          metrics: numbers(PREFILL, TPS, CACHED, N), detail: ARITH[8],
+          state: { nodes: { cache: cache(CACHED) }, flows: [{ wire: "p-m", packet: "ids", count: 4, spread: 0.3, period: 3.4 }, ...decodeFlows] } },
+      ],
+    });
+    setHtml("run-note", `Model: Phi-3-mini (${B} parameters, ${M.N} layers × ${M.kv} K/V heads × d_head ${M.dh}) in 16-bit on the RTX 3080: ${USABLE} GB usable, no desktop on this GPU
+      (<a href="../09-mlops/09-01-gpus-memory-and-throughput.html#vram">09-01 §4</a>). Timings: <a href="../09-mlops/09-01-gpus-memory-and-throughput.html#batching">09-01 §5</a>'s step-time model,
+      max(weights ÷ ${BW} GB/s, 2 × parameters × tokens ÷ ${PEAK} TFLOP/s) + ${FIXED} ms. Real runs are slower; the shape holds. One chat, GPU time only (no tokenizer, no network).
+      <b>Illustrative</b>: the ${big(P)}-token prompt, the ${N}-token answer, the ${f1(WORK)} GB of working memory. <span class="s-k">Cyan</span> bar: full = the ${f2(FREE)} GB left for the cache.`);
+  }
+
+  /* ── Formula explainers for section 6 (spec format: assets/lab.js header). Two page-local figures. ── */
+  /* Figure: h_last → W_head → logits → e^z → Σ → shares → argmax. One bar per candidate token. */
+  function headFigure(stageEl, f, ui) {
+    const ORDER = ["head", "logits", "exp", "sum", "divide", "argmax"];
+    let set = null, stage = "head", glow = [], timer = 0, pending = null;
+    const short = (v) => (v >= 1e5 ? v.toExponential(2).replace("e+", "e") : fmt(v, 1));
+    function calc(change) {
+      let z = f.logits.slice();
+      if (change && change.shift) z = z.map((v) => v + change.shift);
+      if (change && change.scale) z = z.map((v) => v * change.scale);
+      if (change && change.drop) z[change.drop.i] -= change.drop.by;
+      const e = z.map(Math.exp), sum = e.reduce((a, b) => a + b, 0), p = e.map((v) => v / sum);
+      return { z, e, sum, p, top: p.indexOf(Math.max(...p)) };
+    }
+    function draw() {
+      const c = calc(set), at = ORDER.indexOf(stage), zMax = Math.max(...c.z), eMax = Math.max(...c.e);
+      const width = (i) => (at === 0 ? 0 : at === 1 ? Math.max(0.03, c.z[i] / zMax) : at <= 3 ? c.e[i] / eMax : c.p[i]) * 100;
+      const text = (i) => (at === 0 ? "" : at === 1 ? `<small>z =</small> ${fmt(c.z[i], 1)}` : at <= 3 ? `<small><i>e</i><sup>${fmt(c.z[i], 1)}</sup> =</small> ${short(c.e[i])}`
+        : `<small>${short(c.e[i])} / ${short(c.sum)} =</small> ${fmt(c.p[i], 3)}`);
+      stageEl.innerHTML = `<div class="hfig${glow.length ? " ex-dim" : ""}">
+        <div class="hf-h" data-fig="h">h<sub>last</sub> <span class="hf-cells">${f.h.map((v) => `<i style="opacity:${0.3 + 0.7 * v}"></i>`).join("")}</span> <small>… ${big(f.d)} numbers</small></div>
+        <div class="hf-w" data-fig="W">× W<sub>head</sub> · one row per vocabulary token ↓</div>
+        <div class="wbars" style="--name: 4.4em; --numw: 12.6em; --c: var(--pred)">${f.names.map((name, i) => `<div class="${at === 5 ? (i === c.top ? "win" : "cut") : ""}" data-fig="z exp p${i === c.top ? " win" : ""}">
+          <span class="name">${name}</span><span class="track"><i style="width:${width(i)}%"></i></span><b>${text(i)}</b></div>`).join("")}</div>
+        <div class="hf-sum" data-fig="sum">${at >= 3 ? `Σ = ${c.e.map(short).join(" + ")} = <b>${short(c.sum)}</b>` : "&nbsp;"}</div></div>`;
+      stageEl.querySelectorAll("[data-fig]").forEach((node) => node.classList.toggle("ex-glow", node.dataset.fig.split(" ").some((name) => glow.includes(name))));
+      ui.calc.innerHTML = ["one dot product per row of W", "the raw scores", "every score made positive", "the total", "each score's share of the total", `the biggest share: ${f.names[c.top]}`][at];
+    }
+    const finish = (value) => { clearTimeout(timer); if (pending) { const resolve = pending; pending = null; resolve(value); } };
+    return {
+      go(step, animate) { finish(false); stage = step.stage || "head"; draw(); return animate ? new Promise((resolve) => { pending = resolve; timer = setTimeout(() => finish(true), 800); }) : Promise.resolve(true); },
+      stop() { finish(false); }, refresh: draw,
+      highlight(layers) { glow = layers; draw(); },
+      apply(change) { set = change; draw(); },
+      values() {
+        const c = calc(set), before = calc(null);
+        return { z0: c.z[0], e0: short(c.e[0]), sum: short(c.sum), p0: c.p[0], "p0.before": before.p[0], top: f.names[c.top], "top.p": c.p[c.top], d: big(f.d), "#digits": { z0: 1, p0: 3, "p0.before": 3, "top.p": 3 } };
+      },
+      results() { const c = calc(set), before = calc(null); return [{ label: `<span class="s-pred">p(Paris)</span>`, kind: "pred", value: c.p[0], before: set ? before.p[0] : undefined, digits: 3 }]; },
+    };
+  }
+  /* Figure: one tensor, drawn as B rows × T cells; the cell height says how many numbers each token carries. */
+  function shapeFigure(stageEl, f, ui) {
+    let set = null, stage = "ids", glow = [], timer = 0, pending = null;
+    const now = () => { const m = HF[(set && set.model) || "book"]; return { m, B: (set && set.B) || 1, T: (set && set.T) || m.toks.length }; };
+    function draw() {
+      const { m, B, T } = now(), last = stage === "ids" ? 1 : stage === "hidden" ? m.d : m.V, pick = stage === "pick";
+      const color = stage === "ids" || stage === "hidden" ? "data" : "pred", height = stage === "ids" ? 22 : stage === "hidden" ? 44 : 70;
+      const cell = (b, t) => `<i class="c-${color}${pick && !(b === 0 && t === T - 1) ? " off" : ""}" style="--hgt: ${height}px">${stage === "ids" ? (m.ids[t] === undefined ? "id" : m.ids[t]) : T > 8 ? "" : big(last)}</i>`;
+      const shape = pick ? `[${m.V}]` : stage === "ids" ? `[${B}, ${T}]` : `[${B}, ${T}, ${last}]`, count = pick ? m.V : B * T * last;
+      stageEl.innerHTML = `<div class="shp${glow.length ? " ex-dim" : ""}">
+        ${Array.from({ length: B }, (_, b) => `<div class="shp-row" style="--t: ${T}" data-fig="B">${Array.from({ length: T }, (_, t) => cell(b, t)).join("")}</div>`).join("")}
+        <div class="shp-axis" data-fig="T">← T = ${T} tokens →${B > 1 ? ` &nbsp;·&nbsp; B = ${B} rows` : ""}</div>
+        <div class="shp-shape s-${color}" data-fig="shape">${shape}</div></div>`;
+      stageEl.querySelectorAll("[data-fig]").forEach((node) => node.classList.toggle("ex-glow", glow.includes(node.dataset.fig) || glow.includes("shape")));
+      ui.calc.innerHTML = pick ? `${big(m.V)} scores: one per vocabulary token` : stage === "ids" ? `${B} × ${T} = ${big(count)} whole numbers`
+        : `${B} × ${T} × ${big(last)} = <b>${big(count)}</b> numbers (${m.short})`;
+    }
+    const finish = (value) => { clearTimeout(timer); if (pending) { const resolve = pending; pending = null; resolve(value); } };
+    return {
+      go(step, animate) { finish(false); stage = step.stage || "ids"; draw(); return animate ? new Promise((resolve) => { pending = resolve; timer = setTimeout(() => finish(true), 800); }) : Promise.resolve(true); },
+      stop() { finish(false); }, refresh: draw,
+      highlight(layers) { glow = layers; draw(); },
+      apply(change) { set = change; draw(); },
+      values() { const { m, B, T } = now(); return { B, T, Tm1: T - 1, d: big(m.d), V: big(m.V), N: m.N, name: m.short, count: big(B * T * m.V), "#digits": { B: 0, T: 0, Tm1: 0, N: 0 } }; },
+    };
+  }
+
+  const SY = {
+    z: `<span class="s-pred">z</span>`, zi: `<span class="s-pred">z<sub>i</sub></span>`, p: `<span class="s-pred">p<sub>i</sub></span>`, h: `<span class="s-data">h<sub>last</sub></span>`,
+    W: `<span class="s-param">W<sub>head</sub></span>`, e: `<i>e</i>`, sum: `<span class="s-neutral">Σ<sub>j</sub></span>`,
+  };
+  AiLab.explain($("hf-head-formula"), {
+    says: `Compare the last token's vector with every row of the head → one score per token. Turn the scores into shares of 1. <b>Take the biggest.</b>`,
+    readAloud: [
+      [{ say: "z", key: "z" }, "equals", { say: "W head", key: "W" }, "times", { say: "h last", key: "h" }],
+      [{ say: "p i", key: "p" }, "equals", { say: "e to the z i", key: "exp" }, "over", { say: "the sum over j of e to the z j", key: "sum" }],
+      [{ say: "next equals arg max over i of z i", key: "win" }],
+    ],
+    symbols: [
+      { symbol: SY.h, name: "hidden state", say: "h last", key: "h", means: "The last position's vector after the final block.", example: "<code>model_output[0][0, -1]</code>: 3,072 floats." },
+      { symbol: SY.W, name: "LM head weights", say: "W head", key: "W", means: "A matrix: V rows × d_model columns. Learned.", example: "<code>model.lm_head.weight</code>, shape [32064, 3072]." },
+      { symbol: SY.z, name: "logits", say: "z", key: "z", means: "Raw scores, any real number. One per vocabulary token.", example: "Like unnormalized ranking scores from a search engine." },
+      { symbol: `<span class="s-neutral">▫<sub>i</sub></span>`, name: "subscript i", say: "… i", means: "“Of token number i.”", example: "An array index: <code>z[i]</code>. i = the token id." },
+      { symbol: SY.e, name: "Euler's number", say: "e", key: "exp", means: "≈ 2.718. <i>e</i><sup>z</sup> is always positive and grows fast.", example: "<code>math.exp(z)</code> · <a href=\"../01-math-toolkit/01-06-probability-softmax-cross-entropy.html\">01-06 §3</a>" },
+      { symbol: SY.sum, name: "sigma", say: "the sum over j of", key: "sum", means: "Add up over all V tokens.", example: "j is a second loop index, so it doesn't clash with i." },
+      { symbol: SY.p, name: "probability", say: "p i", key: "p", means: "Token i's share: between 0 and 1. All shares add up to 1.", example: "Like a percentage of traffic per backend." },
+      { symbol: `<span class="s-pred">argmax</span>`, name: "arg max", say: "arg max", key: "win", means: "Not the biggest value: the <b>index</b> of the biggest value.", example: "<code>z.argmax(-1)</code> → 3681, the id of “Paris”." },
+    ],
+    symbolsRule: `<b>Reading rule:</b> three small steps, left to right. Matrix × vector gives scores. Softmax gives shares. Argmax gives one id.`,
+    parts: [
+      { key: "h", fig: "h", means: "What the model “thinks” at the last position, as numbers.", depends: "the whole prompt and all the weights" },
+      { key: "W", fig: "W", means: "One row per token. A row lines up with h when that token fits the context.", depends: "training only. Fixed while generating" },
+      { key: "z", fig: "z", means: "Row i · h = how well token i fits. A dot product (01-02).", depends: "h and row i of the head" },
+      { key: "exp", symbol: `${SY.e}<sup>${SY.zi}</sup>`, fig: "exp", means: "Makes each score positive and stretches the gaps.", depends: "only its own z" },
+      { key: "sum", symbol: `${SY.sum} ${SY.e}<sup>z</sup>`, fig: "sum", means: "The total of all e<sup>z</sup>. It makes the shares add up to 1.", depends: "every token's z" },
+      { key: "p", fig: "p", means: "The share of token i. Sampling rolls dice with these.", depends: "its own z, compared with all the others" },
+      { key: "win", symbol: `<span class="s-pred">argmax</span>`, fig: "win", means: "Greedy decoding: the id with the biggest score.", depends: "only the order of the scores" },
+    ],
+    buildSteps: [
+      { math: `${SY.zi} = row<sub>i</sub>(${SY.W}) · ${SY.h}`, caption: "Score one token: a dot product between its row and the hidden state. Big when they point the same way.", step: 0, key: "W" },
+      { math: `${SY.z} = ${SY.W} · ${SY.h}`, caption: "Do it for all V rows at once: one matrix × vector. That is all a Linear layer (without bias) does.", step: 1, key: "z" },
+      { math: `${SY.zi} ÷ Σ ${SY.z} &nbsp;✗`, caption: "First idea for shares: divide by the total. It fails: logits can be negative, and a total of 0 breaks it." },
+      { math: `${SY.e}<sup>${SY.zi}</sup>`, caption: "So make them positive first. e^z keeps the order and is never 0.", step: 2, key: "exp" },
+      { math: `${SY.p} = <span class="frac"><span>${SY.e}<sup>${SY.zi}</sup></span><span>${SY.sum} ${SY.e}<sup><span class="s-pred">z<sub>j</sub></span></sup></span></span>`, caption: "Now divide by the total. This is softmax.", step: 4, key: "p" },
+      { math: `next = argmax<sub>i</sub> ${SY.zi}`, caption: "e^z keeps the order, so the biggest z is also the biggest p. Greedy can skip softmax.", step: 5, key: "win" },
+    ],
+    figure: Object.assign(headFigure, { names: CAND.names, logits: CAND.logits, d: 3072, h: [0.9, 0.2, 0.6, 1, 0.35, 0.75, 0.1, 0.5] }),
+    steps: [
+      { stage: "head", title: `${SY.W} · ${SY.h}: one dot product per token`, html: `The last position's hidden state (blue, {d} numbers) meets every row of the head (orange). 5 candidate tokens shown; a real head has 32,064 rows. Numbers are illustrative.` },
+      { stage: "logits", title: `${SY.z}: the logits`, html: `One raw score per token. “Paris” gets {z0}. Nothing adds up to anything yet.` },
+      { stage: "exp", title: `${SY.e}<sup>z</sup>: make every score positive`, html: `<i>e</i><sup>{z0}</sup> = {e0}. Each extra point of z multiplies by 2.72, so the leader pulls away.` },
+      { stage: "sum", title: `${SY.sum}: add them all`, html: `The total is {sum}. A real model sums over the whole vocabulary.` },
+      { stage: "divide", title: `÷ Σ: shares of the total`, html: `{e0} ÷ {sum} = <b class="s-pred">{p0}</b> for “Paris”. All five shares add up to 1.` },
+      { stage: "argmax", title: `argmax: take the biggest`, html: `<b class="s-pred">{top}</b> wins with {top.p}. Its index is the token id. Sampling would roll dice with these shares instead.` },
+    ],
+    whatIf: [
+      { label: "Add 10 to every logit", set: { shift: 10 }, step: 4, html: `Every <i>e</i><sup>z</sup> grows by the same factor <i>e</i><sup>10</sup>, and so does the total. The shares don't move: p(Paris) stays <b class="s-pred">{p0}</b>. Only the <b>gaps</b> between logits matter.` },
+      { label: "Double every logit", set: { scale: 2 }, step: 4, html: `The gaps double, the leader takes more: {p0.before} → <b class="s-pred">{p0}</b>. This is temperature τ = 0.5 (<a href="#decoding">section 2</a>).` },
+      { label: "Halve every logit", set: { scale: 0.5 }, step: 4, html: `The gaps shrink, the shares even out: {p0.before} → <b class="s-pred">{p0}</b>. This is temperature τ = 2.` },
+      { label: "“Paris” loses 3 points", set: { drop: { i: 0, by: 3 } }, step: 5, html: `p(Paris) drops from {p0.before} to {p0}, and argmax flips to <b class="s-pred">{top}</b> ({top.p}). One logit changed; every share moved.` },
+    ],
+    whatIfReset: "Back to the lesson's logits",
+    why: [
+      `<b>Why a dot product?</b> It measures “how much do these two vectors agree”. The head stores one direction per token.`,
+      `<b>Why ${SY.e}<sup>z</sup>?</b> Always positive, keeps the order, and works well with cross-entropy, the training loss.`,
+      `<b>Why only the last position?</b> Position t predicts token t + 1. Only the last one predicts a token we don't have yet.`,
+    ],
+    again: [
+      { href: "#decoding", label: "Section 2 · Decoding", note: "the same softmax, with τ, top_k and top_p in front of the dice." },
+      { href: "../01-math-toolkit/01-06-probability-softmax-cross-entropy.html", label: "01-06 · Softmax and cross-entropy", note: "softmax with sliders, and the loss built on p." },
+      { href: "../06-using-llms/06-01-text-classification.html", label: "06-01 · Text classification", note: "a classification head: the same Linear + softmax, over a few labels instead of a vocabulary." },
+    ],
+  });
+
+  const shp = (text, cls = "data") => `<span class="s-${cls}">${text}</span>`;
+  AiLab.explain($("hf-shape-formula"), {
+    says: `Ids go in as a <b>table</b> (prompts × tokens). The model adds a <b>third axis</b>: the numbers each token carries. First d_model of them, then V.`,
+    readAloud: [{ say: "B by T", key: "ids" }, "becomes", { say: "B by T by d model", key: "hid" }, "becomes", { say: "B by T by V", key: "log" }, "then pick", { say: "V", key: "last" }],
+    symbols: [
+      { symbol: `<span class="s-neutral">[ , ]</span>`, name: "shape", say: "a by b", means: "The size of a tensor along each axis.", example: "<code>x.shape</code>. Like rows × columns, with more axes." },
+      { symbol: shp("B", "neutral"), name: "batch size", say: "B", key: "B", means: "How many prompts run at once. Here: 1.", example: "Like handling N requests in one call." },
+      { symbol: shp("T", "neutral"), name: "sequence length", say: "T", key: "T", means: "Tokens per prompt. The book's prompt: 6.", example: "<code>input_ids.shape[1]</code>" },
+      { symbol: shp("d<sub>model</sub>", "neutral"), name: "model dimension", say: "d model", key: "d", means: "Numbers per token inside the model. Phi-3: 3,072. Ours: 896.", example: "<code>model.config.hidden_size</code>" },
+      { symbol: shp("V", "neutral"), name: "vocabulary size", say: "V", key: "V", means: "How many tokens exist. Phi-3: 32,064. Ours: 151,936.", example: "<code>model.config.vocab_size</code>" },
+      { symbol: `<span class="s-neutral">[0, −1]</span>`, name: "index", say: "zero, minus one", key: "last", means: "First prompt, last token. Each index removes one axis.", example: "Python: <code>-1</code> = the last item." },
+    ],
+    symbolsRule: `<b>Reading rule:</b> the first two axes say <i>which</i> token (which prompt, which position). The last axis says <i>what</i> it carries.`,
+    parts: [
+      { key: "ids", fig: "shape", means: "Token ids: one whole number per token.", depends: "the tokenizer and the prompt" },
+      { key: "hid", symbol: shp("[B,T,d]"), fig: "shape", means: "Hidden states: one vector per token. Same shape after every block.", depends: "d_model: fixed by the model" },
+      { key: "log", symbol: shp("[B,T,V]", "pred"), fig: "shape", means: "Logits: one score per vocabulary token, for every position.", depends: "V: fixed by the tokenizer" },
+      { key: "last", fig: "shape", means: "The scores for the next token only.", depends: "nothing but V" },
+      { key: "B", fig: "B", means: "One row per prompt.", depends: "how many prompts you pass" },
+      { key: "T", fig: "T", means: "One cell per token.", depends: "the prompt's length; grows by 1 per generated token" },
+    ],
+    buildSteps: [
+      { math: `${shp("[B, T]")}`, caption: "The tokenizer gives a table of ids: B prompts, T tokens each.", step: 0, key: "ids" },
+      { math: `${shp("[B, T]")} → ${shp("[B, T, d<sub>model</sub>]")}`, caption: "embed_tokens swaps every id for its row of d_model numbers. A new last axis appears.", step: 1, key: "hid" },
+      { math: `${shp("[B, T, d<sub>model</sub>]")} → ${shp("[B, T, d<sub>model</sub>]")}`, caption: "N blocks: the numbers change, the shape doesn't. That is why blocks can be stacked." },
+      { math: `${shp("[B, T, d<sub>model</sub>]")} → ${shp("[B, T, V]", "pred")}`, caption: "lm_head is Linear(d_model → V). A Linear layer only changes the last axis.", step: 2, key: "log" },
+      { math: `${shp("[B, T, V]", "pred")}[0, −1] → ${shp("[V]", "pred")}`, caption: "Two indexes remove two axes. What is left: V scores for the next token.", step: 3, key: "last" },
+    ],
+    figure: shapeFigure,
+    figureTitle: "Watch the shape change",
+    steps: [
+      { stage: "ids", title: `${shp("[B, T]")}: the token ids`, html: `{B} prompt × {T} tokens ({name}). Whole numbers. Each is a row index into embed_tokens.` },
+      { stage: "hidden", title: `${shp("[B, T, d<sub>model</sub>]")}: one vector per token`, html: `Every cell now holds {d} numbers. The {N} blocks rewrite them {N} times; the shape stays.` },
+      { stage: "logits", title: `${shp("[B, T, V]", "pred")}: scores for every position`, html: `Every cell now holds {V} scores: {count} numbers in total, for one short prompt.` },
+      { stage: "pick", title: `[0, −1] → ${shp("[V]", "pred")}`, html: `Keep prompt 0, last position. The other {Tm1} positions predicted tokens we already have. They matter in training, not here.` },
+    ],
+    whatIf: [
+      { label: "A longer prompt (T = 12)", set: { T: 12 }, step: 2, html: `Only the T axis grows: [1, 12, …]. Twice the cells, twice the numbers: {count} logits. d_model and V don't care about the prompt.` },
+      { label: "Two prompts at once (B = 2)", set: { B: 2 }, step: 2, html: `A second row. Both prompts run in the same forward pass: {count} logits. <code>[0, -1]</code> reads the first prompt, <code>[1, -1]</code> the second.` },
+      { label: "Our model (Qwen2.5-0.5B)", set: { model: "ours" }, step: 2, html: `No &lt;s&gt; token → T = {T}. Narrower inside (d_model = {d}), but a much bigger vocabulary (V = {V}): {count} logits.` },
+    ],
+    whatIfReset: "Back to the book's numbers",
+    whatIfHint: "Pick one. Watch which axis moves.",
+    why: [
+      `<b>Why keep the batch axis for one prompt?</b> The code is the same for 1 or 64 prompts. Hence the lone 1 in front.`,
+      `<b>Why logits for all T positions?</b> Training uses every position at once (each predicts its next token). Generation needs only the last.`,
+      `<b>Why check shapes?</b> Most bugs in model code are shape bugs. The error message prints exactly these lists.`,
+    ],
+    again: [
+      { href: "05-02-multi-head-attention-and-transformer-block.html#multi-head", label: "05-02 §1 · The shapes", note: "the same bookkeeping inside attention: (T, d_model) split into heads." },
+      { href: "../03-neural-networks/03-05-training-loop-in-pytorch.html", label: "03-05 · Training loop in PyTorch", note: "the tensor passport: shape, dtype, device." },
+      { href: "#kv-cache", label: "Section 5 · The KV cache", note: "its size is a shape too: layers × K/V heads × T × d_head." },
+    ],
+  });
+
+  AiLab.explain($("hf-mem-formula"), {
+    says: `Every parameter is one number, and every number takes a fixed count of bytes. <b>Multiply.</b>`,
+    readAloud: [{ say: "weights in V-RAM", key: "mem" }, "equals", { say: "parameters", key: "n" }, "times", { say: "bytes per number", key: "bytes" }],
+    symbols: [
+      { symbol: `<span class="s-param">parameters</span>`, name: "parameter count", say: "parameters", key: "n", means: "How many learned numbers the model has.", example: "<code>sum(p.numel() for p in model.parameters())</code> → 3,821,079,552 for Phi-3-mini." },
+      { symbol: `<span class="s-neutral">bytes</span>`, name: "bytes per number", say: "bytes per number", key: "bytes", means: "Set by the dtype: float32 = 4, float16 / bfloat16 = 2.", example: "<code>torch_dtype</code> picks it. Like INT vs BIGINT columns." },
+      { symbol: `<span class="s-param">VRAM</span>`, name: "video RAM", say: "V-RAM", key: "mem", means: "The GPU's own memory. Yours: 10 GB, ~9.6 usable.", example: "<code>nvidia-smi</code> shows it." },
+    ],
+    symbolsRule: `<b>Units:</b> bytes ÷ 1024³ = GB (in this course).`,
+    parts: [
+      { key: "mem", symbol: `<span class="s-param">VRAM</span>`, means: "The floor: memory you need before generating a single token.", depends: "both factors" },
+      { key: "n", symbol: `<span class="s-param">params</span>`, means: "The model's size. The tree above adds up to it.", depends: "the architecture: V, d_model, N, MLP width" },
+      { key: "bytes", symbol: `<span class="s-neutral">bytes</span>`, means: "The precision of each weight.", depends: "<code>torch_dtype</code> (and quantization, 06-04)" },
+    ],
+    buildSteps: [
+      { math: `Linear(in, out) = in × out numbers`, caption: "One layer is one matrix. <code>lm_head</code>: 3,072 × 32,064 = 98,500,608 numbers." },
+      { math: `<span class="s-param">parameters</span> = the sum over all layers`, caption: "Phi-3-mini: 3,821,079,552. Qwen2.5-0.5B: 494,032,768." },
+      { math: `× <span class="s-neutral">bytes per number</span>`, caption: "16-bit floats: 2 bytes each. Phi-3-mini: 7,642,159,104 bytes." },
+      { math: `÷ 1024³ = <span class="s-param">7.12 GB</span>`, caption: "Bytes → GB. At float32 it would be 14.23 GB: too much for a 10 GB card." },
+    ],
+    why: [
+      `<b>Why does <code>"auto"</code> matter?</b> The book-era default was float32. Loading a 16-bit model that way doubles its VRAM for no gain.`,
+      `<b>Why not always fewer bytes?</b> Fewer bits = rounder numbers = a little less accuracy. 16-bit is safe; 8- and 4-bit are trade-offs (06-04).`,
+    ],
+    again: [
+      { href: "#kv-cache", label: "Section 5 · What the cache costs", note: "the same multiplication for the KV cache, plus the full VRAM bar." },
+      { href: "../04-tokens-and-embeddings/04-04-the-llm-landscape.html#choose", label: "04-04 §11 · Choosing a model", note: "the size ladder: which models fit your card." },
+      { href: "../06-using-llms/06-04-advanced-text-generation.html", label: "06-04 · Quantization", note: "8-bit and 4-bit weights: the same formula with fewer bytes." },
+    ],
+  });
+
+  AiLab.wireAnimations();
+</script>
+</body>
+</html>

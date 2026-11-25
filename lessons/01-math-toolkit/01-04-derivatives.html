@@ -1,0 +1,1111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>01-04 · Derivatives: slope, and which way is downhill</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Sign colors. Not concept colors: they only mean "direction of the slope". */
+    :root { --up: var(--warn); --down: var(--track-base); --flat: var(--text); }
+    /* Estimate color (page-local): the secant line and the "nudge" number. Both only approximate the slope. */
+    :root { --est: var(--track-llm); }
+    .s-est { color: var(--est); font-weight: 700; }
+    .c-up { --c: var(--up); } .c-down { --c: var(--down); } .c-est { --c: var(--est); }
+    .s-up { color: var(--up); font-weight: 700; } .s-down { color: var(--down); font-weight: 700; } .s-flat { color: var(--flat); font-weight: 700; }
+    .status.s-up, .status.s-down, .status.s-flat { font-weight: 600; }   /* a status line keeps the status weight */
+
+    .f-curve { stroke: var(--pred); stroke-width: 3; fill: none; stroke-linejoin: round; }
+    .f-curve.loss { stroke: var(--loss); }
+    .d-curve { stroke: var(--grad); stroke-width: 3; fill: none; stroke-linejoin: round; }
+    .zero-line { stroke: var(--neutral); stroke-width: 1.2; opacity: .7; }
+    .tan { stroke: var(--grad); stroke-width: 3; stroke-linecap: round; }
+    .tan.faint { stroke-width: 2; stroke-dasharray: 6 5; opacity: .75; }
+    .secant { stroke: var(--est); stroke-width: 2.5; stroke-linecap: round; }
+    .run { stroke: var(--data); stroke-width: 3; stroke-linecap: round; }
+    .rise { stroke: var(--pred); stroke-width: 3; stroke-linecap: round; }
+    .rise.loss { stroke: var(--loss); }
+    .dot { fill: var(--data); stroke: var(--bg-sunken); stroke-width: 2; }
+    .dot.q { fill: var(--est); }
+    .dot.knob { fill: var(--param); }
+    .dot.d { fill: var(--grad); }
+    .flat-mark { fill: var(--bg-sunken); stroke: var(--flat); stroke-width: 2; }
+    .guide { stroke: var(--neutral); stroke-width: 1; stroke-dasharray: 3 4; opacity: .7; }
+    svg text.tag { font: 700 14px var(--mono); }
+    @media (max-width: 640px) { svg text.tag { font-size: 19px; } }
+    .draggable { cursor: ew-resize; touch-action: pan-y; }
+    .live-lines { font: 14px var(--mono); line-height: 1.9; margin: 8px 0; overflow-x: auto; white-space: nowrap; }
+    .slope-big { font: 700 1.6rem var(--mono); }
+    .mini { width: 132px; height: 84px; display: block; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; }
+    .mini .f-curve, .mini .d-curve { stroke-width: 2.5; }
+    #rules td { vertical-align: middle; }
+    #rules .mexpr { font-size: 1.15em; }
+    .sign-card svg { width: 100%; height: auto; display: block; }
+    .derive div { font: 15px var(--math); padding: 4px 0; white-space: nowrap; }
+    .derive { overflow-x: auto; }
+    .derive .frac { font-size: .9em; }   /* the shared .frac (style.css), a little bigger */
+    .derive small { font-family: var(--sans); color: var(--text-dim); margin-left: 10px; }
+    /* phones: the note drops under its math line and may wrap */
+    @media (max-width: 640px) { .derive small { display: block; margin-left: 0; white-space: normal; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="01-01-vectors.html">01-01 Vectors</a>
+  <a href="01-02-dot-product.html">01-02 Dot product</a>
+  <a href="01-03-matrices.html">01-03 Matrices</a>
+  <a href="01-04-derivatives.html">01-04 Derivatives</a>
+  <a href="01-05-gradients-and-chain-rule.html">01-05 Gradients</a>
+  <a href="01-06-probability-softmax-cross-entropy.html">01-06 Probability</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 01 · Lesson 04 · ~40 min</span>
+  <h1>Derivatives: slope, and which way is downhill</h1>
+  <p class="lede">In 00-02 a ball rolled down the loss valley by following "the slope".
+    The <b>derivative</b> is that slope: one number that says which way is uphill, and how steep.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data / input</span>
+    <span class="chip c-param">parameters (knobs)</span>
+    <span class="chip c-pred">prediction / output</span>
+    <span class="chip c-loss">error / loss</span>
+    <span class="chip c-grad">gradient / slope</span>
+    <span class="chip c-up">slope sign: uphill</span>
+    <span class="chip c-down">slope sign: downhill</span>
+    <span class="chip c-est">estimate: secant / nudge</span>
+  </div>
+
+  <!-- ─────────────────────────────── 1. Slope of a line -->
+  <h2>1. Refresher: the slope of a line</h2>
+  <p>Walk to the right by some <span class="s-data">run</span>. Measure how much you went up: the <span class="s-pred">rise</span>. Divide.</p>
+  <div class="formula" id="slope-formula">
+    <span class="s-grad" data-sym="slope">slope</span> =
+    <span class="frac"><span class="s-pred" data-sym="rise">rise</span><span class="s-data" data-sym="run">run</span></span> =
+    <span class="frac"><span class="s-pred" data-sym="rise">Δy</span><span class="s-data" data-sym="run">Δx</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">Δ</dt><dd>"delta" = <b>change in</b>. <code>after − before</code>.</dd>
+    <dt class="s-data">Δx</dt><dd>how far you moved the input (the run)</dd>
+    <dt class="s-pred">Δy</dt><dd>how much the output changed because of it (the rise)</dd>
+    <dt class="s-grad">slope</dt><dd>output change <b>per 1 unit</b> of input. A rate.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="line-svg" viewBox="0 0 560 360" role="img" aria-label="A line with a rise over run triangle"></svg></div>
+      <div>
+        <div id="line-m"></div>
+        <div id="line-run" style="margin-top:10px"></div>
+        <div class="live-lines" id="line-live"></div>
+        <p class="status" id="line-status"></p>
+        <div class="btn-row"><button id="line-reset">↺ Reset</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="callout why">
+    <strong>You already graph slopes every day</strong>
+    Prometheus <code>rate(http_requests_total[5m])</code> is a slope: change in the counter ÷ change in time.
+    Disk usage growing 2 GB per day is a slope. A derivative is <code>rate()</code> with the window shrunk to almost zero.
+  </div>
+
+  <!-- ─────────────────────────────── 2. Zoom -->
+  <h2>2. A curve has a different slope at every point</h2>
+  <p>A line has one slope. A curve does not. The trick: <b>zoom in</b>. Any smooth curve looks like a straight line when you are close enough.
+    The slope of <i>that</i> line is the slope of the curve <b>at that point</b>.</p>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage">
+        <svg id="zoom-svg" viewBox="0 0 560 360" role="img" aria-label="Zooming into the curve x squared until it looks straight"></svg>
+        <p class="stage-caption"><span class="s-pred">▬</span> the curve <span class="mexpr">f(x) = x²</span> ·
+          <span class="s-grad">┅</span> a straight line touching it at the <span class="s-data">●</span> point</p>
+      </div>
+      <div>
+        <div id="zoom-z"></div>
+        <div id="zoom-x" style="margin-top:10px"></div>
+        <div class="live-lines" id="zoom-live"></div>
+        <p class="status" id="zoom-status"></p>
+        <div class="btn-row">
+          <button class="primary" id="zoom-play">▶ Zoom in</button>
+          <button id="zoom-reset">↺ Reset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="muted small">The Earth looks flat from where you stand for the same reason. Flat enough to measure a slope.</p>
+
+  <!-- ─────────────────────────────── 3. Tangent explorer -->
+  <h2>3. The derivative = slope of the tangent line</h2>
+  <p>That touching line is called the <span class="s-grad">tangent</span>. Its slope is the <span class="s-grad">derivative</span>, written <span class="mexpr s-grad">f′(x)</span> ("f prime of x").
+    It is a new function: give it an <span class="s-data">x</span>, it returns the slope there.</p>
+
+  <div class="card">
+    <div class="btn-row" id="ex-funcs"><span class="muted small">Function:</span></div>
+    <div class="formula sm" id="ex-formula"></div>
+    <div class="two-col">
+      <div>
+        <div class="stage">
+          <svg id="ex-svg" class="draggable" viewBox="0 0 560 330" role="img" aria-label="A curve with a draggable point and its tangent line"></svg>
+          <p class="stage-caption">Drag the ● point. Strip at the bottom:
+            <span class="s-up">■ uphill</span> · <span class="s-down">■ downhill</span> · <span class="s-flat">○ flat</span></p>
+        </div>
+        <div class="stage">
+          <svg id="ex-dsvg" class="draggable" viewBox="0 0 560 220" role="img" aria-label="The derivative plotted as its own curve"></svg>
+          <p class="stage-caption"><span class="s-grad">▬</span> the slope at every x, plotted as its own curve: <span class="s-grad">f′(x)</span></p>
+        </div>
+      </div>
+      <div>
+        <div id="ex-x"></div>
+        <div class="readout"><span id="ex-fx"></span></div>
+        <div class="readout"><span>slope <span class="s-grad">f′(x)</span> = <b class="slope-big" id="ex-slope"></b></span></div>
+        <p class="status" id="ex-status"></p>
+        <p class="muted small">The small triangle: go <span class="s-data">1 to the right</span> along the tangent, you go <span class="s-grad">f′(x)</span> up (or down).</p>
+        <div class="btn-row">
+          <button class="primary" id="ex-play">▶ Sweep</button>
+          <button id="ex-reset">↺ Reset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="tryit">
+    <strong>Read the slope like a map</strong>
+    <ol>
+      <li>On <b>x²</b>, drag to x = 0. The tangent is flat, slope 0. That is the bottom of the bowl.</li>
+      <li>Watch the lower plot. Where the top curve goes downhill, the purple curve is <b>below</b> zero.</li>
+      <li>Switch to <b>sin x</b>. Two flat spots: one is a top, one is a bottom. Slope 0 does not tell you which.</li>
+      <li>Switch to <b>x³</b>. Flat at 0, but neither top nor bottom. Just a pause.</li>
+    </ol>
+  </div>
+
+  <h3>What the sign tells you</h3>
+  <div class="grid">
+    <div class="card sign-card">
+      <svg viewBox="0 0 200 70" aria-hidden="true"><path d="M20,58 Q110,56 180,12" class="f-curve"/><line x1="107" y1="47.7" x2="180" y2="15.1" class="tan" style="stroke:var(--up)"/></svg>
+      <h4><span class="s-up">f′(x) &gt; 0</span> · uphill</h4>
+      <p class="small">Move x right → f goes <b>up</b>. To go down, step <b>left</b>.</p>
+    </div>
+    <div class="card sign-card">
+      <svg viewBox="0 0 200 70" aria-hidden="true"><path d="M20,12 Q90,56 180,58" class="f-curve"/><line x1="19.7" y1="15.1" x2="92.8" y2="47.7" class="tan" style="stroke:var(--down)"/></svg>
+      <h4><span class="s-down">f′(x) &lt; 0</span> · downhill</h4>
+      <p class="small">Move x right → f goes <b>down</b>. To go down, step <b>right</b>.</p>
+    </div>
+    <div class="card sign-card">
+      <svg viewBox="0 0 200 70" aria-hidden="true"><path d="M20,14 Q100,100 180,14" class="f-curve"/><line x1="60" y1="57" x2="140" y2="57" class="tan" style="stroke:var(--flat)"/></svg>
+      <h4><span class="s-flat">f′(x) = 0</span> · flat</h4>
+      <p class="small">A minimum, a maximum, or a pause. Training stops here: nothing left to follow.</p>
+    </div>
+  </div>
+  <div class="callout math">
+    <strong>One rule covers both directions</strong>
+    <div class="formula sm"><span class="s-param">x</span> ← <span class="s-param">x</span> − <span class="s-grad">η</span> · <span class="s-grad">f′(x)</span></div>
+    Slope positive → minus makes x smaller → left → downhill. Slope negative → minus a negative → x grows → right → downhill.
+    <b>Always step against the sign.</b> The size of the slope sets the size of the step. This is the update rule from 00-02.
+  </div>
+
+  <!-- ─────────────────────────────── 4. Limit definition -->
+  <h2>4. How to compute it: shrink the step</h2>
+  <p>You cannot do rise/run with one point. So take a second point a small step <span class="s-data">h</span> away, and draw the line through both (a <span class="s-est">secant</span>).
+    Then shrink <span class="s-data">h</span>.</p>
+
+  <div class="formula" id="limit-formula">
+    <span class="s-grad" data-sym="d">f′(x)</span> =
+    <span class="s-neutral" data-sym="lim">lim<sub><span class="s-data">h</span>→0</sub></span>
+    <span class="frac"><span data-sym="rise"><span class="s-pred" data-sym="fxh">f(x + <span class="s-data">h</span>)</span> − <span class="s-pred" data-sym="fx">f(x)</span></span><span class="s-data" data-sym="h">h</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">h</dt><dd>a small step to the right. The <b>run</b>.</dd>
+    <dt><span class="s-pred">f(x + h) − f(x)</span></dt><dd>how much the output changed over that step. The <b>rise</b>.</dd>
+    <dt class="s-neutral">lim<sub>h→0</sub></dt><dd>"the value this gets closer and closer to as h shrinks toward 0". Never <i>equal</i> to 0: that would be 0 ÷ 0.</dd>
+    <dt class="s-grad">f′(x)</dt><dd>the result: the slope exactly at x. Also written <span class="mexpr">df/dx</span>: "tiny change in f per tiny change in x".</dd>
+  </dl>
+
+  <div class="card">
+    <div class="two-col">
+      <div class="stage">
+        <svg id="lim-svg" viewBox="0 0 560 360" role="img" aria-label="A secant line turning into the tangent as h shrinks"></svg>
+        <p class="stage-caption"><span class="s-est">▬</span> secant through both points · <span class="s-grad">┅</span> true tangent ·
+          <span class="s-data">▬</span> h · <span class="s-pred">▬</span> f(x+h) − f(x)</p>
+      </div>
+      <div>
+        <div id="lim-h"></div>
+        <div id="lim-x" style="margin-top:10px"></div>
+        <div class="live-lines" id="lim-live"></div>
+        <p class="status" id="lim-status"></p>
+        <div class="btn-row">
+          <button class="primary" id="lim-play">▶ Shrink h</button>
+          <button id="lim-reset">↺ Reset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="callout math" data-anim>
+    <strong>Do it once by hand for f(x) = x²</strong>
+    <div class="derive">
+      <div class="a" style="--i:0"><span class="frac"><span>(x + <span class="s-data">h</span>)² − x²</span><span class="s-data">h</span></span> <small>plug f(x) = x² into the definition</small></div>
+      <div class="a" style="--i:1">= <span class="frac"><span>x² + 2x<span class="s-data">h</span> + <span class="s-data">h</span>² − x²</span><span class="s-data">h</span></span> <small>expand the square; x² cancels</small></div>
+      <div class="a" style="--i:2">= 2x + <span class="s-data">h</span> <small>divide by h. Look at the widget: secant slope = 2x + h</small></div>
+      <div class="a" style="--i:3">→ <span class="s-grad">2x</span> <small>let h shrink to 0. Done: f′(x) = 2x</small></div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+  <pre><code>def numerical_derivative(f, x, h=1e-5):
+    return (f(x + h) - f(x)) / h      # rise / run with a tiny run
+
+numerical_derivative(lambda x: x**2, 3.0)   # ≈ 6.00001   (exact: 2·3 = 6)</code></pre>
+  <p class="muted small">This "nudge it and see" check works for any function. You will use it in the lab to test your formulas, and later to test backprop.</p>
+
+  <!-- ─────────────────────────────── 5. Rules -->
+  <h2>5. Shortcuts: four rules cover most of ML</h2>
+  <p>Nobody takes limits by hand. You apply rules. In every picture: <span class="s-pred">green = f</span>, <span class="s-grad">purple = f′</span>.</p>
+  <div class="table-scroll">
+    <table id="rules">
+      <tr><th>Rule</th><th>f(x)</th><th>f′(x)</th><th>Example</th><th>Why</th><th>Picture</th></tr>
+      <tr>
+        <td><b>Constant</b></td>
+        <td><span class="mexpr s-neutral">c</span></td>
+        <td><span class="mexpr s-grad">0</span></td>
+        <td><span class="mexpr">5 → <span class="s-grad">0</span></span></td>
+        <td class="small">A flat line never rises.</td>
+        <td><svg class="mini" data-mini="const" viewBox="0 0 132 84"></svg></td>
+      </tr>
+      <tr>
+        <td><b>Power</b></td>
+        <td><span class="mexpr">x<sup class="s-param">n</sup></span></td>
+        <td><span class="mexpr s-grad"><span class="s-param">n</span>·x<sup><span class="s-param">n</span>−1</sup></span></td>
+        <td><span class="mexpr">x³ → <span class="s-grad">3x²</span></span><br><span class="mexpr">x → <span class="s-grad">1</span></span></td>
+        <td class="small">Exponent comes down in front, then drops by 1.</td>
+        <td><svg class="mini" data-mini="power" viewBox="0 0 132 84"></svg></td>
+      </tr>
+      <tr>
+        <td><b>Constant multiple</b></td>
+        <td><span class="mexpr"><span class="s-neutral">c</span>·f(x)</span></td>
+        <td><span class="mexpr s-grad"><span class="s-neutral">c</span>·f′(x)</span></td>
+        <td><span class="mexpr">4x² → <span class="s-grad">4·2x = 8x</span></span></td>
+        <td class="small">Stretch the curve ×c, every slope gets ×c.</td>
+        <td><svg class="mini" data-mini="multiple" viewBox="0 0 132 84"></svg></td>
+      </tr>
+      <tr>
+        <td><b>Sum</b></td>
+        <td><span class="mexpr">f(x) + g(x)</span></td>
+        <td><span class="mexpr s-grad">f′(x) + g′(x)</span></td>
+        <td><span class="mexpr">x² + 3x → <span class="s-grad">2x + 3</span></span></td>
+        <td class="small">Slopes add. Do each term alone.</td>
+        <td><svg class="mini" data-mini="sum" viewBox="0 0 132 84"></svg></td>
+      </tr>
+    </table>
+  </div>
+
+  <h3>Turn the knobs on the power rule</h3>
+  <div class="card">
+    <div class="formula" id="pw-formula"></div>
+    <div class="two-col">
+      <div class="stage"><svg id="pw-svg" viewBox="0 0 560 330" role="img" aria-label="A power function and its derivative"></svg></div>
+      <div>
+        <div id="pw-n"></div>
+        <div id="pw-c" style="margin-top:10px"></div>
+        <div class="live-lines" id="pw-live"></div>
+        <div class="btn-row"><button id="pw-reset">↺ Reset</button></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" data-anim>
+    <h4>All four rules in one worked example</h4>
+    <div class="derive">
+      <div class="a" style="--i:0">f(x) = 3x² + 2x + 7 <small>three terms → sum rule: do each alone</small></div>
+      <div class="a" style="--i:1">3x² → 3 · <span class="s-grad">2x</span> = <span class="s-grad">6x</span> <small>constant multiple + power</small></div>
+      <div class="a" style="--i:2">2x → 2 · <span class="s-grad">1</span> = <span class="s-grad">2</span> <small>x is x¹ → 1·x⁰ = 1</small></div>
+      <div class="a" style="--i:3">7 → <span class="s-grad">0</span> <small>constant</small></div>
+      <div class="a" style="--i:4"><b>f′(x) = <span class="s-grad">6x + 2</span></b> <small>add them up</small></div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+
+  <!-- ─────────────────────────────── 6. MSE in 1-D -->
+  <h2>6. The one that matters: the derivative of the loss</h2>
+  <p>One house, one knob, no intercept. Prediction <span class="mexpr"><span class="s-pred">ŷ</span> = <span class="s-param">w</span>·<span class="s-data">x</span></span>.
+    The squared error is a function of the knob <span class="s-param">w</span>:</p>
+  <div class="formula" id="mse-formula">
+    <span class="eq"><span data-sym="L"><span class="s-loss">L</span>(<span class="s-param">w</span>)</span> = <span data-sym="err">( <span class="s-param">w</span>·<span class="s-data">x</span> − <span class="s-data">y</span> )</span><span data-sym="sq">²</span></span>
+    <span class="eq"><span data-sym="so">⟹</span>&ensp;
+    <span class="frac s-grad" data-sym="d"><span>d<span class="s-loss">L</span></span><span>d<span class="s-param">w</span></span></span> =
+    <span class="s-neutral" data-sym="two">2</span> · <span data-sym="err">( <span class="s-param">w</span>·<span class="s-data">x</span> − <span class="s-data">y</span> )</span> · <span class="s-data" data-sym="x">x</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-grad">dL/dw</dt><dd>"nudge <span class="s-param">w</span> up a bit: how much does <span class="s-loss">L</span> change?" The slope of the valley.</dd>
+    <dt><span class="s-param">w</span>·<span class="s-data">x</span> − <span class="s-data">y</span></dt><dd>the <b>error</b>. Its sign says which side you are on. Its size says how far off.</dd>
+    <dt class="s-data">· x</dt><dd>how strongly this knob acts on the prediction. Big input → the knob matters more → bigger slope.</dd>
+    <dt class="s-neutral">2</dt><dd>comes down from the square (power rule).</dd>
+  </dl>
+
+  <div class="card">
+    <div class="two-col">
+      <div class="stage">
+        <svg id="mse-svg" viewBox="0 0 560 360" role="img" aria-label="Loss as a function of w with a ball and its tangent"></svg>
+        <p class="stage-caption"><span class="s-param">●</span> ball = current <span class="s-param">w</span> · <span class="s-grad">▬</span> tangent = dL/dw ·
+          <span class="s-grad">→</span> the next step</p>
+      </div>
+      <div>
+        <div id="mse-w"></div>
+        <div id="mse-x" style="margin-top:10px"></div>
+        <div id="mse-y" style="margin-top:10px"></div>
+        <div class="live-lines" id="mse-live"></div>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="mse-run">▶ Roll</button>
+      <button id="mse-one">Step ×1</button>
+      <button id="mse-reset">↺ Reset</button>
+      <span class="muted small">w ← w − η · dL/dw &nbsp;·&nbsp; η = 0.1 &nbsp;·&nbsp; step <b id="mse-count">0</b></span>
+    </div>
+    <p class="status" id="mse-status"></p>
+  </div>
+
+  <div class="callout math" data-anim>
+    <strong>Where the formula comes from (only the four rules)</strong>
+    <div class="derive">
+      <div class="a" style="--i:0"><span class="s-loss">L</span> = (<span class="s-param">w</span><span class="s-data">x</span> − <span class="s-data">y</span>)² <small><span class="s-data">x</span> and <span class="s-data">y</span> are fixed data. Only <span class="s-param">w</span> moves.</small></div>
+      <div class="a" style="--i:1">= <span class="s-data">x²</span>·<span class="s-param">w</span>² − 2<span class="s-data">xy</span>·<span class="s-param">w</span> + <span class="s-data">y²</span> <small>expand the square</small></div>
+      <div class="a" style="--i:2"><span class="s-grad">dL/dw</span> = <span class="s-data">x²</span>·2<span class="s-param">w</span> − 2<span class="s-data">xy</span>·1 + 0 <small>power, constant multiple, constant, sum</small></div>
+      <div class="a" style="--i:3">= <span class="s-grad">2 (<span class="s-param">w</span><span class="s-data">x</span> − <span class="s-data">y</span>) <span class="s-data">x</span></span> <small>factor out 2x</small></div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+    <p class="muted small">Average this over all houses and you get exactly the <span class="mexpr">∂L/∂w = (2/n) Σ (ŷ − y)·x</span> from 00-02. The ball there was following this number.</p>
+  </div>
+
+  <div class="tryit">
+    <strong>Connect the formula to the valley</strong>
+    <ol>
+      <li>Drag <span class="s-param">w</span> left of the bottom. Error negative → slope negative → the step arrow points right.</li>
+      <li>Raise <span class="s-data">x</span>. The valley gets narrower and steeper: same <span class="s-param">w</span>, bigger slope. That is the "· x".</li>
+      <li>Press <b>Roll</b>. Steps shrink near the bottom because the slope shrinks. No one told it to slow down.</li>
+      <li>Check the last line: the "nudge" estimate from section 4 matches the formula.</li>
+    </ol>
+  </div>
+
+  <!-- ─────────────────────────────── 7. Next -->
+  <h2>7. What is still missing</h2>
+  <div class="grid">
+    <div class="card">
+      <h4>The chain rule</h4>
+      <p class="small">We expanded <span class="mexpr">(wx − y)²</span> by hand. A neural net is functions inside functions, hundreds deep. Expanding is impossible.
+        The chain rule takes the derivative layer by layer instead.</p>
+    </div>
+    <div class="card">
+      <h4>Gradients</h4>
+      <p class="small">Here there was one knob. Real models have millions. One slope per knob, collected in a vector: the <span class="s-grad">gradient</span>. That is what "∂" was hinting at in 00-02.</p>
+    </div>
+  </div>
+  <p>Both come next, in <a href="01-05-gradients-and-chain-rule.html">01-05 · Gradients &amp; chain rule</a>.</p>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>Slope = <span class="s-pred">rise</span> / <span class="s-data">run</span>. A rate: output change per unit of input.</li>
+      <li>Zoom into a smooth curve and it looks straight. The slope of that line is the <span class="s-grad">derivative f′(x)</span>.</li>
+      <li>Definition: <span class="mexpr">(f(x+h) − f(x)) / h</span> as <span class="s-data">h</span> shrinks to 0. In code: nudge and measure.</li>
+      <li>Sign: <span class="s-up">+ uphill</span>, <span class="s-down">− downhill</span>, <span class="s-flat">0 flat</span> (min, max, or pause).</li>
+      <li>Rules: constant → 0 · <span class="mexpr">xⁿ → n·xⁿ⁻¹</span> · constants stay in front · sums go term by term.</li>
+      <li>Loss slope: <span class="mexpr"><span class="s-grad">dL/dw</span> = 2(<span class="s-param">w</span><span class="s-data">x</span> − <span class="s-data">y</span>)·<span class="s-data">x</span></span> = 2 × error × input.</li>
+      <li>To go downhill: <span class="mexpr"><span class="s-param">w</span> ← <span class="s-param">w</span> − <span class="s-grad">η · dL/dw</span></span>. Step against the slope.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/01-04_derivatives.py</code></strong>
+    You code the numerical derivative, check the four rules with it, then roll down the loss.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="01-03-matrices.html"><small>◀ Previous</small>01-03 · Matrices</a>
+    <a class="next" href="01-05-gradients-and-chain-rule.html"><small>Next ▶</small>01-05 · Gradients &amp; chain rule</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, fmt, signed, svg, el } = AiLab;
+  /* formula explainers (built at the end of this script): live.* = the widgets' current numbers, EX.* = the explainers */
+  const live = {}, EX = {};
+  AiLab.arrowhead({ id: "mk-step", size: 5, fill: "var(--grad)", orient: "auto" });
+  const range = (from, to, step = 1) => { const out = []; for (let v = from; v <= to + 1e-9; v += step) out.push(Math.round(v * 1e6) / 1e6); return out; };
+
+  /* (Re)build a plot inside an <svg>, with lines at x = 0 and y = 0 when they are in view. */
+  function makePlot(svgNode, options) {
+    svgNode.innerHTML = "";
+    const p = AiLab.plot(svgNode, options);
+    p.options = options;
+    if (options.yMin < 0 && options.yMax > 0) svg("line", { class: "zero-line", x1: p.x(options.xMin), x2: p.x(options.xMax), y1: p.y(0), y2: p.y(0) }, p.layer);
+    if (options.xMin < 0 && options.xMax > 0) svg("line", { class: "zero-line", x1: p.x(0), x2: p.x(0), y1: p.y(options.yMin), y2: p.y(options.yMax) }, p.layer);
+    return p;
+  }
+  /* Draw y = f(x) as a polyline. Values far outside the view are clamped so the SVG stays sane. */
+  function drawCurve(p, f, className) {
+    const { xMin, xMax, yMin, yMax } = p.options, span = yMax - yMin, points = [];
+    for (let i = 0; i <= 240; i += 1) {
+      const x = xMin + (xMax - xMin) * i / 240;
+      const y = Math.max(yMin - span, Math.min(yMax + span, f(x)));
+      points.push(`${p.x(x).toFixed(1)},${p.y(y).toFixed(1)}`);
+    }
+    return svg("polyline", { class: className, points: points.join(" ") }, p.layer);
+  }
+  const setLine = (line, p, x1, y1, x2, y2) => {
+    line.setAttribute("x1", p.x(x1)); line.setAttribute("y1", p.y(y1));
+    line.setAttribute("x2", p.x(x2)); line.setAttribute("y2", p.y(y2));
+  };
+  const setDot = (dot, p, x, y) => { dot.setAttribute("cx", p.x(x)); dot.setAttribute("cy", p.y(y)); };
+  /* Dragging left/right on a plot: calls onMove(x in plot units). getPlot() returns the current plot. */
+  function dragX(svgNode, getPlot, onMove) {
+    let dragging = false;
+    const move = (event) => {
+      const p = getPlot(), box = svgNode.getBoundingClientRect();
+      const px = (event.clientX - box.left) * p.width / box.width;
+      const { xMin, xMax } = p.options;
+      const x = xMin + (px - p.pad.left) / (p.width - p.pad.left - p.pad.right) * (xMax - xMin);
+      onMove(Math.max(xMin, Math.min(xMax, x)));
+    };
+    svgNode.addEventListener("pointerdown", (event) => { dragging = true; svgNode.setPointerCapture(event.pointerId); move(event); });
+    svgNode.addEventListener("pointermove", (event) => { if (dragging) move(event); });
+    for (const type of ["pointerup", "pointercancel"]) svgNode.addEventListener(type, () => { dragging = false; });
+  }
+  function slopeWords(slope, flatKind) {
+    if (Math.abs(slope) < 0.05) return { cls: "s-flat", text: `flat → ${flatKind || "slope ≈ 0"}` };
+    return slope > 0 ? { cls: "s-up", text: "uphill ↗ to the right. To go down, step left." }
+                     : { cls: "s-down", text: "downhill ↘ to the right. To go down, step right." };
+  }
+
+  /* ── 1. Slope of a line ── */
+  {
+    const p = makePlot($("line-svg"), { xMin: 0, xMax: 6, yMin: -2, yMax: 8, xTicks: range(0, 6), yTicks: range(-2, 8, 2), xLabel: "x (input)", yLabel: "y (output)" });
+    const X0 = 1.5, Y0 = 3;
+    const line = svg("line", { class: "f-curve" }, p.layer);
+    const run = svg("line", { class: "run" }, p.layer), rise = svg("line", { class: "rise" }, p.layer);
+    const runTag = svg("text", { class: "tag", style: "fill:var(--data)", "text-anchor": "middle" }, p.layer);
+    const riseTag = svg("text", { class: "tag", style: "fill:var(--pred)" }, p.layer);
+    const a = svg("circle", { class: "dot", r: 6 }, p.layer), b = svg("circle", { class: "dot", r: 6 }, p.layer);
+    function render() {
+      const m = slope.value, dx = runS.value, dy = m * dx;
+      const f = (x) => Y0 + m * (x - X0);
+      setLine(line, p, 0, f(0), 6, f(6));
+      setLine(run, p, X0, Y0, X0 + dx, Y0); setLine(rise, p, X0 + dx, Y0, X0 + dx, Y0 + dy);
+      setDot(a, p, X0, Y0); setDot(b, p, X0 + dx, Y0 + dy);
+      runTag.setAttribute("x", p.x(X0 + dx / 2)); runTag.setAttribute("y", p.y(Y0) + (m >= 0 ? 20 : -10));
+      runTag.textContent = `Δx = ${fmt(dx, 1)}`;
+      riseTag.setAttribute("x", p.x(X0 + dx) + 8); riseTag.setAttribute("y", p.y(Y0 + dy / 2) + 5);
+      riseTag.textContent = `Δy = ${fmt(dy, 2)}`;
+      $("line-live").innerHTML = `<span class="s-grad">slope</span> = <span class="s-pred">${signed(dy)}</span> / <span class="s-data">${fmt(dx, 1)}</span> = <b class="s-grad">${fmt(m, 2)}</b>`;
+      const words = slopeWords(m, "the output does not react to the input");
+      $("line-status").className = "status";
+      $("line-status").innerHTML = `<span class="${words.cls}">${words.text}</span><br><span class="muted">Change the run: the triangle grows, the slope does not. A line has one slope everywhere.</span>`;
+      if (EX.line) EX.line.refresh();   // the slope explainer shows this same line
+    }
+    live.line = () => ({ m: slope.value, run: runS.value });
+    const slope = AiLab.slider($("line-m"), { symbol: "m", label: "slope of the line", kind: "grad", min: -1.5, max: 1.5, step: 0.25, value: 1, onInput: render });
+    const runS = AiLab.slider($("line-run"), { symbol: "Δx", label: "run (how far right)", kind: "data", min: 0.5, max: 3, step: 0.5, value: 2, format: (v) => fmt(v, 1), onInput: render });
+    $("line-reset").addEventListener("click", () => { slope.reset(); runS.reset(); render(); });
+    render();
+  }
+
+  /* ── 2. Zoom until straight ── */
+  {
+    const svgNode = $("zoom-svg");
+    const f = (x) => x * x, df = (x) => 2 * x;
+    const round = (v) => Number(v.toFixed(4));
+    function render() {
+      const zoom = 10 ** zoomS.value, x0 = xS.value, half = 2 / zoom, y0 = f(x0);
+      const p = makePlot(svgNode, { xMin: x0 - half, xMax: x0 + half, yMin: y0 - 2 * half, yMax: y0 + 2 * half,
+        xTicks: [round(x0 - half), round(x0), round(x0 + half)], yTicks: [round(y0 - 2 * half), round(y0), round(y0 + 2 * half)],
+        xLabel: "x", yLabel: "f(x)", pad: { left: 72, right: 26, top: 14, bottom: 40 } });
+      setLine(svg("line", { class: "tan faint" }, p.layer), p, x0 - half, y0 - half * df(x0), x0 + half, y0 + half * df(x0));
+      drawCurve(p, f, "f-curve");
+      setDot(svg("circle", { class: "dot", r: 7 }, p.layer), p, x0, y0);
+      const gap = half * half;
+      $("zoom-live").innerHTML = `window width: <b>${round(2 * half)}</b><br>biggest gap curve ↔ line: <b class="s-loss">${gap < 0.001 ? gap.toExponential(1).replace("-", "−") : fmt(gap, 3)}</b><br>slope of the line: <b class="s-grad">${fmt(df(x0), 2)}</b>`;
+      const status = $("zoom-status");
+      status.className = "status " + (zoom >= 30 ? "good" : "muted");
+      status.textContent = zoom >= 30 ? "You cannot tell the curve from the line any more. The curve IS a line here, with that slope."
+        : zoom >= 4 ? "Getting straighter. The curve and the dashed line are closing in." : "Clearly bent. Zoom in.";
+    }
+    const zoomS = AiLab.slider($("zoom-z"), { symbol: "×", label: "zoom", kind: "neutral", min: 0, max: 2.3, step: 0.02, value: 0, format: (v) => `${Math.round(10 ** v)}×`, onInput: () => { ticker.stop(); render(); } });
+    const xS = AiLab.slider($("zoom-x"), { symbol: "x", label: "the point", kind: "data", min: -2, max: 2, step: 0.25, value: 1, onInput: render });
+    const ticker = AiLab.ticker(() => {
+      zoomS.set(Math.min(2.3, zoomS.value + 0.02)); render();
+      if (zoomS.value >= 2.3) { $("zoom-play").textContent = "▶ Zoom in"; return false; }
+    }, 40);
+    $("zoom-play").addEventListener("click", () => {
+      if (ticker.running) { ticker.stop(); $("zoom-play").textContent = "▶ Zoom in"; return; }
+      if (zoomS.value >= 2.3) zoomS.set(0);
+      $("zoom-play").textContent = "❚❚ Pause"; ticker.start();
+    });
+    $("zoom-reset").addEventListener("click", () => { ticker.stop(); $("zoom-play").textContent = "▶ Zoom in"; zoomS.reset(); xS.reset(); render(); });
+    render();
+  }
+
+  /* ── 3. Tangent explorer ── */
+  {
+    const V = (cls, text) => `<span class="${cls}">${text}</span>`;
+    const FUNCS = {
+      sq: { name: "x²", f: (x) => x * x, df: (x) => 2 * x, y: [-1, 9], yTicks: [0, 2, 4, 6, 8], dy: [-6, 6], dyTicks: [-6, -3, 0, 3, 6],
+        html: `${V("s-pred", "f(x)")} = ${V("s-data", "x")}² &emsp; ${V("s-grad", "f′(x)")} = 2${V("s-data", "x")}`,
+        flats: [{ x: 0, kind: "a minimum (bottom of the bowl)" }] },
+      cube: { name: "x³", f: (x) => x ** 3, df: (x) => 3 * x * x, y: [-9, 9], yTicks: [-8, -4, 0, 4, 8], dy: [-3, 27], dyTicks: [0, 9, 18, 27],
+        html: `${V("s-pred", "f(x)")} = ${V("s-data", "x")}³ &emsp; ${V("s-grad", "f′(x)")} = 3${V("s-data", "x")}²`,
+        flats: [{ x: 0, kind: "just a pause: not a min, not a max" }] },
+      sin: { name: "sin x", f: Math.sin, df: Math.cos, y: [-1.5, 1.5], yTicks: [-1, 0, 1], dy: [-1.5, 1.5], dyTicks: [-1, 0, 1],
+        html: `${V("s-pred", "f(x)")} = sin ${V("s-data", "x")} &emsp; ${V("s-grad", "f′(x)")} = cos ${V("s-data", "x")} <span class="muted small" style="font-family:var(--sans)">(a wave; its slope is another wave)</span>`,
+        flats: [{ x: -Math.PI / 2, kind: "a minimum (valley)" }, { x: Math.PI / 2, kind: "a maximum (hilltop)" }] },
+      bowl: { name: "loss bowl", loss: true, f: (x) => (x - 1) ** 2 + 0.5, df: (x) => 2 * (x - 1), y: [-1, 9], yTicks: [0, 2, 4, 6, 8], dy: [-8, 4], dyTicks: [-8, -4, 0, 4],
+        xLabel: "w (a knob)", yLabel: "loss L(w)",
+        html: `${V("s-loss", "L(w)")} = (${V("s-param", "w")} − 1)² + 0.5 &emsp; ${V("s-grad", "L′(w)")} = 2(${V("s-param", "w")} − 1)`,
+        flats: [{ x: 1, kind: "the minimum: the best w" }] },
+    };
+    const X_MIN = -3, X_MAX = 3, START = { fn: "sq", x: 1.5 };
+    const top = $("ex-svg"), bottom = $("ex-dsvg");
+    let fn = START.fn, x = START.x, pTop, pBottom, parts;
+
+    function build() {
+      const F = FUNCS[fn];
+      pTop = makePlot(top, { xMin: X_MIN, xMax: X_MAX, yMin: F.y[0], yMax: F.y[1], xTicks: range(X_MIN, X_MAX), yTicks: F.yTicks,
+        xLabel: F.xLabel || "x", yLabel: F.yLabel || "f(x)" });
+      /* sign strip along the bottom */
+      const SEGMENTS = 120, stripY = pTop.y(F.y[0]) - 7;
+      for (let i = 0; i < SEGMENTS; i += 1) {
+        const from = X_MIN + (X_MAX - X_MIN) * i / SEGMENTS, to = X_MIN + (X_MAX - X_MIN) * (i + 1) / SEGMENTS;
+        const slope = F.df((from + to) / 2);
+        svg("rect", { x: pTop.x(from), y: stripY, width: pTop.x(to) - pTop.x(from) + 0.5, height: 7,
+          style: `fill:var(${slope > 0 ? "--up" : "--down"})`, opacity: Math.abs(slope) < 0.05 ? 0.25 : 0.9 }, pTop.layer);
+      }
+      drawCurve(pTop, F.f, "f-curve" + (F.loss ? " loss" : ""));
+      for (const flat of F.flats) svg("circle", { class: "flat-mark", r: 5, cx: pTop.x(flat.x), cy: pTop.y(F.f(flat.x)) }, pTop.layer);
+      pBottom = makePlot(bottom, { xMin: X_MIN, xMax: X_MAX, yMin: F.dy[0], yMax: F.dy[1], xTicks: range(X_MIN, X_MAX), yTicks: F.dyTicks,
+        xLabel: F.xLabel || "x", yLabel: "slope f′", pad: { left: 46, right: 14, top: 12, bottom: 40 } });
+      drawCurve(pBottom, F.df, "d-curve");
+      parts = {
+        guide: svg("line", { class: "guide" }, pBottom.layer),
+        tangent: svg("line", { class: "tan" }, pTop.layer),
+        run: svg("line", { class: "run" }, pTop.layer),
+        rise: svg("line", { class: "tan", style: "stroke-width:3" }, pTop.layer),
+        dot: svg("circle", { class: "dot", r: 8 }, pTop.layer),
+        dDot: svg("circle", { class: "dot d", r: 7 }, pBottom.layer),
+      };
+      $("ex-formula").innerHTML = F.html;
+      document.querySelectorAll("#ex-funcs button").forEach((button) => button.setAttribute("aria-pressed", button.dataset.fn === fn));
+      render();
+    }
+    function render() {
+      const F = FUNCS[fn], y = F.f(x), slope = F.df(x);
+      /* tangent with a fixed on-screen length, so steep tangents do not shoot off */
+      const unitX = pTop.x(1) - pTop.x(0), unitY = pTop.y(0) - pTop.y(1);
+      const half = 95 / Math.hypot(unitX, slope * unitY);
+      setLine(parts.tangent, pTop, x - half, y - half * slope, x + half, y + half * slope);
+      setLine(parts.run, pTop, x, y, x + 1, y);
+      setLine(parts.rise, pTop, x + 1, y, x + 1, y + slope);
+      setDot(parts.dot, pTop, x, y);
+      setDot(parts.dDot, pBottom, x, slope);
+      setLine(parts.guide, pBottom, x, F.dy[0], x, F.dy[1]);
+      const name = F.loss ? "w" : "x", out = F.loss ? "L(w)" : "f(x)";
+      /* in the loss bowl the horizontal axis is a knob w (orange), not data x (blue) */
+      const kind = F.loss ? "param" : "data";
+      $("ex-x").classList.toggle("c-param", !!F.loss);
+      $("ex-x").classList.toggle("c-data", !F.loss);
+      $("ex-x").querySelector("label b").textContent = name;
+      parts.dot.classList.toggle("knob", !!F.loss);
+      $("ex-fx").innerHTML = `<span class="s-${kind}">${name}</span> = <b class="s-${kind}">${fmt(x)}</b> &nbsp; <span class="${F.loss ? "s-loss" : "s-pred"}">${out}</span> = <b class="${F.loss ? "s-loss" : "s-pred"}">${fmt(y)}</b>`;
+      const flat = F.flats.find((candidate) => Math.abs(candidate.x - x) < 0.06);
+      const words = slopeWords(slope, flat && flat.kind);
+      $("ex-slope").textContent = fmt(slope);
+      $("ex-slope").className = "slope-big " + words.cls;
+      $("ex-status").className = "status " + words.cls;
+      $("ex-status").textContent = words.text;
+      xS.set(x);
+    }
+    const setX = (value) => { x = Math.round(value * 20) / 20; render(); };
+    const xS = AiLab.slider($("ex-x"), { symbol: "x", label: "position of the point", kind: "data", min: X_MIN, max: X_MAX, step: 0.05, value: START.x, onInput: (v) => { sweep.stop(); setX(v); } });
+    for (const [key, F] of Object.entries(FUNCS)) {
+      const button = el("button", "", F.name);
+      button.dataset.fn = key;
+      button.addEventListener("click", () => { fn = key; build(); });
+      $("ex-funcs").append(button);
+    }
+    dragX(top, () => pTop, (v) => { sweep.stop(); setX(v); });
+    dragX(bottom, () => pBottom, (v) => { sweep.stop(); setX(v); });
+    const sweep = AiLab.ticker(() => {
+      if (x >= X_MAX - 0.01) { $("ex-play").textContent = "▶ Sweep"; return false; }
+      setX(x + 0.05);
+    }, 45);
+    const stopSweep = () => { sweep.stop(); $("ex-play").textContent = "▶ Sweep"; };
+    $("ex-play").addEventListener("click", () => {
+      if (sweep.running) { stopSweep(); return; }
+      x = X_MIN; render();
+      $("ex-play").textContent = "❚❚ Pause"; sweep.start();
+    });
+    $("ex-reset").addEventListener("click", () => { stopSweep(); fn = START.fn; x = START.x; build(); });
+    build();
+  }
+
+  /* ── 4. Limit: secant → tangent ── */
+  {
+    const f = (x) => x * x;
+    const p = makePlot($("lim-svg"), { xMin: -1, xMax: 4, yMin: -1, yMax: 12, xTicks: range(-1, 4), yTicks: range(0, 12, 2), xLabel: "x", yLabel: "f(x) = x²" });
+    drawCurve(p, f, "f-curve");
+    const tangent = svg("line", { class: "tan faint" }, p.layer), secant = svg("line", { class: "secant" }, p.layer);
+    const run = svg("line", { class: "run" }, p.layer), rise = svg("line", { class: "rise" }, p.layer);
+    const dotP = svg("circle", { class: "dot", r: 7 }, p.layer), dotQ = svg("circle", { class: "dot q", r: 7 }, p.layer);
+    const hOf = (exponent) => 10 ** exponent;
+    function render() {
+      const x = xS.value, h = hOf(hS.value), y = f(x), y2 = f(x + h);
+      const secantSlope = (y2 - y) / h, trueSlope = 2 * x;
+      setLine(tangent, p, -1, y + (-1 - x) * trueSlope, 4, y + (4 - x) * trueSlope);
+      setLine(secant, p, -1, y + (-1 - x) * secantSlope, 4, y + (4 - x) * secantSlope);
+      setLine(run, p, x, y, x + h, y); setLine(rise, p, x + h, y, x + h, y2);
+      setDot(dotP, p, x, y); setDot(dotQ, p, x + h, y2);
+      const digits = h < 0.01 ? 4 : 3;
+      $("lim-live").innerHTML =
+        `<span class="s-pred">f(x+h) − f(x)</span> = ${fmt(y2, digits)} − ${fmt(y, digits)} = <b class="s-pred">${fmt(y2 - y, digits)}</b><br>` +
+        `÷ <span class="s-data">h</span> = <b class="s-data">${fmt(h, 3)}</b><br>` +
+        `<span class="s-est">secant slope</span> = <b class="s-est">${fmt(secantSlope, 3)}</b><br>` +
+        `<span class="s-grad">true slope 2x</span> = <b class="s-grad">${fmt(trueSlope, 3)}</b><br>` +
+        `gap = <b class="s-loss">${fmt(secantSlope - trueSlope, 3)}</b> <span class="muted">(= h)</span>`;
+      const status = $("lim-status");
+      status.className = "status " + (h <= 0.011 ? "good" : "muted");
+      status.textContent = h <= 0.011 ? "The two points almost touch. The secant has become the tangent."
+        : h < 0.3 ? "Closer. The pink line is swinging onto the dashed purple one." : "Big step: the secant cuts through the curve. Bad estimate of the slope at x.";
+      if (EX.lim) EX.lim.refresh();   // the limit explainer uses this same point
+    }
+    live.lim = () => ({ x: xS.value, h: hOf(hS.value) });
+    const hS = AiLab.slider($("lim-h"), { symbol: "h", label: "step size", kind: "data", min: -3, max: 0.3, step: 0.02, value: 0, format: (v) => fmt(hOf(v), 3), onInput: () => { stop(); render(); } });
+    const xS = AiLab.slider($("lim-x"), { symbol: "x", label: "the point", kind: "data", min: 0, max: 2, step: 0.25, value: 1, onInput: render });
+    const ticker = AiLab.ticker(() => {
+      hS.set(Math.max(-3, hS.value - 0.03)); render();
+      if (hS.value <= -3) { $("lim-play").textContent = "▶ Shrink h"; return false; }
+    }, 45);
+    function stop() { ticker.stop(); $("lim-play").textContent = "▶ Shrink h"; }
+    $("lim-play").addEventListener("click", () => {
+      if (ticker.running) { stop(); return; }
+      if (hS.value <= -2.9) hS.set(0.3);
+      $("lim-play").textContent = "❚❚ Pause"; ticker.start();
+    });
+    $("lim-reset").addEventListener("click", () => { stop(); hS.reset(); xS.reset(); render(); });
+    render();
+  }
+
+  /* ── 5a. Mini pictures in the rules table ── */
+  {
+    const MINI = {
+      const:    { f: () => 2.5, df: () => 0, y: [-2, 4] },
+      power:    { f: (x) => x ** 3, df: (x) => 3 * x * x, y: [-6, 8] },
+      multiple: { f: (x) => 4 * x * x, df: (x) => 8 * x, y: [-10, 12] },
+      sum:      { f: (x) => x * x + 3 * x, df: (x) => 2 * x + 3, y: [-4, 8] },
+    };
+    document.querySelectorAll("[data-mini]").forEach((node) => {
+      const { f, df, y: [yMin, yMax] } = MINI[node.dataset.mini];
+      const X = (x) => 66 + x * 30, Y = (y) => 84 - (y - yMin) / (yMax - yMin) * 84;
+      svg("line", { class: "zero-line", x1: 0, x2: 132, y1: Y(0), y2: Y(0) }, node);
+      svg("line", { class: "zero-line", x1: X(0), x2: X(0), y1: 0, y2: 84 }, node);
+      for (const [fun, cls] of [[f, "f-curve"], [df, "d-curve"]]) {
+        const points = [];
+        for (let x = -2.2; x <= 2.2; x += 0.05) points.push(`${X(x).toFixed(1)},${Y(Math.max(yMin - 5, Math.min(yMax + 5, fun(x)))).toFixed(1)}`);
+        svg("polyline", { class: cls, points: points.join(" ") }, node);
+      }
+    });
+  }
+
+  /* ── 5b. Power rule machine ── */
+  {
+    const SUP = ["⁰", "¹", "²", "³", "⁴", "⁵"];
+    const p = makePlot($("pw-svg"), { xMin: -2.5, xMax: 2.5, yMin: -10, yMax: 10, xTicks: range(-2, 2), yTicks: range(-10, 10, 5), xLabel: "x", yLabel: "f (green) · f′ (purple)" });
+    let curves = [];
+    /* coefficient·x^exponent as readable text */
+    function term(coefficient, exponent) {
+      if (coefficient === 0) return "0";
+      if (exponent === 0) return fmt(coefficient, Number.isInteger(coefficient) ? 0 : 1);
+      const front = coefficient === 1 ? "" : coefficient === -1 ? "−" : fmt(coefficient, Number.isInteger(coefficient) ? 0 : 1);
+      return `${front}x${exponent === 1 ? "" : SUP[exponent]}`;
+    }
+    function render() {
+      const n = nS.value, c = cS.value;
+      const f = (x) => c * x ** n, df = (x) => (n === 0 ? 0 : c * n * x ** (n - 1));
+      curves.forEach((curve) => curve.remove());
+      curves = [drawCurve(p, f, "f-curve"), drawCurve(p, df, "d-curve")];
+      $("pw-formula").innerHTML = `<span class="s-pred" data-sym="f">f(x)</span> = <span data-sym="term">${term(c, n)}</span> &emsp;→&emsp; <span class="s-grad" data-sym="d">f′(x)</span> = <span class="s-grad" data-sym="dterm">${term(c * n, Math.max(0, n - 1))}</span>`;
+      const at = 1.5, h = 1e-5;
+      $("pw-live").innerHTML =
+        `new front number: <span class="s-neutral">${fmt(c, 1)}</span> · <span class="s-param">${n}</span> = <b class="s-grad">${fmt(c * n, 1)}</b><br>` +
+        `new exponent: <span class="s-param">${n}</span> − 1 = <b>${n === 0 ? "— (constant → 0)" : n - 1}</b><br>` +
+        `check at x = 1.5:<br>&nbsp; rule: <b class="s-grad">${fmt(df(at), 3)}</b><br>&nbsp; nudge: <b class="s-est">${fmt((f(at + h) - f(at)) / h, 3)}</b>`;
+      if (EX.pw) EX.pw.refresh();   // the power-rule explainer shows these same n and c
+    }
+    live.pw = () => ({ n: nS.value, c: cS.value });
+    const nS = AiLab.slider($("pw-n"), { symbol: "n", label: "exponent", kind: "param", min: 0, max: 5, step: 1, value: 2, format: String, onInput: render });
+    const cS = AiLab.slider($("pw-c"), { symbol: "c", label: "constant in front", kind: "neutral", min: -2, max: 3, step: 0.5, value: 1, format: (v) => fmt(v, 1), onInput: render });
+    $("pw-reset").addEventListener("click", () => { nS.reset(); cS.reset(); render(); });
+    render();
+  }
+
+  /* ── 6. Derivative of the squared error, one knob ── */
+  {
+    const RATE = 0.1, MAX_STEPS = 40, W_MIN = -1, W_MAX = 4, L_MAX = 20;
+    const p = makePlot($("mse-svg"), { xMin: W_MIN, xMax: W_MAX, yMin: 0, yMax: L_MAX, xTicks: range(W_MIN, W_MAX), yTicks: range(0, L_MAX, 5), xLabel: "w (the knob)", yLabel: "loss L(w)" });
+    let curve = null, steps = 0, w = 0;   /* w is kept as a float; the slider only shows it */
+    const best = svg("line", { class: "guide" }, p.layer);
+    const tangent = svg("line", { class: "tan" }, p.layer);
+    const arrow = svg("path", { class: "step-arrow", "marker-end": "url(#mk-step)" }, p.layer);
+    const ball = svg("circle", { class: "ball", r: 10 }, p.layer);
+    const loss = (w) => (w * xS.value - yS.value) ** 2;
+    const slopeAt = (w) => 2 * (w * xS.value - yS.value) * xS.value;
+
+    function render(redrawCurve = false) {
+      const x = xS.value, y = yS.value;
+      if (redrawCurve || !curve) { if (curve) curve.remove(); curve = drawCurve(p, loss, "f-curve loss"); p.layer.insertBefore(curve, best); }
+      const error = w * x - y, L = error * error, slope = slopeAt(w), next = w - RATE * slope;
+      setLine(best, p, y / x, 0, y / x, L_MAX);
+      const unitX = p.x(1) - p.x(0), unitY = p.y(0) - p.y(1), half = 80 / Math.hypot(unitX, slope * unitY);
+      setLine(tangent, p, w - half, L - half * slope, w + half, L + half * slope);
+      setDot(ball, p, w, L);
+      const arrowY = p.y(0) - 10, clamped = Math.max(W_MIN, Math.min(W_MAX, next));
+      arrow.setAttribute("d", Math.abs(next - w) < 0.02 ? "" : `M${p.x(w)},${arrowY} H${p.x(clamped)}`);
+      const h = 1e-4, nudge = (loss(w + h) - L) / h;
+      $("mse-live").innerHTML =
+        `<span class="s-pred">ŷ</span> = <span class="s-param">${fmt(w)}</span>·<span class="s-data">${fmt(x, 1)}</span> = <b class="s-pred">${fmt(w * x)}</b><br>` +
+        `error = <span class="s-pred">${fmt(w * x)}</span> − <span class="s-data">${fmt(y, 1)}</span> = <b>${fmt(error)}</b><br>` +
+        `<span class="s-loss">L</span> = error² = <b class="s-loss">${fmt(L)}</b><br>` +
+        `<span class="s-grad">dL/dw</span> = 2·${signed(error)}·<span class="s-data">${fmt(x, 1)}</span> = <b class="s-grad">${fmt(slope)}</b><br>` +
+        `<span class="s-est">nudge check</span> (h = 0.0001): <b class="s-est">${fmt(nudge)}</b> ✓`;
+      $("mse-count").textContent = steps;
+      if (EX.mse) EX.mse.refresh();   // the dL/dw explainer shows this same w, x and y
+    }
+    live.mse = () => ({ w, x: xS.value, y: yS.value });
+    function describe() {
+      const slope = slopeAt(w), status = $("mse-status");
+      if (Math.abs(slope) < 0.02) { status.className = "status good"; status.textContent = `Slope ≈ 0 at w = ${fmt(w)}. Bottom reached: w·x = y, error 0. Best w = y / x.`; return "bottom"; }
+      if (steps >= MAX_STEPS) { status.className = "status slow"; status.textContent = `${MAX_STEPS} steps. Close enough to see the idea.`; return "slow"; }
+      status.className = "status " + (slope > 0 ? "s-up" : "s-down");
+      status.textContent = slope > 0 ? "Prediction too high → error + → slope + → step left (lower w)." : "Prediction too low → error − → slope − → step right (raise w).";
+      return "moving";
+    }
+    function stepOnce() {
+      if (describe() !== "moving") return false;
+      w = Math.max(W_MIN, Math.min(W_MAX, w - RATE * slopeAt(w)));
+      wS.set(w);
+      steps += 1;
+      render();
+      return describe() === "moving";
+    }
+    const roll = AiLab.ticker(() => { const more = stepOnce(); if (!more) $("mse-run").textContent = "▶ Roll"; return more; }, 420);
+    const stop = () => { roll.stop(); $("mse-run").textContent = "▶ Roll"; };
+    const manual = (redraw) => () => { stop(); steps = 0; w = wS.value; render(redraw); describe(); };
+    /* step 0.01 so the ball can settle; the readout still shows 2 decimals */
+    const wS = AiLab.slider($("mse-w"), { symbol: "w", label: "the knob", kind: "param", min: W_MIN, max: W_MAX, step: 0.01, value: 0, onInput: manual(false) });
+    const xS = AiLab.slider($("mse-x"), { symbol: "x", label: "input (house size)", kind: "data", min: 1, max: 2.5, step: 0.5, value: 2, format: (v) => fmt(v, 1), onInput: manual(true) });
+    const yS = AiLab.slider($("mse-y"), { symbol: "y", label: "real answer (price)", kind: "data", min: 1, max: 4, step: 0.5, value: 3, format: (v) => fmt(v, 1), onInput: manual(true) });
+    $("mse-run").addEventListener("click", () => {
+      if (roll.running) { stop(); return; }
+      if (describe() !== "moving") { wS.reset(); w = wS.value; steps = 0; render(); describe(); }
+      $("mse-run").textContent = "❚❚ Pause"; roll.start();
+    });
+    $("mse-one").addEventListener("click", () => { stop(); stepOnce(); });
+    $("mse-reset").addEventListener("click", () => { stop(); wS.reset(); xS.reset(); yS.reset(); w = wS.value; steps = 0; render(true); describe(); });
+    render(true); describe();
+  }
+
+  AiLab.wireAnimations();
+
+  /* ── Formula explainers ("👁 See it" under a formula). Data only: the spec format is in the assets/lab.js header. ── */
+  {
+    const frac = (a, b, cls = "") => `<span class="frac ${cls}"><span>${a}</span><span>${b}</span></span>`;
+    const SYM = {   // colored symbols, reused in the specs below
+      rise: `<span class="s-pred">Δy</span>`, run: `<span class="s-data">Δx</span>`, slope: `<span class="s-grad">slope</span>`, h: `<span class="s-data">h</span>`,
+      fx: `<span class="s-pred">f(x)</span>`, fxh: `<span class="s-pred">f(x + <span class="s-data">h</span>)</span>`, d: `<span class="s-grad">f′(x)</span>`,
+      lim: `<span class="s-neutral">lim<sub><span class="s-data">h</span>→0</sub></span>`,
+      L: `<span class="s-loss">L</span>`, w: `<span class="s-param">w</span>`, x: `<span class="s-data">x</span>`, y: `<span class="s-data">y</span>`,
+    };
+    SYM.ratio = frac(`${SYM.fxh} − ${SYM.fx}`, SYM.h);
+    SYM.err = `( ${SYM.w}·${SYM.x} − ${SYM.y} )`;
+    SYM.dLdw = frac(`d${SYM.L}`, `d${SYM.w}`, "s-grad");
+    const DICT = {   // symbol dictionary entries shared by several explainers
+      bar: { symbol: `<span class="s-neutral">―</span>`, name: "fraction bar", say: "over (or “per”)", means: "Divide the top by the bottom.", example: "km <b>per</b> hour. Errors <b>per</b> request." },
+      prime: { symbol: SYM.d, name: "derivative", say: "f prime of x", key: "d", means: "The slope of f exactly at the point x. A new function: give it x, it returns a slope.",
+        example: "The tick mark ′ means “slope of”. Also written df/dx, say “d f d x”." },
+      h: { symbol: SYM.h, name: "h", say: "h", key: "h", means: "A small step to the right. The run.", example: "<code>h = 1e-5</code> in the code below." },
+    };
+    const SUPER = ["⁰", "¹", "²", "³", "⁴", "⁵", "⁶"];
+
+    /* 1. slope = rise / run. Uses the line and the run of the two sliders of section 1. */
+    EX.line = AiLab.explain($("slope-formula"), {
+      says: `Slope = <b>how much the output changes for each 1 step of the input.</b> Up ÷ across.`,
+      readAloud: [{ say: "slope", key: "slope" }, "equals", { say: "rise", key: "rise" }, "over", { say: "run", key: "run" }, "equals", { say: "delta y", key: "rise" }, "over", { say: "delta x", key: "run" }],
+      symbols: [
+        { symbol: `<span class="s-neutral">Δ</span>`, name: "delta", say: "delta", means: "“Change in”: after − before.", example: "Capital Greek D, for Difference. A <code>git diff</code> of one number." },
+        { symbol: SYM.run, name: "delta x", say: "delta x", key: "run", means: "How far the input moved. The run.", example: "The time window in <code>rate(…[5m])</code>." },
+        { symbol: SYM.rise, name: "delta y", say: "delta y", key: "rise", means: "How much the output changed because of it. The rise.", example: "How much the counter grew in that window." },
+        DICT.bar,
+        { symbol: SYM.slope, name: "slope", say: "slope", key: "slope", means: "The rate: output change per 1 unit of input.", example: "2 GB per day. 30 requests per second." },
+      ],
+      symbolsRule: `<b>How to read it:</b> a fraction bar reads “per”. ${SYM.rise} per ${SYM.run} = change in output per change in input.`,
+      parts: [
+        { key: "slope", fig: "secant", means: "One number for how steep the line is. + = uphill, − = downhill, 0 = flat.", depends: "only the line. Not where you measure, not how far you walk" },
+        { key: "rise", fig: "rise", means: "The vertical side of the triangle.", depends: "the line <b>and</b> the run" },
+        { key: "run", fig: "run", means: "The horizontal side. You choose it.", depends: "nothing. Any run gives the same slope" },
+      ],
+      buildSteps: [
+        { math: `speed = ${frac("distance", "time")}`, caption: "You already use rates: km per hour, requests per second." },
+        { math: `${SYM.run} = x<sub>after</sub> − x<sub>before</sub>`, caption: "Δ means “change in”. The run: how far the input moved.", step: 2, key: "run" },
+        { math: `${SYM.rise} = y<sub>after</sub> − y<sub>before</sub>`, caption: "The rise: how much the output moved in response.", step: 3, key: "rise" },
+        { math: `${SYM.slope} = ${frac(SYM.rise, SYM.run)}`, caption: "Divide: output change per 1 unit of input. A rate.", step: 3, key: "slope" },
+      ],
+      figure: { kind: "curve", fns: [{ key: "line", f: (x, d) => 3 + d.m * (x - 1.5), df: (x, d) => d.m, label: "the line", kind: "neutral" }],
+        data: () => ({ x: 1.5, h: live.line().run, m: live.line().m }), hName: "Δx",
+        plot: { xMin: 0, xMax: 6, yMin: -2, yMax: 8, xTicks: range(0, 6), yTicks: range(-2, 8, 2), xLabel: "x (input)", yLabel: "y (output)" },
+        results: [{ token: "slope", label: "slope", kind: "grad" }], label: "A line, two points on it, and the rise over run triangle" },
+      steps: [
+        { stage: "curve", title: "A straight line", html: `The line of the sliders above. Move them and this picture follows.` },
+        { stage: "point", title: "Start anywhere on it", html: `At x = {x}: y = {y}.` },
+        { stage: "second", title: `Walk right by the run: ${SYM.run} = {h}`, html: `New x = {x2}. The line is now at y = {y2}.` },
+        { stage: "triangle", title: `${SYM.rise} ÷ ${SYM.run}`,
+          html: `The output went from {y} to {y2}: ${SYM.rise} = <b class="s-pred">{rise}</b>. Divide by the run: {rise} ÷ {h} = <b class="s-grad">{slope}</b>. For each 1 step right, the line moves {slope}.` },
+      ],
+      whatIf: [
+        { label: "Half the run", set: { fn: (d) => ({ h: d.h / 2 }) }, step: 3,
+          html: `Run {h}, rise {rise}: the triangle shrank, both sides by the same factor. Slope = <b class="s-grad">{slope}</b>, as before ({slope.before}). A line has one slope everywhere.` },
+        { label: "Start somewhere else", set: { x: 3 }, step: 3, html: `From x = {x}: rise {rise}, run {h}, slope <b class="s-grad">{slope}</b>. Same number. On a line it does not matter where you measure.` },
+        { label: "Walk left instead", set: { h: -1 }, step: 3,
+          html: `${SYM.run} = {h}, ${SYM.rise} = {rise}. Both signs flipped, so the ratio did not: <b class="s-grad">{slope}</b>.` },
+        { label: "A line going down", set: { m: -1 }, step: 3, html: `The rise is negative: {rise}. Slope = <b class="s-grad">{slope}</b>. Negative slope = more input, less output.` },
+        { label: "A flat line", set: { m: 0 }, step: 3, html: `Rise {rise}, whatever the run. Slope = <b class="s-grad">{slope}</b>: the output does not react to the input at all.` },
+      ],
+      whatIfReset: "Back to the sliders' line",
+      why: [
+        `<b>Why divide?</b> A rise alone means nothing: 2 up over 1 step is steep, 2 up over 100 steps is almost flat. Dividing makes it “per 1 step”.`,
+        `<b>Why is the run free to choose?</b> On a line, rise and run grow together. On a curve they do not, and that is why section 4 has to shrink the run.`,
+      ],
+      again: [
+        { href: "../00-big-picture/00-02-how-a-machine-learns.html", label: "00-02 · How a machine learns", note: "the knob w of ŷ = w·x + b is exactly this slope." },
+        { href: "01-05-gradients-and-chain-rule.html", label: "01-05 · Gradients", note: "one slope per knob, collected in a vector." },
+        { href: "../02-classic-ml/02-03-gradient-descent-deep-dive.html", label: "02-03 · Gradient descent", note: "training = reading the slope of the loss and stepping downhill, over and over." },
+      ],
+    });
+
+    /* 2. The limit definition. Uses the point x of section 4 (and its h, but never smaller than 0.5 so the triangle shows). */
+    EX.lim = AiLab.explain($("limit-formula"), {
+      says: `Measure rise ÷ run between two points on the curve, then <b>pull the second point in until the two almost touch.</b> The number it settles on is the slope at x.`,
+      readAloud: [{ say: "f prime of x", key: "d" }, "equals", { say: "the limit, as h goes to zero, of", key: "lim" }, { say: "f of x plus h", key: "fxh" }, "minus", { say: "f of x", key: "fx" },
+        { say: "all over h", key: "h" }],
+      symbols: [
+        DICT.prime,
+        { symbol: SYM.lim, name: "limit", say: "the limit as h goes to zero", key: "lim", means: "The value the thing next to it gets closer and closer to while h shrinks.",
+          example: "Zooming in forever. h never <i>is</i> 0: that would be 0 ÷ 0." },
+        { symbol: `<span class="s-neutral">→</span>`, name: "arrow", say: "goes to", means: "“Approaches”. Gets as close as you like.", example: "A retry delay halving again and again → 0." },
+        { symbol: SYM.fx, name: "f of x", say: "f of x", key: "fx", means: "The height of the curve at x.", example: "<code>f(x)</code>: a function call." },
+        { symbol: SYM.fxh, name: "f of x plus h", say: "f of x plus h", key: "fxh", means: "The height a small step further.", example: "<code>f(x + h)</code>" },
+        DICT.h, DICT.bar,
+      ],
+      symbolsRule: `<b>How to read it:</b> inside out. First the fraction: rise ÷ run. Then <span class="s-neutral">lim</span>: what that fraction approaches as ${SYM.h} shrinks.`,
+      parts: [
+        { key: "d", fig: "tangent", means: "The result: the slope of the curve exactly at x.", depends: "the function, and where x is" },
+        { key: "lim", fig: "secant tangent", means: "“Shrink h and see where the number settles.”", depends: "nothing. It is an instruction" },
+        { key: "rise", fig: "rise", symbol: `${SYM.fxh} − ${SYM.fx}`, means: "The rise between the two points.", depends: "x and h" },
+        { key: "fxh", fig: "second", means: "The second point, h to the right.", depends: "x and h" },
+        { key: "fx", fig: "point y", means: "The point you care about.", depends: "x" },
+        { key: "h", fig: "run", means: "The run. Gets smaller and smaller.", depends: "you. And in the end it does not matter" },
+      ],
+      buildSteps: [
+        { math: `${SYM.slope} = ${frac(SYM.rise, SYM.run)}`, caption: "Section 1: slope = rise ÷ run. Needs two points." },
+        { math: `${SYM.run} = ${SYM.h}`, caption: "On a curve, take a second point a small step h to the right. That is the run.", step: 1, key: "h" },
+        { math: `${SYM.rise} = ${SYM.fxh} − ${SYM.fx}`, caption: "The rise: the height there minus the height here.", step: 2, key: "rise" },
+        { math: SYM.ratio, caption: "Rise ÷ run: the slope of the straight line through both points (the secant). Only an estimate.", step: 2 },
+        { math: `${SYM.lim} ${SYM.ratio}`, caption: "The curve bends between the points. Smaller h, less bend, better estimate. So shrink h.", step: 3, key: "lim" },
+        { math: `${SYM.d} = ${SYM.lim} ${SYM.ratio}`, caption: "The value it settles on gets a name: the derivative.", step: 4, key: "d" },
+      ],
+      figure: { kind: "curve", fns: [{ key: "f", f: (x) => x * x, df: (x) => 2 * x, label: "f(x) = x²" }],
+        data: () => ({ x: live.lim().x, h: Math.max(0.5, live.lim().h) }),
+        plot: { xMin: -1, xMax: 4, yMin: -1, yMax: 12, xTicks: range(-1, 4), yTicks: range(0, 12, 2), xLabel: "x", yLabel: "f(x) = x²" },
+        results: [{ token: "slope", label: "rise ÷ h", kind: "pred" }, { token: "tangent", label: "f′(x)", kind: "grad" }],
+        label: "The line through two points of a curve turning into the tangent as the step h shrinks" },
+      steps: [
+        { stage: "point", title: `${SYM.fx}: one point is not enough`, html: `At x = {x} (the slider above): f(x) = {y}. A slope needs a rise and a run, so two points. With one point you get 0 ÷ 0.` },
+        { stage: "second", title: `${SYM.fxh}: a second point, h further`, html: `Step h = {h} to the right: x + h = {x2}, and f(x + h) = {y2}.` },
+        { stage: "triangle", title: `Rise ÷ run`,
+          html: `{y2} − {y} = <b class="s-pred">{rise}</b>. Divided by h = {h}: <b>{slope}</b>. That is the slope of the dashed line through both points. It cuts the corner: not yet the slope <i>at</i> x.` },
+        { stage: "shrink", title: `${SYM.lim}: shrink the step`,
+          html: `h goes from {h} down to {h.small|3}. The second point slides along the curve toward the first. The ratio moves from {slope} to <b>{slope.small|3}</b> and settles.` },
+        { stage: "tangent", title: `${SYM.d}: the value it settles on`,
+          html: `The dashed line has turned into the tangent (purple). Its slope: <b class="s-grad">{tangent}</b>. For x², the rule of section 5 says 2·x = 2 × {x}. Same number.` },
+      ],
+      whatIf: [
+        { label: "Move the point", set: { fn: (d) => ({ x: d.x > 1 ? 0 : 2 }) }, step: 4,
+          html: `At x = {x} the slope is <b class="s-grad">{tangent}</b> (at x = {x.before} it was {tangent.before}). A curve has another slope at every point. That is why f′ takes an x.` },
+        { label: "A big step: h = 2", set: { h: 2 }, step: 2, html: `Rise ÷ run = <b>{slope}</b>, far from the true {tangent}. A big step measures the average steepness of a long stretch, not the steepness here.` },
+        { label: "A tiny step: h = 0.01", set: { h: 0.01 }, step: 2,
+          html: `Rise ÷ run = <b>{slope|3}</b>. Almost {tangent}. The triangle is too small to see, and that is the point. The code below uses h = 0.00001.` },
+        { label: "Step to the left: h = −1", set: { h: -1 }, step: 2,
+          html: `Coming from the other side: rise ÷ run = <b>{slope}</b>. Shrink it and it lands on the same {tangent}. On a smooth curve both sides agree.` },
+      ],
+      whatIfReset: "Back to the slider's point",
+      why: [
+        `<b>Why two points?</b> Slope is a ratio of two changes. One point has no change.`,
+        `<b>Why shrink h?</b> Between two points the curve bends. The closer they are, the less it bends, the more honest the ratio.`,
+        `<b>Why not h = 0?</b> 0 ÷ 0 has no answer. The limit asks a different question: where is the ratio heading?`,
+      ],
+      again: [
+        { href: "01-05-gradients-and-chain-rule.html", label: "01-05 · Gradients and the chain rule", note: "the same nudge, one knob at a time: partial derivatives." },
+        { href: "../03-neural-networks/03-04-backpropagation.html", label: "03-04 · Backpropagation", note: "its “gradient check” is this formula with a tiny h, used to test the fast method." },
+        { href: "../02-classic-ml/02-03-gradient-descent-deep-dive.html", label: "02-03 · Gradient descent", note: "every training step of every model, LLMs included, starts by asking for this slope." },
+      ],
+    });
+
+    /* 3. The power rule. Uses the sliders n and c of the card. */
+    const power = (x, d) => d.c * x ** d.n, powerSlope = (x, d) => (d.n === 0 ? 0 : d.c * d.n * x ** (d.n - 1));
+    EX.pw = AiLab.explain($("pw-formula"), {
+      says: `To get the slope of a power of x: <b>bring the exponent down in front, then lower the exponent by 1.</b>`,
+      readAloud: [{ say: "f of x", key: "f" }, "equals", { say: "c times x to the n", key: "term" }, "so", { say: "f prime of x", key: "d" }, "equals", { say: "c times n, times x to the n minus 1", key: "dterm" }],
+      symbols: [
+        { symbol: `<span class="s-pred">f(x)</span>`, name: "f of x", say: "f of x", key: "f", means: "The function: a rule that turns x into a number.", example: "<code>def f(x): return c * x**n</code>" },
+        { symbol: `x<sup class="s-param">n</sup>`, name: "power", say: "x to the n", key: "term", means: "x multiplied by itself n times. n is the exponent.", example: "<code>x ** n</code>. x² = “x squared”, x³ = “x cubed”." },
+        { symbol: `<span class="s-neutral">c</span>`, name: "constant", say: "c", means: "A fixed number in front.", example: "3 in 3x²." },
+        { ...DICT.prime, means: "The slope of f at x. Again a function of x." },
+        { symbol: "→", name: "arrow", say: "so (or “becomes”)", means: "“Take the derivative.”", example: "A transformation: input a function, output its slope function." },
+      ],
+      symbolsRule: `<b>The rule in letters:</b> c·x<sup class="s-param">n</sup> &nbsp;→&nbsp; <span class="s-grad">c·n·x<sup>n−1</sup></span>. Two moves: the exponent comes down as a factor, and what stays up is one smaller.`,
+      parts: [
+        { key: "f", fig: "f", symbol: `<span class="s-pred">f(x)</span>`, means: "The green curve.", depends: "x, and the sliders n and c" },
+        { key: "term", fig: "f point", symbol: `c·x<sup class="s-param">n</sup>`, means: "The recipe for the green curve.", depends: "n = how fast it bends, c = how tall" },
+        { key: "d", fig: "d tangent", symbol: `<span class="s-grad">f′(x)</span>`, means: "The purple curve: the slope of the green one at every x.", depends: "x, n and c" },
+        { key: "dterm", fig: "d", symbol: `<span class="s-grad">c·n·x<sup>n−1</sup></span>`, means: "The recipe for the purple curve. No limit needed any more.", depends: "the old exponent n, twice: as a factor and in n − 1" },
+      ],
+      buildSteps: [
+        { math: SYM.ratio, caption: "Section 4: the slow way. Nudge x by h, divide, shrink h.", step: 2 },
+        { math: `x² &nbsp;→&nbsp; ${frac(`(x + ${SYM.h})² − x²`, SYM.h)} = 2x + ${SYM.h} &nbsp;→&nbsp; <span class="s-grad">2x</span>`, caption: "Done by hand in section 4. The leftover h dies as h shrinks." },
+        { math: `x³ &nbsp;→&nbsp; ${frac(`(x + ${SYM.h})³ − x³`, SYM.h)} = 3x² + 3x${SYM.h} + ${SYM.h}² &nbsp;→&nbsp; <span class="s-grad">3x²</span>`,
+          caption: "Same work for x³. Everything that still has an h in it dies. 3x² is left." },
+        { math: `x<sup class="s-param">n</sup> &nbsp;→&nbsp; <span class="s-grad">n·x<sup>n−1</sup></span>`,
+          caption: "The pattern. xⁿ is n copies of x multiplied. Each copy can take the nudge once: n ways. The other n − 1 copies stay as they are.", step: 4, key: "dterm" },
+        { math: `c·x<sup class="s-param">n</sup> &nbsp;→&nbsp; <span class="s-grad">c·n·x<sup>n−1</sup></span>`, caption: "A constant in front just rides along: c times as tall, c times as steep." },
+      ],
+      figure: { kind: "curve", fns: [{ key: "f", f: power, df: powerSlope, label: "f(x) = c·xⁿ" }, { key: "d", f: powerSlope, label: "f′(x), from the rule", kind: "grad" }],
+        data: () => ({ x: 1.5, h: 0.75, n: live.pw().n, c: live.pw().c }),
+        plot: { xMin: -2.5, xMax: 2.5, yMin: -10, yMax: 10, xTicks: range(-2, 2), yTicks: range(-10, 10, 5), xLabel: "x", yLabel: "f (green) · f′ (purple)" },
+        results: [{ token: "f.tangent", label: "slope of f, measured", kind: "grad" }, { token: "d.y", label: "c·n·xⁿ⁻¹", kind: "grad" }],
+        label: "A power function, its measured slope at one point, and the curve the power rule predicts" },
+      steps: [
+        { stage: "curve", fn: "f", title: "The function: c·xⁿ", html: `From the sliders above: n = {n|0}, c = {c|1}. Green = f. Faint purple = f′, the curve the rule predicts.` },
+        { stage: "point", fn: "f", title: "Pick a point: x = {x|1}", html: `f({x|1}) = {c|1} × {x|1}<sup>{n|0}</sup> = <b class="s-pred">{f.y}</b>.` },
+        { stage: "triangle", fn: "f", title: "Measure the slope the slow way", html: `Second point h = {h} further. Rise ÷ run = <b>{f.slope}</b>. A rough estimate.` },
+        { stage: "tangent", fn: "f", title: "Shrink the step: the real slope", html: `The ratio settles on <b class="s-grad">{f.tangent}</b>. That took a limit. Now the shortcut.` },
+        { stage: "point", fn: "d", title: "The rule: n comes down, the exponent drops by 1",
+          html: `c · n · x<sup>n−1</sup> = {c|1} × {n|0} × {x|1}<sup>{n|0} − 1</sup> = <b class="s-grad">{d.y}</b>. The same number as the measured slope ({f.tangent}). The purple curve holds the slope of the green one for every x.` },
+      ],
+      whatIf: [
+        { label: "Exponent + 1", set: { add: { n: 1 } }, step: 4,
+          html: `n = {n|0}: the curve bends harder. Slope at x = 1.5: {f.tangent.before} → <b class="s-grad">{f.tangent}</b>. The rule agrees: {d.y}.` },
+        { label: "n = 1: a line", set: { n: 1 }, step: 4,
+          html: `f = c·x, a straight line. Rule: c · 1 · x⁰ = c. Slope <b class="s-grad">{d.y}</b> everywhere: the purple “curve” is flat. Section 1 again.` },
+        { label: "n = 0: a constant", set: { n: 0 }, step: 4, html: `f = c, a flat line. Nothing changes, so the slope is <b class="s-grad">{f.tangent}</b>. The rule says the same: the factor n = 0 kills it.` },
+        { label: "Double c", set: { fn: (d) => ({ c: d.c * 2 }) }, step: 4,
+          html: `Twice as tall, twice as steep: {f.tangent.before} → <b class="s-grad">{f.tangent}</b>. The constant in front rides along.` },
+        { label: "The other side: x = −1.5", set: { x: -1.5 }, step: 4,
+          html: `At x = {x|1}: measured slope <b class="s-grad">{f.tangent}</b>, rule {d.y}. One formula, right at every x.` },
+      ],
+      whatIfReset: "Back to the sliders' n and c",
+      why: [
+        `<b>Why does n come down?</b> Picture x² as a square with side x. Grow the side a hair: two thin strips appear, each x long. Two strips → 2x. A cube grows three thin plates → 3x².`,
+        `<b>Why does the exponent drop?</b> One of the n copies of x was replaced by the nudge. n − 1 copies are left.`,
+        `<b>Why learn it?</b> So nobody has to shrink h by hand. PyTorch stores rules like this one for every operation.`,
+      ],
+      again: [
+        { href: "../00-big-picture/00-02-how-a-machine-learns.html", label: "00-02 · How a machine learns", note: "the “2” in (2/n) Σ … is this rule applied to miss²." },
+        { href: "../02-classic-ml/02-05-overfitting-and-regularization.html", label: "02-05 · Regularization", note: "the penalty λ·w² has slope 2λ·w: it pulls every weight toward 0." },
+        { href: "../03-neural-networks/03-04-backpropagation.html", label: "03-04 · Backpropagation", note: "one stored rule per operation, chained through the whole network." },
+      ],
+    });
+
+    /* 4. dL/dw for one house. Uses the ball (w) and the sliders x and y of section 6. */
+    const lossState = (d) => ({ ...d, pred: d.x * d.inp, err: d.x * d.inp - d.tgt });
+    const change = (edit) => ({ fn: (d) => lossState({ ...d, ...edit(d) }) });
+    EX.mse = AiLab.explain($("mse-formula"), {
+      says: `How fast the loss changes when you turn the knob: <b>2 × the error × the input.</b>`,
+      readAloud: [
+        [{ say: "L of w", key: "L" }, "equals", { say: "w times x, minus y", key: "err" }, { say: "all squared", key: "sq" }],
+        [{ say: "so", key: "so" }, { say: "d L d w", key: "d" }, "equals", { say: "two", key: "two" }, "times", { say: "w times x, minus y", key: "err" }, { say: "times x", key: "x" }],
+      ],
+      symbols: [
+        { symbol: `${SYM.L}(${SYM.w})`, name: "L of w", say: "L of w", key: "L", means: "The loss, seen as a function of the knob. x and y are fixed data.", example: "Error rate as a function of one config value." },
+        { symbol: SYM.dLdw, name: "derivative", say: "d L d w", key: "d", means: "A tiny change in L per tiny change in w. The slope of the valley.", example: "Not a division you compute. Read: “how L reacts to w”." },
+        { symbol: `<span class="s-grad">d</span>`, name: "d", say: "d", means: "“A tiny change in.” The Δ of section 1, shrunk to almost nothing.", example: "dw = a tiny nudge to the knob." },
+        { symbol: SYM.w, name: "weight", say: "w", means: "The knob. The only thing that moves.", example: "The value training tunes." },
+        { symbol: `${SYM.x} ${SYM.y}`, name: "input, answer", say: "x, y", key: "x", means: "One house: its size and its real price. Fixed.", example: "One row of the training data." },
+        { symbol: "( )²", name: "squared", say: "squared", key: "sq", means: "Multiply it by itself.", example: "(−3)² = 9. Always positive." },
+        { symbol: "⟹", name: "implies", say: "so (or “which gives”)", key: "so", means: "“From the left side follows the right side.”", example: "A build step: input left, output right." },
+      ],
+      symbolsRule: `<b>The rule:</b> a fraction like ${SYM.dLdw} reads “<b>how the top changes when the bottom changes</b>”.`,
+      parts: [
+        { key: "L", fig: "curve", means: "The red valley: one loss for every possible w.", depends: "w, and the house (x, y)" },
+        { key: "err", fig: "point y", means: "The error: guess − truth. Its sign says which side of the bottom you are on.", depends: "w, x and y" },
+        { key: "sq", symbol: "( )²", fig: "curve", means: "Makes every error count as positive, and big ones count much more.", depends: "only the error" },
+        { key: "d", fig: "tangent", means: "The slope of the valley where the ball is.", depends: "the error and the input" },
+        { key: "two", fig: "tangent", means: "Comes down from the square (power rule, section 5).", depends: "nothing" },
+        { key: "x", fig: "tangent", means: "How hard this knob acts on the guess. Big input → the knob matters more.", depends: "the data" },
+      ],
+      buildSteps: [
+        { math: `<span class="s-pred">ŷ</span> = ${SYM.w}·${SYM.x}`, caption: "The model: one knob. Nudge w by 1 and the guess moves by x.", key: "x" },
+        { math: `error = ${SYM.w}·${SYM.x} − ${SYM.y}`, caption: "y is fixed. So the error also moves by x per unit of w.", step: 1, key: "err" },
+        { math: `${SYM.L} = error²`, caption: "The loss: the error, squared." },
+        { math: `slope of error² = 2 · error`, caption: "Power rule (section 5): bring the 2 down. When the error moves, its square moves 2 × error as fast.", key: "two" },
+        { math: `${SYM.dLdw} = 2 · ${SYM.err} · ${SYM.x}`,
+          caption: `Chain the two: w moves the error (× x), the error moves its square (× 2·error). Slopes multiply: the chain rule, drawn in <a href="01-05-gradients-and-chain-rule.html">01-05</a>.`, step: 3, key: "d" },
+        { math: `${frac("2", "<i>n</i>", "s-neutral")} <span class="s-neutral">Σ</span> ( <span class="s-pred">ŷ<sub>i</sub></span> − <span class="s-data">y<sub>i</sub></span> ) · <span class="s-data">x<sub>i</sub></span>`,
+          caption: `Average this over all houses and you have the gradient of <a href="../00-big-picture/00-02-how-a-machine-learns.html">00-02</a>.` },
+      ],
+      figure: { kind: "curve", xName: "w", hName: "nudge",
+        fns: [{ key: "L", f: (w, d) => (w * d.inp - d.tgt) ** 2, df: (w, d) => 2 * (w * d.inp - d.tgt) * d.inp, label: "L(w): the loss for each w", kind: "loss" }],
+        data: () => { const { w, x, y } = live.mse(); return lossState({ x: w, h: 0.5, inp: x, tgt: y }); },
+        plot: { xMin: -1, xMax: 4, yMin: 0, yMax: 20, xTicks: range(-1, 4), yTicks: range(0, 20, 5), xLabel: "w (the knob)", yLabel: "loss L(w)" },
+        results: [{ token: "y", label: "L", kind: "loss" }, { token: "tangent", label: "dL/dw", kind: "grad" }],
+        label: "The loss as a function of w, the current w on it, and the slope there" },
+      steps: [
+        { stage: "curve", title: `${SYM.L}(${SYM.w}): the loss for every knob setting`,
+          html: `One house from the sliders above: x = {inp|1}, y = {tgt|1}. Each w gives a guess, an error and a loss. All of them together: a valley.` },
+        { stage: "point", title: `Where the ball is: ${SYM.w} = {x}`,
+          html: `Guess: {x} × {inp|1} = {pred}. Error: {pred} − {tgt|1} = <b>{err}</b>. Squared: L = <b class="s-loss">{y}</b>.` },
+        { stage: "triangle", title: "Nudge w, watch L", html: `Move w by {h}: L goes from {y} to {y2}. Rise ÷ run = <b>{slope}</b>. A rough slope.` },
+        { stage: "tangent", title: `${SYM.dLdw}: the slope right here`,
+          html: `Shrink the nudge: <b class="s-grad">{tangent}</b>. The formula gives it without any nudging: 2 × error × x = 2 × {err|s} × {inp|1} = {tangent}. Its sign says which way is uphill. The ball steps the other way.` },
+      ],
+      whatIf: [
+        { label: "A bigger input x", set: change((d) => ({ inp: d.inp + 1 })), step: 3,
+          html: `Same w, but x = {inp|1}. The valley gets narrower and steeper: dL/dw {tangent.before} → <b class="s-grad">{tangent}</b>. That is the “· x”: a knob that multiplies a big input matters more.` },
+        { label: "The other side of the bottom", set: change((d) => ({ x: 2 * d.tgt / d.inp - d.x })), step: 3,
+          html: `w mirrored to {x}. The error has the same size and the other sign: {err}. So has the slope: {tangent.before} → <b class="s-grad">{tangent}</b>. The sign tells the ball which way to roll.` },
+        { label: "Half as far from the bottom", set: change((d) => ({ x: (d.x + d.tgt / d.inp) / 2 })), step: 3,
+          html: `Error halved ({err}) → slope halved ({tangent.before} → <b class="s-grad">{tangent}</b>) → loss ÷ 4 ({y.before} → {y}). Closer to the bottom, smaller slope, smaller steps. Nobody told it to slow down.` },
+        { label: "Exactly at the bottom", set: change((d) => ({ x: d.tgt / d.inp })), step: 3,
+          html: `w = y ÷ x = {x}. Error {err}, loss {y}, slope <b class="s-grad">{tangent}</b>. Flat: nothing left to fix, so learning stops here.` },
+      ],
+      whatIfReset: "Back to the ball's w",
+      why: [
+        `<b>Why the error?</b> It carries the direction (guess too high or too low) and the size (how far off).`,
+        `<b>Why · ${SYM.x}?</b> w acts on the guess through x. With x = 0 the knob does nothing, so its slope is 0.`,
+        `<b>Why 2?</b> The slope of a square. Harmless: the learning rate η absorbs it.`,
+      ],
+      again: [
+        { href: "../00-big-picture/00-02-how-a-machine-learns.html", label: "00-02 · How a machine learns", note: "this formula, averaged over 12 houses, moved the line." },
+        { href: "01-05-gradients-and-chain-rule.html", label: "01-05 · Gradients and the chain rule", note: "two knobs (w and b), and the “slopes multiply” picture." },
+        { href: "../03-neural-networks/03-04-backpropagation.html", label: "03-04 · Backpropagation", note: "the same “error × input” for every weight of a network. An LLM does it for billions of knobs." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

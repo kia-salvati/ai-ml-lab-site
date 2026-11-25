@@ -1,0 +1,1089 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>03-02 · Activation functions: why networks bend</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Folding grid */
+    .fold-line { fill: none; stroke: var(--data); stroke-width: 1.6; opacity: .85; stroke-linejoin: round; }
+    .fold-ghost { fill: none; stroke: var(--neutral); stroke-width: 1; opacity: .3; }
+    .fold-crease { fill: none; stroke: var(--param); stroke-width: 2.5; stroke-dasharray: 7 5; }
+    .mats { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 10px 0; font: 13.5px var(--mono); }
+    .mat { display: inline-grid; gap: 2px 10px; padding: 4px 8px; border-left: 2px solid var(--c, var(--text-dim)); border-right: 2px solid var(--c, var(--text-dim));
+      border-radius: 5px; font: 600 13px var(--mono); color: var(--c, var(--text)); text-align: right; vertical-align: middle; }
+
+    /* Curves */
+    .act-curve { fill: none; stroke: var(--pred); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+    .der-curve { fill: none; stroke: var(--grad); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+    .der-curve.dash { stroke-dasharray: 9 6; } .der-curve.dot { stroke-dasharray: 2 6; }
+    .zero-axis { stroke: var(--text-dim); stroke-width: 1.2; opacity: .7; }
+    .probe-line { stroke: var(--neutral); stroke-width: 1.5; stroke-dasharray: 3 4; }
+    .dot-pred { fill: var(--pred); stroke: #0d1117; stroke-width: 2; }
+    .dot-grad { fill: var(--grad); stroke: #0d1117; stroke-width: 2; }
+    .dot-data { fill: var(--data); stroke: #0d1117; stroke-width: 1.5; }
+    .dot-off { fill: var(--bg-sunken); stroke: var(--neutral); stroke-width: 2; }
+    .knot { fill: var(--param); stroke: #0d1117; stroke-width: 1.5; }
+    .line-label { font: 600 12.5px var(--sans); fill: var(--grad); }
+    .marker { stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 5 4; }
+    .facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 14px; margin: 8px 0; }
+    .facts dt { color: var(--text-dim); } .facts dd { margin: 0; }
+
+    /* Softmax bars + gradient strips */
+    .bars { display: grid; grid-template-columns: 5.5em 1fr 3.5em; gap: 6px 10px; align-items: center; font: 13.5px var(--mono); margin: 10px 0; }
+    .bars .bar { height: 16px; border-radius: 8px; background: var(--pred); min-width: 3px; transition: width .15s; }
+    .bars .num { text-align: right; color: var(--pred); font-weight: 700; }
+    .strips { display: grid; grid-template-columns: 5em 1fr; gap: 6px 10px; align-items: center; font: 13px var(--mono); margin: 10px 0; }
+    .strip { display: flex; gap: 2px; height: 22px; }
+    .strip i { flex: 1; border-radius: 3px; background: var(--grad); min-width: 2px; }
+    .strip-ends { display: flex; justify-content: space-between; font: 12px var(--sans); color: var(--text-dim); }
+    @media (max-width: 640px) { .line-label { font-size: 16px; } }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="03-01-the-neuron.html">03-01 Neuron</a>
+  <a href="03-02-activation-functions.html">03-02 Activations</a>
+  <a href="03-03-layers-and-forward-pass.html">03-03 Layers</a>
+  <a href="03-04-backpropagation.html">03-04 Backprop</a>
+  <a href="03-05-training-loop-in-pytorch.html">03-05 PyTorch loop</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 03 · Lesson 02 · ~40 min</span>
+  <h1>Activation functions: why networks bend</h1>
+  <p class="lede">The activation <span class="s-pred">f</span> is the small function at the end of every neuron.
+    Without it, a 100-layer network is still one straight line. With it, the network can bend, fold and fit anything.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data x · inputs</span>
+    <span class="chip c-param">weights W, b · fold lines</span>
+    <span class="chip c-pred">activation output f(z)</span>
+    <span class="chip c-loss">error</span>
+    <span class="chip c-grad">slope f′(z) · gradient</span>
+    <span class="chip c-neutral">pre-activation z · settings (N, depth)</span>
+  </div>
+
+  <!-- ─────────────────────────────── 1. Collapse -->
+  <h2>1. Without activations, layers collapse</h2>
+  <p>Stack two layers with <b>no</b> activation. Layer 1 gives <span class="mexpr">h = W₁x + b₁</span>. Layer 2 gives <span class="mexpr">y = W₂h</span>. Substitute:</p>
+  <div class="formula sm" id="collapse-formula">
+    <span class="eq"><span class="s-pred" data-sym="y">y</span> = <span data-sym="two"><span class="s-param" data-sym="W2">W₂</span>( <span class="s-param" data-sym="W1">W₁</span><span class="s-data" data-sym="x">x</span> + <span class="s-param" data-sym="b1">b₁</span> )</span></span>
+    <span class="eq cont">= <span data-sym="one">( <span class="s-param" data-sym="W">W₂W₁</span> ) <span class="s-data" data-sym="x">x</span> + <span class="s-param" data-sym="b">W₂b₁</span></span></span>
+    <span class="eq cont">= <span data-sym="one"><span class="s-param" data-sym="W">W</span><span class="s-data" data-sym="x">x</span> + <span class="s-param" data-sym="b">b</span></span></span>
+  </div>
+  <p>One matrix, one bias: <b>a single layer</b>. A matrix times a matrix is just another matrix (<a href="../01-math-toolkit/01-03-matrices.html">01-03</a>).
+    See it: push a whole grid of points through a 2 → 3 → 2 network.</p>
+
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="fold-svg" role="img" aria-label="A grid of points pushed through a two-layer network, with and without ReLU"></svg>
+        <p class="stage-caption"><span class="s-data">━</span> the grid after the network · <span class="s-neutral">━</span> where it started ·
+          <span class="s-param">┅</span> fold lines (one per hidden neuron)</p></div>
+      <div>
+        <div class="btn-row pick" id="fold-pick" style="--pick: var(--pred)">
+          <button data-mode="linear" aria-pressed="true">no activation</button>
+          <button data-mode="relu" aria-pressed="false">ReLU between the layers</button>
+        </div>
+        <div id="fold-t"></div>
+        <div class="mats">
+          <span><span class="s-param">W₁</span> = <span class="mat c-param" id="fold-w1"></span></span>
+          <span><span class="s-param">b₁</span> = <span class="mat c-param" id="fold-b1"></span></span>
+          <span><span class="s-param">W₂</span> = <span class="mat c-param" id="fold-w2"></span></span>
+        </div>
+        <div class="mats">
+          <span>one layer: <span class="s-param">W₂W₁</span> = <span class="mat c-param" id="fold-w"></span></span>
+          <span><span class="s-param">W₂b₁</span> = <span class="mat c-param" id="fold-b"></span></span>
+        </div>
+        <div class="readout small"><span>biggest gap, 2 layers vs that one layer: <b class="s-loss" id="fold-gap"></b></span></div>
+        <div class="btn-row">
+          <button class="primary" id="fold-play">▶ Replay</button>
+          <button id="fold-random">🎲 New weights</button>
+          <button id="fold-reset">↺ Reset</button>
+        </div>
+        <p class="status" id="fold-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Straight, then folded</strong>
+    <ol>
+      <li><b>No activation</b>, press <b>Replay</b>. The grid turns, stretches and shears. Every line stays straight, parallel and evenly spaced. The gap is 0.00: one layer does the same job.</li>
+      <li>Press <b>New weights</b> a few times. Different shape, always straight. Always gap 0.00.</li>
+      <li>Switch to <b>ReLU</b>. The grid <b>folds</b> along the dashed lines, like paper. No single matrix can do that: the gap is no longer 0.</li>
+      <li>Each dashed line is one hidden neuron's <b>cut</b> from <a href="03-01-the-neuron.html">03-01</a>: where its z = 0. On one side the neuron is on, on the other it outputs 0.</li>
+    </ol>
+  </div>
+  <div class="callout why">
+    <strong>Activations are what make depth worth it</strong>
+    Linear after linear = linear. Depth alone adds nothing. Put a <b>non-linear</b> function between the layers and each layer can fold space once more.
+    Fold enough times and tangled classes (XOR!) can be pulled apart with one final straight cut.
+  </div>
+
+  <!-- ─────────────────────────────── 2. Bends -->
+  <h2>2. Each ReLU neuron adds one bend</h2>
+  <p>Same idea in 1-D. One input <span class="s-data">x</span>, one hidden layer of <span class="s-neutral">n</span> neurons, one output.
+    The network must follow the <span class="s-data">blue</span> points.</p>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="bend-svg" viewBox="0 0 560 340" role="img" aria-label="A piecewise-linear fit to a curve made from ReLU neurons"></svg>
+        <p class="stage-caption"><span class="s-pred">━</span> network output · <span class="s-param">●</span> where a neuron switches on (a bend)</p></div>
+      <div>
+        <div class="btn-row pick" id="bend-pick" style="--pick: var(--pred)">
+          <button data-mode="relu" aria-pressed="true">ReLU</button>
+          <button data-mode="linear" aria-pressed="false">no activation</button>
+        </div>
+        <div id="bend-n"></div>
+        <div class="readout">
+          <span>straight pieces <b id="bend-pieces"></b></span>
+          <span>error (MSE) <b class="s-loss" id="bend-mse"></b></span>
+        </div>
+        <div class="btn-row"><button id="bend-reset">↺ Reset</button></div>
+        <p class="status" id="bend-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Count the bends</strong>
+    <ol>
+      <li>Slide <span class="s-neutral">n</span> from 1 to 12. Each new neuron adds one bend (n neurons = n bends). The fit hugs the curve, the <span class="s-loss">error</span> falls.</li>
+      <li>Switch to <b>no activation</b> and slide again. 12 neurons, still one straight line. They all collapse into one.</li>
+    </ol>
+  </div>
+  <p class="muted small">A ReLU network is always made of straight pieces. With enough pieces it gets as close as you like to any curve
+    (the "universal approximation" idea). Here each new neuron puts its bend where it helps most and the old bends stay put; real training moves all of them at once.</p>
+
+  <!-- ─────────────────────────────── 3. Gallery -->
+  <h2>3. The gallery</h2>
+  <p>Six common choices. For each: the function (what goes forward) and its <b>slope</b> (what the gradient gets multiplied by on the way back, <a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">chain rule, 01-05</a>).</p>
+  <div class="card">
+    <div class="btn-row pick" id="gal-pick" style="--pick: var(--pred)">
+      <button data-act="step" aria-pressed="false">step</button>
+      <button data-act="sigmoid" aria-pressed="true">sigmoid</button>
+      <button data-act="tanh" aria-pressed="false">tanh</button>
+      <button data-act="relu" aria-pressed="false">ReLU</button>
+      <button data-act="leaky" aria-pressed="false">Leaky ReLU</button>
+      <button data-act="gelu" aria-pressed="false">GELU</button>
+    </div>
+    <div class="pair">
+      <div class="stage"><svg id="gal-f" viewBox="0 0 420 300" role="img" aria-label="The activation function"></svg>
+        <p class="stage-caption"><span class="s-pred">━</span> the function <span class="s-pred">f</span>(<span class="s-neutral">z</span>) · <span class="s-grad">━</span> its tangent at your z</p></div>
+      <div class="stage"><svg id="gal-d" viewBox="0 0 420 300" role="img" aria-label="The derivative of the activation function"></svg>
+        <p class="stage-caption"><span class="s-grad">━</span> the slope <span class="s-grad">f′</span>(<span class="s-neutral">z</span>)</p></div>
+    </div>
+    <div id="gal-z"></div>
+    <div class="formula sm" id="gal-formulas"><span class="eq" id="gal-formula" data-sym="f"></span><span class="eq" id="gal-dformula" data-sym="df"></span></div>
+    <div class="readout">
+      <span>value <span class="s-pred">f</span>(<span id="gal-zv"></span>) = <b class="s-pred" id="gal-fv"></b></span>
+      <span>slope <span class="s-grad">f′</span> = <b class="s-grad" id="gal-dv"></b></span>
+    </div>
+    <dl class="facts" id="gal-facts"></dl>
+    <div class="btn-row"><button id="gal-reset">↺ Reset</button></div>
+    <p class="status" id="gal-status"></p>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">z</dt><dd>the pre-activation: <span class="mexpr">w·x + b</span> of that neuron.</dd>
+    <dt class="s-pred">f(z)</dt><dd>what the neuron sends forward.</dd>
+    <dt class="s-grad">f′(z)</dt><dd>the <b>local slope</b>. In backprop the gradient passing through this neuron is multiplied by it. Slope 0 = the gradient stops here.</dd>
+  </dl>
+  <div class="tryit">
+    <strong>Hunt for dead zones</strong>
+    <ol>
+      <li><b>step</b>: slope 0 everywhere. Gradient descent gets no signal at all. That is why the 1958 perceptron could not be stacked and trained.</li>
+      <li><b>sigmoid</b>: slide <span class="s-neutral">z</span> to ±5. The curve is flat, the slope is ≈ 0.007. The neuron is <b>saturated</b>. Best case, at z = 0, is only 0.25.</li>
+      <li><b>tanh</b>: same S, but centered on 0 and the peak slope is 1.</li>
+      <li><b>ReLU</b>: slope exactly 1 for every positive z. Exactly 0 for every negative z.</li>
+      <li><b>Leaky ReLU</b>: look at the left side. A little slope survives everywhere, so it cannot die.</li>
+      <li><b>GELU</b>: a smooth ReLU. A small (even slightly negative) slope just left of 0, flat far left. Try z = −1, then z = −5.</li>
+    </ol>
+  </div>
+
+  <h3>Softmax: the activation of the output layer</h3>
+  <p>The six above work on <b>one number</b>. Softmax works on a <b>whole layer</b>: it turns the logits into probabilities that sum to 1
+    (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>).</p>
+  <div class="formula sm" id="softmax-formula">
+    <span class="eq"><span class="s-pred" data-sym="p">p<sub>i</sub></span> = <span class="frac"><span data-sym="exp"><i>e</i><sup><span class="s-neutral" data-sym="z">z<sub>i</sub></span></sup></span><span data-sym="sum"><span class="big s-neutral">Σ</span><sub>j</sub> <i>e</i><sup><span class="s-neutral">z<sub>j</sub></span></sup></span></span></span>
+  </div>
+  <div class="card">
+    <div class="controls"><div id="sm-z1"></div><div id="sm-z2"></div><div id="sm-z3"></div></div>
+    <div class="bars">
+      <span>p(cat)</span><div><div class="bar" id="sm-bar1"></div></div><span class="num" id="sm-p1"></span>
+      <span>p(dog)</span><div><div class="bar" id="sm-bar2"></div></div><span class="num" id="sm-p2"></span>
+      <span>p(bird)</span><div><div class="bar" id="sm-bar3"></div></div><span class="num" id="sm-p3"></span>
+    </div>
+    <div class="readout small"><span>sum = <b id="sm-sum"></b></span></div>
+    <div class="btn-row"><button id="sm-reset">↺ Reset</button></div>
+    <p class="muted small">Raise one logit: its bar grows and the others shrink, because they share one budget of 1.
+      Softmax is used <b>once</b>, at the very end. Never between hidden layers.</p>
+  </div>
+
+  <!-- ─────────────────────────────── 4. Vanishing -->
+  <h2>4. Vanishing gradients</h2>
+  <p>Backprop (<a href="03-04-backpropagation.html">03-04</a>) walks from the loss back to the first layer. At <b>every</b> layer the gradient is multiplied by that layer's slope <span class="s-grad">f′</span>.
+    So after <span class="s-neutral">N</span> layers:</p>
+  <div class="formula sm" id="vanish-formula">
+    <span class="eq"><span class="s-grad" data-sym="g">gradient at layer 1</span> <span data-sym="prop">∝</span> <span data-sym="chain"><span class="s-grad" data-sym="fp">f′</span> · <span class="s-grad" data-sym="fp">f′</span> · … · <span class="s-grad" data-sym="fp">f′</span></span></span>
+    <span class="eq cont">= <span data-sym="power">( <span class="s-grad" data-sym="fp">f′</span> )<sup class="s-neutral" data-sym="N">N</sup></span></span>
+  </div>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="van-svg" viewBox="0 0 560 340" role="img" aria-label="Gradient size against number of layers for sigmoid, tanh and ReLU, on a log axis"></svg>
+        <p class="stage-caption">Log axis: each gridline is 1000× smaller. <span class="s-neutral">┆</span> = your <span class="s-neutral">N</span>.</p></div>
+      <div>
+        <div id="van-n"></div>
+        <div id="van-z" style="margin-top:8px"></div>
+        <div class="formula sm">
+          <span class="live"><span class="eq">sigmoid: <span class="s-grad" id="van-s1"></span><sup class="s-neutral" id="van-sn"></sup></span>
+            <span class="eq cont">= <b class="s-grad" id="van-sv"></b></span><br>
+            <span class="eq">ReLU: <span class="s-grad" id="van-r1"></span><sup class="s-neutral" id="van-rn"></sup></span>
+            <span class="eq cont">= <b class="s-grad" id="van-rv"></b></span></span>
+        </div>
+        <div class="strips">
+          <span>sigmoid</span><div class="strip" id="van-strip-s"></div>
+          <span>tanh</span><div class="strip" id="van-strip-t"></div>
+          <span>ReLU</span><div class="strip" id="van-strip-r"></div>
+          <span></span><div class="strip-ends"><span>layer 1 (first)</span><span>← gradient flows ←</span><span>loss</span></div>
+        </div>
+        <div class="btn-row"><button id="van-reset">↺ Reset</button></div>
+        <p class="status" id="van-status"></p>
+      </div>
+    </div>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">N</dt><dd>how many layers the gradient has to cross.</dd>
+    <dt class="s-neutral">z</dt><dd>a typical pre-activation in those layers. z = 0 is the <b>best case</b> for sigmoid (slope 0.25).</dd>
+    <dt>strip</dt><dd>one cell per layer. Bright = strong gradient, dark = almost none. The left cells are the <b>first</b> layers.</dd>
+  </dl>
+  <div class="tryit">
+    <strong>Starve the first layers</strong>
+    <ol>
+      <li>Keep z = 0.5 (close to sigmoid's best case). Slide <span class="s-neutral">N</span> to 10: sigmoid leaves less than one millionth. Even at its very best it is 0.25¹⁰ ≈ 0.000001. The first layers barely learn.</li>
+      <li>Move <span class="s-neutral">z</span> to 3 (saturated neurons). Sigmoid and tanh crash even faster. ReLU stays at exactly 1.</li>
+      <li>Move <span class="s-neutral">z</span> below 0. Now ReLU's slope is 0: the gradient is cut completely. That is the next section.</li>
+    </ol>
+  </div>
+  <div class="callout math">
+    <strong>Why ReLU made deep networks trainable</strong>
+    0.25 × 0.25 × … shrinks like compound interest in reverse. 1 × 1 × … does not shrink.
+    ReLU's slope of exactly 1 lets the gradient cross many layers unchanged.
+    <span class="muted">Honest note: the real gradient also multiplies by the weights at every layer, so it can also <b>explode</b>.
+    This picture isolates the activation's share. The other cures (good initialization, normalization, residual connections) come in Module 05.</span>
+  </div>
+  <div class="callout why">
+    <strong>DevOps twin: packet loss per hop</strong>
+    Each hop keeps 25% of the packets. After 10 hops almost nothing arrives, however good the sender is.
+    ReLU is a hop that keeps 100% (or, when it is off, 0%).
+  </div>
+
+  <!-- ─────────────────────────────── 5. Dead ReLU -->
+  <h2>5. Dead ReLU</h2>
+  <p>ReLU's price: a neuron whose <span class="s-neutral">z</span> is negative for <b>every</b> training input outputs 0 and has slope 0. No gradient → no update → it never comes back.</p>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="dead-svg" viewBox="0 0 560 300" role="img" aria-label="A ReLU neuron and ten inputs; with a very negative bias every input lands on the flat part"></svg>
+        <p class="stage-caption"><span class="s-data">●</span> 10 training inputs · <span class="s-pred">●</span> active (gradient flows) · <span class="s-neutral">○</span> off</p></div>
+      <div>
+        <div class="btn-row pick" id="dead-pick" style="--pick: var(--pred)">
+          <button data-mode="relu" aria-pressed="true">ReLU</button>
+          <button data-mode="leaky" aria-pressed="false">Leaky ReLU (0.1)</button>
+        </div>
+        <div id="dead-b"></div>
+        <div class="readout">
+          <span>active inputs <b id="dead-on"></b></span>
+          <span>gradient for <span class="s-param">b</span> <b class="s-grad" id="dead-g"></b></span>
+        </div>
+        <div class="btn-row">
+          <button class="primary" id="dead-kick">💥 One huge update</button>
+          <button id="dead-reset">↺ Reset</button>
+        </div>
+        <p class="status" id="dead-status"></p>
+      </div>
+    </div>
+  </div>
+  <p class="muted small">Here <span class="mexpr">a = f( x + b )</span>, and "gradient for b" is the average slope over the 10 inputs.
+    Typical cause: a learning rate that is too high throws the bias far negative in one step.
+    Fixes: a smaller <span class="s-grad">η</span>, or an activation that keeps a small slope on the whole negative side (Leaky ReLU).</p>
+
+  <!-- ─────────────────────────────── 6. Which where -->
+  <h2>6. Which activation where</h2>
+  <div class="table-scroll"><table>
+    <tr><th>Place in the network</th><th>Use</th><th>Why</th></tr>
+    <tr><td><b>Hidden layers</b> (default)</td><td><span class="s-pred">ReLU</span></td><td>cheap, slope 1, no vanishing on the active side</td></tr>
+    <tr><td><b>Hidden layers</b> in transformers / LLMs</td><td><span class="s-pred">GELU</span></td><td>a smooth ReLU: a small (even slightly negative) slope just left of 0, flat far left</td></tr>
+    <tr><td>Hidden layers, if ReLUs keep dying</td><td><span class="s-pred">Leaky ReLU</span></td><td>never fully off</td></tr>
+    <tr><td><b>Output</b>: yes / no</td><td><span class="s-pred">sigmoid</span></td><td>one probability, 0..1 (pair with binary cross-entropy)</td></tr>
+    <tr><td><b>Output</b>: one of K classes</td><td><span class="s-pred">softmax</span></td><td>K probabilities that sum to 1 (pair with cross-entropy)</td></tr>
+    <tr><td><b>Output</b>: a number (regression)</td><td><span class="s-neutral">none</span></td><td>the value must be free to be any number (pair with MSE)</td></tr>
+    <tr><td>Anywhere</td><td><span class="s-loss">step</span></td><td>never: slope 0, cannot be trained by gradients</td></tr>
+  </table></div>
+  <p class="muted small">tanh and sigmoid still live <b>inside</b> some older designs (LSTM gates) and wherever a value must stay in a fixed range.
+    In PyTorch the losses <code>BCEWithLogitsLoss</code> and <code>CrossEntropyLoss</code> apply the sigmoid / softmax for you: the network outputs raw logits (03-05).</p>
+
+  <div class="callout book">
+    <strong>Hands-On LLMs, Chapter 3 (Looking Inside Large Language Models)</strong>
+    Every transformer block has two parts: attention, then a <b>feed-forward network</b>. That feed-forward part is a tiny 2-layer net:
+    linear → <b>GELU</b> → linear. Exactly Section 1 of this lesson, repeated in every block and for every token.
+    Without the GELU the two linear layers would collapse into one. You meet the block again in <b>Module 05</b>.
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>No activation → stacked layers collapse: <span class="mexpr"><span class="s-param">W₂</span>(<span class="s-param">W₁</span><span class="s-data">x</span>) = (<span class="s-param">W₂W₁</span>)<span class="s-data">x</span></span>. Still one straight map.</li>
+      <li>A non-linear <span class="s-pred">f</span> lets each layer <b>fold</b> space. Each ReLU neuron adds one bend.</li>
+      <li>Forward you use <span class="s-pred">f(z)</span>. Backward the gradient is multiplied by the slope <span class="s-grad">f′(z)</span>.</li>
+      <li><b>Sigmoid</b>: 0..1, max slope 0.25, saturates. <b>tanh</b>: −1..1, max slope 1, saturates.</li>
+      <li><b>ReLU</b>: max(0, z). Slope 1 or 0. Fast, the default. Can die. <b>Leaky ReLU</b> keeps a little slope on the whole left side: the dead-neuron fix. <b>GELU</b> = a smooth ReLU, still flat far left.</li>
+      <li><b>Vanishing gradient</b>: slopes below 1 multiplied over many layers → ≈ 0. Sigmoid: 0.25<sup>N</sup>.</li>
+      <li>Hidden: ReLU / GELU. Output: sigmoid (yes/no), softmax (classes), nothing (regression).</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/03-02_activation_functions.py</code></strong><br>
+    You code each activation and its derivative, check every derivative by nudging, show that two linear layers equal one (W₂·W₁), and watch 0.25<sup>N</sup> vanish.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="03-01-the-neuron.html"><small>◀ Previous</small>03-01 · The neuron: one tiny model</a>
+    <a class="next" href="03-03-layers-and-forward-pass.html"><small>Next ▶</small>03-03 · Layers and the forward pass</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, setHtml, clamp, math, fmt, num, svg } = AiLab;
+  const { sigmoid } = math;
+  const relu = (z) => Math.max(0, z);
+  const px = (v) => String(Math.round(v * 10) / 10);      // SVG coordinate (fmt() uses a typographic minus)
+  /* erf, Abramowitz & Stegun 7.1.26 (error below 1.5e−7) */
+  function erf(x) {
+    const sign = x < 0 ? -1 : 1, a = Math.abs(x), t = 1 / (1 + 0.3275911 * a);
+    return sign * (1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-a * a));
+  }
+  const Phi = (z) => 0.5 * (1 + erf(z / Math.SQRT2));                    // normal CDF
+  const phi = (z) => Math.exp(-z * z / 2) / Math.sqrt(2 * Math.PI);      // normal density
+  /* small numbers as 9.5 × 10⁻⁷ */
+  function sci(value) {
+    if (value === 0) return "0";
+    if (value >= 0.001) return num(value, 4);
+    let power = Math.floor(Math.log10(value)), lead = value / 10 ** power;
+    if (lead >= 9.95) { lead = 1; power += 1; }
+    return `${fmt(lead, 1)} × 10⁻${String(-power).replace(/\d/g, (d) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[d])}`;
+  }
+  const LIVE = {}, EX = {};                                // the widgets' live numbers, and the formula explainers that read them (end of this script)
+  const follow = (name, numbers) => { LIVE[name] = numbers; if (EX[name]) EX[name].refresh(); };
+  const pick = (id, attr, onPick) => $(id).addEventListener("click", (event) => {
+    const button = event.target.closest(`[${attr}]`);
+    if (button) onPick(button.getAttribute(attr));
+  });
+
+  /* ── 1. The folding grid: 2 → 3 → 2 ── */
+  {
+    const LIM = 5, HALF = 2, grid = AiLab.vecGrid($("fold-svg"), { xMin: -LIM, xMax: LIM, yMin: -LIM, yMax: LIM, unit: 40 });
+    const status = $("fold-status");
+    const START = { W1: [[1, 0.5], [-0.5, 1], [0.8, -0.8]], b1: [0.5, -0.5, 0.2], W2: [[0.9, -0.4, 0.5], [0.3, 0.9, -0.6]] };
+    let net, mode = "linear", cancel = () => {}, random = AiLab.rng(5);
+    const hiddenOf = (x, bend) => net.W1.map((row, j) => { const z = row[0] * x[0] + row[1] * x[1] + net.b1[j]; return bend ? relu(z) : z; });
+    const outOf = (x, bend) => { const h = hiddenOf(x, bend); return net.W2.map((row) => row[0] * h[0] + row[1] * h[1] + row[2] * h[2]); };
+    const single = () => ({
+      W: net.W2.map((row) => [0, 1].map((k) => row.reduce((sum, v, j) => sum + v * net.W1[j][k], 0))),
+      b: net.W2.map((row) => row.reduce((sum, v, j) => sum + v * net.b1[j], 0)),
+    });
+    /* grid lines: points in input space, sampled finely so a fold shows as a sharp kink */
+    const lines = [];
+    for (let c = -HALF; c <= HALF + 1e-9; c += 0.5) {
+      const vertical = [], horizontal = [];
+      for (let s = -HALF; s <= HALF + 1e-9; s += 0.05) { vertical.push([c, s]); horizontal.push([s, c]); }
+      lines.push(vertical, horizontal);
+    }
+    lines.forEach((points) => svg("polyline", { class: "fold-ghost", points: points.map((q) => `${grid.X(q[0])},${grid.Y(q[1])}`).join(" ") }, grid.layer));
+    const lineNodes = lines.map(() => svg("polyline", { class: "fold-line" }, grid.layer));
+    const creaseNodes = [0, 1, 2].map(() => svg("polyline", { class: "fold-crease" }, grid.layer));
+    const matrix = (id, rows) => { $(id).style.gridTemplateColumns = `repeat(${rows[0].length}, auto)`; setHtml(id, rows.flat().map((v) => `<span>${fmt(v)}</span>`).join("")); };
+    /* keep the picture inside the window: scale W2 so the farthest output point sits at 4.4 */
+    function fit(candidate) {
+      net = candidate;
+      let far = 0;
+      for (const points of lines) for (const q of points) for (const bend of [false, true]) far = Math.max(far, ...outOf(q, bend).map(Math.abs));
+      net.W2 = net.W2.map((row) => row.map((v) => Math.round(v * 4.4 / far * 100) / 100));
+    }
+    /* the part of neuron j's cut (z = 0) that lies inside the input square */
+    function crease(j) {
+      const w = net.W1[j], b = net.b1[j], size = w[0] * w[0] + w[1] * w[1];
+      if (size < 1e-9) return [];
+      const foot = [-b * w[0] / size, -b * w[1] / size], dir = [-w[1], w[0]], points = [];
+      for (let t = -8; t <= 8; t += 0.05) {
+        const q = [foot[0] + t * dir[0], foot[1] + t * dir[1]];
+        if (Math.abs(q[0]) <= HALF && Math.abs(q[1]) <= HALF) points.push(q);
+      }
+      return points;
+    }
+    function render() {
+      const t = blend.value, bend = mode === "relu";
+      const place = (q) => { const y = outOf(q, bend); return `${px(grid.X(q[0] + (y[0] - q[0]) * t), 1)},${px(grid.Y(q[1] + (y[1] - q[1]) * t), 1)}`; };
+      lines.forEach((points, i) => lineNodes[i].setAttribute("points", points.map(place).join(" ")));
+      creaseNodes.forEach((node, j) => { node.style.display = bend ? "" : "none"; node.setAttribute("points", crease(j).map(place).join(" ")); });
+      const one = single();
+      let gap = 0;
+      for (const points of lines) for (const q of points) {
+        const y = outOf(q, bend);
+        gap = Math.max(gap, Math.hypot(y[0] - (one.W[0][0] * q[0] + one.W[0][1] * q[1] + one.b[0]), y[1] - (one.W[1][0] * q[0] + one.W[1][1] * q[1] + one.b[1])));
+      }
+      matrix("fold-w1", net.W1); matrix("fold-b1", net.b1.map((v) => [v])); matrix("fold-w2", net.W2);
+      matrix("fold-w", one.W); matrix("fold-b", one.b.map((v) => [v]));
+      setText("fold-gap", fmt(gap));
+      status.className = "status " + (bend ? "slow" : "good");
+      status.textContent = bend ? `Folded. The grid has kinks along ${creaseNodes.length} fold lines, so no single W·x + b matches it (gap ${fmt(gap)}).`
+        : "Still a flat, straight grid. Two layers without an activation = one layer.";
+      follow("fold", { net, relu: bend });
+    }
+    function play() {
+      cancel();
+      cancel = AiLab.tween(1600, (t) => { blend.set(t); render(); }, () => { blend.set(1); render(); }, { ease: AiLab.smoothstep });
+    }
+    const blend = AiLab.slider($("fold-t"), { symbol: "", label: "input grid → output grid", kind: "neutral", min: 0, max: 1, step: 0.01, value: 1, onInput: () => { cancel(); render(); } });
+    pick("fold-pick", "data-mode", (value) => { mode = value; AiLab.pressOne($("fold-pick"), "data-mode", mode); play(); });
+    $("fold-play").addEventListener("click", play);
+    $("fold-random").addEventListener("click", () => {
+      const r = () => Math.round((random() * 2 - 1) * 100) / 100;
+      fit({ W1: [[r(), r()], [r(), r()], [r(), r()]], b1: [r() * 0.7, r() * 0.7, r() * 0.7].map((v) => Math.round(v * 100) / 100), W2: [[r(), r(), r()], [r(), r(), r()]] });
+      play();
+    });
+    $("fold-reset").addEventListener("click", () => {
+      cancel(); random = AiLab.rng(5); mode = "linear"; AiLab.pressOne($("fold-pick"), "data-mode", mode);
+      fit(JSON.parse(JSON.stringify(START))); blend.reset(); render();
+    });
+    fit(JSON.parse(JSON.stringify(START))); render();
+  }
+
+  /* ── 2. Each ReLU neuron adds one bend ── */
+  {
+    const LOW = -3, HIGH = 3, target = (x) => Math.sin(1.5 * x) + 0.3 * x;
+    const DATA = Array.from({ length: 41 }, (_, i) => { const x = LOW + (HIGH - LOW) * i / 40; return { x, y: target(x) }; });
+    const p = AiLab.plot($("bend-svg"), { xMin: LOW, xMax: HIGH, yMin: -2.4, yMax: 2.4, xTicks: [-3, -2, -1, 0, 1, 2, 3], yTicks: [-2, -1, 0, 1, 2], xLabel: "x", yLabel: "output" });
+    DATA.forEach((d) => svg("circle", { class: "dot-data", cx: p.x(d.x), cy: p.y(d.y), r: 3.5 }, p.layer));
+    const curve = svg("polyline", { class: "act-curve" }, p.layer), knots = svg("g", {}, p.layer), status = $("bend-status");
+    let mode = "relu";
+    /* Output = Σ vⱼ·relu(±(x − knotⱼ)) + c, the v's and c by exact least squares.
+       Neuron n keeps the first n − 1 knots and adds the one knot (and facing: on to the right or to the left) that cuts the error most.
+       The old bends stay, so every extra neuron adds exactly one bend and the error can only fall. */
+    const reluFeatures = (at) => (x) => [...at.map((a) => relu(a.s * (x - a.k))), 1];
+    const errorOf = (features) => {
+      const v = math.leastSquares(DATA.map((d) => features(d.x)), DATA.map((d) => d.y));
+      return math.mean(DATA.map((d) => (features(d.x).reduce((sum, f, j) => sum + f * v[j], 0) - d.y) ** 2));
+    };
+    const KNOTS = [];
+    for (let n = 1; n <= 12; n += 1) {
+      let best = null, bestError = Infinity;
+      for (let i = -16; i <= 16; i += 1) for (const s of [1, -1]) {
+        const k = i * 0.15;
+        if (KNOTS.some((a) => Math.abs(a.k - k) < 0.29)) continue;
+        const error = errorOf(reluFeatures([...KNOTS, { k, s }]));
+        if (error < bestError - 1e-12) { bestError = error; best = { k, s }; }
+      }
+      KNOTS.push(best);
+    }
+    function render() {
+      const n = count.value, bend = mode === "relu";
+      const at = KNOTS.slice(0, n);
+      const features = bend ? reluFeatures(at) : (x) => [x, 1];   // no activation: n lines add up to ONE line
+      const v = math.leastSquares(DATA.map((d) => features(d.x)), DATA.map((d) => d.y));
+      const predict = (x) => features(x).reduce((sum, f, j) => sum + f * v[j], 0);
+      const points = [];
+      for (let x = LOW; x <= HIGH + 1e-9; x += 0.02) points.push(`${px(p.x(x), 1)},${px(p.y(predict(x)), 1)}`);
+      curve.setAttribute("points", points.join(" "));
+      knots.innerHTML = "";
+      if (bend) at.forEach(({ k }) => svg("circle", { class: "knot", cx: p.x(k), cy: p.y(predict(k)), r: 5 }, knots));
+      const mse = math.mean(DATA.map((d) => (predict(d.x) - d.y) ** 2));
+      setText("bend-pieces", bend ? n + 1 : 1); setText("bend-mse", fmt(mse, 5));
+      status.className = "status " + (bend && mse < 0.01 ? "good" : "muted");
+      status.textContent = !bend ? `${n} neuron${n > 1 ? "s" : ""}, no activation: they add up to one straight line. Extra neurons buy nothing.`
+        : `${n} ReLU neuron${n > 1 ? "s" : ""}: ${n} bend${n > 1 ? "s" : ""}, ${n + 1} straight pieces.`;
+    }
+    const count = AiLab.slider($("bend-n"), { symbol: "n", label: "hidden neurons", kind: "neutral", min: 1, max: 12, step: 1, value: 3, format: (v) => fmt(v, 0), onInput: render });
+    pick("bend-pick", "data-mode", (value) => { mode = value; AiLab.pressOne($("bend-pick"), "data-mode", mode); render(); });
+    $("bend-reset").addEventListener("click", () => { mode = "relu"; AiLab.pressOne($("bend-pick"), "data-mode", mode); count.reset(); render(); });
+    render();
+  }
+
+  /* ── 3. Gallery ── */
+  const Z = `<span class="s-neutral">z</span>`, F = `<span class="s-pred">f</span>`, D = `<span class="s-grad">f′</span>`;
+  const ACTS = {
+    step: { f: (z) => (z >= 0 ? 1 : 0), d: () => 0,
+      formula: `${F}(${Z}) = 1 if ${Z} ≥ 0, else 0`, dformula: `${D}(${Z}) = 0`,
+      facts: [["range", "0 or 1"], ["slope", "0 everywhere (a jump at z = 0)"], ["good", "simple on / off. The 1958 perceptron."], ["bad", "no gradient at all: cannot be trained with gradient descent"], ["used", "history only"]] },
+    sigmoid: { f: sigmoid, d: (z) => sigmoid(z) * (1 - sigmoid(z)),
+      formula: `${F}(${Z}) = <span class="frac"><span>1</span><span>1 + <i>e</i><sup>−${Z}</sup></span></span>`, dformula: `${D} = ${F} · (1 − ${F})`,
+      facts: [["range", "0 … 1"], ["slope", "at most 0.25 (at z = 0)"], ["good", "reads as a probability"], ["bad", "saturates on both sides; output never negative"], ["used", "output layer for yes / no"]] },
+    tanh: { f: Math.tanh, d: (z) => 1 - Math.tanh(z) ** 2,
+      formula: `${F}(${Z}) = tanh ${Z} = <span class="frac"><span><i>e</i><sup>${Z}</sup> − <i>e</i><sup>−${Z}</sup></span><span><i>e</i><sup>${Z}</sup> + <i>e</i><sup>−${Z}</sup></span></span>`, dformula: `${D} = 1 − ${F}²`,
+      facts: [["range", "−1 … 1"], ["slope", "at most 1 (at z = 0)"], ["good", "centered on 0; 4× the slope of sigmoid"], ["bad", "still saturates on both sides"], ["used", "older networks (RNN / LSTM)"]] },
+    relu: { f: relu, d: (z) => (z > 0 ? 1 : 0),
+      formula: `${F}(${Z}) = max( 0, ${Z} )`, dformula: `${D} = 1 if ${Z} &gt; 0, else 0`,
+      facts: [["range", "0 … ∞"], ["slope", "exactly 1 (on) or 0 (off)"], ["good", "very cheap; no saturation for z &gt; 0"], ["bad", "a neuron stuck at z &lt; 0 is dead (Section 5)"], ["used", "the default for hidden layers"]] },
+    leaky: { f: (z) => (z > 0 ? z : 0.1 * z), d: (z) => (z > 0 ? 1 : 0.1),
+      formula: `${F}(${Z}) = ${Z} if ${Z} &gt; 0, else α·${Z}`, dformula: `${D} = 1 or α`,
+      facts: [["range", "−∞ … ∞"], ["slope", "1 (right) or α (left). Drawn with α = 0.1; the usual value is 0.01"], ["good", "never fully off, so it cannot die"], ["bad", "one more setting (α)"], ["used", "hidden layers when ReLUs die; GANs"]] },
+    gelu: { f: (z) => z * Phi(z), d: (z) => Phi(z) + z * phi(z),
+      formula: `${F}(${Z}) = ${Z} · Φ(${Z})`, dformula: `${D} = Φ(${Z}) + ${Z} · φ(${Z})`,
+      facts: [["range", "≈ −0.17 … ∞"], ["slope", "smooth: ≈ 0 far left, slightly negative around z = −1, ≈ 1 on the right (a bit above 1 near z = 1.4)"], ["Φ, φ", "the bell curve's cumulative share and height at z. Φ(z) goes smoothly from 0 to 1."],
+        ["good", "a ReLU with a rounded corner: \"keep z in proportion to how positive it is\""], ["used", "transformers: BERT, GPT, most LLMs (Module 05)"]] },
+  };
+  {
+    const WIN = { xMin: -5, xMax: 5 };
+    const pf = AiLab.plot($("gal-f"), { ...WIN, yMin: -1.5, yMax: 3, xTicks: [-4, -2, 0, 2, 4], yTicks: [-1, 0, 1, 2, 3], xLabel: "z", yLabel: "f(z)" });
+    const pd = AiLab.plot($("gal-d"), { ...WIN, yMin: -0.25, yMax: 1.25, xTicks: [-4, -2, 0, 2, 4], yTicks: [0, 0.25, 0.5, 1], xLabel: "z", yLabel: "f′(z)", pad: { left: 60 } });
+    for (const p of [pf, pd]) {
+      svg("line", { class: "zero-axis", x1: p.x(-5), x2: p.x(5), y1: p.y(0), y2: p.y(0) }, p.layer);
+      svg("line", { class: "zero-axis", x1: p.x(0), x2: p.x(0), y1: p.y(p.yMin), y2: p.y(p.yMax) }, p.layer);
+    }
+    const fCurve = svg("path", { class: "act-curve" }, pf.layer), dCurve = svg("path", { class: "der-curve" }, pd.layer);
+    const fProbe = svg("line", { class: "probe-line" }, pf.layer), dProbe = svg("line", { class: "probe-line" }, pd.layer);
+    const tangent = svg("line", { class: "tangent" }, pf.layer);
+    const fDot = svg("circle", { class: "dot-pred", r: 7 }, pf.layer), dDot = svg("circle", { class: "dot-grad", r: 7 }, pd.layer);
+    const status = $("gal-status");
+    let act = "sigmoid";
+    /* a path that lifts the pen at a jump, so a step is not drawn as a slanted line */
+    function pathOf(p, f) {
+      let d = "", last = null;
+      for (let i = 0; i <= 500; i += 1) {
+        const z = -5 + i / 50, y = f(z);
+        d += `${last === null || Math.abs(y - last) > 0.3 ? "M" : "L"}${px(p.x(z), 1)},${px(p.y(y), 1)} `;
+        last = y;
+      }
+      return d;
+    }
+    function draw() {
+      const a = ACTS[act];
+      fCurve.setAttribute("d", pathOf(pf, a.f)); dCurve.setAttribute("d", pathOf(pd, a.d));
+      setHtml("gal-formula", a.formula); setHtml("gal-dformula", a.dformula);
+      setHtml("gal-facts", a.facts.map(([key, text]) => `<dt>${key}</dt><dd>${text}</dd>`).join(""));
+      render();
+      if (EX.galBuild) EX.galBuild();                      // the explainer under the formula is rebuilt for the picked activation
+    }
+    function render() {
+      const a = ACTS[act], z = zSlider.value, value = a.f(z), slope = a.d(z), jump = act === "step" && z === 0, corner = (act === "relu" || act === "leaky") && z === 0;
+      for (const [node, p, y] of [[fProbe, pf, value], [dProbe, pd, slope]]) {
+        node.setAttribute("x1", p.x(z)); node.setAttribute("x2", p.x(z)); node.setAttribute("y1", p.y(0)); node.setAttribute("y2", p.y(y));
+      }
+      fDot.setAttribute("cx", pf.x(z)); fDot.setAttribute("cy", pf.y(value)); dDot.setAttribute("cx", pd.x(z)); dDot.setAttribute("cy", pd.y(slope));
+      tangent.setAttribute("x1", pf.x(z - 1.2)); tangent.setAttribute("y1", pf.y(value - 1.2 * slope));
+      tangent.setAttribute("x2", pf.x(z + 1.2)); tangent.setAttribute("y2", pf.y(value + 1.2 * slope));
+      setText("gal-zv", fmt(z, 1)); setText("gal-fv", fmt(value, 3)); setText("gal-dv", jump ? "none (jump)" : fmt(slope, 3));
+      const tiny = Math.abs(slope) < 0.02;
+      status.className = "status " + (jump || tiny ? "bad" : slope >= 0.9 ? "good" : "slow");
+      status.textContent = jump ? "At z = 0 the step jumps: no slope there. Everywhere else the slope is 0."
+        : corner ? "z = 0 is the corner. By convention the slope there counts as the left-side value."
+        : act === "step" ? "Slope 0: a nudge to the weights changes nothing, so the gradient carries no information."
+        : tiny ? `Slope ${fmt(slope, 3)}: almost no gradient gets through this neuron here.`
+        : slope >= 0.9 ? `Slope ${fmt(slope, 2)}: the gradient passes through at (almost) full strength.`
+        : `Slope ${fmt(slope, 2)}: the gradient is cut to ${fmt(slope * 100, 0)}% on its way back.`;
+      follow("gal", { act, z });
+    }
+    const zSlider = AiLab.slider($("gal-z"), { symbol: "z", label: "pre-activation (the neuron's input sum)", kind: "neutral", min: -5, max: 5, step: 0.1, value: 1, format: (v) => fmt(v, 1), onInput: render });
+    pick("gal-pick", "data-act", (value) => { act = value; AiLab.pressOne($("gal-pick"), "data-act", act); draw(); });
+    $("gal-reset").addEventListener("click", () => { act = "sigmoid"; AiLab.pressOne($("gal-pick"), "data-act", act); zSlider.reset(); draw(); });
+    draw();
+  }
+
+  /* ── 3b. Softmax ── */
+  {
+    function render() {
+      const z = sliders.map((s) => s.value), top = Math.max(...z), e = z.map((v) => Math.exp(v - top)), total = e.reduce((s, v) => s + v, 0);
+      e.forEach((v, i) => { const pr = v / total; $(`sm-bar${i + 1}`).style.width = `${fmt(pr * 100, 1)}%`; setText(`sm-p${i + 1}`, fmt(pr)); });
+      setText("sm-sum", fmt(e.reduce((s, v) => s + v / total, 0)));
+      follow("sm", { z });
+    }
+    const sliders = [2, 1, -1].map((value, i) => AiLab.slider($(`sm-z${i + 1}`), { symbol: `z${"₁₂₃"[i]}`, label: `logit: ${["cat", "dog", "bird"][i]}`, kind: "neutral", min: -4, max: 6, step: 0.1, value, format: (v) => fmt(v, 1), onInput: render }));
+    $("sm-reset").addEventListener("click", () => { sliders.forEach((s) => s.reset()); render(); });
+    render();
+  }
+
+  /* ── 4. Vanishing gradients ── */
+  {
+    const MAX = 30, FLOOR = 1e-12;
+    const p = AiLab.plot($("van-svg"), { xMin: 0, xMax: MAX, yMin: FLOOR, yMax: 4, yLog: true, xTicks: [0, 5, 10, 15, 20, 25, 30],
+      yTicks: [{ at: 1, label: "1" }, { at: 1e-3, label: "10⁻³" }, { at: 1e-6, label: "10⁻⁶" }, { at: 1e-9, label: "10⁻⁹" }, { at: 1e-12, label: "≤10⁻¹²" }],
+      xLabel: "layers the gradient has crossed", yLabel: "gradient left", pad: { left: 58, right: 64 } });
+    const KINDS = [
+      { key: "s", name: "sigmoid", cls: "der-curve", slope: (z) => sigmoid(z) * (1 - sigmoid(z)) },
+      { key: "t", name: "tanh", cls: "der-curve dash", slope: (z) => 1 - Math.tanh(z) ** 2 },
+      { key: "r", name: "ReLU", cls: "der-curve dot", slope: (z) => (z > 0 ? 1 : 0) },
+    ];
+    const curves = KINDS.map((kind) => svg("polyline", { class: kind.cls }, p.layer));
+    const labels = KINDS.map((kind) => { const t = svg("text", { class: "line-label", x: p.x(MAX) + 6 }, $("van-svg")); t.textContent = kind.name; return t; });
+    const marker = svg("line", { class: "marker", y1: p.y(4), y2: p.y(FLOOR) }, p.layer), status = $("van-status");
+    const left = (slope, k) => (slope === 0 ? (k === 0 ? 1 : 0) : slope ** k);
+    function render() {
+      const n = nSlider.value, z = zSlider.value, slopes = KINDS.map((kind) => kind.slope(z));
+      const ends = [];
+      KINDS.forEach((kind, i) => {
+        const points = [];
+        for (let k = 0; k <= MAX; k += 1) points.push(`${px(p.x(k), 1)},${px(p.y(Math.max(FLOOR, left(slopes[i], k))), 1)}`);
+        curves[i].setAttribute("points", points.join(" "));
+        ends.push({ i, y: p.y(Math.max(FLOOR, left(slopes[i], MAX))) + 4 });
+        /* one cell per layer; cell 1 (left) is the first layer = n layers away from the loss */
+        $(`van-strip-${kind.key}`).innerHTML = Array.from({ length: n }, (_, cell) => {
+          const g = left(slopes[i], n - cell), shade = g <= 0 ? 0.04 : clamp(1 + Math.log10(g) / 8, 0.04, 1);
+          return `<i style="opacity:${fmt(shade, 2)}"></i>`;
+        }).join("");
+      });
+      ends.sort((a, b) => a.y - b.y);                       // keep the three end labels from overlapping
+      ends.forEach((end, k) => { if (k > 0) end.y = Math.max(end.y, ends[k - 1].y + 15); });
+      ends.forEach((end) => labels[end.i].setAttribute("y", px(Math.min(end.y, p.y(FLOOR) - 2 - 15 * (ends.length - 1 - ends.indexOf(end))), 1)));
+      marker.setAttribute("x1", p.x(n)); marker.setAttribute("x2", p.x(n));
+      const sig = left(slopes[0], n), rel = left(slopes[2], n);
+      setText("van-s1", fmt(slopes[0], 3)); setText("van-sn", n); setText("van-sv", sci(sig));
+      setText("van-r1", fmt(slopes[2], 0)); setText("van-rn", n); setText("van-rv", sci(rel));
+      status.className = "status " + (rel === 0 ? "bad" : sig < 1e-4 ? "slow" : "muted");
+      status.textContent = rel === 0 ? "z ≤ 0: every ReLU on the path is off. The gradient is exactly 0 (dead, Section 5). Sigmoid still passes a trickle."
+        : sig < 1e-4 ? `With sigmoid, layer 1 gets ${sci(sig)} of the gradient: its updates are far too small to learn. ReLU passes all of it.`
+        : `After ${n} layer${n > 1 ? "s" : ""} sigmoid keeps ${sci(sig)}. Shallow networks are fine. Go deeper.`;
+      follow("van", { n, z });
+    }
+    const nSlider = AiLab.slider($("van-n"), { symbol: "N", label: "layers", kind: "neutral", min: 1, max: MAX, step: 1, value: 5, format: (v) => fmt(v, 0), onInput: render });
+    const zSlider = AiLab.slider($("van-z"), { symbol: "z", label: "typical pre-activation", kind: "neutral", min: -4, max: 4, step: 0.1, value: 0.5, format: (v) => fmt(v, 1), onInput: render });
+    $("van-reset").addEventListener("click", () => { nSlider.reset(); zSlider.reset(); render(); });
+    render();
+  }
+
+  /* ── 5. Dead ReLU ── */
+  {
+    const XS = [-1.8, -1.4, -1.1, -0.7, -0.3, 0.1, 0.5, 0.9, 1.4, 1.9];
+    const p = AiLab.plot($("dead-svg"), { xMin: -3, xMax: 3, yMin: -0.6, yMax: 3, xTicks: [-3, -2, -1, 0, 1, 2, 3], yTicks: [0, 1, 2, 3], xLabel: "input x", yLabel: "a = f( x + b )" });
+    svg("line", { class: "zero-axis", x1: p.x(-3), x2: p.x(3), y1: p.y(0), y2: p.y(0) }, p.layer);
+    XS.forEach((x) => svg("circle", { class: "dot-data", cx: p.x(x), cy: p.y(-0.35), r: 4.5 }, p.layer));
+    const curve = svg("polyline", { class: "act-curve" }, p.layer), dots = XS.map(() => svg("circle", { r: 6.5 }, p.layer)), status = $("dead-status");
+    let mode = "relu", cancel = () => {};
+    function render() {
+      const b = bias.value, alpha = mode === "leaky" ? 0.1 : 0, f = (z) => (z > 0 ? z : alpha * z);
+      curve.setAttribute("points", [-3, -b, 3].sort((u, v) => u - v).map((x) => `${px(p.x(clamp(x, -3, 3)), 1)},${px(p.y(f(clamp(x, -3, 3) + b)), 1)}`).join(" "));
+      let on = 0, slope = 0;
+      XS.forEach((x, i) => {
+        const active = x + b > 0;
+        on += active ? 1 : 0; slope += active ? 1 : alpha;
+        dots[i].setAttribute("class", active ? "dot-pred" : "dot-off");
+        dots[i].setAttribute("cx", p.x(x)); dots[i].setAttribute("cy", p.y(f(x + b)));
+      });
+      setText("dead-on", `${on} of ${XS.length}`); setText("dead-g", fmt(slope / XS.length));
+      const dead = on === 0;
+      status.className = "status " + (dead ? (alpha ? "slow" : "bad") : "good");
+      status.textContent = !dead ? `Alive: ${on} inputs land on the sloped part, so the gradient can still move w and b.`
+        : alpha ? "All inputs are on the left side, but the leak keeps a slope of 0.1. The gradient can still pull the neuron back."
+        : "Dead. Output 0 for every input → slope 0 → gradient 0 → update 0. Gradient descent can never revive it.";
+    }
+    const bias = AiLab.slider($("dead-b"), { symbol: "b", label: "bias", kind: "param", min: -4, max: 3, step: 0.1, value: 0.5, format: (v) => fmt(v, 1), onInput: () => { cancel(); render(); } });
+    pick("dead-pick", "data-mode", (value) => { mode = value; AiLab.pressOne($("dead-pick"), "data-mode", mode); render(); });
+    $("dead-kick").addEventListener("click", () => {
+      cancel();
+      const from = bias.value;
+      cancel = AiLab.tween(600, (t) => { bias.set(from + (-3.5 - from) * t); render(); }, () => { bias.set(-3.5); render(); }, { ease: AiLab.smoothstep });
+    });
+    $("dead-reset").addEventListener("click", () => { cancel(); mode = "relu"; AiLab.pressOne($("dead-pick"), "data-mode", mode); bias.reset(); render(); });
+    render();
+  }
+
+  /* ── Formula explainers ("👁 See it" under a formula). Data only: the spec format is in the assets/lab.js header.
+   *    They read the widgets' live numbers from LIVE (filled by follow() in each render function above). ── */
+  {
+    const P = (cls, text) => `<span class="s-${cls}">${text}</span>`;
+    const frac = (top, bottom) => `<span class="frac"><span>${top}</span><span>${bottom}</span></span>`;
+    const pow = (power) => `<i>e</i><sup>${power}</sup>`;
+    const SYM = {
+      x: P("data", "x"), y: P("pred", "y"), h: P("pred", "h"), W1: P("param", "W₁"), W2: P("param", "W₂"), b1: P("param", "b₁"), W: P("param", "W"), b: P("param", "b"),
+      zi: P("neutral", "z<sub>i</sub>"), zj: P("neutral", "z<sub>j</sub>"), pi: P("pred", "p<sub>i</sub>"), sigma: `<span class="big s-neutral">Σ</span>`, N: P("neutral", "N"),
+    };
+    SYM.sumJ = `${SYM.sigma}<sub>j</sub> ${pow(SYM.zj)}`;
+    const AGAIN = {
+      backprop: { href: "03-04-backpropagation.html", label: "03-04 · Backpropagation", note: "the backward pass multiplies by f′ at every layer it crosses." },
+      torch: { href: "03-05-training-loop-in-pytorch.html", label: "03-05 · Training loop in PyTorch", note: "<code>nn.ReLU()</code>, <code>nn.GELU()</code>: one line between two linear layers." },
+      block: { href: "../05-transformers/05-02-multi-head-attention-and-transformer-block.html", label: "05-02 · The transformer block", note: "linear → GELU → linear, in every block of every LLM." },
+    };
+
+    /* 1. Two layers without an activation = one layer. The weights and the mode of the folding-grid widget.
+     *    One input point is followed: the grid corner where a ReLU would change the first output the most. */
+    const CORNERS = [[2, -2], [2, 2], [-2, 2], [-2, -2]];
+    const hiddenZ = (net, x, j) => net.W1[j][0] * x[0] + net.W1[j][1] * x[1] + net.b1[j];
+    const merged = (net) => ({ W: [0, 1].map((k) => net.W2[0].reduce((sum, v, j) => sum + v * net.W1[j][k], 0)), b: net.W2[0].reduce((sum, v, j) => sum + v * net.b1[j], 0) });
+    function foldData() {
+      const { net, relu: bend } = LIVE.fold, one = merged(net);
+      let best = CORNERS[0], bestGap = -1;
+      for (const x of CORNERS) {
+        const two = net.W2[0].reduce((sum, v, j) => sum + v * relu(hiddenZ(net, x, j)), 0), gap = Math.abs(two - (one.W[0] * x[0] + one.W[1] * x[1] + one.b));
+        if (gap > bestGap + 1e-9) { bestGap = gap; best = x; }
+      }
+      return { net, relu: bend ? 1 : 0, mode: bend ? "ReLU between the layers" : "no activation", x1: best[0], x2: best[1], m1: one.W[0], m2: one.W[1], mb: one.b };
+    }
+    const hiddenRow = (j) => ({ key: `h${j + 1}`, label: `h${"₁₂₃"[j]} (neuron ${j + 1})`, kind: "pred", unit: "h",
+      calc: (d) => { const z = hiddenZ(d.net, [d.x1, d.x2], j); return d.relu ? relu(z) : z; },
+      how: (d, v, t) => { const sum = `${t(d.net.W1[j][0])} × ${t(d.x1)} + ${t(d.net.W1[j][1])} × ${t(d.x2)} + ${t(d.net.b1[j])}`; return d.relu ? `ReLU( ${sum} )` : sum; } });
+    EX.fold = AiLab.explain($("collapse-formula"), {
+      says: `Two layers with nothing in between do the work of one. <b>Multiply the two matrices and you have that one layer.</b>`,
+      readAloud: [{ say: "y", key: "y" }, "equals", { say: "W two times, W one x plus b one", key: "two" }, "equals", { say: "W two W one, times x, plus W two b one", key: "one" }, "equals",
+        { say: "W x plus b", key: "one" }],
+      symbols: [
+        { symbol: SYM.x, name: "input vector", say: "x", key: "x", means: "The numbers going in. Here 2 of them: a point on the grid.", example: "One request payload." },
+        { symbol: SYM.W1, name: "weight matrix of layer 1", say: "W one", key: "W1", means: "One row per hidden neuron. Here 3 rows × 2 columns.", example: `A table of coefficients. Matrices: <a href="../01-math-toolkit/01-03-matrices.html">01-03</a>.` },
+        { symbol: SYM.b1, name: "bias vector of layer 1", say: "b one", key: "b1", means: "One bias per hidden neuron.", example: "Three offsets." },
+        { symbol: SYM.W2, name: "weight matrix of layer 2", say: "W two", key: "W2", means: "Takes the 3 hidden values, gives 2 outputs: 2 rows × 3 columns.", example: "The next service in the request path." },
+        { symbol: "( )", name: "brackets", say: "… of …", means: "Do the inside first: layer 1 runs before layer 2.", example: "<code>layer2(layer1(x))</code>" },
+        { symbol: P("param", "W₂W₁"), name: "matrix product", say: "W two W one", key: "W", means: "A matrix times a matrix is again one matrix. Here 2 × 2.", example: "m → cm (× 100), then cm → mm (× 10) = one conversion (× 1000)." },
+        { symbol: SYM.y, name: "output", say: "y", key: "y", means: "What the two layers give back. Here 2 numbers: where the grid point lands.", example: "The response." },
+      ],
+      symbolsRule: `<b>The rule:</b> letters side by side are multiplied, and the right one acts first. ${SYM.W2}${SYM.W1}${SYM.x} = first ${SYM.W1}, then ${SYM.W2}.`,
+      parts: [
+        { key: "two", symbol: `${SYM.W2}( ${SYM.W1}${SYM.x} + ${SYM.b1} )`, fig: "h1 h2 h3 two", means: "The long way: layer 1, then layer 2.", depends: "both layers and the input" },
+        { key: "one", symbol: `${SYM.W}${SYM.x} + ${SYM.b}`, fig: "one", means: "The shortcut: one layer with the merged matrix and bias.", depends: "the same numbers, multiplied once in advance" },
+        { key: "W", symbol: `${SYM.W} = ${P("param", "W₂W₁")}`, fig: "one", means: "The merged weights. Shown in the widget below as “one layer”.", depends: "the two weight matrices. Not the input" },
+        { key: "b", symbol: `${SYM.b} = ${P("param", "W₂b₁")}`, fig: "one", means: "The merged bias: layer 1's bias, pushed through layer 2.", depends: "W₂ and b₁" },
+        { key: "x", fig: "", means: "The same input on both routes.", depends: "the data" },
+        { key: "y", fig: "two one gap", means: "The same output on both routes. Gap 0.", depends: "everything on the right" },
+      ],
+      buildSteps: [
+        { math: `${SYM.h} = ${SYM.W1}${SYM.x} + ${SYM.b1}`, caption: `Layer 1 with no activation: a matrix times a vector, plus a vector (<a href="../01-math-toolkit/01-03-matrices.html">01-03</a>).`, step: 2 },
+        { math: `${SYM.y} = ${SYM.W2}${SYM.h}`, caption: "Layer 2 takes h as its input.", step: 3 },
+        { math: `${SYM.y} = ${SYM.W2}( ${SYM.W1}${SYM.x} + ${SYM.b1} )`, caption: "Put line 1 into line 2.", key: "two" },
+        { math: `${SYM.y} = ${SYM.W2}${SYM.W1}${SYM.x} + ${SYM.W2}${SYM.b1}`, caption: "Multiply out the bracket. Matrices allow that, like plain numbers do." },
+        { math: `${SYM.W} = ${SYM.W2}${SYM.W1} &emsp; ${SYM.b} = ${SYM.W2}${SYM.b1}`, caption: "Matrix × matrix = one matrix. Matrix × vector = one vector. Both can be computed once, before any input arrives.", key: "W" },
+        { math: `${SYM.y} = ${SYM.W}${SYM.x} + ${SYM.b}`, caption: "One layer. The second layer bought nothing.", step: 4, key: "one" },
+      ],
+      figure: { kind: "ladder", label: "One grid point computed two ways: through both layers, and through the single merged layer", data: foldData,
+        rows: [hiddenRow(0), hiddenRow(1), hiddenRow(2),
+          { key: "two", label: "y₁, 2 layers", kind: "pred", unit: "y", calc: (d, v) => d.net.W2[0].reduce((sum, w, j) => sum + w * v[`h${j + 1}`], 0),
+            how: (d, v, t) => d.net.W2[0].map((w, j) => `${t(w)} × ${t(v[`h${j + 1}`])}`).join(" + ") },
+          { key: "one", label: "y₁, 1 layer", kind: "pred", unit: "y", calc: (d) => { const m = merged(d.net); return m.W[0] * d.x1 + m.W[1] * d.x2 + m.b; },
+            how: (d, v, t) => { const m = merged(d.net); return `${t(m.W[0])} × ${t(d.x1)} + ${t(m.W[1])} × ${t(d.x2)} + ${t(m.b)}`; } },
+          { key: "gap", label: "gap", kind: "loss", unit: "y", total: true, calc: (d, v) => v.two - v.one, how: (d, v, t) => `${t(v.two)} − ${t(v.one)}` }],
+        results: [{ token: "two", label: "y₁ through 2 layers", kind: "pred" }, { token: "one", label: "y₁ through 1 layer", kind: "pred" }, { token: "gap", label: "gap at this point", kind: "loss" }] },
+      steps: [
+        { stage: "start", title: "One point of the grid", html: `Follow one corner of the grid below: ${SYM.x} = ( {x1|0}, {x2|0} ). The weights are the matrices of the widget. Mode right now: <b>{mode}</b>.` },
+        { stage: "h1", title: "Layer 1, neuron 1", html: `Row 1 of ${SYM.W1} times ${SYM.x}, plus its bias: ${SYM.h}₁ = <b class="s-pred">{h1}</b>. The line under the picture shows the numbers.` },
+        { stage: "h3", title: "Layer 1, all three neurons", html: `The same for rows 2 and 3: ${SYM.h} = [ {h1}, {h2}, {h3} ].` },
+        { stage: "two", title: "Layer 2 on top: the long way", html: `Row 1 of ${SYM.W2} times ${SYM.h}: the first output is <b class="s-pred">{two}</b>. (The second output works the same way.)` },
+        { stage: "one", title: "The shortcut: one layer",
+          html: `Skip ${SYM.h}. Use row 1 of the merged matrix ${SYM.W2}${SYM.W1} = [ {m1}, {m2} ] and the merged bias {mb}, straight on ${SYM.x}: <b class="s-pred">{one}</b>.` },
+        { stage: "gap", title: "Compare", html: `Long way {two}, shortcut {one}. Gap at this point: <b class="s-loss">{gap}</b>. With no activation it is 0 for every point and any weights.` },
+      ],
+      whatIf: [
+        { label: "Put a ReLU between the layers", set: { relu: 1 }, step: 5,
+          html: `ReLU sets the negative hidden values to 0: ${SYM.h} = [ {h1}, {h2}, {h3} ]. The long way now gives {two}. The shortcut still says {one}. Gap <b class="s-loss">{gap}</b>: no single matrix can copy a fold.` },
+        { label: "Take the ReLU out", set: { relu: 0 }, step: 5,
+          html: `Hidden values pass unchanged: ${SYM.h} = [ {h1}, {h2}, {h3} ]. Long way {two}, shortcut {one}. Gap <b class="s-loss">{gap}</b>. The two layers are one layer again.` },
+        { label: "Another point: x = (1, 1)", set: { x1: 1, x2: 1 }, step: 5,
+          html: `Another input, same weights. Long way {two}, shortcut {one}, gap <b class="s-loss">{gap}</b>. Without an activation the gap is 0 everywhere. With a ReLU it depends on which neurons are off for this input.` },
+      ],
+      whatIfReset: "Back to the widget's mode",
+      why: [
+        `<b>Why does it collapse?</b> A layer only scales and adds. Scaling and adding twice is still scaling and adding.`,
+        `<b>Why does a ReLU stop it?</b> It treats negative and positive numbers differently. One fixed matrix treats all numbers the same way.`,
+        `<b>Why care?</b> Without activations, depth is wasted compute: 100 layers = 1 layer.`,
+      ],
+      again: [
+        { href: "03-03-layers-and-forward-pass.html", label: "03-03 · Layers and the forward pass", note: "every layer is act( Wx + b ). The act is what keeps the layers apart." },
+        AGAIN.block,
+        { href: "03-04-backpropagation.html", label: "03-04 · Backpropagation", note: "the gradient walks back through the same chain of matrices and activations." },
+      ],
+    });
+
+    /* 2. The gallery: one explainer, rebuilt for the picked activation (its formula, its curve, its own text). x = the z slider. */
+    const WORD = {
+      e: { symbol: "<i>e</i>", name: "Euler's number", say: "e", means: `About 2.718. <i>e</i><sup>z</sup> is exp(z): always positive (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>).`, example: "<code>math.exp(z)</code>" },
+      max: { symbol: "max( , )", name: "maximum", say: "max of 0 and z", means: "The bigger of the two numbers.", example: "<code>GREATEST(0, z)</code> in SQL. A floor at 0." },
+      cases: { symbol: "if … else", name: "two cases", say: "… if …, else …", means: "A branch: which rule applies depends on z.", example: "<code>CASE WHEN z &gt; 0 THEN … ELSE … END</code>" },
+      alpha: { symbol: P("neutral", "α"), name: "alpha: the leak", say: "alpha", means: "A small fixed slope for the left side. A setting you pick. Drawn here with 0.1.", example: "A config value. PyTorch's default is 0.01." },
+      Phi: { symbol: "Φ", name: "capital phi", say: "phi of z", means: "The share of a bell curve that lies left of z. Glides from 0 to 1.", example: "A percentile: Φ(1) ≈ 0.84 = “higher than 84%”." },
+      phi: { symbol: "φ", name: "small phi", say: "small phi of z", means: "The height of the bell curve at z. It is the slope of Φ.", example: "Highest at z = 0 (0.40), near 0 far out." },
+      tanh: { symbol: "tanh", name: "hyperbolic tangent", say: "tanch (or “tan h”)", means: "The name of this S-curve from −1 to 1.", example: "<code>math.tanh(z)</code>" },
+    };
+    const GAL = {
+      step: { name: "step", h: 1,
+        says: `Hard on / off at 0. <b>Flat everywhere, so its slope is 0: nothing to learn from.</b>`,
+        aloud: [["one if z is at least zero, else zero"], ["zero"]], words: [WORD.cases],
+        build: [
+          { math: `${Z} ≥ 0 ?`, caption: `The alert rule of <a href="03-01-the-neuron.html">03-01</a>: fire or do not fire.` },
+          { math: `${F}(${Z}) = 1 if ${Z} ≥ 0, else 0`, caption: "Write the two answers as numbers.", step: 0, key: "f" },
+          { math: `flat line &nbsp;→&nbsp; slope 0`, caption: `Left of 0 the output never changes. Right of 0 neither. A flat line has slope 0 (<a href="../01-math-toolkit/01-04-derivatives.html">01-04</a>).`, step: 4 },
+          { math: `${D}(${Z}) = 0`, caption: "Gradient descent multiplies by this slope. Times 0 = no signal for the weights.", key: "df" },
+        ],
+        shape: "Two flat pieces with a jump at 0.", check: `The formula says 0 everywhere. (Exactly at z = 0 there is a jump: no slope at all.) A gradient multiplied by 0 is gone.`,
+        ifs: [
+          { label: "z = 2 (on)", z: 2, html: `f = {y|3}: on. Slope <b class="s-grad">{tangent|3}</b>. A tiny change of z changes nothing.` },
+          { label: "z = −2 (off)", z: -2, html: `f = {y|3}: off. Slope <b class="s-grad">{tangent|3}</b> here too.` },
+          { label: "A nudge across the jump", z: -0.5, step: 3, html: `From z = {x} a nudge of {h} crosses the jump: rise over run = {slope|3}. Shrink the nudge to {h.small} and it stays on the flat part: {slope.small|3}. A jump is not a slope.` },
+        ],
+        why: [`<b>Why it was used:</b> a neuron that fires or not is the simplest idea (the 1958 perceptron).`, `<b>Why it was dropped:</b> slope 0 means a small change of a weight changes nothing. Gradient descent is blind.`] },
+      sigmoid: { name: "sigmoid", h: 1, extra: (z) => ({ rest: 1 - sigmoid(z) }),
+        says: `Squash any number into 0..1. <b>The slope is biggest in the middle (0.25) and almost 0 at both ends.</b>`,
+        aloud: [["one over, one plus e to the minus z"], ["f times, one minus f"]], words: [WORD.e],
+        build: [
+          { math: `${pow(Z)} &gt; 0`, caption: `Wanted: any z → a number between 0 and 1. First make z positive with exp (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>).` },
+          { math: frac(pow(Z), `${pow(Z)} + 1`), caption: "A positive number divided by itself plus 1: always between 0 and 1. (Softmax over the two scores z and 0.)" },
+          { math: `${F}(${Z}) = ${frac("1", `1 + ${pow(`−${Z}`)}`)}`, caption: `Divide top and bottom by <i>e</i><sup>z</sup>: the usual form, as in <a href="../02-classic-ml/02-04-logistic-regression.html">02-04</a>.`, step: 0, key: "f" },
+          { math: `${D} = ${F} · (1 − ${F})`, caption: `Its slope, from the chain rule (<a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">01-05</a>). Written with f itself: no new exp needed.`, step: 4, key: "df" },
+          { math: `0.5 × (1 − 0.5) = 0.25`, caption: "The product is biggest when f = 0.5, at z = 0. So the slope never exceeds 0.25." },
+        ],
+        shape: "An S from 0 to 1 that crosses 0.5 at z = 0.", check: `The formula gives the same: f · (1 − f) = {y|3} × {rest|3}. In backprop the gradient is multiplied by this number.`,
+        ifs: [
+          { label: "z = 0 (steepest)", z: 0, html: `f = {y|3}, slope <b class="s-grad">{tangent|3}</b>. The best a sigmoid can do: a gradient passing here keeps only a quarter.` },
+          { label: "z = 5 (saturated)", z: 5, html: `f = {y|3}: almost 1. Slope <b class="s-grad">{tangent|3}</b>: almost flat. Under 1% of the gradient gets through.` },
+          { label: "z = −5 (saturated)", z: -5, html: `f = {y|3}: almost 0. Slope <b class="s-grad">{tangent|3}</b>. Flat on this side too.` },
+        ],
+        why: [`<b>Why this shape?</b> 0..1 reads as a probability. That is why it sits on yes / no outputs.`,
+          `<b>Why not in hidden layers?</b> Its slope is at most 0.25. Many layers multiply many small slopes (Section 4).`] },
+      tanh: { name: "tanh", h: 1, extra: (z) => ({ sq: Math.tanh(z) ** 2 }),
+        says: `Squash any number into −1..1, centered on 0. <b>Slope 1 in the middle, almost 0 at both ends.</b>`,
+        aloud: [["tanch z, equals e to the z minus e to the minus z, over e to the z plus e to the minus z"], ["one minus f squared"]], words: [WORD.tanh, WORD.e],
+        build: [
+          { math: `σ(${Z}): &nbsp;0 … 1`, caption: "The sigmoid never gives a negative output. Its middle is 0.5, not 0." },
+          { math: `2 · σ( 2${Z} ) − 1`, caption: "Stretch it to −1..1 and make it twice as fast. Now the middle is 0." },
+          { math: `${F}(${Z}) = ${frac(`${pow(Z)} − ${pow(`−${Z}`)}`, `${pow(Z)} + ${pow(`−${Z}`)}`)}`, caption: "The same curve, written with exp. Its name: tanh.", step: 0, key: "f" },
+          { math: `${D} = 1 − ${F}²`, caption: `Its slope, from the chain rule (<a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">01-05</a>). At z = 0: f = 0, so the slope is 1.`, step: 4, key: "df" },
+        ],
+        shape: "An S from −1 to 1 that passes through (0, 0).", check: `The formula gives the same: 1 − f² = 1 − {sq|3}. In backprop the gradient is multiplied by this number.`,
+        ifs: [
+          { label: "z = 0 (steepest)", z: 0, html: `f = {y|3}, slope <b class="s-grad">{tangent|3}</b>: four times the sigmoid's best. The gradient passes at full strength, but only right here.` },
+          { label: "z = 3 (saturated)", z: 3, html: `f = {y|3}: almost 1. Slope <b class="s-grad">{tangent|3}</b>. It saturates like the sigmoid.` },
+          { label: "z = −3", z: -3, html: `f = {y|3}: negative outputs are allowed. Slope <b class="s-grad">{tangent|3}</b>: flat here as well.` },
+        ],
+        why: [`<b>Why center on 0?</b> Outputs that are positive and negative keep the next layer's inputs balanced.`,
+          `<b>Why it still fades:</b> both ends are flat. Deep stacks of tanh lose the gradient too, only more slowly.`] },
+      relu: { name: "ReLU", h: 1,
+        says: `Negative in: 0 out. Positive in: unchanged. <b>The slope is exactly 0 or exactly 1.</b>`,
+        aloud: [["the max of zero and z"], ["one if z is above zero, else zero"]], words: [WORD.max, WORD.cases],
+        build: [
+          { math: `${F}(${Z}) = ${Z}`, caption: "No bend at all: the layers collapse into one (Section 1)." },
+          { math: `${F}(${Z}) = 0 &nbsp;for ${Z} &lt; 0`, caption: "Cut off the negative half. The simplest possible bend." },
+          { math: `${F}(${Z}) = max( 0, ${Z} )`, caption: "Both halves in one expression. ReLU = “rectified linear unit”.", step: 0, key: "f" },
+          { math: `${D} = 1 if ${Z} &gt; 0, else 0`, caption: `Two straight pieces, two slopes (<a href="../01-math-toolkit/01-04-derivatives.html">01-04</a>): the line z rises 1 per 1, the flat line rises 0.`, step: 4, key: "df" },
+        ],
+        shape: "Flat at 0 on the left, the line f = z on the right. One corner at 0.", check: `The formula says: 1 right of 0, 0 left of 0. Slope 1 = the gradient passes unchanged. Slope 0 = it stops here.`,
+        ifs: [
+          { label: "z = 2 (on)", z: 2, html: `f = {y|3}: z passes unchanged. Slope exactly <b class="s-grad">{tangent|3}</b>: nothing is lost on the way back.` },
+          { label: "z = 5 (far right)", z: 5, html: `f = {y|3}. Slope still <b class="s-grad">{tangent|3}</b>. No saturation, however big z gets.` },
+          { label: "z = −2 (off)", z: -2, html: `f = {y|3}. Slope <b class="s-grad">{tangent|3}</b>: no gradient for this input. Off for every input = a dead neuron (Section 5).` },
+        ],
+        why: [`<b>Why so simple?</b> One comparison per neuron. No exp. Billions of them run per second.`,
+          `<b>Why slope 1 matters:</b> 1 × 1 × 1 … never shrinks. That made deep networks trainable (Section 4).`] },
+      leaky: { name: "Leaky ReLU", h: 1,
+        says: `A ReLU that lets a little of the negative side through. <b>Its slope is never 0.</b>`,
+        aloud: [["z if z is above zero, else alpha times z"], ["one, or alpha"]], words: [WORD.alpha, WORD.cases],
+        build: [
+          { math: `max( 0, ${Z} )`, caption: "ReLU: slope 0 on the whole left side. A neuron stuck there gets no gradient and never recovers (Section 5)." },
+          { math: `α · ${Z} &nbsp;for ${Z} &lt; 0`, caption: "Give the left side a small slope α instead of 0." },
+          { math: `${F}(${Z}) = ${Z} if ${Z} &gt; 0, else α·${Z}`, caption: "Right side as before. Left side: a gentle line.", step: 0, key: "f" },
+          { math: `${D} = 1 or α`, caption: `Two straight pieces, two slopes (<a href="../01-math-toolkit/01-04-derivatives.html">01-04</a>).`, step: 4, key: "df" },
+        ],
+        shape: "A gentle line on the left (drawn with α = 0.1), the line f = z on the right.", check: `The formula says: 1 right of 0, α = 0.1 left of 0. Never 0, so some gradient always gets through.`,
+        ifs: [
+          { label: "z = −2 (left side)", z: -2, html: `f = {y|3} = 0.1 × z. Slope <b class="s-grad">{tangent|3}</b>: small, but not 0. The neuron can still be pulled back.` },
+          { label: "z = −5 (far left)", z: -5, html: `f = {y|3}. Slope still <b class="s-grad">{tangent|3}</b>. It never goes flat.` },
+          { label: "z = 2 (right side)", z: 2, html: `f = {y|3}, slope <b class="s-grad">{tangent|3}</b>. Exactly like ReLU on this side.` },
+        ],
+        why: [`<b>Why leak?</b> A slope of 0 is a dead end for the gradient. A small slope is a way back.`, `<b>The price:</b> one more setting to pick (α).`] },
+      gelu: { name: "GELU", h: 1, extra: (z) => ({ share: Phi(z), bell: phi(z) }),
+        says: `A ReLU with a rounded corner: <b>z times “how positive is z”</b>, a soft switch that glides from 0 to 1.`,
+        aloud: [["z times phi of z"], ["phi of z, plus z times small phi of z"]], words: [WORD.Phi, WORD.phi],
+        build: [
+          { math: `ReLU: &nbsp;${Z} × ( 1 if ${Z} &gt; 0, else 0 )`, caption: "Read ReLU as z times a hard on / off switch." },
+          { math: `Φ(${Z}): &nbsp;0 … 1`, caption: "Swap the hard switch for a soft one: the share of a bell curve left of z. 0 far left, 0.5 at z = 0, 1 far right." },
+          { math: `${F}(${Z}) = ${Z} · Φ(${Z})`, caption: "z times the soft switch. GELU = “Gaussian error linear unit”.", step: 0, key: "f" },
+          { math: `${D} = Φ(${Z}) + ${Z} · φ(${Z})`, caption: "The slope of a product: slope of the first × the second, plus the first × slope of the second. The slope of z is 1, the slope of Φ is φ.", step: 4, key: "df" },
+        ],
+        shape: "Like ReLU, but the corner is round and dips a little below 0.", check: `The formula gives the same: Φ + z · φ = {share|3} + {x|s} × {bell|3}. In backprop the gradient is multiplied by this number.`,
+        ifs: [
+          { label: "z = −1 (the dip)", z: -1, html: `f = {y|3}: slightly negative. Slope <b class="s-grad">{tangent|3}</b>: small and negative. Unlike ReLU, a little gradient flows left of 0.` },
+          { label: "z = −5 (far left)", z: -5, html: `f = {y|3}, slope <b class="s-grad">{tangent|3}</b>: flat, like ReLU. A GELU neuron can go silent too.` },
+          { label: "z = 3 (far right)", z: 3, html: `f = {y|3} ≈ z. Slope <b class="s-grad">{tangent|3}</b> ≈ 1. On this side it behaves like ReLU.` },
+        ],
+        why: [`<b>Why round the corner?</b> A smooth curve gives a smooth gradient: no sudden jump from 0 to 1 at z = 0.`,
+          `<b>Why you will see it:</b> BERT, GPT and most LLMs use GELU in every block.`] },
+    };
+    function galSpec(act) {
+      const A = ACTS[act], G = GAL[act], extra = G.extra || (() => ({}));
+      const at = (z, h = G.h) => ({ fn: () => ({ x: z, h, ...extra(z) }) });
+      return {
+        says: G.says,
+        readAloud: [[{ say: "f of z", key: "f" }, "equals", ...G.aloud[0]], [{ say: "f prime", key: "df" }, "equals", ...G.aloud[1]]],
+        symbols: [
+          { symbol: Z, name: "pre-activation", say: "z", means: "The neuron's raw sum, w·x + b. Any number.", example: `The score of <a href="03-01-the-neuron.html">03-01</a>, before it is bent.` },
+          { symbol: F, name: `the activation (${G.name})`, say: "f of z", key: "f", means: "What the neuron sends forward.", example: "The last stage of the pipe: <code>score | f</code>." },
+          { symbol: D, name: "the slope of f", say: "f prime", key: "df", means: "How much f changes per unit of z, at this z. The gradient is multiplied by it on the way back.",
+            example: `A gain: output change per input change. Derivatives: <a href="../01-math-toolkit/01-04-derivatives.html">01-04</a>.` },
+          ...G.words,
+        ],
+        symbolsRule: `<b>The rule:</b> the little stroke in ${D} means “the slope of”. ${F} is used going forward, ${D} going backward.`,
+        parts: [
+          { key: "f", symbol: `${F}(${Z})`, fig: "curve point y", means: "The curve: one output for every z.", depends: "only z. An activation has no knobs to train" },
+          { key: "df", symbol: `${D}(${Z})`, fig: "tangent", means: "The steepness of the curve at your z.", depends: "only z. Flat part = small slope" },
+        ],
+        buildSteps: G.build,
+        figure: { kind: "curve", label: `The ${G.name} activation, a point on it, and the slope there`,
+          fns: [{ key: "f", f: (z) => A.f(z), df: (z) => A.d(z), label: `f(z): ${G.name}`, kind: "pred" }],
+          data: () => ({ x: LIVE.gal.z, h: G.h, ...extra(LIVE.gal.z) }), xName: "z", hName: "nudge",
+          plot: { xMin: -5, xMax: 5, yMin: -1.5, yMax: 3, xTicks: [-4, -2, 0, 2, 4], yTicks: [-1, 0, 1, 2, 3], xLabel: "z", yLabel: "f(z)" },
+          results: [{ token: "y", label: "f(z)", kind: "pred", digits: 3 }, { token: "tangent", label: "f′(z)", kind: "grad", digits: 3 }] },
+        steps: [
+          { stage: "curve", title: `The curve of ${G.name}`, html: `${G.shape} Every z on the bottom axis gets one output. Your z from the slider above: {x}.` },
+          { stage: "point", title: `${F}(${Z}): the value`, html: `At z = {x} the curve is at <b class="s-pred">{y|3}</b>. That is what the neuron sends forward. The same number as “value” above.` },
+          { stage: "triangle", title: "Nudge z: rise over run", html: `Raise z by {h}: f goes from {y|3} to {y2|3}. Rise {rise|3} over a run of {h}: slope {slope|3}. That is the dashed shortcut, not yet the curve.` },
+          { stage: "shrink", title: "Shrink the nudge", html: `Make the nudge tiny ({h.small}). The slope settles near {slope.small|3}.` },
+          { stage: "tangent", title: `${D}(${Z}): the slope`, html: `The slope of the curve at z = {x}: <b class="s-grad">{tangent|3}</b>. ${G.check}` },
+        ],
+        whatIf: G.ifs.map((one) => ({ label: one.label, set: at(one.z), step: one.step === undefined ? 4 : one.step, html: one.html })),
+        whatIfReset: "Back to the slider's z",
+        why: [...G.why, `<b>Why look at the slope at all?</b> Backprop multiplies the gradient by f′ at every neuron it passes (<a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">chain rule</a>). A small f′ = a weak learning signal.`],
+        again: [AGAIN.backprop, AGAIN.torch, AGAIN.block],
+      };
+    }
+    let galAct = "";
+    EX.galBuild = () => {
+      if (LIVE.gal.act === galAct) return;
+      const wasOpen = Boolean(EX.gal) && !EX.gal.el.querySelector(".ex-panel").hidden;
+      if (EX.gal) { EX.gal.close(); EX.gal.el.remove(); }
+      galAct = LIVE.gal.act;
+      EX.gal = AiLab.explain($("gal-formulas"), galSpec(galAct));
+      if (wasOpen) EX.gal.open();
+    };
+    EX.galBuild();
+
+    /* 3. Softmax. The three logit sliders. */
+    EX.sm = AiLab.explain($("softmax-formula"), {
+      says: `Make every score positive. Then divide each by the total. <b>Out come shares that add up to 1.</b>`,
+      readAloud: [{ say: "p i", key: "p" }, "equals", { say: "e to the z i", key: "exp" }, "over", { say: "the sum over j of e to the z j", key: "sum" }],
+      symbols: [
+        { symbol: SYM.zi, name: "logit of class i", say: "z i", key: "z", means: "The raw score of one class. Any number.", example: "The output layer's pre-activation: one per class." },
+        { symbol: "<i>e</i>", name: "Euler's number", say: "e", means: `About 2.718. <i>e</i><sup>z</sup> is exp(z): always positive.`, example: "<code>math.exp(z)</code>" },
+        { symbol: SYM.sigma, name: "sigma", say: "the sum of", key: "sum", means: "Add them all up.", example: "<code>SUM()</code> in SQL." },
+        { symbol: "i, j", name: "indexes", say: "i, j", means: "i = the class you ask about. j runs over all classes.", example: "<code>for j in classes</code>" },
+        { symbol: SYM.pi, name: "probability of class i", say: "p i", key: "p", means: "The share of class i. Between 0 and 1.", example: "One slice of a 100% pie." },
+      ],
+      symbolsRule: `<b>The rule:</b> a fraction with a sum underneath means “my part of the total”. Like one team's share of the cloud bill.`,
+      parts: [
+        { key: "z", fig: "z", means: "The raw score of class i.", depends: "the layer before (here: the sliders)" },
+        { key: "exp", fig: "exp", means: "That score made positive.", depends: "only its own logit" },
+        { key: "sum", fig: "sum", means: "All of them added: the whole budget.", depends: "every logit" },
+        { key: "p", fig: "p", means: "Its share of the budget.", depends: "every logit: the classes compete" },
+      ],
+      buildSteps: [
+        { math: `${SYM.zi}: &nbsp;2 &emsp; 1 &emsp; −1`, caption: "Three raw scores. Wanted: three numbers that are 0 or more, add up to 1, and keep the order.", step: 0, key: "z" },
+        { math: pow(SYM.zi), caption: `Make every score positive with exp (<a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a>). The order stays.`, step: 1, key: "exp" },
+        { math: SYM.sumJ, caption: "Add them all: the total.", step: 2, key: "sum" },
+        { math: `${SYM.pi} = ${frac(pow(SYM.zi), SYM.sumJ)}`, caption: "Each one divided by the total = its share. Shares are never negative and always add up to 1.", step: 3, key: "p" },
+        { math: `2 classes, scores ${Z} and 0: &nbsp;${frac(pow(Z), `${pow(Z)} + 1`)} = σ(${Z})`, caption: `With only two classes this is the sigmoid of the gallery above (and of <a href="../02-classic-ml/02-04-logistic-regression.html">02-04</a>).` },
+      ],
+      figure: { kind: "softmaxFlow", data: () => ({ z: LIVE.sm.z, labels: ["cat", "dog", "bird"] }), zLabel: "z", label: "Softmax step by step: logits, exp, total, shares",
+        results: [{ token: "p1", label: "p(cat)", kind: "pred", digits: 2 }, { token: "p2", label: "p(dog)", kind: "pred", digits: 2 }, { token: "p3", label: "p(bird)", kind: "pred", digits: 2 }] },
+      steps: [
+        { stage: "logits", title: `${SYM.zi}: the logits`, html: `From the sliders below: {label1} {z1}, {label2} {z2}, {label3} {z3}. They can be negative. They do not add up to 1.` },
+        { stage: "exp", title: `${pow(SYM.zi)}: make them positive`, html: `“{top}”: e to the {top.z} = {top.e}. “{low}”: {low.e}. All above 0 now. The leader is {gap} ahead in score, so <b>{ratio}×</b> ahead after exp.` },
+        { stage: "sum", title: `${SYM.sigma}<sub>j</sub>: add them all`, html: `Lay the three values end to end: total <b>{total}</b>. That strip is the whole budget.` },
+        { stage: "divide", title: "÷ the total: shares", html: `“{top}”: {top.e} ÷ {total} = <b class="s-pred">{top.pct}</b>. “{low}”: {low.pct}. All three together: {psum}. The same numbers as the bars below.` },
+      ],
+      whatIf: [
+        { label: "+2 to every logit", set: { add: 2 }, step: 3, html: `Every exp got 7.39× bigger: total {total.before} → {total}. Every share is unchanged: “{top}” is still <b class="s-pred">{top.pct}</b>. Only the gaps between logits matter.` },
+        { label: "Double every logit", set: { scale: 2 }, step: 3, html: `The gaps doubled, so the ratios got squared. “{top}”: {top.pct.before} → <b class="s-pred">{top.pct}</b>. The winner takes more.` },
+        { label: "All logits equal", set: { equal: true }, step: 3, html: `Same score → same exp → same share: <b class="s-pred">{pct1}</b> each. The network has no idea.` },
+        { label: "Raise “bird” by 3", set: { raise: { i: 2, by: 3 } }, step: 3, html: `“{label3}”: {pct3.before} → <b class="s-pred">{pct3}</b>. And “{label1}” went from {pct1.before} to {pct1}, although its own logit did not move. One budget of 1: the classes compete.` },
+      ],
+      whatIfReset: "Back to the sliders",
+      why: [
+        `<b>Why exp?</b> It makes every score positive and keeps the order. A plain “divide by the sum” breaks on negative scores.`,
+        `<b>Why divide by the total?</b> So the outputs add up to exactly 1: a probability for every class.`,
+        `<b>Why only at the output?</b> It couples all neurons of the layer into one budget. Hidden layers need neurons that can act on their own.`,
+      ],
+      again: [
+        { href: "03-05-training-loop-in-pytorch.html", label: "03-05 · Training loop in PyTorch", note: "<code>CrossEntropyLoss</code> applies the softmax for you." },
+        { href: "../05-transformers/05-01-attention.html", label: "05-01 · Attention", note: "attention weights are a softmax over scores." },
+        { href: "../05-transformers/05-03-generating-text.html", label: "05-03 · Generating text", note: "an LLM's next word comes from a softmax over the whole vocabulary." },
+      ],
+    });
+
+    /* 4. Vanishing gradients: the same slope, multiplied once per layer. N and z of the widget below the formula. */
+    const sigSlope = (z) => sigmoid(z) * (1 - sigmoid(z)), reluSlope = (z) => (z > 0 ? 1 : 0);
+    const times = (slope, k) => (slope === 0 ? (k === 0 ? 1 : 0) : slope ** k);
+    EX.van = AiLab.explain($("vanish-formula"), {
+      says: `On its way back, the gradient is multiplied by one slope per layer. <b>Many slopes below 1, multiplied, leave almost nothing.</b>`,
+      readAloud: [{ say: "the gradient at layer one", key: "g" }, { say: "is proportional to", key: "prop" }, { say: "f prime times f prime times … times f prime", key: "chain" }, "equals",
+        { say: "f prime to the power N", key: "power" }],
+      symbols: [
+        { symbol: P("grad", "f′"), name: "the slope of the activation", say: "f prime", key: "fp", means: "What one layer multiplies the passing gradient by (Section 3).", example: "The share of packets one hop lets through." },
+        { symbol: "∝", name: "proportional to", say: "is proportional to", key: "prop", means: "Equal, up to other factors that are left out. Here: the weights.", example: "“Latency ∝ payload size”: double one, the other doubles." },
+        { symbol: "…", name: "ellipsis", say: "and so on", means: "The same pattern continues. Here: one f′ per layer.", example: "A loop, written out." },
+        { symbol: SYM.N, name: "number of layers", say: "N", key: "N", means: "How many layers the gradient has to cross. A setting you pick.", example: "The number of hops on the path." },
+        { symbol: `( )<sup>${SYM.N}</sup>`, name: "power", say: "to the power N", key: "power", means: "N copies, multiplied together.", example: "<code>pow(0.25, N)</code>. Compound interest in reverse." },
+      ],
+      symbolsRule: `<b>The rule:</b> a number below 1, raised to a power, shrinks. A number above 1 explodes. Exactly 1 stays 1.`,
+      parts: [
+        { key: "g", fig: "sN", means: "How much learning signal the first layer gets.", depends: "every layer between it and the loss" },
+        { key: "fp", fig: "s r", means: "The local slope of one layer's activation.", depends: "which activation, and the typical z in that layer" },
+        { key: "chain", symbol: `${P("grad", "f′")} · … · ${P("grad", "f′")}`, fig: "s s2 s3 sN", means: "One factor per layer crossed.", depends: "N" },
+        { key: "N", fig: "sN rN", means: "The depth. More layers = more factors.", depends: "your network design" },
+      ],
+      buildSteps: [
+        { math: `<span class="frac s-grad"><span>d${P("pred", "y")}</span><span>d${P("data", "x")}</span></span> = <span class="frac s-grad"><span>d${P("pred", "y")}</span><span>d${P("neutral", "u")}</span></span> · <span class="frac s-grad"><span>d${P("neutral", "u")}</span><span>d${P("data", "x")}</span></span>`,
+          caption: `<a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html">01-05</a>, the chain rule: slopes of steps in a row multiply.` },
+        { math: `one layer: &nbsp;× ${P("grad", "f′")}(${Z})`, caption: "Each layer bends its values with f. Its local slope there is f′(z) (Section 3).", step: 0, key: "fp" },
+        { math: `two layers: &nbsp;× ${P("grad", "f′")} · ${P("grad", "f′")}`, caption: "Cross a second layer: one more factor.", step: 1 },
+        { math: `${SYM.N} layers: &nbsp;${P("grad", "f′")} · ${P("grad", "f′")} · … · ${P("grad", "f′")}`, caption: "One factor for every layer between the loss and layer 1.", key: "chain" },
+        { math: `= ( ${P("grad", "f′")} )<sup>${SYM.N}</sup>`, caption: "Take one typical slope for all layers: N equal factors are a power.", step: 3, key: "power" },
+        { math: `sigmoid: &nbsp;${P("grad", "f′")} ≤ 0.25 &nbsp;→&nbsp; 0.25<sup>${SYM.N}</sup> → 0`, caption: "The sigmoid's slope is never above 0.25. So its product shrinks at least 4× per layer." },
+      ],
+      figure: { kind: "ladder", label: "The share of the gradient that is left after 1, 2, 3 and N layers, for sigmoid and for ReLU",
+        data: () => ({ N: LIVE.van.n, z: LIVE.van.z }),
+        rows: [
+          { key: "s", label: "sigmoid f′(z)", kind: "grad", unit: "g", digits: 3, calc: (d) => sigSlope(d.z), how: (d, v, t) => `σ(z) · (1 − σ(z)) at z = ${t(d.z, 1)}` },
+          { key: "s2", label: "after 2 layers", kind: "grad", unit: "g", calc: (d, v) => v.s ** 2, format: sci, how: (d, v, t) => `${t(v.s, 3)} × ${t(v.s, 3)}` },
+          { key: "s3", label: "after 3 layers", kind: "grad", unit: "g", calc: (d, v) => v.s ** 3, format: sci, how: (d, v, t) => `${t(v.s, 3)} × ${t(v.s, 3)} × ${t(v.s, 3)}` },
+          { key: "sN", label: "after N layers", kind: "grad", unit: "g", total: true, calc: (d, v) => v.s ** d.N, format: sci, how: (d, v, t) => `${t(v.s, 3)} multiplied ${d.N} times` },
+          { key: "r", label: "ReLU f′(z)", kind: "grad", unit: "g", digits: 0, total: true, calc: (d) => reluSlope(d.z), how: (d, v, t) => `1 if z > 0, else 0, at z = ${t(d.z, 1)}` },
+          { key: "rN", label: "ReLU, N layers", kind: "grad", unit: "g", digits: 0, calc: (d, v) => times(v.r, d.N), how: (d, v, t) => `${t(v.r, 0)} multiplied ${d.N} times` },
+        ],
+        results: [{ token: "s", label: "sigmoid f′", kind: "grad", digits: 3 }, { token: "r", label: "ReLU f′", kind: "grad", digits: 0 }, { token: "rN", label: "ReLU (f′)ᴺ", kind: "grad", digits: 0 }] },
+      steps: [
+        { stage: "s", title: `One layer: × ${P("grad", "f′")}`, html: `A typical pre-activation: z = {z|1} (the slider below). The sigmoid's slope there is <b class="s-grad">{s|3}</b>. Crossing one sigmoid layer, the gradient keeps that share.` },
+        { stage: "s2", title: `Two layers: × ${P("grad", "f′")} again`, html: `{s|3} × {s|3} = <b class="s-grad">{s2.text}</b>. The bar is already much shorter.` },
+        { stage: "s3", title: "Three layers", html: `Times {s|3} once more: <b class="s-grad">{s3.text}</b>. Every layer takes the same cut again.` },
+        { stage: "sN", title: `${SYM.N} = {N|0} layers: ( ${P("grad", "f′")} )<sup>${SYM.N}</sup>`,
+          html: `{s|3} multiplied {N|0} times = <b class="s-grad">{sN.text}</b>. That share of the gradient reaches layer 1. The same number as the sigmoid line in the widget below.` },
+        { stage: "rN", title: "The same path with ReLU", html: `ReLU's slope at z = {z|1} is {r|0}. Multiplied {N|0} times: <b class="s-grad">{rN|0}</b>. A slope of exactly 1 loses nothing, however deep. A slope of 0 cuts everything.` },
+      ],
+      whatIf: [
+        { label: "Best case: z = 0", set: { z: 0 }, step: 3,
+          html: `The sigmoid's steepest point: f′ = {s|3}. After {N|0} layers still only <b class="s-grad">{sN.text}</b>. Even at its best, a sigmoid shrinks the gradient at every layer.` },
+        { label: "Saturated: z = 3", set: { z: 3 }, step: 3,
+          html: `On the flat part the slope drops: {s.before|3} → {s|3}. After {N|0} layers: {sN.text.before} → <b class="s-grad">{sN.text}</b>.` },
+        { label: "Deeper: N = 30", set: { N: 30 }, step: 3,
+          html: `{s|3} multiplied 30 times: <b class="s-grad">{sN.text}</b> (was {sN.text.before}). The first layers get no usable signal.` },
+        { label: "Negative z: z = −1", set: { z: -1 }, step: 4,
+          html: `Now ReLU's slope is {r|0}. One zero in a product makes all of it 0: <b class="s-grad">{rN|0}</b>. The gradient is cut completely (dead ReLU, Section 5). The sigmoid still passes {sN.text}.` },
+      ],
+      whatIfReset: "Back to the sliders",
+      why: [
+        `<b>Why a product?</b> The chain rule. Backprop crosses every layer, and every layer multiplies by its local slope.`,
+        `<b>Why is that a problem?</b> Layer 1's update is η times this gradient. Almost 0 in = almost no learning.`,
+        `<b>Why ReLU helps:</b> its slope is exactly 1 on the active side, and 1 × 1 × … stays 1. (The real gradient also multiplies by the weights. This picture shows the activation's share.)`,
+      ],
+      again: [
+        AGAIN.backprop,
+        { href: "../05-transformers/05-02-multi-head-attention-and-transformer-block.html", label: "05-02 · The transformer block", note: "skip connections and normalization keep the gradient alive through dozens of blocks." },
+        { href: "03-05-training-loop-in-pytorch.html", label: "03-05 · Training loop in PyTorch", note: "you can print the gradient of every layer and see this happen." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,1082 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>03-01 · The neuron: one tiny model</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Signal flow */
+    .nf text { font: 600 14px var(--mono); fill: var(--text); }
+    .nf .name { font: 13px var(--sans); fill: var(--text-dim); }
+    .nf .node { fill: var(--bg-raised); stroke: var(--c); stroke-width: 2.5; transition: stroke-width .2s; }
+    .nf .node.on { stroke-width: 6; }
+    .nf .sym { font: 700 22px var(--math); fill: var(--c); }
+    .nf .edge { stroke: var(--param); stroke-linecap: round; fill: none; }
+    .nf .edge.neg { stroke-dasharray: 9 7; }
+    .nf .wire { stroke: var(--text-dim); stroke-width: 2; fill: none; }
+    .nf .wlabel { fill: var(--param); paint-order: stroke; stroke: var(--bg-sunken); stroke-width: 5px; }
+    .nf .val { paint-order: stroke; stroke: var(--bg-sunken); stroke-width: 4px; }
+    .nf .pulse { fill: var(--text); stroke: var(--bg-sunken); stroke-width: 1.5; }
+    .nf .mini { fill: none; stroke: var(--pred); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+    .nf .dim { opacity: .28; }
+
+    /* Biological sketch */
+    .bio path, .bio line { stroke: var(--neutral); stroke-width: 3; fill: none; stroke-linecap: round; }
+    .bio .soma { fill: var(--bg-raised); stroke: var(--neutral); stroke-width: 3; }
+    .bio text { font: 600 13px var(--sans); }
+
+    /* 2-D pictures */
+    .boundary { stroke: var(--param); stroke-width: 3.5; stroke-linecap: round; }
+    .boundary.second { stroke-dasharray: 9 6; }
+    .w-arrow { stroke: var(--param); stroke-width: 3; fill: none; }
+    .side-label { font: 700 13px var(--sans); fill: var(--text); opacity: .85; }
+    .probe { fill: var(--data); stroke: var(--text); stroke-width: 2; cursor: grab; touch-action: none; }
+    .probe:active { cursor: grabbing; }
+    .pt-yes { fill: var(--data); stroke: var(--bg-sunken); stroke-width: 2; }
+    .pt-no { fill: var(--bg-sunken); stroke: var(--data); stroke-width: 3; }
+    .pt-wrong { fill: none; stroke: var(--loss); stroke-width: 3; }
+    .pt-name { font: 600 12.5px var(--mono); fill: var(--text); paint-order: stroke; stroke: var(--bg-sunken); stroke-width: 4px; }
+    .drop { stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 5 5; }
+    .truth td, .truth th { text-align: center; padding: 6px 6px; }
+    .truth .ok { color: var(--pred); font-weight: 700; } .truth .no { color: var(--loss); font-weight: 700; }
+    .ineq { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 14.5px; margin: 8px 0; }
+    .ineq span:nth-child(odd) { font-family: var(--mono); color: var(--text-dim); white-space: nowrap; }
+    @media (max-width: 640px) {
+      .nf text { font-size: 15.5px; } .nf .name { font-size: 15px; } .nf .sym { font-size: 23px; }   /* the phone layout (see the script) is narrower, so these come out ≈ 12 px */
+      .side-label, .pt-name, .bio text { font-size: 17px; }
+    }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="03-01-the-neuron.html">03-01 Neuron</a>
+  <a href="03-02-activation-functions.html">03-02 Activations</a>
+  <a href="03-03-layers-and-forward-pass.html">03-03 Layers</a>
+  <a href="03-04-backpropagation.html">03-04 Backprop</a>
+  <a href="03-05-training-loop-in-pytorch.html">03-05 PyTorch loop</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 03 · Lesson 01 · ~35 min</span>
+  <h1>The neuron: one tiny model</h1>
+  <p class="lede">You already built one. Logistic regression (02-04) <b>is</b> a neuron.
+    This lesson redraws it as a wiring diagram, shows what one neuron can do, and finds the wall it hits.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">inputs x · true targets (● 1, ○ 0)</span>
+    <span class="chip c-param">weights w, bias b · the cut they draw</span>
+    <span class="chip c-pred">output a (activation)</span>
+    <span class="chip c-loss">wrong calls</span>
+    <span class="chip c-neutral">pre-activation z · constants</span>
+  </div>
+
+  <!-- ─────────────────────────────── 1. Signal flow -->
+  <h2>1. Logistic regression, redrawn</h2>
+  <p>Same math as 02-04. New picture: numbers flow left to right through wires.</p>
+  <div class="flow">
+    <div class="box c-data"><b>x</b><small>inputs</small></div><span class="arrow">→</span>
+    <div class="box c-param"><b>× w</b><small>weight each one</small></div><span class="arrow">→</span>
+    <div class="box c-neutral"><b>Σ</b><small>add them up</small></div><span class="arrow">→</span>
+    <div class="box c-param"><b>+ b</b><small>bias</small></div><span class="arrow">→</span>
+    <div class="box c-pred"><b>f( z )</b><small>activation</small></div><span class="arrow">→</span>
+    <div class="box c-pred"><b>a</b><small>output</small></div>
+  </div>
+  <p>In symbols, two small lines:</p>
+  <div class="formula sm" id="neuron-formula">
+    <span class="eq"><span class="s-neutral" data-sym="z">z</span> = <span data-sym="sum"><span class="s-param" data-sym="w">w₁</span><span class="s-data" data-sym="x">x₁</span> + <span class="s-param" data-sym="w">w₂</span><span class="s-data" data-sym="x">x₂</span> + <span class="s-param" data-sym="w">w₃</span><span class="s-data" data-sym="x">x₃</span></span> + <span class="s-param" data-sym="b">b</span></span>
+    <span class="eq"><span class="s-pred" data-sym="a">a</span> = <span class="s-pred" data-sym="f">f</span>( <span class="s-neutral" data-sym="z">z</span> )</span>
+  </div>
+  <p>Example: a neuron that decides <b>"page the on-call engineer?"</b> from three signals, each scaled to 0..1.</p>
+
+  <div class="card">
+    <div class="stage"><svg id="nf-svg" class="nf" viewBox="0 0 610 330" role="img" aria-label="Signal flowing through one neuron: inputs, weights, sum, bias, activation, output"></svg>
+      <p class="stage-caption" id="nf-caption"></p></div>
+    <div class="btn-row">
+      <button class="primary" id="nf-play">▶ Replay the signal</button>
+      <button id="nf-reset">↺ Reset</button>
+      <span class="pick btn-row" id="nf-act" style="margin:0; --pick: var(--pred)"><span class="muted small">activation f:</span>
+        <button data-act="sigmoid" aria-pressed="true">sigmoid</button>
+        <button data-act="step" aria-pressed="false">step</button>
+        <button data-act="relu" aria-pressed="false">ReLU</button></span>
+    </div>
+    <div class="pair">
+      <div>
+        <div id="nf-x1"></div><div id="nf-x2" style="margin-top:8px"></div><div id="nf-x3" style="margin-top:8px"></div>
+      </div>
+      <div>
+        <div id="nf-w1"></div><div id="nf-w2" style="margin-top:8px"></div><div id="nf-w3" style="margin-top:8px"></div>
+        <div id="nf-b" style="margin-top:8px"></div>
+      </div>
+    </div>
+    <div class="formula sm">
+      <span class="live"><span class="eq"><span class="s-neutral">z</span> = <span class="s-param" id="nf-f-w1"></span>·<span class="s-data" id="nf-f-x1"></span></span>
+        <span class="eq cont">+ <span class="s-param" id="nf-f-w2"></span>·<span class="s-data" id="nf-f-x2"></span></span>
+        <span class="eq cont">+ <span class="s-param" id="nf-f-w3"></span>·<span class="s-data" id="nf-f-x3"></span></span>
+        <span class="eq cont">+ <span class="s-param" id="nf-f-b"></span></span>
+        <span class="eq cont">= <b class="s-neutral" id="nf-f-z"></b></span><br>
+        <span class="eq"><span class="s-pred">a</span> = <span class="s-pred" id="nf-f-name"></span>(<span class="s-neutral" id="nf-f-z2"></span>) = <b class="s-pred" id="nf-f-a"></b></span></span>
+    </div>
+    <p class="status" id="nf-status"></p>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">x<sub>i</sub></dt><dd><b>inputs</b>. The numbers coming in. Here: error rate, latency, "a deploy is running".</dd>
+    <dt class="s-param">w<sub>i</sub></dt><dd><b>weights</b>. One per input: how much, and in which direction, it counts. <b>Dashed wire = negative weight</b> (it votes "no").</dd>
+    <dt>wire width</dt><dd>= | <span class="s-param">w<sub>i</sub></span> · <span class="s-data">x<sub>i</sub></span> |. How loud this input is <i>right now</i>. Big weight × zero input = silent.</dd>
+    <dt class="s-param">b</dt><dd><b>bias</b>. The neuron's default mood before any input arrives. Negative = "needs convincing".</dd>
+    <dt class="s-neutral">z</dt><dd><b>pre-activation</b> (the logit of 02-04). Any number.</dd>
+    <dt class="s-pred">f</dt><dd><b>activation function</b>. Bends z into the output. Sigmoid here. Lesson <a href="03-02-activation-functions.html">03-02</a> is all about f.</dd>
+    <dt class="s-pred">a</dt><dd><b>activation</b> = the neuron's output. With a sigmoid: 0..1, "how strongly it fires".</dd>
+  </dl>
+  <div class="tryit">
+    <strong>Mute the alert</strong>
+    <ol>
+      <li>Watch the replay. Errors and latency push <span class="s-neutral">z</span> up. The dashed deploy wire pulls it back down.</li>
+      <li>Set <span class="s-data">x₃</span> (deploy) to 0. Its wire goes thin: the "no" vote is gone. <span class="s-pred">a</span> jumps above 0.9. Page!</li>
+      <li>Drag <span class="s-param">b</span> down to −5. Same bad numbers, but <span class="s-neutral">z</span> = −1.60 and <span class="s-pred">a</span> = 0.17: no page. The bias is the <b>alert threshold</b>, moved to the other side: fire when <span class="mexpr">w·x &gt; −b</span>.</li>
+      <li>Switch f to <b>step</b>: hard 0 or 1. Switch to <b>ReLU</b>: 0 when z is negative, else z itself.</li>
+    </ol>
+  </div>
+  <div class="callout why">
+    <strong>DevOps twin: a weighted alert rule</strong>
+    <code>score = 3·errors + 2·latency − 2.5·deploying − 1</code>, page when the score is positive.
+    You have written rules like this by hand. A neuron is the same rule, except <b>training picks the numbers</b> (gradient descent, Module 02).
+  </div>
+
+  <!-- ─────────────────────────────── 2. Biology -->
+  <h2>2. Why "neuron"? A loose analogy</h2>
+  <div class="pair">
+    <div class="card" data-anim style="margin:0">
+      <svg class="bio" viewBox="0 0 420 150" role="img" aria-label="Sketch of a biological neuron: dendrites, cell body, axon">
+        <g class="a" style="--i:0"><path d="M20,25 Q70,45 118,68 M15,75 H112 M20,128 Q70,108 118,84 M45,10 Q75,40 120,62"/><text x="8" y="148">dendrites (inputs)</text></g>
+        <g class="a" style="--i:1"><circle class="soma" cx="150" cy="75" r="34"/><text x="150" y="80" text-anchor="middle">cell body</text><text x="150" y="22" text-anchor="middle">adds signals up</text></g>
+        <g class="a" style="--i:2"><path d="M184,75 H350 M350,75 L395,45 M350,75 H400 M350,75 L395,105"/><text x="268" y="62" text-anchor="middle">axon: fires or not</text><text x="412" y="148" text-anchor="end">to other neurons</text></g>
+      </svg>
+      <div class="btn-row"><button data-replay>↻ Replay</button></div>
+    </div>
+    <div class="table-scroll"><table>
+      <tr><th>Brain cell</th><th>Artificial neuron</th></tr>
+      <tr><td>dendrites bring signals in</td><td><span class="s-data">inputs x</span></td></tr>
+      <tr><td>synapse strength</td><td><span class="s-param">weights w</span></td></tr>
+      <tr><td>cell body sums them</td><td><span class="s-neutral">z = Σ w·x + b</span></td></tr>
+      <tr><td>fires past a threshold</td><td><span class="s-pred">activation f(z)</span></td></tr>
+    </table></div>
+  </div>
+  <div class="callout warn">
+    <strong>Loose inspiration only</strong>
+    That table is where the similarity ends. Real neurons send spikes over time, use chemistry, and do not learn by backpropagation.
+    An artificial neuron is <b>a dot product, an addition and one small function</b>. Think "math unit", not "brain cell".
+  </div>
+
+  <!-- ─────────────────────────────── 3. One cut -->
+  <h2>3. One neuron = one straight cut through space</h2>
+  <p>Two inputs, so every input is a point on a map. Color each point by the neuron's output <span class="s-pred">a</span>.
+    The output is exactly 0.5 where <span class="s-neutral">z</span> = 0:</p>
+  <div class="formula sm" id="cut-formula">
+    <span class="eq"><span data-sym="sum"><span class="s-param" data-sym="w">w₁</span><span class="s-data" data-sym="x">x₁</span> + <span class="s-param" data-sym="w">w₂</span><span class="s-data" data-sym="x">x₂</span></span> + <span class="s-param" data-sym="b">b</span> <span data-sym="zero">= 0</span></span>
+    <span class="eq cont">&nbsp;← a straight line. Always.</span>
+  </div>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="cut-svg" viewBox="0 0 520 470" role="img" aria-label="Heatmap of one neuron's output over two inputs, with its boundary line"></svg>
+        <p class="stage-caption"><span class="s-pred">Green</span> = output near 1. <span class="s-param">━</span> the cut (a = 0.5). <span class="s-param">→</span> the weight vector.
+          Drag the <span class="s-data">●</span> input.</p></div>
+      <div>
+        <div id="cut-w1"></div><div id="cut-w2" style="margin-top:8px"></div><div id="cut-b" style="margin-top:8px"></div>
+        <div class="formula sm">
+          <span class="live"><span class="eq"><span class="s-neutral">z</span> = <span class="s-param" id="cut-f-w1"></span>·<span class="s-data" id="cut-f-x1"></span></span>
+            <span class="eq cont">+ <span class="s-param" id="cut-f-w2"></span>·<span class="s-data" id="cut-f-x2"></span></span>
+            <span class="eq cont">+ <span class="s-param" id="cut-f-b"></span></span>
+            <span class="eq cont">= <b class="s-neutral" id="cut-f-z"></b></span><br>
+            <span class="eq"><span class="s-pred">a</span> = σ(<span class="s-neutral">z</span>) = <b class="s-pred" id="cut-f-a"></b></span></span>
+        </div>
+        <div class="btn-row">
+          <button id="cut-x2">×2 all knobs</button>
+          <button id="cut-half">÷2 all knobs</button>
+          <button id="cut-flip">± Flip signs</button>
+          <button id="cut-reset">↺ Reset</button>
+        </div>
+        <p class="status muted" id="cut-status"></p>
+      </div>
+    </div>
+  </div>
+  <dl class="legend">
+    <dt class="s-param">w₁, w₂</dt><dd><b>turn</b> the cut. The arrow <span class="s-param"><b>w</b></span> = [w₁, w₂] is always at 90° to it and points to the green side.</dd>
+    <dt class="s-param">b</dt><dd><b>slides</b> the cut along the arrow, without turning it.</dd>
+    <dt>| <span class="s-param"><b>w</b></span> |</dt><dd>the <b>sharpness</b>. Long arrow = hard edge. Short arrow = soft fade.</dd>
+  </dl>
+  <div class="tryit">
+    <strong>Three moves, nothing else</strong>
+    <ol>
+      <li>Move <span class="s-param">w₁</span> and <span class="s-param">w₂</span>: the cut <b>turns</b>. Move <span class="s-param">b</span>: it <b>slides</b>.</li>
+      <li>Press <b>×2</b> a few times: same line, <b>sharper</b> edge. Press <b>± Flip</b>: same line, the sides swap.</li>
+      <li>Try to make the green area a circle, a corner or a stripe. You can't. Turn, slide, sharpen: that is all one neuron has.</li>
+    </ol>
+  </div>
+
+  <!-- ─────────────────────────────── 4. Gates -->
+  <h2>4. A neuron can be a logic gate</h2>
+  <p>Inputs are 0 or 1, so there are only four points. Call the output "1" when <span class="mexpr"><span class="s-pred">a</span> ≥ 0.5</span>.
+    <span class="s-data">●</span> = should be 1, <span class="s-data">○</span> = should be 0.</p>
+  <div class="card">
+    <div class="btn-row pick" id="gate-pick"><span class="muted small">Target:</span>
+      <button data-gate="AND" aria-pressed="true">AND</button>
+      <button data-gate="OR" aria-pressed="false">OR</button>
+      <button data-gate="NAND" aria-pressed="false">NAND</button>
+      <button data-gate="NOT" aria-pressed="false">NOT x₁</button>
+    </div>
+    <div class="two-col">
+      <div class="stage"><svg id="gate-svg" viewBox="0 0 520 470" role="img" aria-label="Four input points of a logic gate and the neuron's cut"></svg></div>
+      <div>
+        <div id="gate-w1"></div><div id="gate-w2" style="margin-top:8px"></div><div id="gate-b" style="margin-top:8px"></div>
+        <div class="table-scroll"><table class="nums truth" id="gate-table"></table></div>
+        <div class="btn-row">
+          <button class="primary" id="gate-solve">✨ Set working weights</button>
+          <button id="gate-soft">Small weights</button>
+          <button id="gate-reset">↺ Reset</button>
+        </div>
+        <p class="status" id="gate-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Build AND, then OR, by hand</strong>
+    <ol>
+      <li><b>AND</b>: only the corner (1, 1) may be green. Try it with the sliders first. Then press <b>Set working weights</b>:
+        <span class="mexpr">w = [10, 10], b = −15</span>. One input alone gives −5. Both give +5.</li>
+      <li><b>OR</b>: keep the weights, change only the bias to −5. The cut <b>slides</b> toward (0, 0). Same neuron, different threshold.</li>
+      <li><b>NAND</b> is AND with every sign flipped. <b>NOT x₁</b> ignores x₂: its weight is 0.</li>
+      <li>Press <b>Small weights</b>. Still all correct, but the outputs are mushy (0.38 / 0.62). Bigger weights = crisper 0 and 1.</li>
+    </ol>
+  </div>
+
+  <!-- ─────────────────────────────── 5. XOR -->
+  <h2>5. The wall: XOR</h2>
+  <p><b>XOR</b> ("exclusive or") = 1 when the inputs <b>differ</b>. Devops version: "alert when exactly one of two replicas is down".
+    Now the two <span class="s-data">●</span> sit on one diagonal, the two <span class="s-data">○</span> on the other.</p>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="xor-svg" viewBox="0 0 520 470" role="img" aria-label="The four XOR points and one neuron's cut, which never separates them"></svg></div>
+      <div>
+        <div id="xor-w1"></div><div id="xor-w2" style="margin-top:8px"></div><div id="xor-b" style="margin-top:8px"></div>
+        <div class="readout">
+          <span>correct <b id="xor-now"></b></span>
+          <span>lines tried <b id="xor-tried">0</b></span>
+          <span>best ever <b class="s-loss" id="xor-best"></b></span>
+        </div>
+        <div class="table-scroll"><table class="nums">
+          <tr><th>lines that got</th><th class="r">0</th><th class="r">1</th><th class="r">2</th><th class="r">3</th><th class="r">4 of 4</th></tr>
+          <tr><td>count</td><td class="r" id="xor-h0">0</td><td class="r" id="xor-h1">0</td><td class="r" id="xor-h2">0</td><td class="r" id="xor-h3">0</td><td class="r s-loss" id="xor-h4">0</td></tr>
+        </table></div>
+        <div class="btn-row">
+          <button class="primary" id="xor-run">🎲 Try 600 random lines</button>
+          <button id="xor-reset">↺ Reset</button>
+        </div>
+        <p class="status" id="xor-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Try to win</strong>
+    <ol>
+      <li>Use the sliders. Get 3 of 4. Now fix the last point: another one breaks.</li>
+      <li>Press <b>Try 600 random lines</b>. The "4 of 4" column stays at 0. Forever.</li>
+    </ol>
+  </div>
+  <div class="callout math">
+    <strong>Why no line can do it</strong>
+    Write down what the four points demand of <span class="mexpr"><span class="s-neutral">z</span> = <span class="s-param">w₁</span>x₁ + <span class="s-param">w₂</span>x₂ + <span class="s-param">b</span></span>:
+    <div class="ineq">
+      <span>(0,0) → 0</span><span><span class="s-param">b</span> &lt; 0</span>
+      <span>(1,0) → 1</span><span><span class="s-param">w₁</span> + <span class="s-param">b</span> &gt; 0</span>
+      <span>(0,1) → 1</span><span><span class="s-param">w₂</span> + <span class="s-param">b</span> &gt; 0</span>
+      <span>(1,1) → 0</span><span><span class="s-param">w₁</span> + <span class="s-param">w₂</span> + <span class="s-param">b</span> &lt; 0</span>
+    </div>
+    Add lines 2 and 3: <span class="mexpr">w₁ + w₂ + 2b &gt; 0</span>, so <span class="mexpr">w₁ + w₂ + b &gt; −b &gt; 0</span> (line 1 says −b is positive).
+    Line 4 demands the opposite. <b>Contradiction.</b> No weights exist.
+  </div>
+  <div class="callout why">
+    <strong>One neuron = one straight cut</strong>
+    Data that one straight cut can split is called <b>linearly separable</b>. AND and OR are. XOR is not.
+    In 1969 this exact example (Minsky &amp; Papert) helped freeze neural-net research for years.
+  </div>
+
+  <h3>The way out: more than one cut</h3>
+  <p>Look at XOR as <b>"OR, but not both"</b> = <span class="mexpr">OR <span class="s-neutral">and</span> NAND</span>. You built both in Section 4.
+    Two neurons draw two cuts. A third neuron ANDs their answers.</p>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="two-svg" viewBox="0 0 520 470" role="img" aria-label="Two cuts together isolate the XOR points in a green band"></svg></div>
+      <div>
+        <div class="flow" data-anim style="justify-content:flex-start">
+          <div class="box c-data a" style="--i:0"><b>x₁, x₂</b></div><span class="arrow">→</span>
+          <div class="box c-param a" style="--i:1"><b>OR neuron</b><small>cut 1 ━</small></div>
+          <div class="box c-param a" style="--i:1"><b>NAND neuron</b><small>cut 2 ┅</small></div><span class="arrow">→</span>
+          <div class="box c-pred a" style="--i:2"><b>AND neuron</b><small>combines</small></div>
+          <button data-replay>↻ Replay</button>
+        </div>
+        <div class="table-scroll"><table class="nums truth" id="two-table"></table></div>
+        <p class="muted small">The band between the two cuts is green. All four points are right. Three neurons in <b>two layers</b>.</p>
+      </div>
+    </div>
+  </div>
+  <p>That is the whole idea of a neural network: many simple cuts, combined. Lesson <a href="03-03-layers-and-forward-pass.html">03-03</a> builds it properly.</p>
+
+  <!-- ─────────────────────────────── 6. Dot product -->
+  <h2>6. In one line: a dot product plus a bias</h2>
+  <p>"Multiply pairwise and add up" is the <b>dot product</b> from <a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>. So the whole neuron is:</p>
+  <div class="formula" id="dot-formula">
+    <span class="eq"><span class="s-pred" data-sym="a">a</span> = <span class="s-pred" data-sym="f">f</span>( <span data-sym="dot"><span class="s-param" data-sym="w"><b>w</b></span> · <span class="s-data" data-sym="x"><b>x</b></span></span> + <span class="s-param" data-sym="b">b</span> )</span>
+  </div>
+  <dl class="legend">
+    <dt><span class="s-param"><b>w</b></span> · <span class="s-data"><b>x</b></span></dt><dd>how much the input points <b>along</b> the weight vector. The neuron is a detector for the direction <span class="s-param"><b>w</b></span>.</dd>
+    <dt>+ <span class="s-param">b</span></dt><dd>moves the cut away from the origin. Without it every cut would pass through (0, 0).</dd>
+    <dt class="s-pred">f</dt><dd>with f = sigmoid this is exactly logistic regression (<a href="../02-classic-ml/02-04-logistic-regression.html">02-04</a>).</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="dot-svg" role="img" aria-label="Weight vector, input vector and the neuron's cut on a grid"></svg>
+        <p class="stage-caption">Drag the tip of <span class="s-param"><b>w</b></span> and of <span class="s-data"><b>x</b></span>. <span class="s-neutral">┆</span> = distance from <span class="s-data">x</span> to the cut.</p></div>
+      <div>
+        <div id="dot-b"></div>
+        <div class="formula sm">
+          <span class="live"><span class="eq"><span class="s-param"><b>w</b></span>·<span class="s-data"><b>x</b></span> = <span class="s-param" id="dot-f-w1"></span>·<span class="s-data" id="dot-f-x1"></span></span>
+            <span class="eq cont">+ <span class="s-param" id="dot-f-w2"></span>·<span class="s-data" id="dot-f-x2"></span></span>
+            <span class="eq cont">= <b id="dot-f-d"></b></span><br>
+            <span class="eq"><span class="s-neutral">z</span> = <span id="dot-f-d2"></span> + <span class="s-param" id="dot-f-b"></span> = <b class="s-neutral" id="dot-f-z"></b></span><br>
+            <span class="eq"><span class="s-pred">a</span> = σ(<span class="s-neutral">z</span>) = <b class="s-pred" id="dot-f-a"></b></span></span>
+        </div>
+        <div class="readout small">
+          <span>| <span class="s-param">w</span> | = <b id="dot-len"></b></span>
+          <span>distance to cut = z / |w| = <b id="dot-dist"></b></span>
+        </div>
+        <div class="btn-row"><button id="dot-reset">↺ Reset</button></div>
+        <p class="status" id="dot-status"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Read z as a distance</strong>
+    <ol>
+      <li>Drag <span class="s-data"><b>x</b></span> <b>along</b> the cut. <span class="s-neutral">z</span> does not change. Only the distance <b>from</b> the cut matters.</li>
+      <li>Drag <span class="s-data"><b>x</b></span> in the direction of <span class="s-param"><b>w</b></span>. <span class="s-neutral">z</span> grows fastest that way.</li>
+      <li>Press ↺ Reset. Double <span class="s-param"><b>w</b></span> <b>and</b> <span class="s-param">b</span>: [2, 1] → [4, 2] and −2 → −4. The cut stays, the distance is still 1.34, but <span class="s-neutral">z</span> goes 3 → 6: a more confident neuron.</li>
+      <li>Now put <span class="s-param">b</span> back to −2. The cut moves toward the origin: it sits where <span class="s-param"><b>w</b></span> · <span class="s-data"><b>x</b></span> = −<span class="s-param">b</span>. A longer <span class="s-param"><b>w</b></span> alone keeps the cut only when <span class="s-param">b</span> = 0.</li>
+    </ol>
+  </div>
+  <p>More inputs change nothing but the picture: a line in 2-D, a plane in 3-D, a <b>hyperplane</b> beyond.</p>
+  <div class="table-scroll"><table>
+    <tr><th>Inputs</th><th>Knobs of one neuron</th><th>Its cut</th></tr>
+    <tr><td>2</td><td><span class="s-param">2 weights + 1 bias = 3</span></td><td>a line</td></tr>
+    <tr><td>3</td><td><span class="s-param">3 + 1 = 4</span></td><td>a plane</td></tr>
+    <tr><td>768 (one token vector in a small LLM)</td><td><span class="s-param">768 + 1 = 769</span></td><td>a hyperplane in 768-D</td></tr>
+  </table></div>
+  <pre><code>import numpy as np
+def neuron(x, w, b):
+    z = w @ x + b                  # dot product + bias
+    return 1 / (1 + np.exp(-z))    # activation (sigmoid)</code></pre>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>A neuron: <span class="mexpr"><span class="s-pred">a</span> = <span class="s-pred">f</span>( <span class="s-param"><b>w</b></span>·<span class="s-data"><b>x</b></span> + <span class="s-param">b</span> )</span>. Weigh the inputs, add them, add the bias, apply one function.</li>
+      <li>With f = sigmoid it <b>is</b> logistic regression. Nothing new to learn, only a new drawing.</li>
+      <li><span class="s-param">Weights</span> turn the cut and set its sharpness. The <span class="s-param">bias</span> slides it (a movable threshold).</li>
+      <li>The brain analogy is loose inspiration. It is a math unit.</li>
+      <li>One neuron = <b>one straight cut</b>. It can do AND, OR, NAND, NOT.</li>
+      <li>It cannot do XOR: the four demands contradict each other. Not linearly separable.</li>
+      <li>Fix: several neurons make several cuts, another neuron combines them. That is a <b>layer</b> (03-03).</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/03-01_the_neuron.py</code></strong><br>
+    You code one neuron's forward pass, pick weights for AND / OR / NAND, prove by brute force that no weights solve XOR, then solve it with three neurons.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="../02-classic-ml/02-06-train-val-test-and-metrics.html"><small>◀ Previous</small>02-06 · Train / validation / test</a>
+    <a class="next" href="03-02-activation-functions.html"><small>Next ▶</small>03-02 · Activation functions: why networks bend</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  AiLab.wireAnimations();
+  const { $, setText, clamp, math, fmt, svg } = AiLab;
+  const { sigmoid } = math;
+  AiLab.arrowhead();
+  const px = (v) => String(Math.round(v * 10) / 10);      // SVG coordinate (fmt() uses a typographic minus)
+  const signed = (v, d = 1) => (v < 0 ? `(${fmt(v, d)})` : fmt(v, d));
+  const LIVE = {}, EX = {};                                // the widgets' live numbers, and the formula explainers that read them (end of this script)
+  const follow = (name, numbers) => { LIVE[name] = numbers; if (EX[name]) EX[name].refresh(); };
+
+  /* ── 1. Signal flow ── */
+  {
+    const node = $("nf-svg"), caption = $("nf-caption"), status = $("nf-status");
+    const ACTS = {
+      sigmoid: { name: "σ", f: sigmoid },
+      step: { name: "step", f: (z) => (z >= 0 ? 1 : 0) },
+      relu: { name: "ReLU", f: (z) => Math.max(0, z) },
+    };
+    /* phone: a narrower, taller viewBox, so the same font comes out bigger. The "×w = w·x" labels move off the wires, next to their input. */
+    const PHONE = window.matchMedia("(max-width: 640px)").matches;
+    if (PHONE) node.setAttribute("viewBox", "0 0 398 404");
+    const NAMES = ["errors", "latency", "deploy"], YS = PHONE ? [58, 190, 330] : [62, 165, 268], ROW = YS[1];
+    const IN_X = PHONE ? 34 : 56, COLS = PHONE ? [150, 222, 294, 366] : [270, 380, 478, 565];
+    const LABEL = PHONE ? { x: [6, 6, 6], y: [22, 254, 394], anchor: "start" } : { x: [196, 134, 196], y: [84, 150, 266], anchor: "middle" };
+    const [SUM, BIAS, ACT, OUT] = COLS.map((x) => ({ x, y: ROW }));
+    let act = "sigmoid", reveal = 4, token = 0, cancel = () => {};
+
+    const edges = YS.map((y) => svg("line", { class: "edge", x1: IN_X + 26, y1: y, x2: SUM.x - 30, y2: SUM.y }, node));
+    const biasWire = svg("line", { class: "edge", x1: BIAS.x, y1: BIAS.y - 83, x2: BIAS.x, y2: BIAS.y - 26 }, node);
+    svg("path", { class: "wire", d: `M${SUM.x + 30},${SUM.y} H${BIAS.x - 26} M${BIAS.x + 26},${BIAS.y} H${ACT.x - 30} M${ACT.x + 30},${ACT.y} H${OUT.x - 30}`, "marker-end": "url(#arrowhead)" }, node);
+    const wLabels = YS.map((y, i) => svg("text", { class: "wlabel", x: LABEL.x[i], y: LABEL.y[i], "text-anchor": LABEL.anchor }, node));
+    const inputs = YS.map((y, i) => {
+      const g = svg("g", { class: "c-data" }, node);
+      const circle = svg("circle", { class: "node", cx: IN_X, cy: y, r: 26 }, g);
+      const value = svg("text", { x: IN_X, y: y + 5, "text-anchor": "middle" }, g);
+      svg("text", { class: "name", x: IN_X, y: y + 44, "text-anchor": "middle" }, g).textContent = `x${"₁₂₃"[i]} ${NAMES[i]}`;
+      return { circle, value };
+    });
+    function box(at, cls, symbol) {
+      const g = svg("g", { class: cls }, node);
+      const shape = svg("circle", { class: "node", cx: at.x, cy: at.y, r: 28 }, g);
+      const sym = svg("text", { class: "sym", x: at.x, y: at.y + 8, "text-anchor": "middle" }, g);
+      sym.textContent = symbol;
+      const value = svg("text", { class: "val", x: at.x, y: at.y + 52, "text-anchor": "middle" }, g);
+      return { g, shape, sym, value };
+    }
+    const sumBox = box(SUM, "c-neutral", "Σ"), biasBox = box(BIAS, "c-param", "+b"), actBox = box(ACT, "c-pred", ""), outBox = box(OUT, "c-pred", "");
+    const biasChip = svg("text", { class: "wlabel", x: BIAS.x, y: BIAS.y - 93, "text-anchor": "middle" }, node);
+    const mini = svg("polyline", { class: "mini" }, actBox.g);
+    const actName = svg("text", { class: "name", x: ACT.x, y: ACT.y - 38, "text-anchor": "middle" }, node);
+    svg("text", { class: "name", x: OUT.x, y: OUT.y - 38, "text-anchor": "middle" }, node).textContent = "output a";
+    const outValue = svg("text", { x: OUT.x, y: OUT.y + 5, "text-anchor": "middle" }, outBox.g);
+    const pulses = [0, 1, 2, 3, 4].map(() => svg("circle", { class: "pulse", r: 6, style: "display:none" }, node));
+
+    function render() {
+      const x = xs.map((s) => s.value), w = ws.map((s) => s.value), b = bias.value;
+      const parts = x.map((v, i) => v * w[i]), sum = parts.reduce((s, v) => s + v, 0), z = sum + b, a = ACTS[act].f(z);
+      edges.forEach((edge, i) => {
+        const size = Math.abs(parts[i]);
+        edge.setAttribute("stroke-width", fmt(1.5 + Math.min(14, 5 * size), 2));
+        edge.setAttribute("class", `edge${w[i] < 0 ? " neg" : ""}`);
+        edge.style.opacity = size < 0.005 ? 0.35 : 1;
+        wLabels[i].textContent = reveal >= 1 ? `×${fmt(w[i], 1)} = ${fmt(parts[i])}` : `×${fmt(w[i], 1)}`;
+        inputs[i].value.textContent = fmt(x[i]);
+      });
+      biasWire.setAttribute("stroke-width", fmt(1.5 + Math.min(14, 5 * Math.abs(b)), 2));
+      biasWire.setAttribute("class", `edge${b < 0 ? " neg" : ""}`);
+      biasChip.textContent = `b = ${fmt(b, 1)}`;
+      sumBox.value.textContent = reveal >= 1 ? fmt(sum) : "…";
+      biasBox.value.textContent = reveal >= 2 ? `z = ${fmt(z)}` : "…";
+      outValue.textContent = reveal >= 4 ? fmt(a) : "…";
+      sumBox.g.classList.toggle("dim", reveal < 1); biasBox.g.classList.toggle("dim", reveal < 2);
+      actBox.g.classList.toggle("dim", reveal < 3); outBox.g.classList.toggle("dim", reveal < 4);
+      const curve = [];
+      for (let t = -4; t <= 4.001; t += 0.25) {
+        const value = act === "relu" ? ACTS.relu.f(t) / 4 : ACTS[act].f(t);
+        curve.push(`${px(ACT.x + t * 4.5, 1)},${px(ACT.y + 14 - value * 28, 1)}`);
+      }
+      mini.setAttribute("points", curve.join(" "));
+      actName.textContent = PHONE ? act : `f = ${act}`;
+      w.forEach((v, i) => { setText(`nf-f-w${i + 1}`, signed(v)); setText(`nf-f-x${i + 1}`, fmt(x[i])); });
+      setText("nf-f-b", signed(b)); setText("nf-f-z", fmt(z)); setText("nf-f-z2", fmt(z));
+      setText("nf-f-name", ACTS[act].name); setText("nf-f-a", fmt(a));
+      const loud = parts.map(Math.abs).indexOf(Math.max(...parts.map(Math.abs)));
+      status.className = "status " + (z >= 0 ? "good" : "muted");
+      status.textContent = `${z >= 0 ? "z ≥ 0: the neuron fires. Page the on-call." : "z < 0: the neuron stays quiet. No page."} Loudest input right now: x${"₁₂₃"[loud]} (${NAMES[loud]}).`;
+      follow("nf", { x, w, b, name: ACTS[act].name, f: ACTS[act].f });
+    }
+    function stop() { token += 1; cancel(); pulses.forEach((p) => { p.style.display = "none"; }); [sumBox, biasBox, actBox, outBox].forEach((n) => n.shape.classList.remove("on")); }
+    const move = (pulse, from, to, t) => { pulse.style.display = ""; pulse.setAttribute("cx", from.x + (to.x - from.x) * t); pulse.setAttribute("cy", from.y + (to.y - from.y) * t); };
+    const FINAL = "Done. Change any slider: the whole pipeline recomputes at once.";
+    function play() {
+      stop();
+      const mine = token;
+      reveal = 0; render();
+      const steps = [
+        { ms: 600, text: "① Three inputs arrive." },
+        { ms: 1100, text: "② Each input is multiplied by its weight. Wire width = | w·x |.",
+          frame: (t) => YS.forEach((y, i) => move(pulses[i], { x: IN_X + 26, y }, { x: SUM.x - 30, y: SUM.y }, t)),
+          done: () => { reveal = 1; } },
+        { ms: 800, text: "③ Σ adds the three products.", start: () => sumBox.shape.classList.add("on") },
+        { ms: 800, text: "④ The bias is added. Result: the pre-activation z.",
+          frame: (t) => { move(pulses[3], { x: BIAS.x, y: BIAS.y - 83 }, { x: BIAS.x, y: BIAS.y - 28 }, t); move(pulses[4], { x: SUM.x + 30, y: SUM.y }, { x: BIAS.x - 28, y: BIAS.y }, t); },
+          done: () => { reveal = 2; biasBox.shape.classList.add("on"); } },
+        { ms: 800, text: "⑤ The activation function bends z.",
+          frame: (t) => move(pulses[4], { x: BIAS.x + 28, y: BIAS.y }, { x: ACT.x - 28, y: ACT.y }, t),
+          done: () => { reveal = 3; actBox.shape.classList.add("on"); } },
+        { ms: 700, text: "⑥ Out comes the activation a.",
+          frame: (t) => move(pulses[4], { x: ACT.x + 28, y: ACT.y }, { x: OUT.x - 28, y: OUT.y }, t),
+          done: () => { reveal = 4; outBox.shape.classList.add("on"); } },
+        { ms: 500 },
+      ];
+      let i = 0;
+      const next = () => {
+        if (mine !== token) return;
+        pulses.forEach((p) => { p.style.display = "none"; });
+        [sumBox, biasBox, actBox, outBox].forEach((n) => n.shape.classList.remove("on"));
+        render();
+        if (i >= steps.length) { caption.textContent = FINAL; return; }
+        const step = steps[i]; i += 1;
+        if (step.text) caption.textContent = step.text;
+        if (step.start) step.start();
+        cancel = AiLab.tween(step.ms, step.frame || (() => {}), () => { if (mine !== token) return; if (step.done) step.done(); next(); });
+      };
+      next();
+    }
+    const live = () => { if (reveal < 4) { stop(); reveal = 4; caption.textContent = FINAL; } render(); };
+    const xs = [0.8, 0.5, 1].map((value, i) => AiLab.slider($(`nf-x${i + 1}`), { symbol: `x${"₁₂₃"[i]}`, label: ["error rate", "latency", "deploy running"][i], kind: "data", min: 0, max: 1, step: 0.05, value, onInput: live }));
+    const ws = [3, 2, -2.5].map((value, i) => AiLab.slider($(`nf-w${i + 1}`), { symbol: `w${"₁₂₃"[i]}`, label: `weight of ${NAMES[i]}`, kind: "param", min: -4, max: 4, step: 0.1, value, format: (v) => fmt(v, 1), onInput: live }));
+    const bias = AiLab.slider($("nf-b"), { symbol: "b", label: "bias", kind: "param", min: -6, max: 4, step: 0.1, value: -1, format: (v) => fmt(v, 1), onInput: live });
+    $("nf-act").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-act]");
+      if (!button) return;
+      act = button.dataset.act; AiLab.pressOne($("nf-act"), "data-act", act); live();
+    });
+    $("nf-play").addEventListener("click", play);
+    $("nf-reset").addEventListener("click", () => {
+      stop(); [...xs, ...ws, bias].forEach((s) => s.reset());
+      act = "sigmoid"; AiLab.pressOne($("nf-act"), "data-act", act); reveal = 4; caption.textContent = FINAL; render();
+    });
+    caption.textContent = FINAL; render();
+    if (typeof IntersectionObserver !== "undefined") {
+      const seen = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) { seen.disconnect(); play(); } }, { threshold: 0.5 });
+      seen.observe(node);
+    }
+  }
+
+  /* ── The 2-D picture (Sections 3–5): heatmap of the output, the cut, the weight arrow ── */
+  function heatImage(win, f, cols = 56, rows = 50) {
+    const canvas = document.createElement("canvas");
+    canvas.width = cols; canvas.height = rows;
+    const ctx = canvas.getContext("2d"), image = ctx.createImageData(cols, rows);
+    const LOW = [12, 18, 28], HIGH = [38, 122, 62];
+    for (let row = 0; row < rows; row += 1) for (let col = 0; col < cols; col += 1) {
+      const x = win.xMin + (col + 0.5) / cols * (win.xMax - win.xMin), y = win.yMax - (row + 0.5) / rows * (win.yMax - win.yMin);
+      const t = clamp(f(x, y), 0, 1), k = (row * cols + col) * 4;
+      for (let ch = 0; ch < 3; ch += 1) image.data[k + ch] = LOW[ch] + (HIGH[ch] - LOW[ch]) * t;
+      image.data[k + 3] = 255;
+    }
+    ctx.putImageData(image, 0, 0);
+    return canvas.toDataURL();
+  }
+  function neuronPicture(svgNode, win, ticks, { arrow = true } = {}) {
+    const p = AiLab.plot(svgNode, { ...win, xTicks: ticks, yTicks: ticks, xLabel: "x₁", yLabel: "x₂", pad: { left: 46, right: 14, top: 14, bottom: 40 } });
+    const image = svg("image", { x: p.x(win.xMin), y: p.y(win.yMax), width: p.x(win.xMax) - p.x(win.xMin), height: p.y(win.yMin) - p.y(win.yMax), preserveAspectRatio: "none" }, p.layer);
+    const label = svg("text", { class: "side-label", "text-anchor": "middle" }, p.layer);
+    const span = Math.max(win.xMax - win.xMin, win.yMax - win.yMin) * 2;
+    const center = [(win.xMin + win.xMax) / 2, (win.yMin + win.yMax) / 2];
+    function makeLine(cls) {
+      const line = svg("line", { class: cls }, p.layer);
+      /* place it on w·x + b = 0, through the point of the line nearest to the picture's center */
+      return (w, b) => {
+        const size = w[0] * w[0] + w[1] * w[1];
+        if (size < 1e-8) { line.style.display = "none"; return null; }
+        line.style.display = "";
+        const off = (w[0] * center[0] + w[1] * center[1] + b) / size;
+        const foot = [center[0] - off * w[0], center[1] - off * w[1]], length = Math.sqrt(size), dir = [-w[1] / length, w[0] / length];
+        line.setAttribute("x1", p.x(foot[0] - span * dir[0])); line.setAttribute("y1", p.y(foot[1] - span * dir[1]));
+        line.setAttribute("x2", p.x(foot[0] + span * dir[0])); line.setAttribute("y2", p.y(foot[1] + span * dir[1]));
+        return foot;
+      };
+    }
+    const placeLine = makeLine("boundary");
+    const arrowNode = svg("path", { class: "w-arrow", "marker-end": "url(#arrowhead)" }, p.layer);
+    const front = svg("g", {}, p.layer);
+    const paint = (f) => image.setAttribute("href", heatImage(win, f));
+    function update(w, b) {
+      paint((x, y) => sigmoid(w[0] * x + w[1] * y + b));
+      const foot = placeLine(w, b), length = Math.hypot(w[0], w[1]);
+      const inside = foot && foot[0] > win.xMin && foot[0] < win.xMax && foot[1] > win.yMin && foot[1] < win.yMax;
+      const scale = (win.xMax - win.xMin) / 8;                 // arrow length in picture units per unit of |w|, capped
+      arrowNode.style.display = arrow && inside ? "" : "none";
+      if (arrow && inside) {
+        const shown = Math.min(length, 3) * scale;
+        arrowNode.setAttribute("d", `M${p.x(foot[0])},${p.y(foot[1])} L${p.x(foot[0] + w[0] / length * shown)},${p.y(foot[1] + w[1] / length * shown)}`);
+      }
+      label.style.display = length > 1e-4 ? "" : "none";
+      if (length > 1e-4) {
+        const base = inside ? foot : center, edge = (win.xMax - win.xMin) * 0.1;
+        const reach = (inside ? Math.min(length, 3) * scale : 0) + edge * 1.1;
+        label.setAttribute("x", p.x(clamp(base[0] + reach * w[0] / length, win.xMin + edge, win.xMax - edge)));
+        label.setAttribute("y", p.y(clamp(base[1] + reach * w[1] / length, win.yMin + edge / 2, win.yMax - edge / 2)));
+        label.textContent = "a > 0.5";
+      }
+    }
+    return { p, update, paint, makeLine, front, label, arrowNode };
+  }
+
+  /* ── 3. One cut ── */
+  {
+    const WIN = { xMin: -4, xMax: 4, yMin: -4, yMax: 4 };
+    const node = $("cut-svg"), picture = neuronPicture(node, WIN, [-4, -2, 0, 2, 4]), status = $("cut-status");
+    const probe = svg("circle", { class: "probe", r: 10 }, picture.front);
+    const START = [2, 1.5];
+    let at = [...START], dragging = false;
+    function render() {
+      const w = [w1.value, w2.value], b = bias.value, z = w[0] * at[0] + w[1] * at[1] + b, length = Math.hypot(w[0], w[1]);
+      picture.update(w, b);
+      probe.setAttribute("cx", picture.p.x(at[0])); probe.setAttribute("cy", picture.p.y(at[1]));
+      setText("cut-f-w1", signed(w[0], 2)); setText("cut-f-w2", signed(w[1], 2)); setText("cut-f-b", signed(b, 2));
+      setText("cut-f-x1", signed(at[0])); setText("cut-f-x2", signed(at[1]));
+      setText("cut-f-z", fmt(z)); setText("cut-f-a", fmt(sigmoid(z)));
+      status.textContent = length < 1e-4 ? `w = [0, 0]: no cut at all. Every input gives the same a = σ(b) = ${fmt(sigmoid(b))}.`
+        : `The cut is ${fmt(Math.abs(b) / length)} away from the origin (| b | / | w |). Sharpness | w | = ${fmt(length)}.`;
+      follow("cut", { x: [...at], w, b });
+    }
+    const w1 = AiLab.slider($("cut-w1"), { symbol: "w₁", label: "weight of x₁", kind: "param", min: -3, max: 3, step: 0.05, value: 1, onInput: render });
+    const w2 = AiLab.slider($("cut-w2"), { symbol: "w₂", label: "weight of x₂", kind: "param", min: -3, max: 3, step: 0.05, value: 0.5, onInput: render });
+    const bias = AiLab.slider($("cut-b"), { symbol: "b", label: "bias", kind: "param", min: -6, max: 6, step: 0.05, value: -1, onInput: render });
+    function scale(factor) {
+      w1.set(clamp(w1.value * factor, -3, 3)); w2.set(clamp(w2.value * factor, -3, 3)); bias.set(clamp(bias.value * factor, -6, 6)); render();
+    }
+    $("cut-x2").addEventListener("click", () => { if (Math.max(Math.abs(w1.value), Math.abs(w2.value)) * 2 <= 3 && Math.abs(bias.value) * 2 <= 6) scale(2); else status.textContent = "Sliders are at their limit. The edge is already sharp."; });
+    $("cut-half").addEventListener("click", () => scale(0.5));
+    $("cut-flip").addEventListener("click", () => scale(-1));
+    $("cut-reset").addEventListener("click", () => { w1.reset(); w2.reset(); bias.reset(); at = [...START]; render(); });
+    probe.addEventListener("pointerdown", (event) => {
+      dragging = true;
+      try { probe.setPointerCapture(event.pointerId); } catch (error) { /* synthetic events have no capture */ }
+      event.preventDefault();
+    });
+    node.addEventListener("pointermove", (event) => {
+      if (!dragging) return;
+      at = AiLab.pointerToData(node, picture.p, event).map((v) => Math.round(v * 10) / 10); render();
+    });
+    ["pointerup", "pointercancel"].forEach((name) => node.addEventListener(name, () => { dragging = false; }));
+    render();
+  }
+
+  /* ── Gates: shared by Sections 4 and 5 ── */
+  const CORNERS = [[0, 0], [0, 1], [1, 0], [1, 1]];
+  const GATE_WIN = { xMin: -0.6, xMax: 1.6, yMin: -0.6, yMax: 1.6 };
+  const GATES = {
+    AND: { want: [0, 0, 0, 1], w: [10, 10], b: -15, soft: [1, 1, -1.5] },
+    OR: { want: [0, 1, 1, 1], w: [10, 10], b: -5, soft: [1, 1, -0.5] },
+    NAND: { want: [1, 1, 1, 0], w: [-10, -10], b: 15, soft: [-1, -1, 1.5] },
+    NOT: { want: [1, 1, 0, 0], w: [-10, 0], b: 5, soft: [-1, 0, 0.5] },
+    XOR: { want: [0, 1, 1, 0] },
+  };
+  const says = (w, b, corner) => (w[0] * corner[0] + w[1] * corner[1] + b >= 0 ? 1 : 0);
+  const score = (w, b, want) => CORNERS.filter((corner, i) => says(w, b, corner) === want[i]).length;
+  function gatePicture(svgNode) {
+    const picture = neuronPicture(svgNode, GATE_WIN, [0, 1]);
+    const rings = CORNERS.map((c) => svg("circle", { class: "pt-wrong", cx: picture.p.x(c[0]), cy: picture.p.y(c[1]), r: 19 }, picture.front));
+    const dots = CORNERS.map((c) => svg("circle", { cx: picture.p.x(c[0]), cy: picture.p.y(c[1]), r: 11 }, picture.front));
+    CORNERS.forEach((c) => { svg("text", { class: "pt-name", x: picture.p.x(c[0]), y: picture.p.y(c[1]) + 36, "text-anchor": "middle" }, picture.front).textContent = `(${c[0]}, ${c[1]})`; });
+    picture.mark = (want, wrong) => CORNERS.forEach((c, i) => {
+      dots[i].setAttribute("class", want[i] ? "pt-yes" : "pt-no");
+      rings[i].style.display = wrong[i] ? "" : "none";
+    });
+    return picture;
+  }
+  function truthTable(want, rows) {
+    return `<tr><th>x₁</th><th>x₂</th><th>target</th><th class="s-neutral">z</th><th class="s-pred">a</th><th>call</th></tr>` + CORNERS.map((c, i) =>
+      `<tr><td class="s-data">${c[0]}</td><td class="s-data">${c[1]}</td><td class="s-data">${want[i]}</td><td class="s-neutral">${rows[i].z}</td>
+       <td class="s-pred">${rows[i].a}</td><td class="${rows[i].call === want[i] ? "ok" : "no"}">${rows[i].call} ${rows[i].call === want[i] ? "✓" : "✗"}</td></tr>`).join("");
+  }
+
+  /* ── 4. AND / OR / NAND / NOT ── */
+  {
+    const picture = gatePicture($("gate-svg")), status = $("gate-status");
+    let gate = "AND", cancel = () => {};
+    function render() {
+      const w = [w1.value, w2.value], b = bias.value, want = GATES[gate].want;
+      picture.update(w, b);
+      const rows = CORNERS.map((c) => { const z = w[0] * c[0] + w[1] * c[1] + b; return { z: fmt(z, 1), a: fmt(sigmoid(z)), call: z >= 0 ? 1 : 0 }; });
+      picture.mark(want, rows.map((row, i) => row.call !== want[i]));
+      $("gate-table").innerHTML = truthTable(want, rows);
+      const right = score(w, b, want), name = gate === "NOT" ? "NOT x₁" : gate;
+      const mushy = right === 4 && CORNERS.some((c) => Math.abs(w[0] * c[0] + w[1] * c[1] + b) < 2);
+      status.className = "status " + (right === 4 ? "good" : "bad");
+      status.textContent = right < 4 ? `${right} of 4 correct. Not ${name} yet.`
+        : mushy ? `4 of 4: this neuron is ${name}. But z is small, so the outputs are far from 0 and 1. Scale the knobs up.`
+        : `4 of 4: this neuron is a crisp ${name} gate.`;
+    }
+    const w1 = AiLab.slider($("gate-w1"), { symbol: "w₁", label: "weight of x₁", kind: "param", min: -20, max: 20, step: 0.5, value: 1, format: (v) => fmt(v, 1), onInput: () => { cancel(); render(); } });
+    const w2 = AiLab.slider($("gate-w2"), { symbol: "w₂", label: "weight of x₂", kind: "param", min: -20, max: 20, step: 0.5, value: 1, format: (v) => fmt(v, 1), onInput: () => { cancel(); render(); } });
+    const bias = AiLab.slider($("gate-b"), { symbol: "b", label: "bias", kind: "param", min: -30, max: 30, step: 0.5, value: 0, format: (v) => fmt(v, 1), onInput: () => { cancel(); render(); } });
+    function glide(target) {
+      cancel();
+      const from = [w1.value, w2.value, bias.value];
+      cancel = AiLab.tween(700, (t) => {
+        const now = from.map((v, i) => v + (target[i] - v) * t);
+        w1.set(now[0]); w2.set(now[1]); bias.set(now[2]); render();
+      }, () => { w1.set(target[0]); w2.set(target[1]); bias.set(target[2]); render(); }, { ease: AiLab.smoothstep });
+    }
+    $("gate-pick").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-gate]");
+      if (!button) return;
+      cancel(); gate = button.dataset.gate; AiLab.pressOne($("gate-pick"), "data-gate", gate); render();
+    });
+    $("gate-solve").addEventListener("click", () => glide([...GATES[gate].w, GATES[gate].b]));
+    $("gate-soft").addEventListener("click", () => glide(GATES[gate].soft));
+    $("gate-reset").addEventListener("click", () => { cancel(); w1.reset(); w2.reset(); bias.reset(); gate = "AND"; AiLab.pressOne($("gate-pick"), "data-gate", gate); render(); });
+    render();
+  }
+
+  /* ── 5. XOR: no line works ── */
+  {
+    const picture = gatePicture($("xor-svg")), status = $("xor-status"), want = GATES.XOR.want, TOTAL = 600, BATCH = 20;
+    let random = AiLab.rng(31), tried = 0, best = 0, hist = [0, 0, 0, 0, 0];
+    function render(note = "") {
+      const w = [w1.value, w2.value], b = bias.value, right = score(w, b, want);
+      picture.update(w, b);
+      picture.mark(want, CORNERS.map((c, i) => says(w, b, c) !== want[i]));
+      best = Math.max(best, right);
+      setText("xor-now", `${right} of 4`); setText("xor-tried", tried); setText("xor-best", `${best} of 4`);
+      hist.forEach((count, i) => setText(`xor-h${i}`, count));
+      const missed = CORNERS.filter((c, i) => says(w, b, c) !== want[i]).map((c) => `(${c[0]}, ${c[1]})`).join(" and ");
+      status.className = "status " + (right === 3 ? "slow" : "bad");
+      status.textContent = note || (right === 3 ? `3 of 4. That is the ceiling. ${missed} is on the wrong side, and fixing it breaks another corner.`
+        : `${right} of 4. Wrong side: ${missed}.`);
+    }
+    const manual = () => { run.stop(); render(); };
+    const w1 = AiLab.slider($("xor-w1"), { symbol: "w₁", label: "weight of x₁", kind: "param", min: -20, max: 20, step: 0.5, value: 10, format: (v) => fmt(v, 1), onInput: manual });
+    const w2 = AiLab.slider($("xor-w2"), { symbol: "w₂", label: "weight of x₂", kind: "param", min: -20, max: 20, step: 0.5, value: 10, format: (v) => fmt(v, 1), onInput: manual });
+    const bias = AiLab.slider($("xor-b"), { symbol: "b", label: "bias", kind: "param", min: -30, max: 30, step: 0.5, value: -5, format: (v) => fmt(v, 1), onInput: manual });
+    const half = (v) => Math.round(v * 2) / 2;
+    const run = AiLab.player($("xor-run"), "🎲 Try 600 random lines", () => {
+      if (tried >= TOTAL) { tried = 0; hist = [0, 0, 0, 0, 0]; }
+      let shown = null;
+      for (let i = 0; i < BATCH; i += 1) {
+        const w = [half(random() * 40 - 20), half(random() * 40 - 20)], b = half(random() * 60 - 30), right = score(w, b, want);
+        hist[right] += 1; tried += 1;
+        if (!shown || right > shown.right) shown = { w, b, right };
+      }
+      w1.set(shown.w[0]); w2.set(shown.w[1]); bias.set(shown.b);
+      const done = tried >= TOTAL;
+      render(done ? `${TOTAL} random lines. ${hist[4]} of them got 4 of 4. ${hist[3]} got 3. No amount of training fixes this: the model is too simple.` : "");
+      return !done;
+    }, 90);
+    $("xor-run").addEventListener("click", () => (run.running ? run.stop() : run.start()));
+    $("xor-reset").addEventListener("click", () => {
+      run.stop(); random = AiLab.rng(31); tried = 0; best = 0; hist = [0, 0, 0, 0, 0];
+      w1.reset(); w2.reset(); bias.reset(); render();
+    });
+    render();
+  }
+
+  /* ── 5b. Two cuts solve XOR ── */
+  {
+    const picture = gatePicture($("two-svg")), want = GATES.XOR.want;
+    const or = GATES.OR, nand = GATES.NAND, and = GATES.AND;
+    const hidden = (x, y) => [sigmoid(or.w[0] * x + or.w[1] * y + or.b), sigmoid(nand.w[0] * x + nand.w[1] * y + nand.b)];
+    const out = (x, y) => { const h = hidden(x, y); return sigmoid(and.w[0] * h[0] + and.w[1] * h[1] + and.b); };
+    picture.update(or.w, or.b);                       // draws cut 1 (the OR neuron) …
+    picture.makeLine("boundary second")(nand.w, nand.b);   // … cut 2 (the NAND neuron) …
+    picture.paint(out);                               // … and the heatmap of the 3-neuron network
+    picture.label.style.display = "none"; picture.arrowNode.style.display = "none";
+    picture.mark(want, CORNERS.map((c, i) => (out(c[0], c[1]) >= 0.5 ? 1 : 0) !== want[i]));
+    $("two-table").innerHTML = `<tr><th>x₁</th><th>x₂</th><th>OR</th><th>NAND</th><th class="s-pred">AND of both</th><th>XOR</th></tr>` + CORNERS.map((c, i) => {
+      const h = hidden(c[0], c[1]), a = out(c[0], c[1]);
+      return `<tr><td class="s-data">${c[0]}</td><td class="s-data">${c[1]}</td><td>${fmt(h[0], 0)}</td><td>${fmt(h[1], 0)}</td>
+        <td class="s-pred">${fmt(a)}</td><td class="${(a >= 0.5 ? 1 : 0) === want[i] ? "ok" : "no"}">${want[i]} ✓</td></tr>`;
+    }).join("");
+  }
+
+  /* ── 6. Dot product + bias ── */
+  {
+    const LIM = 5, grid = AiLab.vecGrid($("dot-svg"), { xMin: -LIM, xMax: LIM, yMin: -LIM, yMax: LIM, unit: 44 });
+    const status = $("dot-status");
+    const cut = svg("line", { class: "boundary" }, grid.layer), drop = svg("line", { class: "drop" }, grid.layer);
+    const wArrow = grid.arrow("c-param"), xArrow = grid.arrow("c-data");
+    /* the part of the line w·x + b = 0 that is inside the grid, or nothing */
+    function clipLine(w, b) {
+      const size = w[0] * w[0] + w[1] * w[1];
+      if (size < 1e-8) return false;
+      const foot = [-b * w[0] / size, -b * w[1] / size], dir = [-w[1], w[0]];
+      let low = -1e9, high = 1e9;
+      for (let k = 0; k < 2; k += 1) {
+        if (Math.abs(dir[k]) < 1e-9) { if (Math.abs(foot[k]) > LIM) return false; continue; }
+        const t1 = (-LIM - foot[k]) / dir[k], t2 = (LIM - foot[k]) / dir[k];
+        low = Math.max(low, Math.min(t1, t2)); high = Math.min(high, Math.max(t1, t2));
+      }
+      if (low >= high) return false;
+      return [[foot[0] + low * dir[0], foot[1] + low * dir[1]], [foot[0] + high * dir[0], foot[1] + high * dir[1]]];
+    }
+    function render() {
+      const w = [wHandle.x, wHandle.y], x = [xHandle.x, xHandle.y], b = bias.value;
+      const dot = w[0] * x[0] + w[1] * x[1], z = dot + b, length = Math.hypot(w[0], w[1]);
+      wArrow.set(0, 0, w[0], w[1], "w"); xArrow.set(0, 0, x[0], x[1], "x");
+      const ends = clipLine(w, b);
+      cut.style.display = ends ? "" : "none";
+      if (ends) { cut.setAttribute("x1", grid.X(ends[0][0])); cut.setAttribute("y1", grid.Y(ends[0][1])); cut.setAttribute("x2", grid.X(ends[1][0])); cut.setAttribute("y2", grid.Y(ends[1][1])); }
+      const hasCut = length > 1e-6;
+      drop.style.display = hasCut ? "" : "none";
+      if (hasCut) {
+        const foot = [x[0] - z * w[0] / (length * length), x[1] - z * w[1] / (length * length)];
+        drop.setAttribute("x1", grid.X(x[0])); drop.setAttribute("y1", grid.Y(x[1])); drop.setAttribute("x2", grid.X(foot[0])); drop.setAttribute("y2", grid.Y(foot[1]));
+      }
+      setText("dot-f-w1", signed(w[0])); setText("dot-f-w2", signed(w[1])); setText("dot-f-x1", signed(x[0])); setText("dot-f-x2", signed(x[1]));
+      setText("dot-f-d", fmt(dot)); setText("dot-f-d2", fmt(dot)); setText("dot-f-b", signed(b)); setText("dot-f-z", fmt(z)); setText("dot-f-a", fmt(sigmoid(z)));
+      setText("dot-len", fmt(length)); setText("dot-dist", hasCut ? fmt(z / length) : "no cut (w = 0)");
+      status.className = "status " + (z > 0 ? "good" : "muted");
+      status.textContent = !hasCut ? "w = [0, 0]: the neuron ignores its input." : Math.abs(z) < 1e-9 ? "x is exactly on the cut: z = 0, a = 0.5."
+        : z > 0 ? "x is on the side w points to: z > 0, the neuron fires." : "x is behind the cut: z < 0, the neuron stays quiet.";
+      follow("dot", { w, x, b });
+    }
+    const wHandle = grid.handle({ x: 2, y: 1, cls: "c-param", snap: 0.5, label: "the weight vector w", onMove: render });
+    const xHandle = grid.handle({ x: 1, y: 3, cls: "c-data", snap: 0.5, label: "the input vector x", onMove: render });
+    const bias = AiLab.slider($("dot-b"), { symbol: "b", label: "bias", kind: "param", min: -8, max: 8, step: 0.5, value: -2, format: (v) => fmt(v, 1), onInput: render });
+    $("dot-reset").addEventListener("click", () => { wHandle.set(2, 1); xHandle.set(1, 3); bias.reset(); render(); });
+    wHandle.set(2, 1); xHandle.set(1, 3); render();
+  }
+
+  /* ── Formula explainers ("👁 See it" under a formula). Data only: the spec format is in the assets/lab.js header.
+   *    They read the widgets' live numbers from LIVE (filled by follow() in each render function above). ── */
+  {
+    const SYM = {
+      z: `<span class="s-neutral">z</span>`, a: `<span class="s-pred">a</span>`, f: `<span class="s-pred">f</span>`, b: `<span class="s-param">b</span>`,
+      w: `<span class="s-param"><b>w</b></span>`, x: `<span class="s-data"><b>x</b></span>`,
+      wi: (i) => `<span class="s-param">w${"₁₂₃"[i - 1]}</span>`, xi: (i) => `<span class="s-data">x${"₁₂₃"[i - 1]}</span>`,
+    };
+    SYM.sum3 = `${SYM.wi(1)}${SYM.xi(1)} + ${SYM.wi(2)}${SYM.xi(2)} + ${SYM.wi(3)}${SYM.xi(3)}`;
+    SYM.sum2 = `${SYM.wi(1)}${SYM.xi(1)} + ${SYM.wi(2)}${SYM.xi(2)}`;
+    SYM.dot = `${SYM.w} · ${SYM.x}`;
+    const DICT = {   // symbol dictionary entries shared by several explainers
+      b: { symbol: SYM.b, name: "bias", say: "b", key: "b", means: "One fixed number, added at the end. The neuron's default mood.",
+        example: "The alert threshold, moved to the other side: fire when the weighted sum is above −b." },
+      z: { symbol: SYM.z, name: "pre-activation", say: "z", key: "z", means: "The raw score, before it is bent. Any number.",
+        example: `The <code>score</code> of an alert rule. The logit of <a href="../02-classic-ml/02-04-logistic-regression.html">02-04</a>.` },
+      f: { symbol: SYM.f, name: "activation function", say: "f of …", key: "f", means: "One small, fixed function that bends z into the output.",
+        example: "The last stage of a pipe: <code>score | f</code>. Like a clamp or a threshold." },
+      a: { symbol: SYM.a, name: "activation", say: "a", key: "a", means: "The neuron's output. With a sigmoid: 0 to 1, “how strongly it fires”.", example: "The value the rule reports: 0.92 = “page”." },
+    };
+    const AGAIN = {
+      act: { href: "03-02-activation-functions.html", label: "03-02 · Activation functions", note: "all about f: sigmoid, tanh, ReLU, GELU, and why a network needs one." },
+      layers: { href: "03-03-layers-and-forward-pass.html", label: "03-03 · Layers and the forward pass", note: "many neurons side by side: every row of W is one of these." },
+      backprop: { href: "03-04-backpropagation.html", label: "03-04 · Backpropagation", note: "how training finds every w and b." },
+    };
+
+    /* 1. The neuron in two lines. The sliders and the activation of the signal-flow widget. */
+    EX.nf = AiLab.explain($("neuron-formula"), {
+      says: `Weigh every input. Add them up. Add the bias. <b>Then bend the sum with one small function.</b> That is a whole neuron.`,
+      readAloud: [
+        [{ say: "z", key: "z" }, "equals", { say: "w one x one, plus w two x two, plus w three x three", key: "sum" }, "plus", { say: "b", key: "b" }],
+        [{ say: "a", key: "a" }, "equals", { say: "f of", key: "f" }, { say: "z", key: "z" }],
+      ],
+      symbols: [
+        { symbol: SYM.xi(1), name: "input 1", say: "x one", key: "x", means: "A number coming in. Here: error rate, latency, “a deploy is running”.", example: "One metric on a dashboard, scaled to 0..1." },
+        { symbol: SYM.wi(1), name: "weight 1", say: "w one", key: "w", means: "How much input 1 counts, and in which direction. Minus = it votes “no”.", example: "The coefficient of a metric in an alert rule." },
+        { symbol: "₁ ₂ ₃", name: "index", say: "one, two, three", means: "Which input. Weight 1 belongs to input 1.", example: "An array index: <code>w[0]</code> goes with <code>x[0]</code>." },
+        DICT.b, DICT.z, DICT.f, DICT.a,
+      ],
+      symbolsRule: `<b>The rule:</b> two symbols written side by side are multiplied. ${SYM.wi(1)}${SYM.xi(1)} means ${SYM.wi(1)} × ${SYM.xi(1)}.`,
+      parts: [
+        { key: "sum", symbol: SYM.sum3, fig: "prod sum", means: "The votes: each input times its weight, all added up.", depends: "the inputs right now, and the weights" },
+        { key: "x", symbol: `${SYM.xi(1)} ${SYM.xi(2)} ${SYM.xi(3)}`, fig: "a", means: "What comes in. It changes with every request.", depends: "the outside world" },
+        { key: "w", symbol: `${SYM.wi(1)} ${SYM.wi(2)} ${SYM.wi(3)}`, fig: "b", means: "The knobs. Fixed while the neuron runs.", depends: "training (here: your sliders)" },
+        { key: "b", fig: "bias", means: "Shifts the whole score up or down.", depends: "training. Not the inputs" },
+        { key: "z", fig: "sum bias", means: "The score before bending.", depends: "everything to its right" },
+        { key: "f", fig: "post", means: "Bends the score: sigmoid, step or ReLU.", depends: "your choice, made before training" },
+        { key: "a", fig: "result", means: "What the neuron sends on.", depends: "z, and nothing else" },
+      ],
+      buildSteps: [
+        { math: `<span class="s-pred">ŷ</span> = <span class="s-param">w</span>·<span class="s-data">x</span> + ${SYM.b}`,
+          caption: `<a href="../00-big-picture/00-02-how-a-machine-learns.html">00-02</a>: one input, one weight, one bias. A line.` },
+        { math: `${SYM.sum3}`, caption: `Three inputs: each gets its own weight. Multiply pair by pair, add up. That is the dot product of <a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>.`, step: 2, key: "sum" },
+        { math: `${SYM.z} = ${SYM.sum3} + ${SYM.b}`, caption: "Add the bias. Give the result a name: z.", step: 3, key: "z" },
+        { math: `<span class="s-pred">p</span> = σ( ${SYM.z} )`, caption: `<a href="../02-classic-ml/02-04-logistic-regression.html">02-04</a>: logistic regression squashes z into 0..1 with the sigmoid σ.`, step: 4 },
+        { math: `${SYM.a} = ${SYM.f}( ${SYM.z} )`, caption: "Allow other bending functions than σ. Call the function f and the output a. Done: a neuron.", step: 4, key: "f" },
+      ],
+      figure: { kind: "dotSum", label: "One neuron: inputs times weights, added up, plus the bias, then the activation",
+        data: () => ({ a: LIVE.nf.x, b: LIVE.nf.w, bias: LIVE.nf.b, label: `f = ${LIVE.nf.name}`, out: "a" }),
+        aLabel: "x", bLabel: "w", aKind: "data", bKind: "param", names: ["errors", "latency", "deploy"], resultKind: "pred", biasLabel: "b",
+        post: { get label() { return LIVE.nf.name; }, fn: (z) => LIVE.nf.f(z) } },
+      steps: [
+        { stage: "pairs", title: "Each input meets its weight",
+          html: `From the sliders above. errors: ${SYM.xi(1)} = {a1}, weight {b1|1}. latency: ${SYM.xi(2)} = {a2}, weight {b2|1}. deploy: ${SYM.xi(3)} = {a3}, weight {b3|1}.` },
+        { stage: "multiply", title: "× : three votes",
+          html: `{a1} × {b1|1} = {p1}. &nbsp;{a2} × {b2|1} = {p2}. &nbsp;{a3} × {b3|1} = {p3}. A bar that points down votes “no”. Loudest right now: input {big} ({big.val}).` },
+        { stage: "sum", title: "+ : add the votes", html: `Votes for: {pos}. Votes against: {neg}. Together: <b>{sum}</b>.` },
+        { stage: "bias", title: `+ ${SYM.b}: the raw score ${SYM.z}`,
+          html: `{sum} plus the bias {bias|1} gives <b class="s-neutral">z = {total}</b>. The same z as in the widget above. Above 0 = “fire”.` },
+        { stage: "post", title: `${SYM.f}: bend it`,
+          html: `The activation picked above ({row}) turns z = {total} into <b class="s-pred">a = {result}</b>. That is the number in the output circle above.` },
+      ],
+      whatIf: [
+        { label: "The deploy ends (x₃ = 0)", set: { zeroA: 2 }, step: 4,
+          html: `The “no” vote goes silent: {a3} × {b3|1} = {p3}. Sum {sum.before} → {sum}. Output {result.before} → <b class="s-pred">{result}</b>. A weight only counts while its input is not 0.` },
+        { label: "Bias −5", set: { bias: -5 }, step: 4,
+          html: `Same inputs, same weights: the sum is still {sum}. But z = {sum} − 5 = {total}. Output {result.before} → <b class="s-pred">{result}</b>. A lower bias = a higher bar before it fires.` },
+        { label: "All weights × 2", set: { scaleB: 2 }, step: 4,
+          html: `Every vote doubles: sum {sum.before} → {sum}. The bias does not: it stays {bias|1}. z = {total}, output {result.before} → <b class="s-pred">{result}</b>. Bigger weights = stronger opinions.` },
+        { label: "All inputs 0", set: { a: [0, 0, 0] }, step: 4,
+          html: `Nothing comes in. Every vote is 0, so the sum is {sum}. z is just the bias: {total}. Output <b class="s-pred">{result}</b>: the neuron's default mood.` },
+      ],
+      whatIfReset: "Back to the sliders",
+      why: [
+        `<b>Why multiply?</b> A weight is a volume knob for one input: loud, quiet, or reversed (minus).`,
+        `<b>Why a bias?</b> Without it, all-zero inputs always give z = 0. The bias sets where “fire” starts.`,
+        `<b>Why f?</b> Without it a neuron is only a weighted sum. Stacked sums collapse into one sum (<a href="03-02-activation-functions.html">03-02</a>). f is what lets a network bend.`,
+      ],
+      again: [AGAIN.act, AGAIN.layers, AGAIN.backprop],
+    });
+
+    /* 2. The cut: where z = 0. The probe point and the knobs of the "one cut" widget. */
+    const onCut = (row) => {   // slide the point straight onto the line w·x + b = 0
+      const size = row.b[0] * row.b[0] + row.b[1] * row.b[1], z = row.a[0] * row.b[0] + row.a[1] * row.b[1] + row.bias;
+      return size < 1e-9 ? {} : { a: row.a.map((v, i) => v - z * row.b[i] / size) };
+    };
+    EX.cut = AiLab.explain($("cut-formula"), {
+      says: `The output flips from “no” to “yes” where z = 0. <b>All inputs with z = 0 sit on one straight line: the cut.</b>`,
+      readAloud: [{ say: "w one x one plus w two x two", key: "sum" }, "plus", { say: "b", key: "b" }, { say: "equals zero", key: "zero" }],
+      symbols: [
+        { symbol: `${SYM.xi(1)} ${SYM.xi(2)}`, name: "the two inputs", say: "x one, x two", key: "x", means: "One point on the map. Free: any point may try.", example: "A (cpu, memory) pair on a scatter plot." },
+        { symbol: `${SYM.wi(1)} ${SYM.wi(2)}`, name: "the two weights", say: "w one, w two", key: "w", means: "Fixed numbers while you look for the line.", example: "Two coefficients in a config file." },
+        DICT.b,
+        { symbol: "= 0", name: "the condition", say: "equals zero", key: "zero", means: "Not a result. A test: keep only the points where the left side is 0.", example: "<code>WHERE w1*x1 + w2*x2 + b = 0</code>" },
+      ],
+      symbolsRule: `<b>The rule:</b> an equation with free x's describes a shape: all points that pass the test. A weighted sum of two inputs “= 0” is always a straight line.`,
+      parts: [
+        { key: "sum", symbol: SYM.sum2, fig: "prod sum", means: "The votes of the two inputs for this one point.", depends: "the point and the weights" },
+        { key: "x", symbol: `${SYM.xi(1)} ${SYM.xi(2)}`, fig: "a", means: "The point you test.", depends: "where you drag the blue dot" },
+        { key: "w", symbol: `${SYM.wi(1)} ${SYM.wi(2)}`, fig: "b", means: "They turn the cut.", depends: "training (here: your sliders)" },
+        { key: "b", fig: "bias", means: "It slides the cut, without turning it.", depends: "training" },
+        { key: "zero", fig: "result", means: "On the cut the score is 0 and the output is exactly 0.5.", depends: "nothing. Always 0" },
+      ],
+      buildSteps: [
+        { math: `${SYM.z} = ${SYM.sum2} + ${SYM.b}`, caption: "Section 1 with two inputs: the raw score of the point (x₁, x₂).", step: 3 },
+        { math: `${SYM.a} = σ( ${SYM.z} )`, caption: `The sigmoid of <a href="../02-classic-ml/02-04-logistic-regression.html">02-04</a> turns the score into 0..1.`, step: 4 },
+        { math: `σ( 0 ) = 0.5`, caption: "The sigmoid is exactly 0.5 at z = 0. Negative z: below 0.5. Positive z: above." },
+        { math: `${SYM.a} = 0.5 &nbsp;⟺&nbsp; ${SYM.z} = 0`, caption: "So the border between “no” and “yes” is where the score is 0." },
+        { math: `${SYM.sum2} + ${SYM.b} = 0`, caption: "Write z out. This is the cut.", key: "zero" },
+        { math: `${SYM.xi(2)} = −<span class="frac"><span>${SYM.wi(1)}</span><span>${SYM.wi(2)}</span></span> ${SYM.xi(1)} − <span class="frac"><span>${SYM.b}</span><span>${SYM.wi(2)}</span></span>`,
+          caption: `Solve for x₂ (when w₂ is not 0). It is “slope · x + intercept”: the straight line of <a href="../00-big-picture/00-02-how-a-machine-learns.html">00-02</a>. The weights set the slope, the bias the offset.` },
+      ],
+      figure: { kind: "dotSum", label: "Is this point on the cut? Inputs times weights, plus the bias, compared with zero",
+        data: () => ({ a: LIVE.cut.x, b: LIVE.cut.w, bias: LIVE.cut.b }),
+        aLabel: "x", bLabel: "w", aKind: "data", bKind: "param", names: ["input 1", "input 2"], resultLabel: "a", resultKind: "pred", biasLabel: "b",
+        post: { label: "σ", fn: (z) => sigmoid(z) } },
+      steps: [
+        { stage: "pairs", title: "One point, two weights",
+          html: `The blue dot of the widget below: (${SYM.xi(1)}, ${SYM.xi(2)}) = ({a1}, {a2}). The weights: {b1} and {b2}. Is this point on the cut?` },
+        { stage: "multiply", title: "× : its two votes", html: `{a1} × {b1|s} = {p1}. &nbsp;{a2} × {b2|s} = {p2}.` },
+        { stage: "sum", title: "+ : add them", html: `Together: <b>{sum}</b>.` },
+        { stage: "bias", title: `+ ${SYM.b}: is it 0?`,
+          html: `{sum} plus the bias {bias} gives <b class="s-neutral">z = {total}</b>. On the cut this is exactly 0. Above 0: the green side. Below 0: the dark side. A bigger size = farther from the cut.` },
+        { stage: "post", title: "σ: the color of the map here", html: `σ( {total} ) = <b class="s-pred">{result}</b>. On the cut it is exactly 0.50. Drag the blue dot below: this picture follows.` },
+      ],
+      whatIf: [
+        { label: "Put the point on the cut", set: { fn: onCut }, step: 4,
+          html: `The point slid straight to the line: ({a1}, {a2}). Now z = <b class="s-neutral">{total}</b> and a = <b class="s-pred">{result}</b>. Every point of the cut gives exactly this.` },
+        { label: "× 2 all knobs", set: { fn: (row) => ({ b: row.b.map((v) => 2 * v), bias: 2 * row.bias }) }, step: 4,
+          html: `z doubled: now {total}. Its sign is the same, so the point is on the same side. The line did not move: 2·z = 0 exactly where z = 0. Only the edge got sharper: a {result.before} → <b class="s-pred">{result}</b>.` },
+        { label: "± Flip all signs", set: { fn: (row) => ({ b: row.b.map((v) => -v), bias: -row.bias }) }, step: 4,
+          html: `z changed its sign: now {total}. Same line, but the two sides swapped: a {result.before} → <b class="s-pred">{result}</b>.` },
+        { label: "No bias (b = 0)", set: { bias: 0 }, step: 4,
+          html: `z is now only the two votes: {total}. The point (0, 0) always gives z = 0, so the cut must pass through the origin. The bias is what lets it slide away.` },
+      ],
+      whatIfReset: "Back to the widget's point",
+      why: [
+        `<b>Why always straight?</b> z is a weighted sum. No x², no x₁·x₂. Equal steps in x change z by equal amounts, so nothing can curve.`,
+        `<b>Why test z = 0, not a = 0.5?</b> Same border, cheaper test: look at the sign of z and skip the sigmoid.`,
+        `<b>Why it matters:</b> one neuron = one cut. What a straight line cannot split, one neuron cannot learn (XOR, Section 5).`,
+      ],
+      again: [
+        { href: "03-02-activation-functions.html", label: "03-02 · Activation functions", note: "each ReLU neuron folds space along exactly this line." },
+        { href: "03-03-layers-and-forward-pass.html", label: "03-03 · Layers and the forward pass", note: "two cuts, combined by a third neuron, solve XOR." },
+        { href: "../06-using-llms/06-01-text-classification.html", label: "06-01 · Text classification", note: "a classifier on top of an LLM is one such cut per class, in a space with hundreds of dimensions." },
+      ],
+    });
+
+    /* 3. The neuron as a dot product. The two arrows and the bias of the grid widget.
+     *    Page-local figure: the shared "arrows" kind (op "dot"), plus three tokens it does not have: z = w·x + b, a = σ(z) (and both .before). */
+    AiLab.explain.figures.neuronArrows = function neuronArrows(stageEl, figureSpec, ui) {
+      const figure = AiLab.explain.figures.arrows(stageEl, figureSpec, ui);
+      const values = () => {
+        const v = figure.values();
+        for (const tag of ["", ".before"]) {
+          v[`z${tag}`] = v[`dot${tag}`] + v[`c${tag}`];
+          v[`out${tag}`] = sigmoid(v[`z${tag}`]);
+          v["#digits"][`z${tag}`] = 2; v["#digits"][`out${tag}`] = 2;
+        }
+        return v;
+      };
+      const results = () => {
+        const v = values(), changed = figure.results().some((r) => r.before !== undefined);   // a "what if" is active
+        return [["w · x", "dot", "neutral"], ["z", "z", "neutral"], ["a", "out", "pred"]].map(([label, token, kind]) =>
+          ({ label, kind, digits: 2, value: v[token], before: changed ? v[`${token}.before`] : undefined }));
+      };
+      return { ...figure, values, results };
+    };
+    EX.dot = AiLab.explain($("dot-formula"), {
+      says: `Measure how far the input ${SYM.x} reaches along the weight arrow ${SYM.w}. Add the bias. Bend. <b>A neuron is a detector for one direction.</b>`,
+      readAloud: [{ say: "a", key: "a" }, "equals", { say: "f of", key: "f" }, { say: "w dot x", key: "dot" }, "plus", { say: "b", key: "b" }],
+      symbols: [
+        { symbol: SYM.w, name: "the weight vector", say: "w", key: "w", means: "All the weights in one list: [w₁, w₂]. Drawn as an arrow.", example: `An array of coefficients. Vectors: <a href="../01-math-toolkit/01-01-vectors.html">01-01</a>.` },
+        { symbol: SYM.x, name: "the input vector", say: "x", key: "x", means: "All the inputs in one list: [x₁, x₂]. Another arrow.", example: "One row of metrics." },
+        { symbol: "·", name: "dot product", say: "dot", key: "dot", means: "Multiply pair by pair, add up. Two lists in, one number out.",
+          example: `<code>sum(w[i] * x[i])</code>. See <a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>.` },
+        DICT.b, DICT.f, DICT.a,
+      ],
+      symbolsRule: `<b>The rule:</b> a bold letter is a vector (a list). A plain letter is one number. A dot between two vectors always gives one number.`,
+      parts: [
+        { key: "dot", fig: "shadow area", means: "How much of x lies along w, times the length of w.", depends: "both arrows: their lengths and the angle between them" },
+        { key: "w", fig: "b", means: "The direction the neuron looks for. Its length = how sharp.", depends: "training (here: drag its tip)" },
+        { key: "x", fig: "a", means: "The input, as an arrow.", depends: "the outside world" },
+        { key: "b", fig: "", means: "One number, added after the dot product. It moves the cut away from the origin.", depends: "training" },
+        { key: "f", fig: "", means: "The bend at the end. In the widget below: the sigmoid σ.", depends: "your choice" },
+        { key: "a", fig: "", means: "The output: near 1 when x points far enough along w.", depends: "w · x + b, and nothing else" },
+      ],
+      buildSteps: [
+        { math: `${SYM.z} = ${SYM.sum2} + ${SYM.b}`, caption: "Section 3: the raw score for two inputs." },
+        { math: `${SYM.sum2} = ${SYM.dot}`, caption: `“Multiply pair by pair, add up” has a name: the dot product (<a href="../01-math-toolkit/01-02-dot-product.html">01-02</a>).`, key: "dot" },
+        { math: `${SYM.dot} = | ${SYM.w} | × ( shadow of ${SYM.x} on ${SYM.w} )`, caption: `Also 01-02: a dot product measures how far one arrow reaches along the other.`, step: 3, key: "dot" },
+        { math: `${SYM.z} = ${SYM.dot} + ${SYM.b}`, caption: "The same score, in vector form. It works for 2 inputs or 768.", step: 4 },
+        { math: `${SYM.a} = ${SYM.f}( ${SYM.dot} + ${SYM.b} )`, caption: `Bend it. With f = σ this is exactly logistic regression (<a href="../02-classic-ml/02-04-logistic-regression.html">02-04</a>).`, step: 4, key: "f" },
+      ],
+      figure: { kind: "neuronArrows", op: "dot", label: "The input arrow dropped onto the weight arrow: its shadow times the length of w is the dot product",
+        data: () => ({ a: LIVE.dot.x, b: LIVE.dot.w, c: LIVE.dot.b }), aLabel: "x", bLabel: "w", aKind: "data", bKind: "param", resultKind: "neutral",
+        grid: { xMin: -5, xMax: 5, yMin: -5, yMax: 5, unit: 40 }, slotNames: ["x₁", "x₂"], results: [{ token: "dot", label: "w · x" }] },
+      steps: [
+        { stage: "vectors", title: "Two arrows", html: `From the grid below: ${SYM.w} = [ {b1}, {b2} ] and ${SYM.x} = [ {a1}, {a2} ]. Drag a tip below and this picture follows.` },
+        { stage: "angle", title: "The angle between them", html: `{deg}°. Under 90°: x points roughly the way w points. Over 90°: it points away.` },
+        { stage: "shadow", title: `The shadow of ${SYM.x} on ${SYM.w}`, html: `Drop x straight onto the line of w. Its shadow is <b>{shadow}</b> long. That is how far x reaches in the direction of w. Minus = behind.` },
+        { stage: "times", title: `${SYM.dot}: shadow × length`,
+          html: `Shadow × length of w: {shadow} × {lb} = <b>{dot}</b>. Pair by pair gives the same: {b1} × {a1|s} + {b2|s} × {a2|s} = {dot}.` },
+        { stage: "times", title: `+ ${SYM.b}, then ${SYM.f}`,
+          html: `z = {dot} plus the bias {c} = <b class="s-neutral">{z}</b>. Then a = σ( {z} ) = <b class="s-pred">{out}</b>. The same numbers as the three lines below.` },
+      ],
+      whatIf: [
+        { label: "Turn w to 90° from x", set: { angle: 90 }, step: 4,
+          html: `No shadow: w · x = <b>{dot}</b>. z is only the bias, {z}, and a = <b class="s-pred">{out}</b>. The neuron is blind to anything at a right angle to w.` },
+        { label: "Make w twice as long", set: { scaleB: 2 }, step: 4,
+          html: `Same direction, same shadow. But w · x doubled: {dot.before} → <b>{dot}</b>. So z = {z} and a {out.before} → <b class="s-pred">{out}</b>. A longer w = stronger opinions. The bias stayed {c}, so the cut moved: it sits where w · x = −b. Double b too and it stays.` },
+        { label: "Point x the other way", set: { scaleA: -1 }, step: 4,
+          html: `The shadow falls behind the origin: {shadow}. w · x = <b>{dot}</b>, z = {z}, a {out.before} → <b class="s-pred">{out}</b>.` },
+        { label: "No bias (b = 0)", set: { c: 0 }, step: 4,
+          html: `z = w · x = <b class="s-neutral">{z}</b>, a = <b class="s-pred">{out}</b>. Now z is 0 exactly when x is at 90° to w: the cut passes through the origin.` },
+      ],
+      whatIfReset: "Back to the grid's arrows",
+      why: [
+        `<b>Why a dot product?</b> It is one number for “how much of x lies along w”. Same direction: big z. Opposite: negative z.`,
+        `<b>Why write it this way?</b> The same line works for 2 inputs or 768. And a whole layer becomes one matrix multiply (<a href="03-03-layers-and-forward-pass.html">03-03</a>).`,
+        `<b>Why not stop at z?</b> Without f the neuron is only a ruler along w. f turns the measurement into a decision.`,
+      ],
+      again: [
+        AGAIN.layers,
+        { href: "../04-tokens-and-embeddings/04-02-word-embeddings.html", label: "04-02 · Word embeddings", note: "a dot product of two word vectors = how alike the words are." },
+        { href: "../05-transformers/05-01-attention.html", label: "05-01 · Attention", note: "every attention score starts as a dot product." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

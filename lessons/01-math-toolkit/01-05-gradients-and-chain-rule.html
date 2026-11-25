@@ -1,0 +1,1279 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>01-05 · Gradients and the chain rule</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+    /* Contour maps */
+    .map-svg { cursor: crosshair; user-select: none; }
+    .map-handle { cursor: grab; touch-action: none; }
+    @media (max-width: 640px) { .g-node .name { font-size: 15px; } }
+    .grad-arrow { stroke: var(--grad); stroke-width: 3.5; fill: none; stroke-linecap: round; }
+    .down-arrow { stroke: var(--pred); stroke-width: 2.5; fill: none; stroke-dasharray: 6 5; }
+    .comp-line { stroke: var(--grad); stroke-width: 1.5; stroke-dasharray: 2 4; opacity: .9; }
+    .slice-line { stroke: var(--param); stroke-width: 2; stroke-dasharray: 7 5; }
+    .gd-path { stroke: var(--param); stroke-width: 2; fill: none; stroke-linejoin: round; opacity: .9; }
+
+    /* 3-D bowl */
+    .bowl-grid { fill: none; stroke: var(--neutral); stroke-width: 1; opacity: .45; }
+    .bowl-ring { fill: none; stroke: var(--loss); stroke-width: 1.8; opacity: .9; }
+    .bowl-axis { font: 700 14px var(--sans); fill: var(--text); }
+
+    /* Chain rule */
+    .chain .box { min-width: 70px; }
+    .chain .val { font: 700 18px var(--mono); color: var(--c, var(--text)); display: block; }
+    .nudges { display: grid; grid-template-columns: 3.2em 1fr 5.5em; gap: 4px 10px; align-items: center;
+      font: 14px var(--mono); margin: 10px 0; }
+    .nudges .bar { height: 14px; border-radius: 7px; background: var(--grad); min-width: 3px; transition: width .25s; }
+    .nudges .mult { grid-column: 1 / -1; color: var(--text-dim); font-size: 13px; padding-left: 3.6em; }
+    .nudges .mult b { color: var(--grad); }
+    .nudges .num { text-align: right; color: var(--grad); font-weight: 700; }
+    .fan { font: 13.5px var(--mono); line-height: 1.9; }
+
+    /* Computation graph */
+    .graph-scroll { overflow-x: auto; }
+    .graph-scroll svg { min-width: 680px; }
+    .g-node rect { fill: color-mix(in srgb, var(--c) 12%, var(--bg-sunken)); stroke: var(--c); stroke-width: 2; transition: all .25s; }
+    .g-node.on rect { stroke-width: 4; fill: color-mix(in srgb, var(--c) 28%, var(--bg-sunken)); }
+    .g-node .name { fill: var(--text); font: 700 14px var(--sans); }
+    .g-node .fwd { fill: var(--pred); font: 700 15px var(--mono); }
+    .g-node .bwd { fill: var(--grad); font: 700 13px var(--mono); }
+    .g-edge { stroke: var(--line); stroke-width: 2.5; fill: none; }
+    .g-local { fill: var(--grad); font: 700 12.5px var(--mono); display: none; }
+    .g-local.on { display: inline; }
+    .g-dot { stroke: #0d1117; stroke-width: 1.5; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="01-01-vectors.html">01-01 Vectors</a>
+  <a href="01-02-dot-product.html">01-02 Dot product</a>
+  <a href="01-03-matrices.html">01-03 Matrices</a>
+  <a href="01-04-derivatives.html">01-04 Derivatives</a>
+  <a href="01-05-gradients-and-chain-rule.html">01-05 Gradients</a>
+  <a href="01-06-probability-softmax-cross-entropy.html">01-06 Probability</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 01 · Lesson 05 · ~40 min</span>
+  <h1>Gradients and the chain rule</h1>
+  <p class="lede">Last lesson: one knob, one slope. Real models have many knobs and many stacked steps.
+    Two tools handle that. The <b>gradient</b> = one slope per knob. The <b>chain rule</b> = slopes multiply through steps.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data / input</span>
+    <span class="chip c-param">parameters (knobs)</span>
+    <span class="chip c-pred">prediction / output</span>
+    <span class="chip c-loss">error / loss</span>
+    <span class="chip c-grad">gradient / update</span>
+    <span class="chip c-neutral">helpers: nudge Δx, middle values u, v</span>
+  </div>
+
+  <!-- ─────────────────────────────── 1. Landscape -->
+  <h2>1. Two knobs make a landscape</h2>
+  <p>Same 12 houses as lesson 00-02. Model: <span class="mexpr"><span class="s-pred">ŷ</span> = <span class="s-param">w</span>·<span class="s-data">x</span> + <span class="s-param">b</span></span>.
+    The <span class="s-loss">loss</span> now depends on <b>two</b> knobs at once:</p>
+  <div class="formula">
+    <span class="s-loss">L</span>(<span class="s-param">w</span>, <span class="s-param">b</span>) =
+    <span class="frac s-neutral"><span>1</span><span><i>n</i></span></span>
+    <span class="big s-neutral">Σ</span>
+    ( <span class="s-param">w</span>·<span class="s-data">x<sub>i</sub></span> + <span class="s-param">b</span> − <span class="s-data">y<sub>i</sub></span> )<sup class="s-loss">2</sup>
+  </div>
+  <p>One knob gave a curve. Two knobs give a <b>surface</b>: for every pair (<span class="s-param">w</span>, <span class="s-param">b</span>) there is a height <span class="s-loss">L</span>. It is a bowl.</p>
+
+  <div class="card">
+    <div class="stage">
+      <svg id="bowl-svg" viewBox="0 0 640 420" role="img" aria-label="3-D loss surface that tilts into a top-down contour map"></svg>
+      <p class="stage-caption"><span class="s-neutral">gray mesh</span> = the surface ·
+        <span class="s-loss">red rings</span> = points of equal loss (contour lines) ·
+        <span class="s-pred">★</span> = lowest loss</p>
+    </div>
+    <div class="controls"><div id="bowl-tilt"></div></div>
+    <div class="btn-row">
+      <button class="primary" id="bowl-fly">▶ Fly to the top view</button>
+      <button id="bowl-reset">↺ Reset</button>
+    </div>
+  </div>
+  <div class="callout why">
+    <strong>Why look from above?</strong>
+    A 3-D picture is hard to read and impossible with 3+ knobs. From above the bowl becomes a <b>contour map</b>,
+    like a hiking map. Each <span class="s-loss">ring</span> = one loss value. Rings close together = steep. We use this map for the rest of the lesson.
+  </div>
+
+  <h3>Every point on the map is one model</h3>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg class="map-svg" id="read-map" viewBox="0 0 560 506" role="img" aria-label="Contour map of the loss; drag the point"></svg></div>
+      <div>
+        <div class="stage"><svg id="read-fit" viewBox="0 0 560 380" role="img" aria-label="The line this point stands for"></svg></div>
+        <div class="readout">
+          <span><span class="s-param">w</span> = <b class="s-param" id="read-w"></b></span>
+          <span><span class="s-param">b</span> = <b class="s-param" id="read-b"></b></span>
+          <span>loss <b class="s-loss" id="read-loss"></b></span>
+        </div>
+        <div class="btn-row"><button id="read-reset">↺ Reset</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Read the map</strong>
+    <ol>
+      <li>Drag the <span class="s-param">orange point</span> (or click the map). The <span class="s-pred">line</span> on the right changes.</li>
+      <li>Move to the <span class="s-pred">★</span>. The red bars shrink. That is the best line.</li>
+      <li>The bowl is a long, tilted valley: many (w, b) pairs along it are "almost as good". A steeper line can start lower.</li>
+    </ol>
+  </div>
+
+  <!-- ─────────────────────────────── 2. Partial derivatives -->
+  <h2>2. Partial derivative: one knob at a time</h2>
+  <p>On a hill, "the slope" depends on which way you face. So pick a direction.
+    <b>Freeze one knob, move the other.</b> That cuts a slice through the bowl. The slice is a 1-D curve, and you already know its slope from lesson 01-04.</p>
+
+  <div class="formula" id="partial-formula">
+    <span class="eq"><span class="frac s-grad" data-sym="dw"><span>∂<span class="s-loss">L</span></span><span>∂<span class="s-param">w</span></span></span>
+    = <span class="s-grad" id="slice-dw-live" data-sym="dw"></span></span>
+    <span class="eq"><span class="frac s-grad" data-sym="db"><span>∂<span class="s-loss">L</span></span><span>∂<span class="s-param">b</span></span></span>
+    = <span class="s-grad" id="slice-db-live" data-sym="db"></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-grad">∂</dt><dd>"curly d". Same idea as <i>d</i> in dL/dw, but says: <b>there are other knobs, and they are frozen</b>.</dd>
+    <dt class="s-grad">∂L/∂w</dt><dd><b>partial derivative</b> for w. Nudge <span class="s-param">w</span> a bit, keep <span class="s-param">b</span> fixed: how much does <span class="s-loss">L</span> change?</dd>
+    <dt class="s-grad">∂L/∂b</dt><dd>the same question for <span class="s-param">b</span>, with <span class="s-param">w</span> frozen.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="btn-row">
+      <span class="muted small">Slice direction:</span>
+      <button id="slice-mode-w" aria-pressed="true">along w (b frozen)</button>
+      <button id="slice-mode-b" aria-pressed="false">along b (w frozen)</button>
+      <button id="slice-reset">↺ Reset</button>
+    </div>
+    <div class="two-col">
+      <div class="stage"><svg class="map-svg" id="slice-map" viewBox="0 0 560 506" role="img" aria-label="Contour map with a slice line"></svg>
+        <p class="stage-caption"><span class="s-param">- - -</span> the slice (the knife cut)</p></div>
+      <div>
+        <div class="stage"><svg id="slice-curve" viewBox="0 0 560 380" role="img" aria-label="Loss along the slice with its tangent"></svg>
+          <p class="stage-caption"><span class="s-loss">▬</span> loss along the cut · <span class="s-grad">▬</span> tangent = the partial derivative</p></div>
+        <div id="slice-w"></div>
+        <div id="slice-b" style="margin-top:8px"></div>
+        <p class="status muted" id="slice-text"></p>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Slice the bowl</strong>
+    <ol>
+      <li>Slide <span class="s-param">w</span>. The ball rolls along the <span class="s-loss">red curve</span>. The <span class="s-grad">tangent</span> tilts.</li>
+      <li>Now slide <span class="s-param">b</span>. The whole curve changes: a new cut at a new place.</li>
+      <li>Switch to "along b". Same point, different direction, <b>different slope</b>.</li>
+    </ol>
+  </div>
+
+  <div class="callout math">
+    <strong>The two formulas (same ones as lesson 00-02)</strong>
+    <div class="formula sm">
+      <span class="eq"><span class="frac s-grad"><span>∂<span class="s-loss">L</span></span><span>∂<span class="s-param">w</span></span></span> =
+      <span class="frac s-neutral"><span>2</span><span><i>n</i></span></span><span class="big s-neutral">Σ</span>
+      ( <span class="s-pred">ŷ<sub>i</sub></span> − <span class="s-data">y<sub>i</sub></span> ) · <span class="s-data">x<sub>i</sub></span></span>
+      <span class="eq"><span class="frac s-grad"><span>∂<span class="s-loss">L</span></span><span>∂<span class="s-param">b</span></span></span> =
+      <span class="frac s-neutral"><span>2</span><span><i>n</i></span></span><span class="big s-neutral">Σ</span>
+      ( <span class="s-pred">ŷ<sub>i</sub></span> − <span class="s-data">y<sub>i</sub></span> )</span>
+    </div>
+    <p class="muted small">How to get them: treat the frozen knob as a plain number, then use the power rule from 01-04.
+      The extra <span class="s-data">x<sub>i</sub></span>: in 01-04 you got it by expanding. Section 5 shows the shortcut that scales: the chain rule.</p>
+  </div>
+
+  <!-- ─────────────────────────────── 3. Gradient -->
+  <h2>3. The gradient: all the slopes in one vector</h2>
+  <p>Put the partial derivatives in a list. That list is a <b>vector</b> (lesson 01-01). It is called the <span class="s-grad">gradient</span>.</p>
+  <div class="formula" id="grad-formula">
+    <span class="eq"><span data-sym="grad"><span class="s-grad">∇</span><span class="s-loss">L</span></span> =
+    <span data-sym="list">[ <span class="frac s-grad" data-sym="dw"><span>∂<span class="s-loss">L</span></span><span>∂<span class="s-param">w</span></span></span> ,
+      <span class="frac s-grad" data-sym="db"><span>∂<span class="s-loss">L</span></span><span>∂<span class="s-param">b</span></span></span> ]</span></span>
+    <span class="live">= [ <span class="s-grad" id="grad-dw"></span> , <span class="s-grad" id="grad-db"></span> ]</span>
+  </div>
+  <dl class="legend">
+    <dt class="s-grad">∇</dt><dd>"nabla" or "grad". Means: <b>collect the partial derivatives for every knob</b>.</dd>
+    <dt class="s-grad">∇L</dt><dd>a vector with one number per knob. 2 knobs → 2 numbers. An LLM → billions of numbers.</dd>
+    <dt>direction</dt><dd>the arrow points <b>straight uphill</b>: the direction where the loss grows fastest.</dd>
+    <dt>length</dt><dd><b>how steep</b> it is here. Flat ground → length 0.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg class="map-svg" id="grad-map" viewBox="0 0 560 506" role="img" aria-label="Contour map with a draggable point and its gradient arrow"></svg>
+        <p class="stage-caption"><span class="s-grad">→</span> gradient (uphill) ·
+          <span class="s-pred">⇢</span> minus gradient (downhill) ·
+          <span class="s-grad">┄</span> its two parts. Arrows drawn at 12% size.</p></div>
+      <div>
+        <div class="readout">
+          <span><span class="s-param">w</span> = <b class="s-param" id="grad-w"></b></span>
+          <span><span class="s-param">b</span> = <b class="s-param" id="grad-b"></b></span>
+        </div>
+        <div class="readout"><span>loss <b class="s-loss" id="grad-loss"></b></span></div>
+        <div class="readout"><span>steepness ‖∇L‖ = <b class="s-grad" id="grad-len"></b></span></div>
+        <div class="meter" title="steepness"><i id="grad-meter" style="background-color:var(--grad)"></i></div>
+        <p class="status muted" id="grad-text"></p>
+        <div class="btn-row">
+          <button id="grad-tour">▶ Tour around a ring</button>
+          <button id="grad-reset">↺ Reset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Chase the arrow</strong>
+    <ol>
+      <li>Drag the point. The <span class="s-grad">arrow</span> always crosses the rings at a right angle. That is "straight uphill".</li>
+      <li>Press <b>Tour</b>. The arrow keeps pointing away from the valley.</li>
+      <li>Drag onto the <span class="s-pred">★</span>. The arrow vanishes. Slope 0 in every direction = the bottom.</li>
+    </ol>
+  </div>
+  <div class="callout why">
+    <strong>Why a vector and not one number?</strong>
+    Each knob needs its own instruction: "turn w down a lot, turn b down a little".
+    Think of a metrics dashboard with one "sensitivity" gauge per config value. The gradient is that whole dashboard in one array.
+  </div>
+
+  <!-- ─────────────────────────────── 4. Gradient descent -->
+  <h2>4. Gradient descent: walk against the arrow</h2>
+  <p>The gradient points uphill. We want less loss. So step the <b>opposite</b> way. Same rule as 00-02, now for all knobs at once:</p>
+  <div class="formula" id="gd-formula">
+    <span data-sym="new">[ <span class="s-param">w</span>, <span class="s-param">b</span> ]</span> <span data-sym="assign">←</span>
+    <span data-sym="old">[ <span class="s-param">w</span>, <span class="s-param">b</span> ]</span> <span data-sym="minus">−</span> <span class="s-grad" data-sym="eta">η</span> · <span data-sym="grad"><span class="s-grad">∇</span><span class="s-loss">L</span></span>
+  </div>
+  <div class="formula sm">
+    <span class="live"><span class="eq">[ <span class="s-param" id="gd-w0"></span>, <span class="s-param" id="gd-b0"></span> ]</span>
+      <span class="eq cont">− <span class="s-grad" id="gd-lr"></span> · [ <span class="s-grad" id="gd-dw"></span>, <span class="s-grad" id="gd-db"></span> ]</span>
+      <span class="eq cont">= [ <span class="s-param" id="gd-w1"></span>, <span class="s-param" id="gd-b1"></span> ]</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-grad">η</dt><dd>learning rate. Scales the arrow into a step. You choose it.</dd>
+    <dt>−</dt><dd>go against the arrow = downhill.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg class="map-svg" id="gd-map" viewBox="0 0 560 506" role="img" aria-label="Gradient descent path on the contour map"></svg>
+        <p class="stage-caption">Click the map to choose a new start. <span class="s-param">●─●</span> the path of the knobs.</p></div>
+      <div>
+        <div class="stage"><svg id="gd-fit" viewBox="0 0 560 380" role="img" aria-label="The line at the current step"></svg></div>
+        <div class="readout">
+          <span>step <b id="gd-step">0</b></span>
+          <span>loss <b class="s-loss" id="gd-loss"></b></span>
+        </div>
+        <div id="gd-rate"></div>
+        <div class="btn-row">
+          <span class="muted small">Presets:</span>
+          <button data-lr="0.02">too small 0.02</button>
+          <button data-lr="0.1">safe 0.10</button>
+          <button data-lr="0.36">zig-zag 0.36</button>
+          <button data-lr="0.42">too big 0.42</button>
+        </div>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="gd-run">▶ Walk downhill</button>
+      <button id="gd-one">Step ×1</button>
+      <button id="gd-reset">↺ Reset</button>
+    </div>
+    <p class="status" id="gd-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>Watch the path</strong>
+    <ol>
+      <li><b>safe 0.10</b>: a fast drop into the valley, then a slow crawl along it. Steep across, almost flat along. 108 steps.</li>
+      <li><b>zig-zag 0.36</b>: it bounces from wall to wall across the valley, but gets there in 32 steps.</li>
+      <li><b>too big 0.42</b>: every bounce lands higher. The loss explodes. In real training you see <code>loss: nan</code>.</li>
+    </ol>
+  </div>
+  <p>In a long, narrow valley the fastest <span class="s-grad">η</span> sits just under the divergence edge (here ≈ 0.40). That is why momentum and Adam exist (later).</p>
+  <p class="muted small">The slow crawl in a narrow valley is a real problem in training. Fixes (momentum, Adam, scaling inputs) come in lesson 02-03 and Module 03.</p>
+
+  <!-- ─────────────────────────────── 5. Chain rule -->
+  <h2>5. The chain rule: slopes multiply through a pipeline</h2>
+  <p>A model is a pipeline of small steps. Output of one is input of the next: <span class="mexpr"><span class="s-pred">y</span> = f( g( <span class="s-data">x</span> ) )</span>.
+    Question: if I nudge <span class="s-data">x</span>, how much does <span class="s-pred">y</span> move?</p>
+  <div class="formula" id="chain-formula">
+    <span class="eq"><span class="frac s-grad" data-sym="total"><span>d<span class="s-pred">y</span></span><span>d<span class="s-data">x</span></span></span> =
+    <span class="frac s-grad" data-sym="outer"><span>d<span class="s-pred">y</span></span><span>d<span class="s-neutral">u</span></span></span> ·
+    <span class="frac s-grad" data-sym="inner"><span>d<span class="s-neutral">u</span></span><span>d<span class="s-data">x</span></span></span></span>
+    <span class="eq s-neutral" style="font-size:.7em">same thing, other notation:</span>
+    <span class="eq"><span data-sym="outer"><span class="s-grad">f′</span>( g(<span class="s-data">x</span>) )</span> · <span data-sym="inner"><span class="s-grad">g′</span>(<span class="s-data">x</span>)</span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">u</dt><dd>the value in the middle: <span class="mexpr">u = g(<span class="s-data">x</span>)</span>. Output of the inner step.</dd>
+    <dt class="s-grad">du/dx</dt><dd>slope of the <b>inner</b> step: 1 unit of x becomes this many units of u.</dd>
+    <dt class="s-grad">dy/du</dt><dd>slope of the <b>outer</b> step, measured <b>at the current u</b>.</dd>
+    <dt>·</dt><dd><b>multiply</b>. Each stage scales the nudge it receives. More stages → more factors.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="flow chain">
+      <div class="box c-data"><b>x</b><span class="val" id="ch-x"></span></div>
+      <span class="arrow">→</span>
+      <div class="box machine"><b>g: u = 3·x</b><small>local slope <span class="s-grad">× 3</span></small></div>
+      <span class="arrow">→</span>
+      <div class="box c-neutral"><b>u</b><span class="val" id="ch-u"></span></div>
+      <span class="arrow">→</span>
+      <div class="box machine"><b>f: v = u²</b><small>local slope <span class="s-grad">× 2u = <span id="ch-fs"></span></span></small></div>
+      <span class="arrow">→</span>
+      <div class="box c-neutral"><b>v</b><span class="val" id="ch-v"></span></div>
+      <span class="arrow">→</span>
+      <div class="box machine"><b>h: y = v / 2</b><small>local slope <span class="s-grad">× 0.5</span></small></div>
+      <span class="arrow">→</span>
+      <div class="box c-pred"><b>y</b><span class="val" id="ch-y"></span></div>
+    </div>
+    <div class="controls"><div id="ch-xs"></div><div id="ch-dx"></div></div>
+    <div data-anim id="ch-anim" style="--stagger:.55s">
+      <div class="nudges">
+        <span class="a" style="--i:0">Δx</span><div class="a" style="--i:0"><div class="bar" id="ch-bar0"></div></div><span class="num a" style="--i:0" id="ch-n0"></span>
+        <span class="mult a" style="--i:1">stage g multiplies by <b>3</b></span>
+        <span class="a" style="--i:2">Δu</span><div class="a" style="--i:2"><div class="bar" id="ch-bar1"></div></div><span class="num a" style="--i:2" id="ch-n1"></span>
+        <span class="mult a" style="--i:3">stage f multiplies by <b>2u = <span id="ch-fs2"></span></b></span>
+        <span class="a" style="--i:4">Δv</span><div class="a" style="--i:4"><div class="bar" id="ch-bar2"></div></div><span class="num a" style="--i:4" id="ch-n2"></span>
+        <span class="mult a" style="--i:5">stage h multiplies by <b>0.5</b></span>
+        <span class="a" style="--i:6">Δy</span><div class="a" style="--i:6"><div class="bar" id="ch-bar3"></div></div><span class="num a" style="--i:6" id="ch-n3"></span>
+      </div>
+      <div class="btn-row">
+        <button class="primary" data-replay>▶ Send the nudge again</button>
+        <button id="ch-reset">↺ Reset</button>
+      </div>
+    </div>
+    <div class="formula sm">
+      <span class="eq"><span class="frac s-grad"><span>d<span class="s-pred">y</span></span><span>d<span class="s-data">x</span></span></span>
+</span>
+      <span class="live">= <span class="s-grad">3</span> × <span class="s-grad" id="ch-m2"></span> × <span class="s-grad">0.5</span> = <b class="s-grad" id="ch-total"></b></span>
+    </div>
+    <p class="status muted" id="ch-text"></p>
+  </div>
+  <div class="tryit">
+    <strong>Follow one nudge</strong>
+    <ol>
+      <li>The bars are the real measured changes. Each stage multiplies the bar it gets.</li>
+      <li>Move <span class="s-data">x</span>. The middle stage's factor <span class="s-grad">2u</span> changes: the slope of u² depends on where you stand.</li>
+      <li>Make <span class="s-neutral">Δx</span> big. Measured and chain-rule numbers drift apart. Make it tiny: they agree. A derivative is about a <b>tiny</b> nudge.</li>
+    </ol>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h4>DevOps twin: fan-out through services</h4>
+      <p class="fan">
+        client <span class="s-grad">×3</span>→ gateway <span class="s-grad">×4</span>→ service <span class="s-grad">×2</span>→ database</p>
+      <p>1 request → 3 service calls → each does 4 lookups → each lookup is 2 queries.
+        <b>+1 request/s at the client = +3·4·2 = +24 queries/s at the DB.</b> You multiplied the local factors. That is the chain rule.</p>
+    </div>
+    <div class="card">
+      <h4>And backwards: blame</h4>
+      <p>The DB is overloaded. Who caused it? Walk the call chain <b>backwards</b>, multiplying the same factors, like reading a distributed trace from the failing span up to the caller.</p>
+      <p>Training does exactly this: the loss is at the end, the knobs are at the start.</p>
+    </div>
+  </div>
+
+  <!-- ─────────────────────────────── 6. Computation graph -->
+  <h2>6. Computation graph: values go right, gradients come back left</h2>
+  <p>Take <b>one</b> house: <span class="s-data">x</span> = 1.5, <span class="s-data">y</span> = 3.5. Break the loss into tiny steps. Each box is one step.</p>
+
+  <div class="card">
+    <div class="stage graph-scroll">
+      <svg id="graph-svg" viewBox="0 0 810 310" role="img" aria-label="Computation graph for the loss of one house"></svg>
+    </div>
+    <p class="stage-caption"><span class="s-pred">green numbers</span> = forward values ·
+      <span class="s-grad">purple numbers</span> = gradients (how much L changes per unit of this box) ·
+      <span class="s-grad">× labels</span> = local slope of one step</p>
+    <div class="controls"><div id="graph-w"></div><div id="graph-b"></div></div>
+    <div class="btn-row">
+      <button class="primary" id="graph-fwd">▶ Forward pass</button>
+      <button class="primary" id="graph-bwd">◀ Backward pass</button>
+      <button id="graph-step">Update knobs (η = 0.1)</button>
+      <button id="graph-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="graph-status"></p>
+  </div>
+
+  <div class="tryit">
+    <strong>Run it both ways</strong>
+    <ol>
+      <li><b>Forward pass</b>: numbers flow left → right. You get the <span class="s-loss">loss</span>.</li>
+      <li><b>Backward pass</b>: start with 1 at <span class="s-loss">L</span>. At every step multiply by the local slope. You arrive at <span class="s-grad">∂L/∂w</span> and <span class="s-grad">∂L/∂b</span>.</li>
+      <li><b>Update knobs</b>, then run forward again. The loss is smaller. That is one full training step.</li>
+    </ol>
+  </div>
+
+  <div class="callout math">
+    <strong>The backward pass, written out</strong>
+    <div class="formula sm">
+      <span class="eq"><span class="frac s-grad"><span>∂<span class="s-loss">L</span></span><span>∂<span class="s-param">w</span></span></span> =
+      <span class="s-grad">2e</span> · <span class="s-grad">1</span> · <span class="s-grad">1</span> · <span class="s-data">x</span></span>
+      <span class="eq cont">= 2 ( <span class="s-pred">ŷ</span> − <span class="s-data">y</span> ) · <span class="s-data">x</span></span>
+      <span class="eq"><span class="frac s-grad"><span>∂<span class="s-loss">L</span></span><span>∂<span class="s-param">b</span></span></span> =
+      <span class="s-grad">2e</span> · <span class="s-grad">1</span> · <span class="s-grad">1</span></span>
+      <span class="eq cont">= 2 ( <span class="s-pred">ŷ</span> − <span class="s-data">y</span> )</span>
+    </div>
+    <dl class="legend">
+      <dt class="s-grad">2e</dt><dd>step <span class="mexpr">L = e²</span>. Power rule: slope is 2e.</dd>
+      <dt class="s-grad">1</dt><dd>steps <span class="mexpr">e = ŷ − y</span> and <span class="mexpr">ŷ = p + b</span>. Adding passes a nudge through unchanged.</dd>
+      <dt class="s-data">x</dt><dd>step <span class="mexpr">p = w·x</span>. Nudge w by 1 → p moves by x. <b>This is the extra x in ∂L/∂w.</b></dd>
+    </dl>
+    <p class="muted small">Average this over all 12 houses and you get the two formulas from section 2. Nothing new was needed.</p>
+  </div>
+
+  <div class="callout why">
+    <strong>This is backpropagation</strong>
+    Forward pass to get the loss. Backward pass, multiplying local slopes, to get every knob's gradient. One backward sweep gives <b>all</b> gradients, and intermediate results are reused (like the shared 2e above).
+    A neural network is just a much longer graph. PyTorch builds this graph for you and runs the backward pass when you call <code>loss.backward()</code>. Full story in <b>Module 03</b>.
+  </div>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li>Loss with 2 knobs = a <span class="s-loss">bowl</span>. From above: a contour map. Each point is one model.</li>
+      <li><span class="s-grad">Partial derivative ∂L/∂w</span> = slope along w while every other knob is frozen.</li>
+      <li><span class="s-grad">Gradient ∇L</span> = vector of all partial derivatives. Points straight uphill. Length = steepness. Zero at the bottom.</li>
+      <li>Gradient descent: <span class="mexpr">knobs ← knobs − <span class="s-grad">η · ∇L</span></span>. Too big an η and it bounces out of the valley.</li>
+      <li><b>Chain rule</b>: for stacked steps, multiply the local slopes: <span class="mexpr">dy/dx = dy/du · du/dx</span>.</li>
+      <li>Computation graph: values flow forward, gradients flow backward. That backward sweep is <b>backpropagation</b>.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/01-05_gradients_and_chain_rule.py</code></strong><br>
+    You code the gradient three ways (formulas, nudging, chain rule on the graph) and check that they agree.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="next-prev">
+    <a href="01-04-derivatives.html"><small>◀ Previous</small>01-04 · Derivatives</a>
+    <a class="next" href="01-06-probability-softmax-cross-entropy.html"><small>Next ▶</small>01-06 · Probability, softmax, log and cross-entropy</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, clamp, math, fmt, signed, svg } = AiLab;
+  AiLab.arrowhead();
+
+  /* Same 12 houses as lesson 00-02. x = size in 100 m², y = price in $100k. */
+  const SIZES_M2 = [45, 60, 70, 85, 95, 110, 120, 135, 150, 165, 180, 195];
+  const PRICES_K = [155, 150, 200, 245, 225, 265, 320, 295, 355, 400, 380, 450];
+  const HOUSES = SIZES_M2.map((size, i) => ({ x: size / 100, y: PRICES_K[i] / 100 }));
+  const BEST = math.bestFit(HOUSES);
+  const BEST_LOSS = math.mse(HOUSES, BEST.w, BEST.b);
+  const loss = (w, b) => math.mse(HOUSES, w, b);
+  const grad = (w, b) => math.gradient(HOUSES, w, b);
+
+  /* The formula explainers (built at the end of this script) read the widgets' live numbers from here. */
+  const LIVE = { slice: { w: 0.5, b: 0 }, grad: { w: 0.7, b: 0.2 }, gd: { w: 0, b: 0, eta: 0.1 }, chain: { x: 1, dx: 0.1 } };
+  const EX = {};
+  const follow = (name, numbers) => { LIVE[name] = numbers; if (EX[name]) EX[name].refresh(); };
+
+  /* Map window. 5 × 4.5 units on a 500 × 450 px plot → equal scale, so "perpendicular" looks perpendicular. */
+  const R = { wMin: -0.5, wMax: 4.5, bMin: -1.75, bMax: 2.75 };
+  const MAP_PAD = { left: 46, right: 14, top: 16, bottom: 40 };
+  const LEVELS = [0.2, 1, 3, 6, 10, 15, 21];
+
+  /* L is exactly quadratic, so every contour line is an ellipse (AiLab.bowl). Rows [x, 1]: w is multiplied by x, b by 1. */
+  const HOUSE_BOWL = AiLab.bowl(HOUSES.map((h) => [h.x, 1]), [BEST.w, BEST.b], BEST_LOSS);
+  function contourPoint(level, t) { const [w, b] = HOUSE_BOWL.ring(level, t); return { w, b }; }
+  const HEAT_URL = AiLab.heatUrl(100, 90, { xMin: R.wMin, xMax: R.wMax, yMin: R.bMin, yMax: R.bMax }, loss, (value) => Math.sqrt(value / 30));
+
+  /* Contour map of L(w, b). Returns the AiLab.plot object plus toData(event) → { w, b } (this lesson uses objects). */
+  function createMap(svgNode) {
+    const p = AiLab.contourMap(svgNode, HOUSE_BOWL, { xMin: R.wMin, xMax: R.wMax, yMin: R.bMin, yMax: R.bMax,
+      xTicks: [0, 1, 2, 3, 4], yTicks: [-1, 0, 1, 2], xLabel: "w (slope knob)", yLabel: "b (intercept knob)", pad: MAP_PAD,
+      levels: LEVELS, heat: HEAT_URL, labels: { angles: [0, Math.PI], inset: { left: 0.25, right: 0.55, bottom: 0.2, top: 0.2 } } });
+    const toPair = p.toData;
+    p.toData = (event) => { const [w, b] = toPair(event); return { w, b }; };
+    return p;
+  }
+  /* Click anywhere to jump there; drag to move. onMove({ w, b }) */
+  function makeDraggable(svgNode, map, onMove) {
+    let dragging = false;
+    svgNode.addEventListener("pointerdown", (event) => {
+      dragging = true;
+      try { svgNode.setPointerCapture(event.pointerId); } catch (error) { /* synthetic events have no capture */ }
+      onMove(map.toData(event));
+    });
+    svgNode.addEventListener("pointermove", (event) => { if (dragging) onMove(map.toData(event)); });
+    const stop = () => { dragging = false; };
+    svgNode.addEventListener("pointerup", stop);
+    svgNode.addEventListener("pointercancel", stop);
+  }
+  function setArrow(node, map, from, to) {
+    const tooShort = Math.hypot(map.x(to.w) - map.x(from.w), map.y(to.b) - map.y(from.b)) < 5;
+    node.setAttribute("d", tooShort ? "" : `M${map.x(from.w)},${map.y(from.b)} L${map.x(to.w)},${map.y(to.b)}`);
+  }
+
+  /* Scatter + line picture (same as lesson 00-02) */
+  const createFitPicture = (svgNode) => AiLab.fitPicture(svgNode, HOUSES, { xMin: 0, xMax: 2.2, yMin: 0, yMax: 5.5,
+    xTicks: [0, 0.5, 1, 1.5, 2], yTicks: [0, 1, 2, 3, 4, 5], xLabel: "x = size (×100 m²)", yLabel: "y = price (×$100k)" });
+
+  /* ── 1a. The 3-D bowl that tilts into a map ── */
+  const bowlSvg = $("bowl-svg");
+  const BOWL = { cap: 30, size: 76, height: 230, cx: 320, cy: 215 };
+  function drawBowl(t) {
+    bowlSvg.innerHTML = "";
+    const phi = (22 + 68 * t) * Math.PI / 180, alpha = -38 * (1 - t) * Math.PI / 180;
+    const wc = (R.wMin + R.wMax) / 2, bc = (R.bMin + R.bMax) / 2;
+    const project = (w, b, height) => {
+      const u = w - wc, v = b - bc, z = Math.min(height, BOWL.cap) / BOWL.cap;
+      const X = u * Math.cos(alpha) - v * Math.sin(alpha), Y = u * Math.sin(alpha) + v * Math.cos(alpha);
+      return [BOWL.cx + X * BOWL.size,
+              BOWL.cy + BOWL.height * Math.cos(phi) * 0.5 - (Y * BOWL.size * Math.sin(phi) + z * BOWL.height * Math.cos(phi))];
+    };
+    const line = (cls, points) => svg("polyline", { class: cls, points: points.map((q) => q.join(",")).join(" ") }, bowlSvg);
+    const N = 14, M = 40;
+    for (let i = 0; i <= N; i += 1) {
+      const b = R.bMin + (i / N) * (R.bMax - R.bMin), w = R.wMin + (i / N) * (R.wMax - R.wMin);
+      const alongW = [], alongB = [];
+      for (let j = 0; j <= M; j += 1) {
+        const ww = R.wMin + (j / M) * (R.wMax - R.wMin), bb = R.bMin + (j / M) * (R.bMax - R.bMin);
+        alongW.push(project(ww, b, loss(ww, b)));
+        alongB.push(project(w, bb, loss(w, bb)));
+      }
+      line("bowl-grid", alongW); line("bowl-grid", alongB);
+    }
+    for (const level of LEVELS) {
+      let run = [];
+      for (let i = 0; i <= 200; i += 1) {
+        const c = contourPoint(level, (i / 200) * 2 * Math.PI);
+        const inside = c.w >= R.wMin && c.w <= R.wMax && c.b >= R.bMin && c.b <= R.bMax;
+        if (inside) run.push(project(c.w, c.b, level));
+        if ((!inside || i === 200) && run.length) { if (run.length > 1) line("bowl-ring", run); run = []; }
+      }
+    }
+    const star = project(BEST.w, BEST.b, BEST_LOSS);
+    svg("text", { class: "best-mark", x: star[0], y: star[1] + 6, "text-anchor": "middle" }, bowlSvg).textContent = "★";
+    const wEnd = project(R.wMax, R.bMin, 0), bEnd = project(R.wMin, R.bMax, 0), origin = project(R.wMin, R.bMin, 0);
+    svg("text", { class: "bowl-axis s-param", x: (origin[0] + wEnd[0]) / 2, y: (origin[1] + wEnd[1]) / 2 + 22, "text-anchor": "middle" }, bowlSvg).textContent = "w →";
+    svg("text", { class: "bowl-axis s-param", x: (origin[0] + bEnd[0]) / 2 - 26, y: (origin[1] + bEnd[1]) / 2, "text-anchor": "middle" }, bowlSvg).textContent = "b →";
+    if (t < 0.85) {
+      const top = project(R.wMin, R.bMax, BOWL.cap);
+      svg("line", { class: "axis", x1: bEnd[0], y1: bEnd[1], x2: top[0], y2: top[1] }, bowlSvg);
+      svg("text", { class: "bowl-axis s-loss", x: top[0] - 8, y: top[1] + 4, "text-anchor": "end" }, bowlSvg).textContent = "L ↑";
+    }
+  }
+  const bowlTilt = AiLab.slider($("bowl-tilt"), { symbol: "", label: "camera: side view → top view", min: 0, max: 1, step: 0.01, value: 0,
+    format: (v) => (v > 0.98 ? "top (map)" : v < 0.02 ? "side (3-D)" : `${Math.round(v * 100)}%`), onInput: (v) => { bowlStop(); drawBowl(v); } });
+  const bowlTicker = AiLab.ticker(() => {
+    const next = Math.min(1, bowlTilt.value + 0.02);
+    bowlTilt.set(next); drawBowl(next);
+    if (next >= 1) { $("bowl-fly").textContent = "▶ Fly to the top view"; return false; }
+    return true;
+  }, 40);
+  function bowlStop() { bowlTicker.stop(); $("bowl-fly").textContent = "▶ Fly to the top view"; }
+  $("bowl-fly").addEventListener("click", () => {
+    if (bowlTicker.running) { bowlStop(); return; }
+    if (bowlTilt.value >= 1) { bowlTilt.set(0); drawBowl(0); }
+    $("bowl-fly").textContent = "❚❚ Pause";
+    bowlTicker.start();
+  });
+  $("bowl-reset").addEventListener("click", () => { bowlStop(); bowlTilt.reset(); drawBowl(0); });
+  drawBowl(0);
+
+  /* ── 1b. Every point is one model ── */
+  {
+    const START = { w: 0.6, b: 2.0 };
+    const map = createMap($("read-map"));
+    const handle = svg("circle", { class: "ball map-handle", r: 11 }, map.layer);
+    const drawFit = createFitPicture($("read-fit"));
+    const render = ({ w, b }) => {
+      handle.setAttribute("cx", map.x(w)); handle.setAttribute("cy", map.y(b));
+      drawFit(w, b);
+      setText("read-w", fmt(w)); setText("read-b", fmt(b)); setText("read-loss", fmt(loss(w, b), 3));
+    };
+    makeDraggable($("read-map"), map, render);
+    $("read-reset").addEventListener("click", () => render(START));
+    render(START);
+  }
+
+  /* ── 2. Partial derivatives: slice the bowl ── */
+  {
+    const START = { w: 0.5, b: 0 };
+    const SLICE_MAX = 20;
+    const map = createMap($("slice-map"));
+    const cut = svg("line", { class: "slice-line" }, map.layer);
+    const handle = svg("circle", { class: "ball map-handle", r: 11 }, map.layer);
+    let mode = "w", plot, curve, tangent, ball;
+    const state = { ...START };
+
+    function buildPlot() {
+      const node = $("slice-curve");
+      node.innerHTML = "";
+      const alongW = mode === "w";
+      plot = AiLab.plot(node, { xMin: alongW ? R.wMin : R.bMin, xMax: alongW ? R.wMax : R.bMax, yMin: 0, yMax: SLICE_MAX,
+        xTicks: alongW ? [0, 1, 2, 3, 4] : [-1, 0, 1, 2], yTicks: [0, 5, 10, 15, 20],
+        xLabel: alongW ? "w  (b is frozen)" : "b  (w is frozen)", yLabel: "loss L" });
+      curve = svg("polyline", { class: "curve" }, plot.layer);
+      tangent = svg("line", { class: "tangent" }, plot.layer);
+      ball = svg("circle", { class: "ball", r: 9 }, plot.layer);
+    }
+    function render() {
+      const { w, b } = state, alongW = mode === "w";
+      const g = grad(w, b), here = loss(w, b);
+      handle.setAttribute("cx", map.x(w)); handle.setAttribute("cy", map.y(b));
+      cut.setAttribute("x1", alongW ? map.x(R.wMin) : map.x(w)); cut.setAttribute("x2", alongW ? map.x(R.wMax) : map.x(w));
+      cut.setAttribute("y1", alongW ? map.y(b) : map.y(R.bMin)); cut.setAttribute("y2", alongW ? map.y(b) : map.y(R.bMax));
+      const lo = alongW ? R.wMin : R.bMin, hi = alongW ? R.wMax : R.bMax, points = [];
+      for (let i = 0; i <= 100; i += 1) {
+        const v = lo + (i / 100) * (hi - lo);
+        points.push(`${plot.x(v)},${plot.y(alongW ? loss(v, b) : loss(w, v))}`);
+      }
+      curve.setAttribute("points", points.join(" "));
+      const at = alongW ? w : b, slope = alongW ? g.dw : g.db, half = 0.6;
+      ball.setAttribute("cx", plot.x(at)); ball.setAttribute("cy", plot.y(here));
+      tangent.setAttribute("x1", plot.x(at - half)); tangent.setAttribute("y1", plot.y(here - half * slope));
+      tangent.setAttribute("x2", plot.x(at + half)); tangent.setAttribute("y2", plot.y(here + half * slope));
+      setText("slice-dw-live", fmt(g.dw)); setText("slice-db-live", fmt(g.db));
+      follow("slice", { w, b });
+      const knob = alongW ? "w" : "b";
+      $("slice-text").innerHTML = `Slope along <span class="s-param">${knob}</span> here: <span class="s-grad">${fmt(slope)}</span>. `
+        + `Nudge ${knob} by +0.01 → loss changes by about <span class="s-loss">${fmt(slope * 0.01, 3)}</span>. `
+        + (Math.abs(slope) < 0.15 ? "Almost flat in this direction." : slope < 0 ? `Downhill is to the right: raise ${knob}.` : `Downhill is to the left: lower ${knob}.`);
+      $("slice-mode-w").setAttribute("aria-pressed", alongW); $("slice-mode-b").setAttribute("aria-pressed", !alongW);
+    }
+    const sliderW = AiLab.slider($("slice-w"), { symbol: "w", label: "slope knob", kind: "param", min: R.wMin, max: R.wMax, step: 0.01,
+      value: START.w, onInput: (v) => { state.w = v; render(); } });
+    const sliderB = AiLab.slider($("slice-b"), { symbol: "b", label: "intercept knob", kind: "param", min: R.bMin, max: R.bMax, step: 0.01,
+      value: START.b, onInput: (v) => { state.b = v; render(); } });
+    const moveTo = ({ w, b }) => { state.w = w; state.b = b; sliderW.set(w); sliderB.set(b); render(); };
+    makeDraggable($("slice-map"), map, moveTo);
+    const setMode = (next) => { mode = next; buildPlot(); render(); };
+    $("slice-mode-w").addEventListener("click", () => setMode("w"));
+    $("slice-mode-b").addEventListener("click", () => setMode("b"));
+    $("slice-reset").addEventListener("click", () => { mode = "w"; buildPlot(); moveTo(START); });
+    buildPlot(); render();
+  }
+
+  /* ── 3. The gradient arrow ── */
+  {
+    const START = { w: 0.7, b: 0.2 }, SCALE = 0.12;
+    const map = createMap($("grad-map"));
+    const compW = svg("line", { class: "comp-line" }, map.layer), compB = svg("line", { class: "comp-line" }, map.layer);
+    const down = svg("path", { class: "down-arrow", "marker-end": "url(#arrowhead)" }, map.layer);
+    const up = svg("path", { class: "grad-arrow", "marker-end": "url(#arrowhead)" }, map.layer);
+    const handle = svg("circle", { class: "ball map-handle", r: 11 }, map.layer);
+    let tourAngle = 0;
+    function render({ w, b }) {
+      const g = grad(w, b), length = Math.hypot(g.dw, g.db);
+      const tip = { w: w + g.dw * SCALE, b: b + g.db * SCALE };
+      handle.setAttribute("cx", map.x(w)); handle.setAttribute("cy", map.y(b));
+      setArrow(up, map, { w, b }, tip);
+      setArrow(down, map, { w, b }, { w: w - g.dw * SCALE, b: b - g.db * SCALE });
+      compW.setAttribute("x1", map.x(w)); compW.setAttribute("y1", map.y(b)); compW.setAttribute("x2", map.x(tip.w)); compW.setAttribute("y2", map.y(b));
+      compB.setAttribute("x1", map.x(tip.w)); compB.setAttribute("y1", map.y(b)); compB.setAttribute("x2", map.x(tip.w)); compB.setAttribute("y2", map.y(tip.b));
+      setText("grad-w", fmt(w)); setText("grad-b", fmt(b)); setText("grad-loss", fmt(loss(w, b), 3));
+      setText("grad-dw", fmt(g.dw)); setText("grad-db", fmt(g.db)); setText("grad-len", fmt(length));
+      follow("grad", { w, b });
+      $("grad-meter").style.width = `${Math.min(100, length / 12 * 100)}%`;
+      const say = (value, knob) => (Math.abs(value) < 0.1 ? `${knob}: about right` : value > 0 ? `lower ${knob}` : `raise ${knob}`);
+      const text = $("grad-text");
+      text.className = "status " + (length < 0.15 ? "good" : "muted");
+      text.textContent = length < 0.15 ? "Flat. Gradient ≈ [0, 0]. You are at the bottom of the bowl."
+        : `To go downhill: ${say(g.dw, "w")}, ${say(g.db, "b")}.`;
+    }
+    const tour = AiLab.ticker(() => {
+      tourAngle += 0.05;
+      render(contourPoint(3, tourAngle));
+      if (tourAngle >= 2 * Math.PI) { $("grad-tour").textContent = "▶ Tour around a ring"; return false; }
+      return true;
+    }, 50);
+    const stopTour = () => { tour.stop(); $("grad-tour").textContent = "▶ Tour around a ring"; };
+    makeDraggable($("grad-map"), map, (point) => { stopTour(); render(point); });
+    $("grad-tour").addEventListener("click", () => {
+      if (tour.running) { stopTour(); return; }
+      tourAngle = 0; $("grad-tour").textContent = "❚❚ Pause"; tour.start();
+    });
+    $("grad-reset").addEventListener("click", () => { stopTour(); render(START); });
+    render(START);
+  }
+
+  /* ── 4. Gradient descent on the map ── */
+  {
+    const MAX_STEPS = 150, SCALE = 0.12;
+    let start = { w: 0, b: 0 }, gd;
+    const map = createMap($("gd-map"));
+    const drawFit = createFitPicture($("gd-fit"));
+    const path = svg("polyline", { class: "gd-path" }, map.layer);
+    const dots = svg("g", {}, map.layer);
+    const arrow = svg("path", { class: "down-arrow", "marker-end": "url(#arrowhead)" }, map.layer);
+    const ball = svg("circle", { class: "ball", r: 10 }, map.layer);
+    const status = $("gd-status"), runButton = $("gd-run");
+
+    function gdState() {
+      const g = grad(gd.w, gd.b);
+      if (!Number.isFinite(gd.w) || Math.abs(gd.w - BEST.w) > 8 || Math.abs(gd.b - BEST.b) > 8) return "diverged";
+      if (Math.hypot(g.dw, g.db) < 0.02) return "bottom";
+      if (gd.steps >= MAX_STEPS) return "slow";
+      return "moving";
+    }
+    function render() {
+      const g = grad(gd.w, gd.b), rate = rateSlider.value;
+      ball.setAttribute("cx", map.x(gd.w)); ball.setAttribute("cy", map.y(gd.b));
+      path.setAttribute("points", gd.trail.map((q) => `${map.x(q.w)},${map.y(q.b)}`).join(" "));
+      setArrow(arrow, map, gd, { w: gd.w - g.dw * SCALE, b: gd.b - g.db * SCALE });
+      drawFit(gd.w, gd.b);
+      setText("gd-step", gd.steps); setText("gd-loss", fmt(loss(gd.w, gd.b), 3));
+      setText("gd-w0", fmt(gd.w)); setText("gd-b0", fmt(gd.b)); setText("gd-lr", fmt(rate));
+      setText("gd-dw", fmt(g.dw)); setText("gd-db", fmt(g.db));
+      setText("gd-w1", fmt(gd.w - rate * g.dw)); setText("gd-b1", fmt(gd.b - rate * g.db));
+      follow("gd", { w: gd.w, b: gd.b, eta: rate });
+    }
+    function showStatus() {
+      const state = gdState();
+      status.className = "status " + ({ diverged: "bad", bottom: "good", slow: "slow" }[state] || "muted");
+      status.textContent = {
+        diverged: `Diverged after ${gd.steps} steps. Each step overshoots the valley and lands higher. Lower η.`,
+        bottom: `Reached the bottom in ${gd.steps} steps. Gradient ≈ [0, 0], so the steps stop by themselves.`,
+        slow: `${MAX_STEPS} steps, loss ${fmt(loss(gd.w, gd.b), 3)} (best possible ${fmt(BEST_LOSS, 3)}). ${rateSlider.value < 0.05 ? "Tiny steps. Raise η." : "In the valley, crawling along the flat direction."}`,
+        moving: gd.steps === 0 ? "Start. The dashed arrow is −∇L: the way downhill." : "Each step: compute the gradient here, move against it.",
+      }[state];
+      return state;
+    }
+    function stepOnce() {
+      if (gdState() !== "moving") return false;
+      const next = math.gdStep(HOUSES, gd.w, gd.b, rateSlider.value);
+      gd.w = next.w; gd.b = next.b; gd.steps += 1;
+      gd.trail.push({ w: gd.w, b: gd.b });
+      if (gd.steps <= 40) svg("circle", { class: "trail", r: 4, cx: map.x(gd.w), cy: map.y(gd.b) }, dots);
+      render();
+      return showStatus() === "moving";
+    }
+    let timer = null;
+    function stop() { clearTimeout(timer); timer = null; runButton.textContent = "▶ Walk downhill"; }
+    function loop() {
+      if (!stepOnce()) { stop(); return; }
+      timer = setTimeout(loop, gd.steps < 12 ? 320 : 50);   // slow first, so each step is visible
+    }
+    function run() { runButton.textContent = "❚❚ Pause"; loop(); }
+    function reset() {
+      stop();
+      gd = { w: start.w, b: start.b, steps: 0, trail: [{ ...start }] };
+      dots.innerHTML = "";
+      render(); showStatus();
+    }
+    const markPreset = () => document.querySelectorAll("[data-lr]").forEach((button) =>
+      button.setAttribute("aria-pressed", Math.abs(Number(button.dataset.lr) - rateSlider.value) < 1e-9));
+    const rateSlider = AiLab.slider($("gd-rate"), { symbol: "η", label: "learning rate (step size)", kind: "grad",
+      min: 0.01, max: 0.45, step: 0.01, value: 0.1, onInput: () => { markPreset(); render(); } });
+    document.querySelectorAll("[data-lr]").forEach((button) => button.addEventListener("click", () => {
+      rateSlider.set(Number(button.dataset.lr)); markPreset(); reset(); run();
+    }));
+    runButton.addEventListener("click", () => {
+      if (timer !== null) { stop(); return; }
+      if (gdState() !== "moving") reset();
+      run();
+    });
+    $("gd-one").addEventListener("click", () => { stop(); stepOnce(); });
+    $("gd-reset").addEventListener("click", () => { start = { w: 0, b: 0 }; reset(); });
+    $("gd-map").addEventListener("click", (event) => { start = map.toData(event); reset(); });
+    markPreset(); reset();
+  }
+
+  /* ── 5. Chain rule: a nudge travels through three stages ── */
+  {
+    const g = (x) => 3 * x, f = (u) => u * u, h = (v) => v / 2;
+    function render() {
+      const x = xs.value, dx = dxs.value;
+      const u = g(x), v = f(u), y = h(v);
+      const du = g(x + dx) - u, dv = f(u + du) - v, dy = h(v + dv) - y;   // measured, not from the rule
+      const local = 2 * u, total = 3 * local * 0.5;
+      setText("ch-x", fmt(x)); setText("ch-u", fmt(u)); setText("ch-v", fmt(v)); setText("ch-y", fmt(y));
+      follow("chain", { x, dx });
+      setText("ch-fs", fmt(local)); setText("ch-fs2", fmt(local)); setText("ch-m2", fmt(local)); setText("ch-total", fmt(total));
+      const biggest = Math.max(dx, du, dv, dy);
+      [dx, du, dv, dy].forEach((value, i) => {
+        $(`ch-bar${i}`).style.width = `${(value / biggest) * 100}%`;
+        setText(`ch-n${i}`, fmt(value, 3));
+      });
+      const measured = dy / dx, gap = Math.abs(measured - total) / total * 100;
+      $("ch-text").innerHTML = `Measured: Δy / Δx = ${fmt(dy, 3)} / ${fmt(dx, 3)} = <b>${fmt(measured)}</b>. `
+        + `Chain rule: <span class="s-grad">${fmt(total)}</span>. `
+        + (gap < 1 ? "They agree." : `Off by ${fmt(gap, 0)}% because Δx is not tiny. Shrink it.`);
+    }
+    const xs = AiLab.slider($("ch-xs"), { symbol: "x", label: "the input", kind: "data", min: 0.2, max: 2, step: 0.05, value: 1, onInput: render });
+    const dxs = AiLab.slider($("ch-dx"), { symbol: "Δx", label: "size of the nudge", kind: "neutral", min: 0.005, max: 0.5, step: 0.005, value: 0.1,
+      format: (v) => fmt(v, 3), onInput: render });
+    $("ch-reset").addEventListener("click", () => { xs.reset(); dxs.reset(); render(); AiLab.replay($("ch-anim")); });
+    render();
+  }
+
+  /* ── 6. Computation graph: forward values, backward gradients ── */
+  {
+    const X = 1.5, Y = 3.5, RATE = 0.1, START = { w: 1, b: 0.5 };
+    const node = $("graph-svg"), BOX = { w: 122, h: 62 };
+    const NODES = {
+      x:  { cx: 70,  cy: 60,  kind: "data",    name: "x (size)" },
+      w:  { cx: 70,  cy: 175, kind: "param",   name: "w" },
+      p:  { cx: 240, cy: 115, kind: "neutral", name: "p = w · x" },
+      b:  { cx: 240, cy: 250, kind: "param",   name: "b" },
+      yh: { cx: 410, cy: 115, kind: "pred",    name: "ŷ = p + b" },
+      y:  { cx: 410, cy: 250, kind: "data",    name: "y (real price)" },
+      e:  { cx: 580, cy: 115, kind: "loss",    name: "e = ŷ − y" },
+      L:  { cx: 738, cy: 115, kind: "loss",    name: "L = e²" },
+    };
+    const EDGES = [["x", "p", ""], ["w", "p", "× x"], ["p", "yh", "× 1"], ["b", "yh", "× 1"], ["yh", "e", "× 1"], ["y", "e", ""], ["e", "L", "× 2e"]];
+    const GRAD_NAME = { L: "∂L/∂L", e: "∂L/∂e", yh: "∂L/∂ŷ", p: "∂L/∂p", b: "∂L/∂b", w: "∂L/∂w" };
+    const edgeEnds = (from, to) => {
+      const a = NODES[from], z = NODES[to];
+      return a.cy === z.cy
+        ? { x1: a.cx + BOX.w / 2, y1: a.cy, x2: z.cx - BOX.w / 2, y2: z.cy }
+        : { x1: a.cx + BOX.w / 2, y1: a.cy, x2: z.cx - BOX.w / 2 + 14, y2: z.cy + (a.cy > z.cy ? BOX.h / 2 : -BOX.h / 2) };
+    };
+    const locals = {};
+    for (const [from, to, label] of EDGES) {
+      const q = edgeEnds(from, to);
+      svg("line", { class: "g-edge", ...q, "marker-end": "url(#arrowhead)" }, node);
+    }
+    const parts = {};
+    for (const [key, n] of Object.entries(NODES)) {
+      const group = svg("g", { class: `g-node c-${n.kind}` }, node);
+      svg("rect", { x: n.cx - BOX.w / 2, y: n.cy - BOX.h / 2, width: BOX.w, height: BOX.h, rx: 10 }, group);
+      svg("text", { class: "name", x: n.cx, y: n.cy - 8, "text-anchor": "middle" }, group).textContent = n.name;
+      parts[key] = { group,
+        fwd: svg("text", { class: "fwd", x: n.cx, y: n.cy + 18, "text-anchor": "middle" }, group),
+        bwd: svg("text", { class: "bwd", x: n.cx, y: n.cy + BOX.h / 2 + 17, "text-anchor": "middle" }, group) };
+    }
+    /* Local-slope labels sit above the boxes (the gaps between boxes are too narrow for text). */
+    const LOCAL_POS = { "w>p": [140, 197, "start"], "b>yh": [338, 197, "start"], "p>yh": [325, 72, "middle"], "yh>e": [495, 72, "middle"], "e>L": [665, 72, "middle"] };
+    for (const [key, [x, y, anchor]] of Object.entries(LOCAL_POS)) locals[key] = svg("text", { class: "g-local", x, y, "text-anchor": anchor }, node);
+    const dotLayer = svg("g", {}, node);
+    const status = $("graph-status");
+    let token = 0, hasForward = false, hasBackward = false;
+    /* The knobs live here as full-precision floats. The sliders only display them
+       (a slider snaps to its step, so reading values back from it would change the numbers). */
+    const knobs = { ...START };
+    function showKnobs() {
+      [[sliderW, knobs.w], [sliderB, knobs.b]].forEach(([slider, value]) => {
+        slider.set(value);
+        slider.input.parentElement.querySelector("output").textContent = fmt(value);
+      });
+    }
+
+    function compute() {
+      const { w, b } = knobs;
+      const p = w * X, yh = p + b, e = yh - Y, L = e * e;
+      const dL = 1, de = dL * 2 * e, dyh = de * 1, dp = dyh * 1, db = dyh * 1, dw = dp * X;
+      return { values: { x: X, w, p, b, yh, y: Y, e, L }, grads: { L: dL, e: de, yh: dyh, p: dp, b: db, w: dw } };
+    }
+    const light = (keys) => Object.entries(parts).forEach(([key, part]) => part.group.classList.toggle("on", keys.includes(key)));
+    function showValues(keys) { const c = compute(); keys.forEach((key) => { parts[key].fwd.textContent = fmt(c.values[key]); }); }
+    function showGrads(keys) { const c = compute(); keys.forEach((key) => { parts[key].bwd.textContent = `${GRAD_NAME[key]} = ${fmt(c.grads[key])}`; }); }
+    function showLocals(on) {
+      const c = compute();
+      const text = { "w>p": `× x = ${fmt(X, 1)}`, "p>yh": "× 1", "b>yh": "× 1", "yh>e": "× 1", "e>L": `× 2e = ${fmt(2 * c.values.e)}` };
+      Object.entries(locals).forEach(([key, label]) => { label.textContent = text[key]; label.classList.toggle("on", on.includes(key)); });
+    }
+    function clear(all) {
+      token += 1; dotLayer.innerHTML = ""; light([]);
+      Object.entries(parts).forEach(([key, part]) => {
+        if (all) part.fwd.textContent = ["x", "w", "b", "y"].includes(key) ? fmt(compute().values[key]) : "?";
+        part.bwd.textContent = "";
+      });
+      showLocals([]);
+      if (all) hasForward = false;
+      hasBackward = false;
+    }
+    /* A dot flies along one edge. Reversed for the backward pass. */
+    function fly(from, to, color, backward, myToken) {
+      const q = edgeEnds(from, to), dot = svg("circle", { class: "g-dot", r: 7, fill: color }, dotLayer);
+      const a = backward ? [q.x2, q.y2] : [q.x1, q.y1], z = backward ? [q.x1, q.y1] : [q.x2, q.y2];
+      return new Promise((resolve) => {
+        const began = performance.now(), duration = 520;
+        const timer = setInterval(() => {   // setInterval, not requestAnimationFrame: keeps going in a background tab
+          const t = Math.min(1, (performance.now() - began) / duration);
+          dot.setAttribute("cx", a[0] + (z[0] - a[0]) * t); dot.setAttribute("cy", a[1] + (z[1] - a[1]) * t);
+          if (t >= 1 || myToken !== token) { clearInterval(timer); dot.remove(); resolve(); }
+        }, 16);
+      });
+    }
+    const say = (html, cls = "muted") => { status.className = `status ${cls}`; status.innerHTML = html; };
+
+    async function forward() {
+      clear(true);
+      const my = token, green = "var(--pred)", alive = () => my === token;
+      const stages = [
+        [[["x", "p"], ["w", "p"]], "p", "Multiply: <b>p = w · x</b>."],
+        [[["p", "yh"], ["b", "yh"]], "yh", "Add the intercept: <b>ŷ = p + b</b>. This is the prediction."],
+        [[["yh", "e"], ["y", "e"]], "e", "Compare with the real price: <b>e = ŷ − y</b>."],
+        [[["e", "L"]], "L", "Square it: <b>L = e²</b>. One number for \"how wrong\"."],
+      ];
+      light(["x", "w"]); say("Forward pass. Start from the inputs and the knobs.");
+      await AiLab.sleep(500);
+      for (const [edges, target, text] of stages) {
+        if (!alive()) return;
+        await Promise.all(edges.map(([from, to]) => fly(from, to, green, false, my)));
+        if (!alive()) return;
+        showValues([target]); light([target]); say(text);
+        await AiLab.sleep(650);
+      }
+      if (!alive()) return;
+      hasForward = true; light([]);
+      say(`Forward done. Loss = <span class="s-loss">${fmt(compute().values.L)}</span>. Now run the backward pass.`);
+    }
+    async function backward() {
+      if (!hasForward) await forward();
+      const my = token, purple = "var(--grad)", alive = () => my === token;
+      if (!hasForward || !alive()) return;
+      Object.values(parts).forEach((part) => { part.bwd.textContent = ""; });
+      const c = compute(), shown = [];
+      showGrads(["L"]); light(["L"]);
+      say("Backward pass. Start at the end: L changes by 1 when L changes by 1. So the gradient there is <b>1</b>.");
+      await AiLab.sleep(900);
+      const stages = [
+        [[["e", "L"]], ["e"], `Step L = e² has local slope 2e. <b>1 × ${signed(2 * c.values.e)} = ${fmt(c.grads.e)}</b>.`],
+        [[["yh", "e"]], ["yh"], `Step e = ŷ − y has local slope 1. <b>${fmt(c.grads.e)} × 1 = ${fmt(c.grads.yh)}</b>.`],
+        [[["p", "yh"], ["b", "yh"]], ["p", "b"], `An add sends the gradient to both inputs unchanged. <span class="s-grad">∂L/∂b = ${fmt(c.grads.b)}</span>.`],
+        [[["w", "p"]], ["w"], `Step p = w·x has local slope x. <b>${fmt(c.grads.p)} × ${fmt(X, 1)}</b> → <span class="s-grad">∂L/∂w = ${fmt(c.grads.w)}</span>.`],
+      ];
+      for (const [edges, targets, text] of stages) {
+        if (!alive()) return;
+        edges.forEach(([from, to]) => shown.push(`${from}>${to}`));
+        showLocals(shown);
+        await Promise.all(edges.map(([from, to]) => fly(from, to, purple, true, my)));
+        if (!alive()) return;
+        showGrads(targets); light(targets); say(text);
+        await AiLab.sleep(1100);
+      }
+      if (!alive()) return;
+      hasBackward = true; light(["w", "b"]);
+      const nudge = 0.001, w = c.values.w, b = c.values.b;
+      const measured = ((((w + nudge) * X + b - Y) ** 2) - c.values.L) / nudge;
+      say(`Check by brute force: nudge w by 0.001 → L changes by ${fmt(measured * nudge, 5)}. Ratio ${fmt(measured)} ≈ <span class="s-grad">∂L/∂w = ${fmt(c.grads.w)}</span> ✓`, "good");
+    }
+    function onSlider() {
+      token += 1; dotLayer.innerHTML = ""; light([]);
+      showValues(["w", "b", "x", "y"]);
+      if (hasForward) showValues(["p", "yh", "e", "L"]);
+      if (hasBackward) { showGrads(Object.keys(GRAD_NAME)); showLocals(Object.keys(locals)); }
+      say(hasForward ? `Loss = <span class="s-loss">${fmt(compute().values.L)}</span>.` : "Press Forward pass.");
+    }
+    const sliderW = AiLab.slider($("graph-w"), { symbol: "w", label: "slope knob", kind: "param", min: -1, max: 4, step: 0.01, value: START.w,
+      onInput: (v) => { knobs.w = v; onSlider(); } });
+    const sliderB = AiLab.slider($("graph-b"), { symbol: "b", label: "intercept knob", kind: "param", min: -1, max: 3, step: 0.01, value: START.b,
+      onInput: (v) => { knobs.b = v; onSlider(); } });
+    $("graph-fwd").addEventListener("click", forward);
+    $("graph-bwd").addEventListener("click", backward);
+    $("graph-step").addEventListener("click", async () => {
+      if (!hasBackward) { say("Run the backward pass first. No gradients, no update.", "slow"); return; }
+      const c = compute(), before = c.values.L;
+      knobs.w = c.values.w - RATE * c.grads.w; knobs.b = c.values.b - RATE * c.grads.b;   // exact, never rounded
+      showKnobs();
+      clear(true);
+      await forward();
+      if (!hasForward) return;   // interrupted by another button
+      const now = compute().values;
+      say(`Knobs updated: w ← ${fmt(c.values.w)} − ${RATE} × ${signed(c.grads.w)} = <span class="s-param">${fmt(now.w)}</span>, `
+        + `b ← ${fmt(c.values.b)} − ${RATE} × ${signed(c.grads.b)} = <span class="s-param">${fmt(now.b)}</span>. `
+        + `Loss ${fmt(before, 3)} → <span class="s-loss">${fmt(now.L, 3)}</span>.`, "good");
+    });
+    $("graph-reset").addEventListener("click", () => { Object.assign(knobs, START); showKnobs(); clear(true); say("Press Forward pass."); });
+    clear(true); say("Press Forward pass.");
+  }
+
+  AiLab.wireAnimations();
+  /* ── Formula explainers ("👁 See it" under a formula). Data only: the spec format is in the assets/lab.js header.
+   *    They read the widgets' live numbers from LIVE (filled by follow() in each render function above). ── */
+  {
+    const frac = (a, b, cls = "s-grad") => `<span class="frac ${cls}"><span>${a}</span><span>${b}</span></span>`;
+    const SYM = {
+      L: `<span class="s-loss">L</span>`, w: `<span class="s-param">w</span>`, b: `<span class="s-param">b</span>`, eta: `<span class="s-grad">η</span>`,
+      x: `<span class="s-data">x</span>`, y: `<span class="s-pred">y</span>`, u: `<span class="s-neutral">u</span>`, v: `<span class="s-neutral">v</span>`,
+      nabla: `<span class="s-grad">∇</span>`, d: `<span class="s-grad">∂</span>`,
+    };
+    SYM.dLdw = frac(`∂${SYM.L}`, `∂${SYM.w}`);
+    SYM.dLdb = frac(`∂${SYM.L}`, `∂${SYM.b}`);
+    SYM.grad = `${SYM.nabla}${SYM.L}`;
+    SYM.knobs = `[ ${SYM.w}, ${SYM.b} ]`;
+    SYM.dydx = frac(`d${SYM.y}`, `d${SYM.x}`);
+    SYM.dydu = frac(`d${SYM.y}`, `d${SYM.u}`);
+    SYM.dudx = frac(`d${SYM.u}`, `d${SYM.x}`);
+    const DICT = {   // symbol dictionary entries shared by several explainers
+      L: { symbol: SYM.L, name: "L", say: "L", means: "The loss: one number for “how wrong”. Here the MSE of the 12 houses.", example: "The metric you want to push down." },
+      knobs: { symbol: `${SYM.w} ${SYM.b}`, name: "weight, bias", say: "w, b", means: "The two knobs: slope and intercept of the line.", example: "Two values in a config file that training tunes." },
+      dLdw: { symbol: SYM.dLdw, name: "partial derivative for w", say: "partial L over partial w", key: "dw", means: "How fast L changes when only w gets a tiny nudge. A slope.",
+        example: "“Loss per unit of w.” Like $ per km." },
+      dLdb: { symbol: SYM.dLdb, name: "partial derivative for b", say: "partial L over partial b", key: "db", means: "The same question for b, with w frozen.", example: "“Loss per unit of b.”" },
+      nabla: { symbol: SYM.nabla, name: "nabla", say: "grad (or “del”)", key: "grad", means: "“Collect the partial slope of every knob into one list.”",
+        example: "An upside-down triangle. Like <code>[slope(k) for k in knobs]</code>." },
+      brackets: { symbol: "[ , ]", name: "square brackets", say: "the vector …", means: "A list of numbers that belong together: a vector.",
+        example: `An array. See <a href="01-01-vectors.html">01-01</a>.` },
+    };
+    const MAP = { xMin: R.wMin, xMax: R.wMax, yMin: R.bMin, yMax: R.bMax, xTicks: [0, 1, 2, 3, 4], yTicks: [-1, 0, 1, 2], xLabel: "w (slope knob)", yLabel: "b (intercept knob)",
+      pad: MAP_PAD, levels: LEVELS, heat: HEAT_URL, labels: { angles: [0, Math.PI], inset: { left: 0.25, right: 0.55, bottom: 0.2, top: 0.2 } } };
+    const [floorW, floorB] = [BEST.w + 1.3 * HOUSE_BOWL.q.vSmall[0], BEST.b + 1.3 * HOUSE_BOWL.q.vSmall[1]];   // a point along the flat valley
+
+    /* 1. Partial derivatives. The point of the "slice the bowl" widget. x axis = a nudge to ONE knob, so both slices pass through the same point. */
+    EX.slice = AiLab.explain($("partial-formula"), {
+      says: `Freeze every knob but one. Nudge that one. <b>How fast does the loss change?</b> One answer per knob.`,
+      readAloud: [
+        [{ say: "partial L over partial w", key: "dw" }, "equals", "the slope of the loss when only w moves"],
+        [{ say: "partial L over partial b", key: "db" }, "equals", "the slope of the loss when only b moves"],
+      ],
+      symbols: [
+        { symbol: SYM.d, name: "partial", say: "partial (or “del”, “curly d”)", means: "A tiny nudge to just one knob. All other knobs stay frozen.",
+          example: "Change one config value per deploy, watch one metric." },
+        { symbol: `<span class="s-grad">d</span>`, name: "plain d", say: "d", means: "The same tiny nudge, when there is only one knob at all.",
+          example: `dL/dw in <a href="01-04-derivatives.html">01-04</a>. ∂ just adds: “others exist”.` },
+        DICT.dLdw, DICT.dLdb, DICT.L, DICT.knobs,
+      ],
+      symbolsRule: `<b>The rule:</b> ${SYM.dLdw} is not a division you compute. Read it as “<b>how the top changes when the bottom changes</b>, and nothing else moves”.`,
+      parts: [
+        { key: "dw", fig: "w tangent", means: `The slope of the bowl if you walk in the ${SYM.w} direction. + = raising w raises the loss.`, depends: "where you stand (w <b>and</b> b) and the 12 houses" },
+        { key: "db", fig: "b tangent", means: `The slope if you walk in the ${SYM.b} direction instead.`, depends: "the same point, the same houses. Another direction, another number" },
+      ],
+      buildSteps: [
+        { math: `<span class="s-grad">slope</span> = ${frac(`<span class="s-pred">rise</span>`, `<span class="s-data">run</span>`, "")}`,
+          caption: `<a href="01-04-derivatives.html">01-04</a>: the slope of a curve at a point = rise over run, for a tiny run.`, step: 2 },
+        { math: `${SYM.L}(${SYM.w}) &nbsp;→&nbsp; ${frac(`d${SYM.L}`, `d${SYM.w}`)}`, caption: "One knob: the loss is one curve. It has one slope. Written dL/dw." },
+        { math: `${SYM.L}(${SYM.w}, ${SYM.b}) &nbsp;→&nbsp; ?`, caption: "Two knobs: the loss is a surface. “The slope” now depends on which way you walk." },
+        { math: `${SYM.b} frozen &nbsp;⟹&nbsp; ${SYM.L} is a curve in ${SYM.w} again`, caption: "So pick a direction. Freeze b: a frozen knob is just a plain number. What is left is a 1-D slice.", step: 1 },
+        { math: `${SYM.dLdw} = slope of that slice`, caption: "Same rise over run as before. The curly ∂ only says: other knobs exist, and they did not move.", step: 4, key: "dw" },
+        { math: `${SYM.dLdb} = slope of the other slice`, caption: "Freeze w instead, nudge b. One slope per knob.", step: 5, key: "db" },
+      ],
+      figure: { kind: "curve", label: "Two slices of the loss through the same point, and the slope of each",
+        fns: [{ key: "w", f: (t, d) => loss(d.w + t, d.b), label: "loss if only w moves", kind: "loss" },
+          { key: "b", f: (t, d) => loss(d.w, d.b + t), label: "loss if only b moves", kind: "loss" }],
+        data: () => ({ x: 0, h: 0.5, w: LIVE.slice.w, b: LIVE.slice.b }), xName: "nudge", hName: "nudge",
+        plot: { xMin: -1.5, xMax: 1.5, yMin: 0, yMax: 20, xTicks: [-1, { at: 0, label: "0 = here" }, 1], yTicks: [0, 5, 10, 15, 20], xLabel: "nudge to ONE knob", yLabel: "loss L" },
+        results: [{ token: "w.tangent", label: "∂L/∂w" }, { token: "b.tangent", label: "∂L/∂b" }] },
+      steps: [
+        { stage: "point", fn: "w", title: "Where you stand",
+          html: `The point of the widget above: ${SYM.w} = {w}, ${SYM.b} = {b}. Loss here: {w.y|3}. Two curves pass through it. Bright: the loss if only w moves. Dim: if only b moves.` },
+        { stage: "second", fn: "w", title: `Nudge only ${SYM.w}`, html: `${SYM.b} stays frozen at {b}. Raise ${SYM.w} by {h}: the loss goes from {w.y|3} to {w.y2|3}.` },
+        { stage: "triangle", fn: "w", title: "Rise over run", html: `The loss changed by {w.rise} over a run of {h}: slope {w.slope}. That is the slope of the dashed shortcut, not yet of the curve at your point.` },
+        { stage: "shrink", fn: "w", title: "Shrink the nudge", html: `Make the nudge tiny ({h.small}). The shortcut hugs the curve and the slope settles near {w.slope.small}.` },
+        { stage: "tangent", fn: "w", title: `${SYM.dLdw} = {w.tangent}`,
+          html: `The slope of the slice exactly where you stand: <b class="s-grad">{w.tangent}</b>. It is the live number in the formula above. Minus = raising w lowers the loss.` },
+        { stage: "tangent", fn: "b", title: `Same point, the other knob`,
+          html: `Now ${SYM.w} is frozen at {w} and ${SYM.b} gets the nudge. Another cut through the bowl, another slope: ${SYM.dLdb} = <b class="s-grad">{b.tangent}</b>.` },
+      ],
+      whatIf: [
+        { label: "Stand on the ★", set: { w: BEST.w, b: BEST.b }, step: 4,
+          html: `The best line. Both slices have their lowest point exactly here: ∂L/∂w = <b class="s-grad">{w.tangent}</b>, ∂L/∂b = <b class="s-grad">{b.tangent}</b>. Flat in every direction = the bottom.` },
+        { label: "Move only b (+1.5)", set: { add: { b: 1.5 } }, step: 4,
+          html: `You did not touch w. Still its slope changed: ∂L/∂w {w.tangent.before} → <b class="s-grad">{w.tangent}</b>. A partial slope depends on where <b>all</b> the knobs are.` },
+        { label: "w far too high", set: { w: 4, b: 0 }, step: 4,
+          html: `The line is far too steep. Now raising w makes it worse: ∂L/∂w = <b class="s-grad">{w.tangent|+}</b>. Plus sign → turn w down.` },
+        { label: "A big nudge", set: { h: 1.2 }, step: 2,
+          html: `Rise over run with a run of {h}: {w.slope}. The true slope at the point: {w.tangent}. The curve bends on the way, so only a tiny nudge gives the right answer.` },
+      ],
+      whatIfReset: "Back to the widget's point",
+      why: [
+        `<b>Why one knob at a time?</b> A slope needs a direction. “Along one knob” is the simplest one, and there is exactly one per knob.`,
+        `<b>Why freeze the others?</b> So you know who caused the change. Like changing one setting per deploy.`,
+        `<b>Why is that enough?</b> For tiny nudges the effects of the knobs just add up. So one slope per knob tells you what <i>any</i> small change does.`,
+      ],
+      again: [
+        { href: "../00-big-picture/00-02-how-a-machine-learns.html", label: "00-02 · How a machine learns", note: "the two formulas that compute these slopes from the houses, drawn step by step." },
+        { href: "../03-neural-networks/03-04-backpropagation.html", label: "03-04 · Backpropagation", note: "one partial derivative for every weight of a network, all in one backward pass." },
+        { href: "../03-neural-networks/03-05-training-loop-in-pytorch.html", label: "03-05 · Training loop in PyTorch", note: "<code>w.grad</code> is exactly ∂L/∂w. An LLM has billions of them." },
+      ],
+    });
+
+    /* 2. The gradient vector. The point of the "chase the arrow" map. */
+    EX.grad = AiLab.explain($("grad-formula"), {
+      says: `Put the slope of every knob into one list. <b>That list is an arrow, and it points straight uphill.</b>`,
+      readAloud: [{ say: "grad L", key: "grad" }, "equals", { say: "the vector of", key: "list" }, { say: "partial L over partial w", key: "dw" }, "and",
+        { say: "partial L over partial b", key: "db" }],
+      symbols: [
+        DICT.nabla,
+        { symbol: SYM.grad, name: "the gradient of L", say: "grad L", key: "grad", means: "A vector: one slope per knob, in the same order as the knobs.", example: "A dashboard with one “sensitivity” gauge per config value." },
+        { ...DICT.brackets, key: "list" }, DICT.dLdw, DICT.dLdb, DICT.L,
+      ],
+      symbolsRule: `<b>The rule:</b> ${SYM.nabla} in front of a function means “the list of all its partial slopes”. 2 knobs → 2 numbers. A billion knobs → a billion numbers.`,
+      parts: [
+        { key: "grad", fig: "grad", means: "The arrow. Direction = where the loss grows fastest. Length = how steep it is here.", depends: "where you stand on the map, and the 12 houses" },
+        { key: "list", symbol: "[ , ]", fig: "dw db", means: "Two numbers kept together, in a fixed order: first w's, then b's.", depends: "how many knobs there are" },
+        { key: "dw", fig: "dw", means: `The sideways part of the arrow: the slope along ${SYM.w}.`, depends: "the point and the houses" },
+        { key: "db", fig: "db", means: `The up-down part: the slope along ${SYM.b}.`, depends: "the point and the houses" },
+      ],
+      buildSteps: [
+        { math: `${SYM.dLdw} &nbsp;,&nbsp; ${SYM.dLdb}`, caption: "Section 2 gave one slope per knob.", step: 2 },
+        { math: `[ ${SYM.dLdw} , ${SYM.dLdb} ]`, caption: `Two numbers that belong together are a vector (<a href="01-01-vectors.html">01-01</a>). Draw it: first number sideways, second number up.`, step: 3, key: "list" },
+        { math: `${SYM.grad} = [ ${SYM.dLdw} , ${SYM.dLdb} ]`, caption: "Give the vector a name: ∇L, “grad L”.", key: "grad" },
+        { math: `change in ${SYM.L} ≈ ${SYM.grad} · [ step in ${SYM.w}, step in ${SYM.b} ]`,
+          caption: `Why uphill? For a small step, the change in loss is a dot product (<a href="01-02-dot-product.html">01-02</a>) of the gradient with your step. A dot product is biggest when both arrows point the same way.` },
+        { math: `−${SYM.grad}`, caption: "Flip it: the fastest way down. That is the direction training wants.", step: 4 },
+      ],
+      figure: { kind: "gradStep", bowl: HOUSE_BOWL, map: MAP, data: () => ({ ...LIVE.grad, eta: 0.1 }), label: "The gradient on the contour map: two slope arrows, combined into one",
+        results: [{ token: "dw", label: "∂L/∂w" }, { token: "db", label: "∂L/∂b" }, { token: "len", label: "‖∇L‖" }] },
+      steps: [
+        { stage: "point", title: "A point on the map", html: `The point of the map above: ${SYM.w} = {w}, ${SYM.b} = {b}. Loss {loss}. Rings = equal loss. ★ = the bottom. Drag the point above and this picture follows.` },
+        { stage: "dw", title: `${SYM.dLdw} = {dw}: the sideways part`, html: `Only ${SYM.w} moves. The dashed arrow shows which way the loss <b>grows</b> along w, and how fast. To cut the loss: {dw.dir} w.` },
+        { stage: "db", title: `${SYM.dLdb} = {db}: the up-down part`, html: `Only ${SYM.b} moves. Drawn from the tip of the first arrow. To cut the loss: {db.dir} b.` },
+        { stage: "grad", title: `Tip to tail: ${SYM.grad}`,
+          html: `Walk the w part, then the b part (vector addition, <a href="01-01-vectors.html">01-01</a>). The arrow from start to end is ∇L = [ {dw}, {db} ]. It crosses the rings at a right angle: straight uphill. Its length {len} = how steep.` },
+        { stage: "flip", title: `−${SYM.grad}: the way down`, html: `Flip both signs: [ {down.w}, {down.b} ]. Same line, other end. This is the direction that lowers the loss fastest.` },
+      ],
+      whatIf: [
+        { label: "Stand on the ★", set: { atBest: true }, step: 3,
+          html: `Both slopes are 0: ∇L = [ {dw}, {db} ], length <b class="s-grad">{len}</b>. No arrow, because no direction is uphill. That is how the machine knows it has arrived.` },
+        { label: "High up the wall", set: { w: 3.9, b: 2.2 }, step: 3,
+          html: `The other side of the valley, and much steeper: length {len.before} → <b class="s-grad">{len}</b>. The arrow turned around: ∇L = [ {dw|+}, {db|+} ]. It always points away from the valley, so “against the arrow” always leads back.` },
+        { label: "On the valley floor", set: { w: floorW, b: floorB }, step: 3,
+          html: `Far from the ★, but the arrow is short: length <b class="s-grad">{len}</b>, loss {loss}. Along the valley many (w, b) pairs are almost as good. Small gradient = slow progress here.` },
+      ],
+      whatIfReset: "Back to the map's point",
+      why: [
+        `<b>Why a vector, not one number?</b> Each knob needs its own instruction: “turn w down a lot, b down a little”.`,
+        `<b>Why does it point uphill?</b> Each part says how much its knob raises the loss. Put more of your step into the knobs that matter more, and the loss rises fastest.`,
+        `<b>Why is it the thing to compute?</b> One vector answers “what should I do with every knob?” at once. And it costs about as much as computing the loss itself (backprop).`,
+      ],
+      again: [
+        { href: "../02-classic-ml/02-03-gradient-descent-deep-dive.html", label: "02-03 · Gradient descent deep dive", note: "noisy gradients from small batches, momentum, Adam." },
+        { href: "../03-neural-networks/03-04-backpropagation.html", label: "03-04 · Backpropagation", note: "how a network gets its whole gradient in one backward pass." },
+        { href: "../03-neural-networks/03-05-training-loop-in-pytorch.html", label: "03-05 · Training loop in PyTorch", note: "<code>loss.backward()</code> fills in ∇L. For an LLM it has billions of entries." },
+      ],
+    });
+
+    /* 3. The gradient-descent update. The current point and η of the "walk downhill" demo. */
+    EX.gd = AiLab.explain($("gd-formula"), {
+      says: `Take the knobs you have. <b>Step a little way downhill.</b> Those are your new knobs. Repeat.`,
+      readAloud: [{ say: "w and b", key: "new" }, { say: "become", key: "assign" }, { say: "w and b", key: "old" }, { say: "minus", key: "minus" }, { say: "eta", key: "eta" }, "times",
+        { say: "grad L", key: "grad" }],
+      symbols: [
+        { symbol: "←", name: "assignment arrow", say: "becomes (or “gets”)", key: "assign", means: "Compute the right side with the old values. Then overwrite the left side.",
+          example: "<code>params = params - lr * grad</code>. Not an equation: an instruction." },
+        { symbol: SYM.knobs, name: "the knobs, as a vector", say: "w and b", key: "old", means: "All the knobs in one list: one point on the map.", example: "The whole config, as one array." },
+        { symbol: SYM.eta, name: "eta: the learning rate", say: "eta", key: "eta", means: "How big a step to take. A small number that you choose.", example: "A step-size setting, like 0.1. Called <code>lr</code> in code." },
+        { symbol: SYM.grad, name: "the gradient", say: "grad L", key: "grad", means: "The list of slopes. Points uphill.", example: "Section 3." },
+        { symbol: "−", name: "minus", say: "minus", key: "minus", means: "Go against the arrow: downhill.", example: "Entry by entry: w minus w's part, b minus b's part." },
+        { symbol: "·", name: "times", say: "times", means: "A number times a vector: every entry is scaled.", example: `Scaling, <a href="01-01-vectors.html">01-01</a>.` },
+      ],
+      symbolsRule: `<b>The rule:</b> “←” is not “=”. The same ${SYM.knobs} stands on both sides: old values on the right, new values on the left.`,
+      parts: [
+        { key: "new", fig: "new", means: "The knobs after the step.", depends: "everything on the right" },
+        { key: "old", fig: "point", means: "The knobs before the step: where you stand.", depends: "all the steps before this one" },
+        { key: "grad", fig: "grad", means: "Which way is up, and how steep.", depends: "where you stand and the data" },
+        { key: "minus", fig: "down", means: "Turn around. We want less loss, not more.", depends: "nothing. Always minus" },
+        { key: "eta", fig: "step", means: "Scales the arrow into a step.", depends: "your choice. Too small = slow. Too big = it overshoots" },
+      ],
+      buildSteps: [
+        { math: `${SYM.w} ← ${SYM.w} − ${SYM.eta} · ${frac(`d${SYM.L}`, `d${SYM.w}`)}`,
+          caption: `One knob (<a href="01-04-derivatives.html">01-04</a>, <a href="../00-big-picture/00-02-how-a-machine-learns.html">00-02</a>): step against its slope.` },
+        { math: `${SYM.b} ← ${SYM.b} − ${SYM.eta} · ${SYM.dLdb}`, caption: "A second knob: the same rule, with its own slope." },
+        { math: `${SYM.knobs} ← ${SYM.knobs} − ${SYM.eta} · [ ${SYM.dLdw} , ${SYM.dLdb} ]`,
+          caption: `Write both lines as one line of vectors. Minus and “times a number” work entry by entry (<a href="01-01-vectors.html">01-01</a>).`, step: 3 },
+        { math: `${SYM.knobs} ← ${SYM.knobs} − ${SYM.eta} · ${SYM.grad}`, caption: "The list of slopes has a name: ∇L. Done. The same line works for 2 knobs or 2 billion.", step: 4, key: "grad" },
+      ],
+      figure: { kind: "gradStep", bowl: HOUSE_BOWL, map: MAP, data: () => ({ ...LIVE.gd }), label: "One gradient-descent step on the contour map: gradient, flip, scale, move",
+        results: [{ token: "w.new", label: "new w", kind: "param" }, { token: "b.new", label: "new b", kind: "param" }, { token: "loss.new", label: "new loss", kind: "loss" }] },
+      steps: [
+        { stage: "point", title: "The knobs right now", html: `The walk above stands at ${SYM.w} = {w}, ${SYM.b} = {b}, with ${SYM.eta} = {eta}. Loss {loss}. Step or move the slider above and this picture follows.` },
+        { stage: "grad", title: `${SYM.grad}: which way is up`, html: `The two slopes (dashed) and their arrow: ∇L = [ {dw}, {db} ].` },
+        { stage: "flip", title: "−: turn around", html: `We want less loss. Flip the arrow: [ {down.w}, {down.b} ]. Now it points downhill.` },
+        { stage: "scale", title: `${SYM.eta} ·: choose the step size`, html: `Multiply by ${SYM.eta} = {eta}. The step is [ {step.w}, {step.b} ]. The arrow now has its true size on the map.` },
+        { stage: "move", title: "←: overwrite the knobs",
+          html: `${SYM.w} ← {w} − {eta} × {dw|s} = <b class="s-param">{w.new}</b><br>${SYM.b} ← {b} − {eta} × {db|s} = <b class="s-param">{b.new}</b><br>The point moves (dashed ring = before). Loss {loss} → {loss.new}: {loss.dir}. Press <b>Step ×1</b> above: it does exactly this.` },
+      ],
+      whatIf: [
+        { label: "η = 0.02 (tiny)", set: { eta: 0.02 }, step: 4, html: `A tiny step: [ {step.w}, {step.b} ]. Loss {loss} → <b class="s-loss">{loss.new}</b>. Safe, but it takes hundreds of these.` },
+        { label: "η = 0.36 (bold)", set: { eta: 0.36 }, step: 4,
+          html: `A long jump: [ {step.w}, {step.b} ]. It can fly over the valley and land on the other wall. Loss {loss} → <b class="s-loss">{loss.new}</b>: {loss.dir}.` },
+        { label: "η = 0.9 (far too big)", set: { eta: 0.9 }, step: 4,
+          html: `The gradient only knows the slope <i>here</i>. This step trusts it much too far: the point leaves the map. Loss {loss} → <b class="s-loss">{loss.new}</b>: {loss.dir}. That is divergence.` },
+        { label: "Already at the ★", set: { atBest: true }, step: 4,
+          html: `∇L = [ {dw}, {db} ], so the step is [ {step.w}, {step.b} ]. The knobs stay where they are. Learning stops by itself at the bottom.` },
+        { label: "Start far away", set: { w: 4.2, b: 2.4 }, step: 4,
+          html: `Steeper ground, same η: a bigger step, [ {step.w}, {step.b} ]. Step size = η × steepness. Loss {loss} → <b class="s-loss">{loss.new}</b>.` },
+      ],
+      whatIfReset: "Back to the demo's point",
+      why: [
+        `<b>Why minus?</b> ∇L points to where the loss grows. We want the opposite.`,
+        `<b>Why ${SYM.eta}?</b> The gradient is only true right where you stand: the bowl bends. A small step keeps you where it is still roughly right.`,
+        `<b>Why all knobs in one line?</b> They share one loss, so they must move together. And one vector operation is what GPUs are fast at.`,
+      ],
+      again: [
+        { href: "../00-big-picture/00-02-how-a-machine-learns.html", label: "00-02 · How a machine learns", note: "the same update, written for w and b separately." },
+        { href: "../02-classic-ml/02-03-gradient-descent-deep-dive.html", label: "02-03 · Gradient descent deep dive", note: "batches, momentum, Adam: smarter versions of this one line." },
+        { href: "../03-neural-networks/03-05-training-loop-in-pytorch.html", label: "03-05 · Training loop in PyTorch", note: "<code>optimizer.step()</code> is this line. Every LLM was trained by repeating it." },
+      ],
+    });
+
+    /* 4. The chain rule. The x and Δx of the three-stage pipeline above. */
+    EX.chain = AiLab.explain($("chain-formula"), {
+      says: `A change passes through steps in a row. Each step scales it. <b>So the total effect = all the local slopes, multiplied.</b>`,
+      readAloud: [
+        [{ say: "d y over d x", key: "total" }, "equals", { say: "d y over d u", key: "outer" }, "times", { say: "d u over d x", key: "inner" }],
+        [{ say: "f prime of g of x", key: "outer" }, "times", { say: "g prime of x", key: "inner" }],
+      ],
+      symbols: [
+        { symbol: SYM.dydx, name: "derivative of y with respect to x", say: "d y over d x", key: "total", means: "How many units y moves per unit of x. The slope of the whole pipeline.",
+          example: "An exchange rate: y per x." },
+        { symbol: SYM.u, name: "u", say: "u", means: "The value in the middle: output of the inner step, input of the outer step.", example: "The pipe in <code>x | g | f</code>." },
+        { symbol: SYM.dudx, name: "inner slope", say: "d u over d x", key: "inner", means: "How many units u moves per unit of x.", example: "Requests at the gateway per request at the client." },
+        { symbol: SYM.dydu, name: "outer slope", say: "d y over d u", key: "outer", means: "How many units y moves per unit of u, at the current u.", example: "DB queries per gateway request." },
+        { symbol: `f( g(${SYM.x}) )`, name: "composition", say: "f of g of x", means: "Do g first, then f on the result.", example: "<code>f(g(x))</code>: the inner call runs first." },
+        { symbol: `<span class="s-grad">f′</span>`, name: "f prime", say: "f prime", means: "The slope function of f: give it a point, get the slope there.", example: `Another way to write a derivative (<a href="01-04-derivatives.html">01-04</a>).` },
+      ],
+      symbolsRule: `<b>Memory trick:</b> the two “d${SYM.u}” look as if they cancel: ${SYM.dydu} · ${SYM.dudx} = ${SYM.dydx}. Not a proof, but it is how you check that a chain is linked up right.`,
+      parts: [
+        { key: "total", fig: "product result", means: "The slope of the whole pipeline: nudge x, how far does y move?", depends: "every link, and where x is" },
+        { key: "inner", fig: "s1", means: "The local slope of the first step.", depends: "only that step, at the current x" },
+        { key: "outer", fig: "s2 s3", means: "The local slope of what comes after, measured at the value it really receives.", depends: "the later steps, and the middle value u" },
+      ],
+      buildSteps: [
+        { math: `change in ${SYM.u} ≈ ${SYM.dudx} · change in ${SYM.x}`,
+          caption: `A slope is an exchange rate (<a href="01-04-derivatives.html">01-04</a>): one unit of x buys du/dx units of u.`, step: 2, key: "inner" },
+        { math: `change in ${SYM.y} ≈ ${SYM.dydu} · change in ${SYM.u}`, caption: "The same for the next step, with its own rate, measured at the current u.", key: "outer" },
+        { math: `change in ${SYM.y} ≈ ${SYM.dydu} · ${SYM.dudx} · change in ${SYM.x}`, caption: "Plug line 1 into line 2. The nudge got scaled twice.", step: 4 },
+        { math: `${SYM.dydx} = ${SYM.dydu} · ${SYM.dudx}`, caption: "Per unit of x, that is the product of the two rates. The chain rule.", step: 5, key: "total" },
+        { math: `${SYM.dydx} = ${frac(`d${SYM.y}`, `d${SYM.v}`)} · ${frac(`d${SYM.v}`, `d${SYM.u}`)} · ${SYM.dudx}`,
+          caption: "A third step? One more factor. A hundred layers: a hundred factors. The demo above has three." },
+      ],
+      figure: { kind: "chain", label: "A nudge travels through three links; each multiplies it by its local slope",
+        data: () => ({ x: LIVE.chain.x, dx: LIVE.chain.dx, links: [
+          { label: "g: u = 3·x", f: (x) => 3 * x, df: () => 3, out: "u" },
+          { label: "f: v = u²", f: (u) => u * u, df: (u) => 2 * u, out: "v" },
+          { label: "h: y = v / 2", f: (v) => v / 2, df: () => 0.5, out: "y" }] }) },
+      steps: [
+        { stage: "forward", title: "Forward: compute the values", html: `${SYM.x} = {v0} → ${SYM.u} = 3·x = {v1} → ${SYM.v} = u² = {v2} → ${SYM.y} = v / 2 = {v3}. The same numbers as the boxes above.` },
+        { stage: "nudge", title: `Nudge ${SYM.x} a little`, html: `Add {dx} to x (the Δx slider above). How far will y move? Follow the nudge through the links.` },
+        { stage: "hop1", title: `Link g: × {s1}`, html: `u = 3·x. Every unit of x is 3 units of u. So u moves by {d0} × {s1} = <b>{d1}</b>.` },
+        { stage: "hop2", title: `Link f: × {s2}`, html: `v = u². Its slope is 2u = {s2}: it depends on where u is right now. So v moves by {d1} × {s2} = <b>{d2}</b>.` },
+        { stage: "hops", title: `Link h: × {s3}`, html: `y = v / 2 halves whatever comes in. So y moves by {d2} × {s3} = <b>{d3}</b>.` },
+        { stage: "product", title: "Multiply the local slopes",
+          html: `{s1} × {s2} × {s3} = <b class="s-grad">{total}</b>: y moves {total} units per unit of x. The bars use these slopes. Truly measured with your Δx = {dx}: {measured}. The smaller the nudge, the closer the two.` },
+      ],
+      whatIf: [
+        { label: "One link is flat (slope 0)", set: { slope: { i: 1, value: 0 } }, step: 5,
+          html: `One zero kills everything: {s1} × {s2} × {s3} = <b class="s-grad">{total}</b>. No nudge gets past a flat step. In deep networks this is the “vanishing gradient” (<a href="../03-neural-networks/03-02-activation-functions.html">03-02</a>).` },
+        { label: "Last link doubles (slope 2)", set: { slope: { i: 2, value: 2 } }, step: 5,
+          html: `Only one factor changed, {s3.before} → {s3}, and the total follows: {total.before} → <b class="s-grad">{total}</b>. Many links with a slope above 1 → the nudge explodes.` },
+        { label: "Move x to 2", set: { x: 2 }, step: 5,
+          html: `Links g and h keep their slopes. Link f does not: 2u is now {s2} (was {s2.before}). Total: {total.before} → <b class="s-grad">{total}</b>. Slopes are measured where you stand.` },
+        { label: "A big nudge (Δx = 0.5)", set: { dx: 0.5 }, step: 5,
+          html: `The rule says {total}. Truly measured: <b>{measured}</b>. On the way, u moves and 2u changes with it. The rule is exact only for a tiny nudge.` },
+      ],
+      whatIfReset: "Back to the sliders",
+      why: [
+        `<b>Why multiply, not add?</b> Each step scales what it receives. Like exchange rates: $ → € → ¥ is one rate times the other.`,
+        `<b>Why “at the current u”?</b> A curved step has a different slope at every point. So first run forward to know the values, then take the slopes there.`,
+        `<b>Why it matters:</b> a model is a long pipeline with the loss at the end. This rule tells every knob, however deep, how much it moved the loss.`,
+      ],
+      again: [
+        { href: "../03-neural-networks/03-04-backpropagation.html", label: "03-04 · Backpropagation", note: "the chain rule, run backwards through a whole network." },
+        { href: "../03-neural-networks/03-02-activation-functions.html", label: "03-02 · Activation functions", note: "what happens when many local slopes are near 0: vanishing gradients." },
+        { href: "01-06-probability-softmax-cross-entropy.html", label: "01-06 · Softmax and cross-entropy", note: "two chained slopes that collapse into the famous “p − y”." },
+        { href: "../00-big-picture/00-02-how-a-machine-learns.html", label: "00-02 · How a machine learns", note: "the “· x” in ∂L/∂w is a chain-rule factor." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>

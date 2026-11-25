@@ -1,0 +1,1315 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>01-06 · Probability, softmax, log and cross-entropy</title>
+  <link rel="stylesheet" href="../../assets/style.css">
+  <style>
+
+    /* Draggable probability bars */
+    .pbar { fill: color-mix(in srgb, var(--pred) 55%, var(--bg-sunken)); stroke: var(--pred); stroke-width: 2; }
+    .pbar-hit { fill: transparent; cursor: ns-resize; touch-action: none; }
+    .pbar-val { font: 700 15px var(--mono); fill: var(--pred); }
+    .pbar-name { font: 600 14px var(--sans); fill: var(--text); }
+
+    /* Horizontal bar rows (softmax, temperature, training) */
+    .hbar { height: 16px; border-radius: 8px; background: var(--c, var(--pred)); min-width: 2px; transition: width .2s; }
+    .hbar-track { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 9px; padding: 1px; }
+    .num { font: 700 13.5px var(--mono); color: var(--c, var(--text)); }
+    .word { font: 700 15px var(--mono); }
+
+    .sm-grid { display: grid; grid-template-columns: 3.6em minmax(130px, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px 16px; align-items: center; margin: 10px 0; }
+    .sm-grid .head { font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: .05em; color: var(--text-dim); }
+    .sm-grid .cell { transition: opacity .35s; }
+    .sm-grid[data-stage="0"] .col-exp, .sm-grid[data-stage="0"] .col-p, .sm-grid[data-stage="1"] .col-p { opacity: .12; }
+    .sm-grid .control label span { display: none; }
+    .sm-grid .control label { justify-content: flex-end; }
+    .sm-sum { transition: opacity .35s, box-shadow .35s; }
+    .sm-sum.dim { opacity: .12; }
+    .sm-sum.on { box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 30%, transparent); }
+    @media (max-width: 640px) {
+      .sm-grid { grid-template-columns: 1fr 1fr; }
+      .sm-grid .head { display: none; }
+      .sm-grid .word, .sm-grid .col-z { grid-column: 1 / -1; }
+      .sm-grid .word { margin-bottom: -8px; }
+    }
+
+    .rows { display: grid; grid-template-columns: 3.6em 1fr 4.4em 5.5em; gap: 8px 12px; align-items: center; margin: 10px 0; }
+    .rows.three { grid-template-columns: 3.6em 1fr 4.4em; }
+    .sentence { font: 600 1.25rem var(--sans); text-align: center; margin: 6px 0 12px; }
+    .blank { display: inline-block; min-width: 4.2em; border-bottom: 3px solid var(--pred); color: var(--pred); font-family: var(--mono); }
+    .blank.pop { animation: pop-in .35s cubic-bezier(.2,.9,.3,1.2); }
+    .picks { font: 13px var(--mono); color: var(--text-dim); min-height: 3.2em; word-spacing: .3em; line-height: 1.6; }
+    .picks .rare { color: var(--loss); font-weight: 700; }
+    .stab { font: 13.5px var(--mono); line-height: 1.9; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); padding: 10px 14px; overflow-x: auto; white-space: nowrap; }
+    #log-prod { white-space: normal; overflow-wrap: anywhere; }
+    #prob-stage { max-width: 640px; margin-left: auto; margin-right: auto; }
+    .stab .bad { color: var(--loss); font-weight: 700; } .stab .ok { color: var(--pred); font-weight: 700; }
+    .curve-pred { stroke: var(--pred); stroke-width: 2.5; fill: none; }
+    .stab .seg { display: inline-block; }
+    .tan { stroke: var(--grad); stroke-width: 3; stroke-linecap: round; }
+    @media (max-width: 640px) {   /* phone: each step of the stability demo on its own line */
+      .stab { white-space: normal; overflow-wrap: anywhere; font-size: 12.5px; padding: 10px; }
+      .stab .seg + .seg { padding-left: 1.2em; }
+    }
+    .curve-alt { stroke: var(--neutral); stroke-width: 2; fill: none; stroke-dasharray: 6 5; }
+    .guide { stroke: var(--text-dim); stroke-width: 1; stroke-dasharray: 3 4; }
+  </style>
+  <link rel="manifest" href="../../manifest.webmanifest">
+  <meta name="theme-color" content="#0f1419">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI/ML Lab">
+  <link rel="icon" type="image/svg+xml" href="../../assets/pwa/icon.svg">
+  <link rel="apple-touch-icon" href="../../assets/pwa/apple-touch-icon.png">
+  <link rel="stylesheet" href="../../assets/pwa/pwa.css">
+  <script defer src="../../assets/pwa/pwa.js"></script>
+</head>
+<body>
+<nav class="topbar">
+  <a class="brand" href="../../index.html">AI/ML Lab</a>
+  <a href="../../index.html#roadmap">Roadmap</a>
+  <a href="01-01-vectors.html">01-01 Vectors</a>
+  <a href="01-02-dot-product.html">01-02 Dot product</a>
+  <a href="01-03-matrices.html">01-03 Matrices</a>
+  <a href="01-04-derivatives.html">01-04 Derivatives</a>
+  <a href="01-05-gradients-and-chain-rule.html">01-05 Gradients</a>
+  <a href="01-06-probability-softmax-cross-entropy.html">01-06 Probability</a>
+</nav>
+
+<main>
+  <span class="lesson-tag">Module 01 · Lesson 06 · ~40 min</span>
+  <h1>Probability, softmax, log and cross-entropy</h1>
+  <p class="lede">So far the model predicted a number (a price). Most AI predicts a <b>choice</b>: cat or dog, which word comes next.
+    For that it outputs <b>probabilities</b>. Four tools make it work: probability, exp/log, softmax, cross-entropy.</p>
+
+  <div class="colorkey">
+    <span class="chip c-data">data / input · the correct answer</span>
+    <span class="chip c-param">parameters (knobs)</span>
+    <span class="chip c-pred">prediction / output · probabilities</span>
+    <span class="chip c-loss">error / loss</span>
+    <span class="chip c-grad">gradient / update</span>
+    <span class="chip c-neutral">logits (raw scores) · settings you pick (temperature)</span>
+  </div>
+
+  <!-- ─────────────────────────────── 1. Probability -->
+  <h2>1. Probability: belief as numbers</h2>
+  <p>A <b>probability</b> is a number from 0 to 1. 0 = never. 1 = certain. 0.3 = "30 times out of 100".
+    A <b>distribution</b> gives one probability to every possible outcome.</p>
+  <div class="formula">
+    0 ≤ <span class="s-pred">p<sub>i</sub></span> ≤ 1
+    &emsp;and&emsp;
+    <span class="big s-neutral">Σ</span> <span class="s-pred">p<sub>i</sub></span> = 1
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">p<sub>i</sub></dt><dd>probability of outcome number <i>i</i> (one bar below)</dd>
+    <dt class="s-neutral">Σ … = 1</dt><dd>all bars add up to exactly 1. <b>Something</b> must happen, so the belief is shared out with nothing left over.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="stage" id="prob-stage"><svg id="prob-svg" viewBox="0 0 560 300" role="img" aria-label="Bar chart of a probability distribution; drag the bars"></svg>
+      <p class="stage-caption">Tomorrow's weather. Drag any bar up or down.</p></div>
+    <div class="readout">
+      <span>sum of all bars = <b class="s-pred" id="prob-sum">1.00</b></span>
+      <span class="small" id="prob-note"></span>
+    </div>
+    <div class="btn-row">
+      <button id="prob-uniform">No idea (all equal)</button>
+      <button id="prob-certain">Certain (one bar = 1)</button>
+      <button id="prob-reset">↺ Reset</button>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Push a bar</strong>
+    <ol>
+      <li>Drag "rain" up. The other bars shrink by themselves. The total budget is always 1.</li>
+      <li><b>No idea</b> = flat bars (a "uniform" distribution). <b>Certain</b> = one bar at 1.</li>
+    </ol>
+  </div>
+  <div class="callout why">
+    <strong>DevOps twin: traffic weights</strong>
+    A canary rollout: 90% to v1, 10% to v2. Weights are between 0 and 100% and must total 100%. Raise one, the rest must drop. A probability distribution is the same kind of object.
+  </div>
+
+  <!-- ─────────────────────────────── 2. Why probabilities -->
+  <h2>2. Why models output probabilities</h2>
+  <div class="grid">
+    <div class="card"><h4>A classifier</h4>
+      <p>Photo in → <span class="s-pred">cat 0.90 · dog 0.08 · bird 0.02</span>. The answer plus <b>how sure</b> it is.</p></div>
+    <div class="card"><h4>An LLM</h4>
+      <p>Text in → one <span class="s-pred">probability for every token</span> it knows (50,000+). A token = a word or a piece of a word. Then it picks one. Repeat for the next token.</p></div>
+    <div class="card"><h4>Training needs it</h4>
+      <p>"Wrong" vs "right" is a cliff: no slope, no gradient. "0.30 → 0.31 for the correct word" is a smooth change. Gradient descent can use that.</p></div>
+  </div>
+  <div class="card" data-anim style="--stagger:.5s">
+    <div class="flow">
+      <div class="box c-data a" style="--i:0"><b>input</b><small>"The cat sat on the"</small></div>
+      <span class="arrow a" style="--i:1">→</span>
+      <div class="box c-param a" style="--i:1"><b>model</b><small>knobs · y = Wx + b …</small></div>
+      <span class="arrow a" style="--i:2">→</span>
+      <div class="box c-neutral a" style="--i:2"><b>logits</b><small>raw scores<br>any number</small></div>
+      <span class="arrow a" style="--i:3">→</span>
+      <div class="box machine a" style="--i:3"><b>softmax</b><small>this lesson</small></div>
+      <span class="arrow a" style="--i:4">→</span>
+      <div class="box c-pred a" style="--i:4"><b>probabilities</b><small>0..1, sum to 1</small></div>
+      <span class="arrow a" style="--i:5">→</span>
+      <div class="box c-loss a" style="--i:5"><b>loss</b><small>cross-entropy<br>(training only)</small></div>
+    </div>
+    <div class="btn-row"><button data-replay>↻ Replay</button></div>
+  </div>
+  <p>The model's last layer is <span class="mexpr">y = Wx + b</span> (lesson 01-03). Its outputs are <b>logits</b>: raw scores like 3.2 or −0.5.
+    They can be negative. They do not sum to 1. Not probabilities yet. To convert them we need two old friends first.</p>
+
+  <!-- ─────────────────────────────── 3. exp and log -->
+  <h2 id="sec-exp-log">3. Refresher: exp and log</h2>
+  <h3>exp: makes everything positive, widens gaps</h3>
+  <div class="formula" id="exp-formula">
+    <span data-sym="exp">exp</span>(<span class="s-neutral" data-sym="z">z</span>) = <span data-sym="pow"><i>e</i><sup class="s-neutral">z</sup></span>
+    &emsp;<span class="s-neutral" style="font-size:.75em" data-sym="e"><i>e</i> ≈ 2.718</span>
+  </div>
+  <dl class="legend">
+    <dt><i>e</i></dt><dd>a fixed number, about 2.718. Like π, it just turns up everywhere in growth.</dd>
+    <dt><i>e</i><sup class="s-neutral">z</sup></dt><dd>"multiply by 2.718, z times". z + 1 → the result is <b>×2.718</b>. Negative z → a small fraction, never 0 or below.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="exp-svg" viewBox="0 0 560 340" role="img" aria-label="Plot of e to the z with two movable points"></svg></div>
+      <div>
+        <div id="exp-a"></div>
+        <div id="exp-b" style="margin-top:8px"></div>
+        <div class="rows three" id="exp-rows"></div>
+        <p class="status muted" id="exp-text"></p>
+        <div class="btn-row"><button id="exp-reset">↺ Reset</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Two scores</strong>
+    <ol>
+      <li>Make a score negative. Its exp is small but still <b>positive</b>. Good: probabilities cannot be negative.</li>
+      <li>Keep the scores 1 apart and slide both. The exp ratio stays 2.72×. A fixed <b>gap</b> in scores = a fixed <b>ratio</b> after exp.</li>
+    </ol>
+  </div>
+
+  <h3>log: the undo button for exp</h3>
+  <div class="formula" id="log-formula">
+    <span data-sym="undo"><span data-sym="log">log</span>( <i>e</i><sup class="s-neutral">z</sup> ) = <span class="s-neutral">z</span></span>
+    &emsp;&emsp;
+    <span data-sym="prod"><span data-sym="log">log</span>( <span class="s-pred" data-sym="a">a</span> · <span class="s-pred" data-sym="b">b</span> )</span> = <span data-sym="sum">log <span class="s-pred">a</span> + log <span class="s-pred">b</span></span>
+  </div>
+  <dl class="legend">
+    <dt>log</dt><dd>"which power of <i>e</i> gives this number?" In ML, <code>log</code> means the natural log (ln). <code>np.log</code>.</dd>
+    <dt>· → +</dt><dd>log turns <b>multiplying</b> into <b>adding</b>. Sums are easy for computers and for derivatives.</dd>
+    <dt>log <span class="s-pred">p</span></dt><dd>for a probability (0..1) the log is ≤ 0. log 1 = 0. Tiny p → big negative number.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="log-svg" viewBox="0 0 560 340" role="img" aria-label="Plot of the natural log of p between 0 and 1"></svg></div>
+      <div>
+        <div id="log-p"></div>
+        <div class="readout"><span>log(<span class="s-pred" id="log-pv"></span>) = <b id="log-val"></b></span></div>
+        <h4 style="margin-top:14px">Products become sums</h4>
+        <p class="muted small">Probability of a whole sentence = multiply the probability of every word.</p>
+        <div id="log-n"></div>
+        <div id="log-each" style="margin-top:8px"></div>
+        <div class="stab" id="log-prod"></div>
+        <div class="btn-row"><button id="log-reset">↺ Reset</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="callout why">
+    <strong>Why ML lives in log space</strong>
+    Slide the word count up. The product hits <b>0</b>: the float ran out of digits ("underflow"). The log version is just a normal negative number.
+    You already do this: latency histograms and decibels use log scales to make huge ranges readable.
+  </div>
+
+  <!-- ─────────────────────────────── 4. Softmax -->
+  <h2 id="sec-softmax">4. Softmax: scores → probabilities</h2>
+  <p>"The cat sat on the ___". The model gives one <span class="s-neutral">logit</span> per candidate word. Softmax turns them into a distribution in three moves.</p>
+  <div class="formula" id="sm-formula">
+    <span class="s-pred" data-sym="p">p<sub>i</sub></span> =
+    <span class="frac"><span data-sym="exp"><i>e</i><sup class="s-neutral" data-sym="z">z<sub>i</sub></sup></span>
+      <span data-sym="sum"><span class="big s-neutral" style="font-size:1.1em">Σ</span><sub>j</sub> <i>e</i><sup class="s-neutral">z<sub>j</sub></sup></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">z<sub>i</sub></dt><dd>the <b>logit</b> (raw score) of word <i>i</i>. Any number.</dd>
+    <dt><i>e</i><sup class="s-neutral">z<sub>i</sub></sup></dt><dd><b>exp</b>: makes it positive. Bigger score → much bigger value.</dd>
+    <dt><span class="s-neutral">Σ</span><sub>j</sub></dt><dd>add the exp of <b>all</b> words (<i>j</i> runs over every word).</dd>
+    <dt>÷</dt><dd><b>divide by the total</b>: now everything sums to 1. This is "normalizing".</dd>
+    <dt class="s-pred">p<sub>i</sub></dt><dd>probability of word <i>i</i>.</dd>
+  </dl>
+
+  <div class="card">
+    <div class="sm-grid" id="sm-grid" data-stage="2"></div>
+    <div class="readout sm-sum" id="sm-sum"><span>total of the exp column: <b style="color:var(--warn)" id="sm-total"></b></span>
+      <span>sum of probabilities: <b class="s-pred" id="sm-psum"></b></span></div>
+    <div class="btn-row">
+      <button class="primary" id="sm-play">▶ Play the pipeline</button>
+      <button id="sm-shift">+2 to every logit</button>
+      <button id="sm-reset">↺ Reset</button>
+    </div>
+    <p class="status muted" id="sm-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>Turn the scores</strong>
+    <ol>
+      <li>Raise "moon". Its bar grows and <b>every other bar shrinks</b>. The words compete for the same budget of 1.</li>
+      <li>Set all four logits equal. Result: 25% each.</li>
+      <li>Press <b>+2 to every logit</b>. The probabilities do not move. Only the <b>gaps</b> between logits matter.</li>
+    </ol>
+  </div>
+  <div class="callout why">
+    <strong>Why "soft" max?</strong>
+    A hard max says: winner 100%, others 0%. No slope, nothing to learn from. Softmax still favors the winner but keeps every word a little alive, and it is smooth, so it has a gradient.
+  </div>
+
+  <h3>The trick every real implementation uses</h3>
+  <p>exp grows fast. <code>e^1000</code> is too big for a float. It becomes <code>inf</code>, and <code>inf / inf = nan</code>.
+    Fix: <b>subtract the biggest logit from all of them first</b>. You just saw that shifting changes nothing. Now the biggest exp is <code>e^0 = 1</code>. No overflow.</p>
+  <div class="card">
+    <div class="btn-row">
+      <span class="muted small">Logits:</span>
+      <button data-stab="1,2,3" aria-pressed="true">[1, 2, 3]</button>
+      <button data-stab="1000,1001,1002">[1000, 1001, 1002]</button>
+      <button data-stab="-1000,-1001,-1002">[−1000, −1001, −1002]</button>
+    </div>
+    <div class="stab" id="stab-out"></div>
+  </div>
+  <pre><code>def softmax(z):
+    z = z - np.max(z)        # shift: same answer, no overflow
+    e = np.exp(z)
+    return e / np.sum(e)</code></pre>
+
+  <!-- ─────────────────────────────── 5. Temperature -->
+  <h2 id="sec-temperature">5. Temperature: how bold is the choice?</h2>
+  <p>One extra knob before softmax: divide every logit by <span class="s-neutral">T</span>. This is the <code>temperature</code> setting you see in every LLM API.</p>
+  <div class="formula" id="temp-formula">
+    <span class="s-pred" data-sym="p">p<sub>i</sub></span> =
+    <span class="frac"><span data-sym="exp"><i>e</i><sup data-sym="zt"><span class="s-neutral" data-sym="z">z<sub>i</sub></span> / <span class="s-neutral" data-sym="T">T</span></sup></span>
+      <span data-sym="sum"><span class="big s-neutral" style="font-size:1.1em">Σ</span><sub>j</sub> <i>e</i><sup><span class="s-neutral">z<sub>j</sub></span> / <span class="s-neutral" data-sym="T">T</span></sup></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-neutral">T</dt><dd><b>temperature</b>. You set it. Not learned.</dd>
+    <dt>T &lt; 1</dt><dd>logits get <b>bigger</b> → gaps grow → peaky. The top word wins almost always. Safe, repetitive.</dd>
+    <dt>T = 1</dt><dd>plain softmax, as trained.</dd>
+    <dt>T &gt; 1</dt><dd>logits get <b>smaller</b> → gaps shrink → flat. Rare words get picked. Creative, then nonsense.</dd>
+  </dl>
+
+  <div class="card">
+    <p class="sentence">The cat sat on the <span class="blank" id="t-blank">___</span></p>
+    <div class="rows" id="t-rows"></div>
+    <div class="controls"><div id="t-slider"></div></div>
+    <div class="btn-row">
+      <span class="muted small">Presets:</span>
+      <button data-temp="0.2">focused 0.2</button>
+      <button data-temp="1">default 1.0</button>
+      <button data-temp="2.5">wild 2.5</button>
+    </div>
+    <div class="btn-row">
+      <button class="primary" id="t-one">🎲 Sample 1 word</button>
+      <button id="t-many">▶ Sample 40 words</button>
+      <button id="t-reset">↺ Reset</button>
+    </div>
+    <p class="picks" id="t-picks"></p>
+    <p class="status muted" id="t-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>Generate at three temperatures</strong>
+    <ol>
+      <li><b>focused 0.2</b> → Sample 40. Nearly all "mat". Same answer every time.</li>
+      <li><b>wild 2.5</b> → Sample 40. "moon" shows up. The model did not get dumber. You told it to gamble.</li>
+      <li>The <span class="s-neutral">logits</span> never changed. Temperature only reshapes the bars before the dice roll.</li>
+    </ol>
+  </div>
+  <p class="muted small">T = 0 would divide by zero. APIs treat it as "always take the top word" (greedy decoding). Use low T for code and facts, higher T for brainstorming.</p>
+
+  <!-- ─────────────────────────────── 6. Cross-entropy -->
+  <h2 id="sec-cross-entropy">6. Cross-entropy: the loss for choices</h2>
+  <p>Training data says the correct word is "mat". The model gave "mat" some probability <span class="s-pred">p</span>. How wrong is that? One rule:</p>
+  <div class="formula" id="ce-formula">
+    <span class="s-loss" data-sym="L">L</span> = <span data-sym="neg">−</span> <span data-sym="log">log</span>( <span data-sym="pc"><span class="s-pred">p</span><sub class="s-data">correct</sub></span> )
+  </div>
+  <dl class="legend">
+    <dt><span class="s-pred">p</span><sub class="s-data">correct</sub></dt><dd>the probability the model gave to the <span class="s-data">right answer</span>. The other bars are ignored.</dd>
+    <dt>log</dt><dd>turns "tiny probability" into "big number". log of 0..1 is negative…</dd>
+    <dt>−</dt><dd>…so flip the sign. A loss should be positive and go <b>down</b> as the model improves.</dd>
+    <dt class="s-loss">L</dt><dd>the <b>cross-entropy loss</b> (also "log loss" or "negative log-likelihood").</dd>
+  </dl>
+
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="ce-svg" viewBox="0 0 560 380" role="img" aria-label="Cross-entropy loss as a function of the probability of the correct answer"></svg>
+        <p class="stage-caption"><span class="s-loss">▬</span> cross-entropy −log p ·
+          <span class="s-neutral">┄</span> squared error (1 − p)² for comparison</p></div>
+      <div>
+        <div id="ce-p"></div>
+        <div class="readout"><span>cross-entropy <b class="s-loss" id="ce-loss"></b></span></div>
+        <div class="readout"><span>squared error <b class="s-neutral" id="ce-mse"></b></span></div>
+        <p class="status" id="ce-status"></p>
+        <table>
+          <tr><th>push on the logit</th><th>size</th></tr>
+          <tr><td>cross-entropy: <span class="mexpr s-grad">p − 1</span></td><td><b class="s-grad" id="ce-g1"></b></td></tr>
+          <tr><td>squared error: <span class="mexpr s-neutral">−2p(1 − p)²</span></td><td><b class="s-neutral" id="ce-g2"></b></td></tr>
+        </table>
+        <div class="btn-row"><button id="ce-reset">↺ Reset</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="tryit">
+    <strong>Three places on the curve</strong>
+    <ol>
+      <li><span class="s-pred">p</span> = 0.99. Confident and right. Loss ≈ 0.</li>
+      <li><span class="s-pred">p</span> = 0.25. Unsure. Loss ≈ 1.4.</li>
+      <li><span class="s-pred">p</span> = 0.01. Confident and <b>wrong</b>. Loss shoots up, with no ceiling. Now look at the table.</li>
+    </ol>
+  </div>
+  <div class="callout why">
+    <strong>Why not just reuse MSE?</strong>
+    Two reasons, both visible above.
+    <b>1.</b> Squared error tops out at 1. Being 99.9% sure of a wrong answer costs about the same as 90%. Cross-entropy keeps climbing.
+    <b>2.</b> The gradient. When the model is confidently wrong, squared error pushes with almost <b>zero</b> force (bottom row), so the model stays stuck. Cross-entropy pushes hardest exactly there.
+    <span class="muted small">(Table = slope of each loss with respect to the logit, for a yes/no model. Derived at the end of Section 7.)</span>
+  </div>
+
+  <h3>Softmax + cross-entropy: the full training step</h3>
+  <p>Do the chain rule (lesson 01-05) through softmax and −log. Everything cancels into something tiny:</p>
+  <div class="formula" id="push-formula">
+    <span class="frac s-grad" data-sym="dz"><span>∂<span class="s-loss">L</span></span><span>∂<span class="s-neutral">z<sub>i</sub></span></span></span>
+    = <span class="s-pred" data-sym="p">p<sub>i</sub></span> − <span class="s-data" data-sym="y">y<sub>i</sub></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-data">y<sub>i</sub></dt><dd>the target as a <b>one-hot</b> vector: 1 for the correct word, 0 for all others. Example: [1, 0, 0, 0].</dd>
+    <dt><span class="s-pred">p<sub>i</sub></span> − <span class="s-data">y<sub>i</sub></span></dt><dd>"what I said minus what was true". Correct word: negative → its logit goes <b>up</b>. Wrong words: positive → their logits go <b>down</b>.</dd>
+  </dl>
+  <div class="card">
+    <div class="btn-row pick" id="tr-pick"><span class="muted small">Correct word (the label):</span></div>
+    <div class="rows" id="tr-rows"></div>
+    <div class="readout">
+      <span>step <b id="tr-step">0</b></span>
+      <span>loss = −log(<span class="s-pred" id="tr-p"></span>) = <b class="s-loss" id="tr-loss"></b></span>
+    </div>
+    <div class="meter" title="loss (full at 4)"><i id="tr-meter"></i></div>
+    <div class="btn-row">
+      <button class="primary" id="tr-run">▶ Train</button>
+      <button id="tr-one">Step ×1</button>
+      <button id="tr-reset">↺ Reset</button>
+      <span class="muted small">update: z ← z − η · (p − y), η = 1</span>
+    </div>
+    <p class="status muted" id="tr-status"></p>
+  </div>
+  <div class="tryit">
+    <strong>Teach it one word</strong>
+    <ol>
+      <li>The model starts out sure about "moon". Wrong. Loss is high.</li>
+      <li>Press <b>Step ×1</b>. Read the <span class="s-grad">p − y</span> column: only the correct word is negative.</li>
+      <li>Press <b>Train</b>. Then change the correct word and train again. It re-learns.</li>
+    </ol>
+  </div>
+  <div class="callout math">
+    <strong>The full formula, and one number to remember</strong>
+    <div class="formula sm">
+      <span class="s-loss">L</span> = − <span class="big s-neutral">Σ</span><sub>i</sub> <span class="s-data">y<sub>i</sub></span> · log <span class="s-pred">p<sub>i</sub></span>
+    </div>
+    <p>This is how books write it. Since <span class="s-data">y</span> is one-hot, every term is multiplied by 0 except the correct word. So it collapses to <span class="mexpr">−log <span class="s-pred">p</span><sub class="s-data">correct</sub></span>. Over a dataset you take the average, same as MSE.</p>
+    <p><b>Sanity check for a fresh model:</b> if it guesses uniformly over <i>V</i> choices, loss = log <i>V</i>. 4 words → 1.39. A 50,000-word vocabulary → 10.8.
+      If a new LLM training run does not start near that, something is broken.</p>
+  </div>
+
+  <!-- ─────────────────────────────── 7. Sigmoid -->
+  <h2 id="sec-sigmoid">7. Sigmoid: softmax with two choices</h2>
+  <p>Yes/no questions (spam or not) need only <b>one</b> logit <span class="s-neutral">z</span>. Fix the "no" logit at 0. Softmax over [<span class="s-neutral">z</span>, 0] simplifies to the <b>sigmoid</b>:</p>
+  <div class="formula" id="sig-formula">
+    <span class="s-pred" data-sym="sig">σ</span>(<span class="s-neutral" data-sym="z">z</span>) =
+    <span class="frac" data-sym="soft"><span><i>e</i><sup class="s-neutral">z</sup></span><span><i>e</i><sup class="s-neutral">z</sup> + <i>e</i><sup>0</sup></span></span>
+    = <span class="frac" data-sym="short"><span>1</span><span>1 + <i>e</i><sup>−<span class="s-neutral">z</span></sup></span></span>
+  </div>
+  <dl class="legend">
+    <dt class="s-pred">σ</dt><dd>"sigma" (lowercase). Squashes any number into 0..1 = <span class="s-pred">p(yes)</span>. And p(no) = 1 − σ.</dd>
+    <dt class="s-neutral">z</dt><dd>the single logit. z = 0 → 50/50. Big positive → yes. Big negative → no.</dd>
+  </dl>
+  <div class="card">
+    <div class="two-col">
+      <div class="stage"><svg id="sig-svg" viewBox="0 0 560 320" role="img" aria-label="Sigmoid curve"></svg></div>
+      <div>
+        <div id="sig-z"></div>
+        <div class="rows three" id="sig-rows"></div>
+        <p class="muted small" id="sig-text"></p>
+        <div class="readout"><span>slope <span class="s-grad">σ′</span> = <span class="s-pred" id="sig-p"></span> · <span class="s-pred" id="sig-q"></span> = <b class="s-grad" id="sig-slope"></b></span></div>
+        <p class="muted small" id="sig-check"></p>
+        <div class="btn-row"><button id="sig-reset">↺ Reset</button></div>
+      </div>
+    </div>
+    <p class="stage-caption"><span class="s-grad">▬</span> tangent = the slope of the sigmoid at this z</p>
+  </div>
+
+  <h3>Its slope, and where the Section 6 table comes from</h3>
+  <div class="formula">
+    <span class="s-grad">σ′</span>(<span class="s-neutral">z</span>) =
+    <span class="s-pred">σ</span>(<span class="s-neutral">z</span>) · ( 1 − <span class="s-pred">σ</span>(<span class="s-neutral">z</span>) )
+    = <span class="s-pred">p</span> ( 1 − <span class="s-pred">p</span> )
+  </div>
+  <dl class="legend">
+    <dt class="s-grad">σ′</dt><dd>slope of the sigmoid = <span class="mexpr"><span class="s-grad">d<span class="s-pred">p</span>/d<span class="s-neutral">z</span></span></span>. It is "p(yes) times p(no)". Take it as a rule; the readout above checks it by nudging z.</dd>
+    <dt>shape</dt><dd>biggest at <span class="s-pred">p</span> = 0.5 (0.25). Almost 0 when <span class="s-pred">p</span> is near 0 or 1: the flat ends of the curve.</dd>
+  </dl>
+  <div class="callout math">
+    <strong>Chain rule (01-05): loss → p → z</strong>
+    <p>Yes/no model, correct answer = yes, <span class="mexpr"><span class="s-pred">p</span> = <span class="s-pred">σ</span>(<span class="s-neutral">z</span>)</span>. Multiply the two local slopes:</p>
+    <div class="formula sm">
+      <span class="eq"><span class="frac s-grad"><span>d<span class="s-loss">L</span></span><span>d<span class="s-neutral">z</span></span></span> =
+      <span class="frac s-grad"><span>d<span class="s-loss">L</span></span><span>d<span class="s-pred">p</span></span></span> ·
+      <span class="frac s-grad"><span>d<span class="s-pred">p</span></span><span>d<span class="s-neutral">z</span></span></span></span>
+      <span class="eq cont">= <span class="frac s-grad"><span>d<span class="s-loss">L</span></span><span>d<span class="s-pred">p</span></span></span> · <span class="s-pred">p</span> ( 1 − <span class="s-pred">p</span> )</span>
+    </div>
+    <p><b>Cross-entropy</b>, <span class="mexpr"><span class="s-loss">L</span> = −log <span class="s-pred">p</span></span>. The p cancels the 1/p:</p>
+    <div class="formula sm">
+      <span class="eq"><span class="frac s-grad"><span>d<span class="s-loss">L</span></span><span>d<span class="s-neutral">z</span></span></span> =
+      <span class="frac"><span>−1</span><span class="s-pred">p</span></span> · <span class="s-pred">p</span> ( 1 − <span class="s-pred">p</span> )</span>
+      <span class="eq cont">= −( 1 − <span class="s-pred">p</span> )</span>
+      <span class="eq cont">= <b class="s-grad">p − 1</b></span>
+    </div>
+    <p><b>Squared error</b>, <span class="mexpr"><span class="s-loss">L</span> = ( 1 − <span class="s-pred">p</span> )²</span>. Nothing cancels, the p stays:</p>
+    <div class="formula sm">
+      <span class="eq"><span class="frac s-grad"><span>d<span class="s-loss">L</span></span><span>d<span class="s-neutral">z</span></span></span> =
+      −2 ( 1 − <span class="s-pred">p</span> ) · <span class="s-pred">p</span> ( 1 − <span class="s-pred">p</span> )</span>
+      <span class="eq cont">= <b class="s-grad">−2p ( 1 − p )²</b></span>
+    </div>
+    <dl class="legend">
+      <dt>−1 / <span class="s-pred">p</span></dt><dd>= dL/dp for −log p. New rule: the slope of log p is 1/p.</dd>
+      <dt>−2 (1 − <span class="s-pred">p</span>)</dt><dd>= dL/dp for (1 − p)². Power rule, times −1 for the inner "1 − p" (chain rule again).</dd>
+    </dl>
+    <p>Confidently wrong means <span class="s-pred">p</span> ≈ 0. Cross-entropy: p − 1 ≈ <b>−1</b>, a full push. Squared error: the leftover <span class="s-pred">p</span> makes it ≈ <b>0</b>. That is the stuck model from Section 6.</p>
+  </div>
+  <p class="muted small">Coming in lesson 02-04: <b>logistic regression</b> = <span class="mexpr">σ(w·x + b)</span> trained with cross-entropy. You now know every piece of it.</p>
+
+  <div class="recap">
+    <h2>Recap</h2>
+    <ul>
+      <li><span class="s-pred">Probabilities</span>: each 0..1, all sum to 1. Raise one, the rest drop.</li>
+      <li>Models output <span class="s-neutral">logits</span> (raw scores). <b>exp</b> makes them positive. <b>log</b> undoes exp and turns products into sums.</li>
+      <li><b>Softmax</b> = exp, then divide by the total. Only the gaps between logits matter. Real code subtracts the max first to avoid overflow.</li>
+      <li><span class="s-neutral">Temperature</span>: divide logits by T. Low = peaky and safe. High = flat and random.</li>
+      <li><span class="s-loss">Cross-entropy</span> = −log(p of the correct answer). ≈ 0 when confident and right. Huge when confident and wrong.</li>
+      <li>Its gradient on the logits is just <span class="mexpr"><span class="s-pred">p</span> − <span class="s-data">y</span></span>. That is why softmax and cross-entropy always travel together.</li>
+      <li><b>Sigmoid</b> = softmax for two choices. Its slope is <span class="mexpr"><span class="s-pred">p</span>(1 − <span class="s-pred">p</span>)</span>.</li>
+    </ul>
+  </div>
+
+  <div class="callout">
+    <strong>🧪 Lab: <code>labs/01-06_softmax_cross_entropy.py</code></strong><br>
+    You code a stable softmax, temperature, cross-entropy and its gradient p − y, then check them by nudging.
+    <p class="muted small lab-private">The labs are part of the private course repo and aren't included on this site.</p>
+  </div>
+
+  <div class="callout book">
+    <strong>Hands-On LLMs, Chapter 3 and Chapter 6</strong>
+    <b>Ch 3 (Looking Inside LLMs):</b> the last part of the model, the <i>LM head</i>, outputs a probability score for every token in the vocabulary. That is the softmax from section 4.
+    Choosing a token from those scores is the <i>decoding strategy</i>: always the top one (greedy) or sampling, as in section 5.
+    <b>Ch 6 (Prompt Engineering):</b> the <code>temperature</code> and <code>top_p</code> parameters. top_p = only sample from the smallest group of top words whose probabilities add up to p.
+  </div>
+
+  <div class="next-prev">
+    <a href="01-05-gradients-and-chain-rule.html"><small>◀ Previous</small>01-05 · Gradients and the chain rule</a>
+    <a class="next" href="../02-classic-ml/02-01-linear-regression.html"><small>Next ▶</small>02-01 · Linear regression</a>
+  </div>
+</main>
+
+<script src="../../assets/lab.js"></script>
+<script>
+  AiLab.markCurrentNav();
+  const { $, setText, clamp, fmt, svg, el } = AiLab;
+  const pct = (p) => `${(p * 100).toFixed(1)}%`;
+  /* formula explainers (built at the end of this script). LIVE.x() = the live numbers of a widget; EX.x = the explainer that shows them. */
+  const LIVE = {}, EX = {};
+  const refreshEx = (...names) => names.forEach((name) => { if (EX[name]) EX[name].refresh(); });
+
+  /* Stable softmax: subtract the max before exp. */
+  function softmax(logits, temperature = 1) {
+    const scaled = logits.map((z) => z / temperature), top = Math.max(...scaled);
+    const exps = scaled.map((z) => Math.exp(z - top)), total = exps.reduce((s, v) => s + v, 0);
+    return exps.map((v) => v / total);
+  }
+  const WORDS = ["mat", "floor", "sofa", "moon"];
+  const WORD_LOGITS = [3.2, 2.2, 1.6, -0.5];
+
+  /* Build "label | bar | number (| extra)" rows inside a .rows grid. Returns setters. */
+  function barRows(container, labels, { kind = "pred", extra = false } = {}) {
+    container.innerHTML = "";
+    return labels.map((label) => {
+      const name = el("span", "word", label), track = el("div", "hbar-track"), bar = el("div", `hbar c-${kind}`);
+      const number = el("span", `num c-${kind}`), more = el("span", "num");
+      track.append(bar);
+      container.append(name, track, number);
+      if (extra) container.append(more);
+      return { name, bar, number, more };
+    });
+  }
+
+  /* ── 1. Draggable distribution ── */
+  {
+    const NAMES = ["sunny", "cloudy", "rain", "snow"], START = [0.5, 0.3, 0.15, 0.05];
+    const node = $("prob-svg");
+    const plot = AiLab.plot(node, { xMin: 0, xMax: 4, yMin: 0, yMax: 1, yTicks: [0, 0.25, 0.5, 0.75, 1], yLabel: "probability",
+      pad: { left: 52, right: 14, top: 22, bottom: 34 } });
+    let probs = [...START];
+    const bars = NAMES.map((name, i) => {
+      const x = plot.x(i + 0.18), width = plot.x(i + 0.82) - x;
+      const rect = svg("rect", { class: "pbar", x, width, rx: 4 }, node);
+      const value = svg("text", { class: "pbar-val", x: x + width / 2, "text-anchor": "middle" }, node);
+      svg("text", { class: "pbar-name", x: x + width / 2, y: plot.y(0) + 20, "text-anchor": "middle" }, node).textContent = name;
+      const hit = svg("rect", { class: "pbar-hit", x: plot.x(i), width: plot.x(i + 1) - plot.x(i), y: 0, height: plot.y(0) + 8 }, node);
+      let dragging = false;
+      const drag = (event) => {
+        const local = AiLab.pointerToSvg(node, event);
+        setBar(i, clamp((plot.y(0) - local.y) / (plot.y(0) - plot.y(1)), 0, 1));
+      };
+      hit.addEventListener("pointerdown", (event) => { dragging = true; try { hit.setPointerCapture(event.pointerId); } catch (error) { /* ok */ } drag(event); });
+      hit.addEventListener("pointermove", (event) => { if (dragging) drag(event); });
+      hit.addEventListener("pointerup", () => { dragging = false; });
+      hit.addEventListener("pointercancel", () => { dragging = false; });
+      return { rect, value };
+    });
+    /* Set one bar; scale the others so the total stays 1. */
+    function setBar(index, value) {
+      const others = probs.reduce((s, p, i) => s + (i === index ? 0 : p), 0), rest = 1 - value;
+      probs = probs.map((p, i) => (i === index ? value : others > 1e-9 ? p * rest / others : rest / (probs.length - 1)));
+      render(`You set "${NAMES[index]}" to ${fmt(value)}. The other three were rescaled to share the remaining ${fmt(rest)}.`);
+    }
+    function render(note = "") {
+      probs.forEach((p, i) => {
+        bars[i].rect.setAttribute("y", plot.y(p)); bars[i].rect.setAttribute("height", Math.max(0, plot.y(0) - plot.y(p)));
+        bars[i].value.setAttribute("y", plot.y(p) - 6); bars[i].value.textContent = fmt(p);
+      });
+      setText("prob-sum", fmt(probs.reduce((s, p) => s + p, 0)));
+      setText("prob-note", note);
+    }
+    $("prob-uniform").addEventListener("click", () => { probs = [0.25, 0.25, 0.25, 0.25]; render("Uniform: every outcome equally likely. Maximum uncertainty."); });
+    $("prob-certain").addEventListener("click", () => { probs = [0, 0, 1, 0]; render("All belief on one outcome. Zero uncertainty."); });
+    $("prob-reset").addEventListener("click", () => { probs = [...START]; render(); });
+    render();
+  }
+
+  /* ── 3a. exp ── */
+  {
+    const plot = AiLab.plot($("exp-svg"), { xMin: -3, xMax: 3, yMin: 0, yMax: 20, xTicks: [-3, -2, -1, 0, 1, 2, 3], yTicks: [0, 5, 10, 15, 20],
+      xLabel: "z (a raw score)", yLabel: "exp(z)" });
+    const points = [];
+    for (let z = -3; z <= 3.001; z += 0.05) points.push(`${plot.x(z)},${plot.y(Math.exp(z))}`);
+    svg("polyline", { class: "curve-pred", points: points.join(" ") }, plot.layer);
+    const guides = [0, 1].map(() => svg("line", { class: "guide" }, plot.layer));
+    const balls = [0, 1].map(() => svg("circle", { class: "ball", r: 8 }, plot.layer));
+    const rows = barRows($("exp-rows"), ["e^z₁", "e^z₂"]);
+    function render() {
+      const z = [a.value, b.value], e = z.map(Math.exp), top = Math.max(...e);
+      z.forEach((value, i) => {
+        balls[i].setAttribute("cx", plot.x(value)); balls[i].setAttribute("cy", plot.y(e[i]));
+        guides[i].setAttribute("x1", plot.x(value)); guides[i].setAttribute("x2", plot.x(value));
+        guides[i].setAttribute("y1", plot.y(0)); guides[i].setAttribute("y2", plot.y(e[i]));
+        rows[i].bar.style.width = `${e[i] / top * 100}%`; rows[i].number.textContent = fmt(e[i]);
+      });
+      refreshEx("exp");
+      $("exp-text").innerHTML = `Gap: z₂ − z₁ = <b>${fmt(z[1] - z[0])}</b> → ratio e^z₂ / e^z₁ = <b>${fmt(e[1] / e[0])}×</b>. Both results are positive.`;
+    }
+    const a = AiLab.slider($("exp-a"), { symbol: "z₁", label: "score 1", min: -3, max: 3, step: 0.1, value: -1, format: (v) => fmt(v, 1), onInput: render });
+    const b = AiLab.slider($("exp-b"), { symbol: "z₂", label: "score 2", min: -3, max: 3, step: 0.1, value: 2, format: (v) => fmt(v, 1), onInput: render });
+    LIVE.exp = () => ({ a: a.value, b: b.value });
+    $("exp-reset").addEventListener("click", () => { a.reset(); b.reset(); render(); });
+    render();
+  }
+
+  /* ── 3b. log ── */
+  {
+    const plot = AiLab.plot($("log-svg"), { xMin: 0, xMax: 1, yMin: -7, yMax: 0.5, xTicks: [0, 0.25, 0.5, 0.75, 1], yTicks: [-6, -4, -2, 0],
+      xLabel: "p (a probability)", yLabel: "log(p)" });
+    const points = [];
+    for (let i = 0; i <= 200; i += 1) { const p = 0.0008 * (1 / 0.0008) ** (i / 200); points.push(`${plot.x(p)},${plot.y(Math.log(p))}`); }
+    svg("polyline", { class: "curve-pred", points: points.join(" ") }, plot.layer);
+    const ball = svg("circle", { class: "ball", r: 8 }, plot.layer);
+    function render() {
+      const p = ps.value;
+      ball.setAttribute("cx", plot.x(p)); ball.setAttribute("cy", plot.y(Math.log(p)));
+      setText("log-pv", fmt(p, 3)); setText("log-val", fmt(Math.log(p)));
+      refreshEx("log");
+      const n = ns.value, each = es.value, product = each ** n, sum = n * Math.log(each);
+      const shown = product === 0 ? '<span class="bad">0  ← underflow! the real value is too small for a float</span>'
+        : product < 1e-4 ? product.toExponential(2).replace("-", "−") : fmt(product, 5);
+      $("log-prod").innerHTML = `product: ${fmt(each)} × ${fmt(each)} × … (${n} words) = ${shown}<br>`
+        + `sum of logs: ${n} × log(${fmt(each)}) = ${n} × ${fmt(Math.log(each))} = <span class="ok">${fmt(sum)}</span>`;
+    }
+    const ps = AiLab.slider($("log-p"), { symbol: "p", label: "a probability", kind: "pred", min: 0.001, max: 1, step: 0.001, value: 0.5, format: (v) => fmt(v, 3), onInput: render });
+    const ns = AiLab.slider($("log-n"), { symbol: "n", label: "words in the text", min: 1, max: 500, step: 1, value: 20, format: (v) => String(v), onInput: render });
+    const es = AiLab.slider($("log-each"), { symbol: "p", label: "probability of each word", kind: "pred", min: 0.05, max: 0.95, step: 0.05, value: 0.2, onInput: render });
+    LIVE.log = () => ps.value;
+    $("log-reset").addEventListener("click", () => { ps.reset(); ns.reset(); es.reset(); render(); });
+    render();
+  }
+
+  /* ── 4. Softmax pipeline ── */
+  {
+    const grid = $("sm-grid"), status = $("sm-status"), sumBox = $("sm-sum");
+    ["word", "1 · logit z", "2 · exp: e^z", "3 · ÷ total = p"].forEach((text) => grid.append(el("span", "head", text)));
+    let token = 0;
+    const rows = WORDS.map((word, i) => {
+      const name = el("span", "word cell", word), sliderBox = el("div", "cell col-z");
+      const expCell = el("div", "cell col-exp"), pCell = el("div", "cell col-p");
+      expCell.innerHTML = `<span class="num" style="--c:var(--warn)"></span><div class="hbar-track"><div class="hbar" style="--c:var(--warn)"></div></div>`;
+      pCell.innerHTML = `<span class="num c-pred"></span><div class="hbar-track"><div class="hbar c-pred"></div></div>`;
+      grid.append(name, sliderBox, expCell, pCell);
+      const slider = AiLab.slider(sliderBox, { symbol: `z`, label: word, kind: "neutral", min: -3, max: 6, step: 0.1, value: WORD_LOGITS[i],
+        format: (v) => fmt(v, 1), onInput: () => { stage(2); render(); } });
+      return { slider, expCell, pCell };
+    });
+    function stage(n) { token += 1; grid.dataset.stage = Math.min(n, 2); sumBox.classList.toggle("dim", n < 1); sumBox.classList.remove("on"); }
+    function render() {
+      const z = rows.map((row) => row.slider.value), e = z.map(Math.exp), total = e.reduce((s, v) => s + v, 0), p = softmax(z), top = Math.max(...e);
+      rows.forEach((row, i) => {
+        row.expCell.querySelector(".num").textContent = fmt(e[i]);
+        row.expCell.querySelector(".hbar").style.width = `${e[i] / top * 100}%`;
+        row.pCell.querySelector(".num").textContent = `${fmt(e[i])} / ${fmt(total)} = ${pct(p[i])}`;
+        row.pCell.querySelector(".hbar").style.width = `${p[i] * 100}%`;
+      });
+      setText("sm-total", fmt(total)); setText("sm-psum", fmt(p.reduce((s, v) => s + v, 0)));
+      refreshEx("sm");
+      status.className = "status muted";
+      status.textContent = `Most likely next word: "${WORDS[p.indexOf(Math.max(...p))]}" at ${pct(Math.max(...p))}.`;
+    }
+    async function play() {
+      stage(0);
+      const my = token, alive = () => my === token;
+      const say = (text) => { status.className = "status muted"; status.innerHTML = text; };
+      say("1 · <b>Logits</b>: raw scores from the model. Can be negative. Do not sum to 1.");
+      await AiLab.sleep(2000); if (!alive()) return;
+      grid.dataset.stage = 1;
+      say("2 · <b>exp</b> each score. All positive now. The leader pulls far ahead.");
+      await AiLab.sleep(2200); if (!alive()) return;
+      sumBox.classList.remove("dim"); sumBox.classList.add("on");
+      say("…<b>add up</b> the exp column. This total is the whole \"budget\".");
+      await AiLab.sleep(2000); if (!alive()) return;
+      grid.dataset.stage = 2; sumBox.classList.remove("on");
+      say("3 · <b>Divide</b> each exp by the total. Each word gets its share. The shares sum to 1.");
+      await AiLab.sleep(2400); if (!alive()) return;
+      render();
+    }
+    LIVE.sm = () => rows.map((row) => row.slider.value);
+    $("sm-play").addEventListener("click", play);
+    $("sm-shift").addEventListener("click", () => {
+      stage(2);
+      if (rows.some((row) => row.slider.value + 2 > 6)) rows.forEach((row) => row.slider.set(row.slider.value - 2));
+      else rows.forEach((row) => row.slider.set(row.slider.value + 2));
+      render();
+      status.innerHTML = "Every logit moved by the same amount. The exp column changed a lot. The <b>probabilities did not move</b>.";
+    });
+    $("sm-reset").addEventListener("click", () => { stage(2); rows.forEach((row) => row.slider.reset()); render(); });
+    render();
+  }
+
+  /* ── 4b. Numerical stability ── */
+  {
+    const show = (v) => (Number.isNaN(v) ? '<span class="bad">nan</span>' : !Number.isFinite(v) ? '<span class="bad">inf</span>' : v === 0 ? "0" : v < 1e-3 ? v.toExponential(1) : fmt(v, 3));
+    const list = (values) => `[ ${values.map(show).join(", ")} ]`;
+    function render(logits) {
+      const naiveExp = logits.map(Math.exp), naiveTotal = naiveExp.reduce((s, v) => s + v, 0), naive = naiveExp.map((v) => v / naiveTotal);
+      const top = Math.max(...logits), shifted = logits.map((z) => z - top);
+      const broken = naive.some(Number.isNaN);
+      $("stab-out").innerHTML =
+        `<span class="seg">naive  : exp(z) = ${list(naiveExp)}</span> <span class="seg">→ ÷ sum = ${list(naive)} ${broken ? '<span class="bad">✗ broken</span>' : '<span class="ok">✓</span>'}</span><br>`
+        + `<span class="seg">stable : z − max = [ ${shifted.map((v) => fmt(v, 0)).join(", ")} ]</span> <span class="seg">→ exp = ${list(shifted.map(Math.exp))}</span> `
+        + `<span class="seg">→ ÷ sum = ${list(softmax(logits))} <span class="ok">✓</span></span>`;
+    }
+    document.querySelectorAll("[data-stab]").forEach((button) => button.addEventListener("click", () => {
+      document.querySelectorAll("[data-stab]").forEach((other) => other.setAttribute("aria-pressed", other === button));
+      render(button.dataset.stab.split(",").map(Number));
+    }));
+    render([1, 2, 3]);
+  }
+
+  /* ── 5. Temperature + sampling ── */
+  {
+    const rows = barRows($("t-rows"), WORDS, { extra: true });
+    const blank = $("t-blank"), picks = $("t-picks"), status = $("t-status");
+    let counts, total, history;
+    function render() {
+      const p = softmax(WORD_LOGITS, temp.value);
+      rows.forEach((row, i) => {
+        row.bar.style.width = `${p[i] * 100}%`; row.number.textContent = pct(p[i]);
+        row.more.textContent = total ? `picked ${counts[i]}×` : `z=${fmt(WORD_LOGITS[i], 1)}`;
+        row.more.style.color = "var(--text-dim)";
+      });
+      const T = temp.value;
+      refreshEx("temp");
+      status.textContent = T < 0.5 ? "Low temperature: peaky. Almost always the top word."
+        : T > 1.6 ? "High temperature: flat. Unlikely words get real chances."
+        : "Around 1: the distribution the model was trained to produce.";
+      document.querySelectorAll("[data-temp]").forEach((button) => button.setAttribute("aria-pressed", Math.abs(Number(button.dataset.temp) - T) < 1e-9));
+    }
+    function sampleOnce() {
+      const p = softmax(WORD_LOGITS, temp.value);
+      let dice = Math.random(), index = 0;
+      while (index < p.length - 1 && dice > p[index]) { dice -= p[index]; index += 1; }
+      counts[index] += 1; total += 1; history.push(index);
+      blank.textContent = WORDS[index];
+      blank.classList.remove("pop"); void blank.offsetWidth; blank.classList.add("pop");
+      picks.innerHTML = history.map((i) => (i === 3 ? `<span class="rare">${WORDS[i]}</span>` : WORDS[i])).join(" ");
+      render();
+    }
+    let left = 0;
+    const ticker = AiLab.ticker(() => { sampleOnce(); left -= 1; if (left <= 0) { $("t-many").textContent = "▶ Sample 40 words"; return false; } return true; }, 70);
+    function clearPicks() {
+      ticker.stop(); $("t-many").textContent = "▶ Sample 40 words";
+      counts = [0, 0, 0, 0]; total = 0; history = [];
+      blank.textContent = "___"; picks.textContent = "";
+    }
+    const temp = AiLab.slider($("t-slider"), { symbol: "T", label: "temperature", kind: "neutral", min: 0.1, max: 3, step: 0.05, value: 1,
+      onInput: () => { clearPicks(); render(); } });
+    LIVE.temp = () => temp.value;
+    document.querySelectorAll("[data-temp]").forEach((button) => button.addEventListener("click", () => { temp.set(Number(button.dataset.temp)); clearPicks(); render(); }));
+    $("t-one").addEventListener("click", () => { ticker.stop(); $("t-many").textContent = "▶ Sample 40 words"; sampleOnce(); });
+    $("t-many").addEventListener("click", () => {
+      if (ticker.running) { ticker.stop(); $("t-many").textContent = "▶ Sample 40 words"; return; }
+      clearPicks(); left = 40; $("t-many").textContent = "❚❚ Pause"; ticker.start();
+    });
+    $("t-reset").addEventListener("click", () => { temp.reset(); clearPicks(); render(); });
+    clearPicks(); render();
+  }
+
+  /* ── 6a. Cross-entropy curve ── */
+  {
+    const plot = AiLab.plot($("ce-svg"), { xMin: 0, xMax: 1, yMin: 0, yMax: 5, xTicks: [0, 0.25, 0.5, 0.75, 1], yTicks: [0, 1, 2, 3, 4, 5],
+      xLabel: "p given to the correct answer", yLabel: "loss" });
+    const ce = [], mse = [];
+    for (let i = 0; i <= 200; i += 1) {
+      const p = 0.004 * (1 / 0.004) ** (i / 200);
+      ce.push(`${plot.x(p)},${plot.y(-Math.log(p))}`);
+      mse.push(`${plot.x(i / 200)},${plot.y((1 - i / 200) ** 2)}`);
+    }
+    svg("polyline", { class: "curve-alt", points: mse.join(" ") }, plot.layer);
+    svg("polyline", { class: "curve", points: ce.join(" ") }, plot.layer);
+    const guide = svg("line", { class: "guide" }, plot.layer);
+    const altBall = svg("circle", { r: 6, fill: "var(--neutral)" }, plot.layer);
+    const ball = svg("circle", { class: "ball", r: 9 }, plot.layer);
+    function render() {
+      const p = slider.value, loss = -Math.log(p), squared = (1 - p) ** 2;
+      ball.setAttribute("cx", plot.x(p)); ball.setAttribute("cy", plot.y(Math.min(loss, 5.2)));
+      altBall.setAttribute("cx", plot.x(p)); altBall.setAttribute("cy", plot.y(squared));
+      guide.setAttribute("x1", plot.x(p)); guide.setAttribute("x2", plot.x(p)); guide.setAttribute("y1", plot.y(0)); guide.setAttribute("y2", plot.y(5));
+      setText("ce-loss", fmt(loss, 3)); setText("ce-mse", fmt(squared, 3));
+      setText("ce-g1", fmt(p - 1, 3)); setText("ce-g2", fmt(-2 * p * (1 - p) ** 2, 3));
+      const status = $("ce-status");
+      status.className = "status " + (p >= 0.9 ? "good" : p <= 0.1 ? "bad" : "slow");
+      status.textContent = p >= 0.9 ? "Confident and right. Loss ≈ 0. Nothing to fix."
+        : p <= 0.1 ? "Confident and wrong: almost all belief went elsewhere. Huge loss."
+        : "Unsure. A medium loss that says: move more belief to the right answer.";
+    }
+    const slider = AiLab.slider($("ce-p"), { symbol: "p", label: "probability of the correct answer", kind: "pred", min: 0.005, max: 1, step: 0.005, value: 0.25,
+      format: (v) => fmt(v, 3), onInput: render });
+    $("ce-reset").addEventListener("click", () => { slider.reset(); render(); });
+    render();
+  }
+
+  /* ── 6b. Train logits with softmax + cross-entropy ── */
+  {
+    const START = [0.5, 1.0, 0.2, 2.0], RATE = 1, MAX_STEPS = 30;
+    const rows = barRows($("tr-rows"), WORDS, { extra: true });
+    const status = $("tr-status");
+    let logits, steps, correct = 0;
+    const buttons = WORDS.map((word, i) => {
+      const button = el("button", "", word);
+      button.addEventListener("click", () => { correct = i; ticker.stop(); $("tr-run").textContent = "▶ Train"; render(); });
+      $("tr-pick").append(button);
+      return button;
+    });
+    function render() {
+      const p = softmax(logits), loss = -Math.log(p[correct]);
+      rows.forEach((row, i) => {
+        const push = p[i] - (i === correct ? 1 : 0);
+        row.bar.style.width = `${p[i] * 100}%`; row.number.textContent = pct(p[i]);
+        row.name.style.color = i === correct ? "var(--data)" : "";
+        row.more.style.color = "var(--grad)";
+        row.more.textContent = `${push < 0 ? "↑" : "↓"} ${fmt(push)}`;
+        row.more.title = "p − y for this word";
+      });
+      buttons.forEach((button, i) => button.setAttribute("aria-pressed", i === correct));
+      refreshEx("ce", "push");
+      setText("tr-step", steps); setText("tr-p", fmt(p[correct], 3)); setText("tr-loss", fmt(loss, 3));
+      $("tr-meter").style.width = `${Math.min(100, loss / 4 * 100)}%`;
+      status.className = "status " + (p[correct] > 0.9 ? "good" : "muted");
+      status.innerHTML = p[correct] > 0.9 ? `Learned. "${WORDS[correct]}" is at ${pct(p[correct])}. The pushes are tiny now, so learning slows by itself.`
+        : `Purple column = <span class="s-grad">p − y</span>. ↑ this logit will rise, ↓ it will fall. Logits: [ ${logits.map((z) => fmt(z, 1)).join(", ")} ]`;
+    }
+    function stepOnce() {
+      const p = softmax(logits);
+      logits = logits.map((z, i) => z - RATE * (p[i] - (i === correct ? 1 : 0)));
+      steps += 1;
+      render();
+      return steps < MAX_STEPS && softmax(logits)[correct] < 0.97;
+    }
+    const ticker = AiLab.ticker(() => { const more = stepOnce(); if (!more) $("tr-run").textContent = "▶ Train"; return more; }, 380);
+    LIVE.train = () => ({ z: logits, correct });
+    function reset() { ticker.stop(); $("tr-run").textContent = "▶ Train"; logits = [...START]; steps = 0; render(); }
+    $("tr-run").addEventListener("click", () => {
+      if (ticker.running) { ticker.stop(); $("tr-run").textContent = "▶ Train"; return; }
+      if (steps >= MAX_STEPS) steps = 0;
+      $("tr-run").textContent = "❚❚ Pause"; ticker.start();
+    });
+    $("tr-one").addEventListener("click", () => { ticker.stop(); $("tr-run").textContent = "▶ Train"; stepOnce(); });
+    $("tr-reset").addEventListener("click", () => { correct = 0; reset(); });
+    reset();
+  }
+
+  /* ── 7. Sigmoid ── */
+  {
+    const { sigmoid } = AiLab.math;
+    const plot = AiLab.plot($("sig-svg"), { xMin: -6, xMax: 6, yMin: 0, yMax: 1, xTicks: [-6, -4, -2, 0, 2, 4, 6], yTicks: [0, 0.5, 1],
+      xLabel: "z (the logit)", yLabel: "σ(z) = p(yes)" });
+    const points = [];
+    for (let z = -6; z <= 6.001; z += 0.1) points.push(`${plot.x(z)},${plot.y(sigmoid(z))}`);
+    svg("polyline", { class: "curve-pred", points: points.join(" ") }, plot.layer);
+    const tangent = svg("line", { class: "tan" }, plot.layer);
+    const ball = svg("circle", { class: "ball", r: 9 }, plot.layer);
+    const rows = barRows($("sig-rows"), ["yes", "no"]);
+    function render() {
+      const z = slider.value, p = sigmoid(z), viaSoftmax = softmax([z, 0])[0];
+      ball.setAttribute("cx", plot.x(z)); ball.setAttribute("cy", plot.y(p));
+      rows[0].bar.style.width = `${p * 100}%`; rows[0].number.textContent = pct(p);
+      rows[1].bar.style.width = `${(1 - p) * 100}%`; rows[1].number.textContent = pct(1 - p);
+      setText("sig-text", `σ(${fmt(z, 1)}) = ${fmt(p, 4)}  ·  softmax([${fmt(z, 1)}, 0]) = ${fmt(viaSoftmax, 4)}. Same number.`);
+      const slope = p * (1 - p), nudge = 0.001, measured = (sigmoid(z + nudge) - p) / nudge, reach = 1.5;
+      tangent.setAttribute("x1", plot.x(z - reach)); tangent.setAttribute("y1", plot.y(p - slope * reach));
+      tangent.setAttribute("x2", plot.x(z + reach)); tangent.setAttribute("y2", plot.y(p + slope * reach));
+      setText("sig-p", fmt(p, 3)); setText("sig-q", fmt(1 - p, 3)); setText("sig-slope", fmt(slope, 3));
+      refreshEx("sig");
+      setText("sig-check", `Check by nudging z by ${nudge}: measured slope ${fmt(measured, 3)}.`);
+    }
+    const slider = AiLab.slider($("sig-z"), { symbol: "z", label: "logit for \"yes\"", kind: "neutral", min: -6, max: 6, step: 0.1, value: 1,
+      format: (v) => fmt(v, 1), onInput: render });
+    LIVE.sig = () => slider.value;
+    $("sig-reset").addEventListener("click", () => { slider.reset(); render(); });
+    render();
+  }
+
+  AiLab.wireAnimations();
+
+  /* ── Formula explainers ("👁 See it" under a formula). Data only: the spec format is in the assets/lab.js header. ── */
+  {
+    const frac = (a, b, cls = "") => `<span class="frac${cls ? ` ${cls}` : ""}"><span>${a}</span><span>${b}</span></span>`;
+    const pow = (exponent) => `<i>e</i><sup>${exponent}</sup>`;
+    const SYM = {   // colored symbols, reused in the specs below
+      z: `<span class="s-neutral">z</span>`, zi: `<span class="s-neutral">z<sub>i</sub></span>`, zj: `<span class="s-neutral">z<sub>j</sub></span>`,
+      T: `<span class="s-neutral">T</span>`, p: `<span class="s-pred">p</span>`, pi: `<span class="s-pred">p<sub>i</sub></span>`,
+      pc: `<span class="s-pred">p</span><sub class="s-data">correct</sub>`, yi: `<span class="s-data">y<sub>i</sub></span>`, L: `<span class="s-loss">L</span>`,
+      sigma: `<span class="s-neutral">Σ</span>`, sig: `<span class="s-pred">σ</span>`, a: `<span class="s-pred">a</span>`, b: `<span class="s-pred">b</span>`,
+    };
+    SYM.sumJ = `${SYM.sigma}<sub>j</sub> ${pow(SYM.zj)}`;
+    SYM.dLdz = `<span class="frac s-grad"><span>∂${SYM.L}</span><span>∂${SYM.zi}</span></span>`;
+    const HERE = "01-06-probability-softmax-cross-entropy.html";
+    const DICT = {   // symbol dictionary entries shared by several explainers
+      e: { symbol: `<i>e</i>`, name: "Euler's number", say: "e", key: "e", means: "A fixed number: 2.718… Never changes.", example: "A constant, like π. <code>math.e</code>." },
+      power: { symbol: `<i>e</i><sup>▫</sup>`, name: "power (exponent)", say: "e to the …", key: "exp", means: "Multiply e by itself that many times. The small raised part says how many.",
+        example: "<code>np.exp(z)</code>. Like 2¹⁰ = 1024, with base e instead of 2." },
+      z: { symbol: SYM.zi, name: "logit", say: "z i", key: "z", means: "The raw score of choice i. Any number, plus or minus.", example: "An unbounded score, like a search ranking score before it is turned into a percentage." },
+      p: { symbol: SYM.pi, name: "probability", say: "p i", key: "p", means: "The share of belief on choice i. Between 0 and 1.", example: "Share of traffic that a load balancer sends to backend i." },
+      sum: { symbol: `${SYM.sigma}<sub>j</sub>`, name: "sigma", say: "the sum over j of", key: "sum", means: "Add it up for every choice j.",
+        example: "<code>sum(exp(z[j]) for j in range(n))</code>" },
+      ij: { symbol: `<span class="s-neutral">▫<sub>i</sub> ▫<sub>j</sub></span>`, name: "subscripts i and j", say: "… i, … j", means: "i = the one choice you ask about. j = a loop counter that visits all of them.",
+        example: "<code>z[i]</code> outside the loop, <code>z[j]</code> inside it." },
+      bar: { symbol: frac("▫", "▫"), name: "fraction bar", say: "over", means: "Top divided by bottom.", example: "part ÷ whole = a share." },
+      log: { symbol: "log", name: "natural logarithm", say: "log (or “ln”)", key: "log", means: "The undo of exp: “e to which power gives this?”", example: "<code>np.log(p)</code>. log 1 = 0. log of a small p = a big negative number." },
+      L: { symbol: SYM.L, name: "loss", say: "L", key: "L", means: "One number for “how wrong”. 0 = perfect.", example: "The metric training pushes down." },
+    };
+    const FLOW_RESULTS = [{ token: "top.p", label: "p of the top word", kind: "pred" }, { token: "psum", label: "Σ p", kind: "pred", digits: 2 }];
+    const { sigmoid } = AiLab.math;
+
+    /* 1. exp. Uses the two score sliders of the exp widget (z₁ = the point, z₂ = the second point). */
+    EX.exp = AiLab.explain($("exp-formula"), {
+      says: `Raise the number e to the power z. <b>Any score, plus or minus, becomes a positive number, and a step of +1 becomes “× 2.718”.</b>`,
+      readAloud: [{ say: "exp of z", key: "exp" }, "equals", { say: "e to the power z", key: "pow" }, "where", { say: "e is about 2.718", key: "e" }],
+      symbols: [
+        { symbol: "exp", name: "exponential function", say: "exp of …", key: "exp", means: "A function name. Same thing as e to the power of the input.", example: "<code>np.exp(z)</code>, <code>math.exp(z)</code>" },
+        DICT.e,
+        { ...DICT.power, key: "pow", symbol: pow(SYM.z) , say: "e to the z" },
+        { symbol: SYM.z, name: "z", say: "z", key: "z", means: "The input. Any number. Later: a model's raw score.", example: "The function argument." },
+        { symbol: "≈", name: "approximately", say: "is about", means: "Not exact: e has endless digits.", example: "Like 3.14 for π." },
+      ],
+      symbolsRule: `<b>Two spellings, one thing:</b> <code>exp(z)</code> is for code and long inputs, ${pow(SYM.z)} is the short math form.`,
+      parts: [
+        { key: "exp", fig: "curve", means: "The name of the function: the whole green curve.", depends: "nothing. It is a fixed curve" },
+        { key: "z", fig: "x", means: "Where you stand on the bottom axis.", depends: "you (here: the score sliders)" },
+        { key: "pow", fig: "point y", means: "The height of the curve above z. Always above 0.", depends: "only z" },
+        { key: "e", symbol: "<i>e</i>", fig: "second", means: "The growth factor: one step right multiplies the height by e.", depends: "nothing. A constant" },
+      ],
+      buildSteps: [
+        { math: `2 · 2 · 2 = 2<sup>3</sup> = 8`, caption: "A power is repeated multiplication. The small raised number says how many times." },
+        { math: `2<sup>0</sup> = 1 &emsp; 2<sup>−1</sup> = ${frac("1", "2")} &emsp; 2<sup>−2</sup> = ${frac("1", "4")}`,
+          caption: "Power 0 = multiply zero times = 1. A negative power = divide instead. The result gets small, but never 0 and never negative." },
+        { math: `<i>e</i> ≈ 2.718`, caption: `Now fix one special base: e. Why this one? Its curve has a slope equal to its own height (slopes: <a href="01-04-derivatives.html">01-04</a>).`, step: 3, key: "e" },
+        { math: `exp(${SYM.z}) = ${pow(SYM.z)}`, caption: "Give it a name you can type. Input z, output e to the z.", step: 1, key: "pow" },
+        { math: `${pow(`${SYM.z} + 1`)} = <i>e</i> · ${pow(SYM.z)}`, caption: "One more step right = one more multiplication by e. Adding on the input becomes multiplying on the output.", step: 2 },
+      ],
+      figure: { kind: "curve", fns: [{ key: "exp", f: (x) => Math.exp(x), df: (x) => Math.exp(x), label: "exp(z)", kind: "pred" }],
+        data: () => { const { a, b } = LIVE.exp(); return { x: a, h: b - a, ratio: Math.exp(b - a) }; },
+        plot: { xMin: -3, xMax: 3, yMin: 0, yMax: 20, xTicks: [-3, -2, -1, 0, 1, 2, 3], yTicks: [0, 5, 10, 15, 20], xLabel: "z (a raw score)", yLabel: "exp(z)" },
+        xName: "z", hName: "gap", label: "The curve of e to the z, with two scores on it",
+        results: [{ token: "y", label: "exp(z₁)", kind: "pred" }, { token: "y2", label: "exp(z₂)", kind: "pred" }, { token: "ratio", label: "ratio", kind: "neutral" }] },
+      steps: [
+        { stage: "curve", title: "The curve of exp", html: "Left: flat, hugging 0 but never touching it. Right: it takes off. Nothing is ever below 0." },
+        { stage: "point", title: `Score 1: ${SYM.z} = {x}`, html: `Go up from {x} to the curve: exp = <b class="s-pred">{y}</b>. This is slider “score 1” of the widget below. Move it and this dot follows.` },
+        { stage: "second", title: `Score 2: ${SYM.z} = {x2}`, html: `exp = <b class="s-pred">{y2}</b>. The scores are {h} apart. After exp, score 2 is <b>{ratio}×</b> score 1. A gap became a ratio.` },
+        { stage: "slope", title: "Bonus: its slope is its own height", html: `At ${SYM.z} = {x} the height is {y} and the slope of the tangent is <b class="s-grad">{tangent}</b>. The same number. The higher it is, the faster it climbs: that is “exponential growth”.` },
+      ],
+      whatIf: [
+        { label: "Both scores + 1", set: { add: { x: 1 } }, step: 2, html: `Both results got 2.72× bigger: score 1 went {y.before} → <b class="s-pred">{y}</b>. But the ratio between them is still {ratio}×. Only the gap sets the ratio.` },
+        { label: "A gap of exactly 1", set: { h: 1, ratio: Math.E }, step: 2, html: `{y} → {y2}: that is × {ratio} = × e. One step to the right is one multiplication by e, wherever you start.` },
+        { label: "A very negative score", set: { x: -3 }, step: 1, html: `exp(−3) = <b class="s-pred">{y}</b>. Small, but still positive. That is why softmax uses exp: no probability can come out negative.` },
+        { label: "Equal scores", set: { h: 0, ratio: 1 }, step: 2, html: `Same score → same exp ({y}). Ratio 1×. Later: equal logits get equal probabilities.` },
+      ],
+      whatIfReset: "Back to the sliders",
+      why: [
+        `<b>Why exp for scores?</b> It turns any number into a positive one and keeps the order: a bigger score stays bigger.`,
+        `<b>Why does only the gap matter?</b> Adding the same amount to every score multiplies every exp by the same factor. Ratios do not change.`,
+        `<b>Why base e and not 2 or 10?</b> Its slope is itself, so derivatives stay simple. Any other base only rescales z.`,
+      ],
+      again: [
+        { href: `${HERE}#sec-softmax`, label: "Section 4 · Softmax", note: "exp is its first move." },
+        { href: "../02-classic-ml/02-04-logistic-regression.html", label: "02-04 · Logistic regression", note: "the sigmoid is built from e to the z." },
+        { href: "../05-transformers/05-01-attention.html", label: "05-01 · Attention", note: "attention scores go through exp (inside softmax) to become weights." },
+      ],
+    });
+
+    /* 2. log. Uses the probability slider of the log widget as "a"; b is fixed at 0.5 ("halve it"). */
+    const LOG_FIGURE = { kind: "curve", fns: [{ key: "log", f: (x) => (x > 0 ? Math.log(x) : NaN), df: (x) => 1 / Math.max(x, 1e-6), label: "log(p)", kind: "pred" }],
+      data: () => { const a = LIVE.log(); return { x: a, b: 0.5, h: a * 0.5 - a }; },
+      plot: { xMin: 0, xMax: 1, yMin: -7, yMax: 0.5, xTicks: [0, 0.25, 0.5, 0.75, 1], yTicks: [-6, -4, -2, 0], xLabel: "a number between 0 and 1", yLabel: "its log" },
+      xName: "a", hName: "step", label: "The log curve: multiplying by b always moves the log by the same amount",
+      results: [{ token: "y", label: "log a", kind: "pred" }, { token: "y2", label: "log(a·b)", kind: "pred" }, { token: "rise", label: "the move = log b", kind: "grad" }] };
+    EX.log = AiLab.explain($("log-formula"), {
+      says: `log is the undo button of exp. And it turns <b>multiplying into adding</b>.`,
+      readAloud: [
+        [{ say: "log of e to the z", key: "undo" }, "equals", "z"],
+        [{ say: "log of a times b", key: "prod" }, "equals", { say: "log a plus log b", key: "sum" }],
+      ],
+      symbols: [
+        DICT.log,
+        { symbol: pow(SYM.z), name: "e to the z", say: "e to the z", key: "undo", means: "exp from the formula above.", example: "<code>np.log(np.exp(3.2))</code> gives 3.2 back." },
+        { symbol: `${SYM.a} ${SYM.b}`, name: "a, b", say: "a, b", key: "a", means: "Any two positive numbers. Here: two probabilities.", example: "p(word 1) and p(word 2)." },
+        { symbol: "·", name: "dot", say: "times", means: "Multiply.", example: "<code>a * b</code>" },
+        { symbol: "( )", name: "brackets", say: "of", means: "What the log is taken of.", example: "The argument of a function call." },
+      ],
+      symbolsRule: `<b>Read log(x) as a question:</b> “e to the power <i>what</i> gives x?” The answer is the log.`,
+      parts: [
+        { key: "log", fig: "curve", means: "The function: the whole curve.", depends: "nothing. A fixed curve" },
+        { key: "undo", symbol: `log( ${pow(SYM.z)} )`, fig: "curve", means: "exp, then log: you are back at z. They cancel.", depends: "only z" },
+        { key: "a", fig: "point x", means: "The number you start from.", depends: "you (the slider p)" },
+        { key: "b", fig: "second run", means: "The factor you multiply by. Here 0.5: “halve it”.", depends: "you" },
+        { key: "prod", symbol: `log( ${SYM.a} · ${SYM.b} )`, fig: "second", means: "The log after multiplying: the second dot.", depends: "a and b" },
+        { key: "sum", symbol: `log ${SYM.a} + log ${SYM.b}`, fig: "point rise", means: "The first dot's height, plus one fixed move. Same place.", depends: "a and b, each on its own" },
+      ],
+      buildSteps: [
+        { math: `${pow("2")} = 7.39`, caption: "exp asks: e to the power 2 is what? Answer: 7.39." },
+        { math: `log( 7.39 ) = 2`, caption: "log asks the reverse: e to which power gives 7.39? Answer: 2." },
+        { math: `log( ${pow(SYM.z)} ) = ${SYM.z}`, caption: "So log undoes exp, for every z. That is the first formula.", key: "undo" },
+        { math: `${pow("2")} · ${pow("3")} = ${pow("2 + 3")}`, caption: "Multiplying powers of e: the exponents add (2 times, then 3 more times = 5 times)." },
+        { math: `log( ${SYM.a} · ${SYM.b} ) = log ${SYM.a} + log ${SYM.b}`, caption: "The log IS that exponent. So the log of a product is the sum of the logs. That is the second formula.", step: 3, key: "sum" },
+        { math: `log( ${SYM.p}<sub>1</sub> · ${SYM.p}<sub>2</sub> · … · ${SYM.p}<sub>n</sub> ) = ${SYM.sigma} log ${SYM.p}<sub>i</sub>`,
+          caption: "Many factors: one long sum. The widget below does it for a whole sentence." },
+      ],
+      /* the curve kind, with our own text line (the kind's line talks about rise ÷ run, which is not the point here) */
+      figure: (stageEl, _unused, ui) => {
+        const inner = AiLab.explain.figures.curve(stageEl, LOG_FIGURE, { calc: document.createElement("p"), item: ui.item });
+        const line = () => {
+          const v = inner.values();
+          ui.calc.innerHTML = `log(${fmt(v.x, 3)}) + log(${fmt(v.b)}) = ${fmt(v.y)} + (${fmt(v.rise)}) = <b class="s-pred">${fmt(v.y2)}</b> = log(${fmt(v.x2, 3)})`;
+        };
+        line();
+        return { ...inner, go: (...args) => { line(); return inner.go(...args); }, refresh: () => { inner.refresh(); line(); }, apply: (set, animate) => { inner.apply(set, animate); line(); } };
+      },
+      steps: [
+        { stage: "curve", title: "The log curve", html: "For numbers between 0 and 1 (probabilities) the log is 0 or below. At 1 it is exactly 0. Near 0 it dives." },
+        { stage: "point", title: `Start: ${SYM.a} = {x|3}`, html: `log({x|3}) = <b class="s-pred">{y}</b>. Check: e to the power {y} is {x|3}. This is slider “p” of the widget below.` },
+        { stage: "second", title: `Multiply by ${SYM.b} = {b}`, html: `${SYM.a} · ${SYM.b} = {x2|3}. Its log: <b class="s-pred">{y2}</b>.` },
+        { stage: "triangle", title: "The log moved by a fixed amount", html: `Green leg: from {y} to {y2} is a move of <b class="s-grad">{rise}</b>. That is log({b}). So log(a · b) = log a + log b: {y} + ({rise}) = {y2}.` },
+      ],
+      whatIf: [
+        { label: "Start from a = 0.8", set: { x: 0.8, h: -0.4 }, step: 3, html: `Other start, same factor 0.5. The move is again <b class="s-grad">{rise}</b>. Multiplying by b always adds log b, wherever you are.` },
+        { label: "Start from a = 0.1", set: { x: 0.1, h: -0.05 }, step: 3, html: `Down here the curve is steep and the sideways step is tiny, but the move is still <b class="s-grad">{rise}</b>.` },
+        { label: "Multiply by 0.1 instead", set: { b: 0.1, fn: (d) => ({ h: d.x * 0.1 - d.x }) }, step: 3, html: `A smaller factor = a bigger move down: log(0.1) = <b class="s-grad">{rise}</b>. Every “÷ 10” costs the same 2.30.` },
+        { label: "Multiply by 1", set: { b: 1, h: 0 }, step: 3, html: `Nothing changes, and log(1) = 0: the move is {rise}. Adding 0 is the “multiply by 1” of sums.` },
+      ],
+      whatIfReset: "Back to the slider",
+      why: [
+        `<b>Why turn × into +?</b> A sentence's probability is hundreds of small numbers multiplied: it underflows to 0. Their logs just add up to a normal number.`,
+        `<b>Why does ML like sums?</b> The slope of a sum is the sum of the slopes. Training needs slopes.`,
+        `<b>Why is log p never positive?</b> A probability is at most 1, and log 1 = 0. Smaller p → further below 0.`,
+      ],
+      again: [
+        { href: `${HERE}#sec-cross-entropy`, label: "Section 6 · Cross-entropy", note: "the loss is −log of one probability." },
+        { href: "../05-transformers/05-03-generating-text.html", label: "05-03 · Generating text", note: "LLM APIs return “logprobs”: these logs." },
+        { href: "../04-tokens-and-embeddings/04-03-from-bag-of-words-to-contextual-embeddings.html", label: "04-03 · TF-IDF", note: "uses a log to tame huge word counts." },
+      ],
+    });
+
+    /* 3. Softmax. Uses the four logit sliders of the pipeline widget. */
+    EX.sm = AiLab.explain($("sm-formula"), {
+      says: `Make every score positive with exp, then divide each by the total. <b>Scores become shares that add up to 1.</b>`,
+      readAloud: [{ say: "p i", key: "p" }, "equals", { say: "e to the z i", key: "exp" }, "over", { say: "the sum over j of e to the z j", key: "sum" }],
+      symbols: [DICT.p, DICT.z, DICT.power, DICT.sum, DICT.ij, DICT.bar],
+      symbolsRule: `<b>Read a fraction as a share:</b> top = this one's amount, bottom = everyone's amount together.`,
+      parts: [
+        { key: "p", fig: "p", means: "The probability of word i: its green bar.", depends: "<b>every</b> logit, not only its own" },
+        { key: "z", fig: "z", means: "The raw score of word i.", depends: "the model's last layer (here: the sliders)" },
+        { key: "exp", fig: "exp", means: "The score made positive. Its amber bar.", depends: "only its own logit" },
+        { key: "sum", fig: "sum", means: "All amber bars laid end to end: the whole budget.", depends: "every logit" },
+      ],
+      buildSteps: [
+        { math: `3.2 &emsp; 2.2 &emsp; 1.6 &emsp; −0.5`, caption: "Four raw scores. Wanted: four numbers that are 0 or more, add up to 1, and keep the order.", step: 0, key: "z" },
+        { math: `${frac(SYM.zi, `${SYM.sigma}<sub>j</sub> ${SYM.zj}`)} &nbsp;✗`, caption: "First idea: divide each score by the total. It fails: a negative score gives a negative “probability”, and the total can be 0." },
+        { math: pow(SYM.zi), caption: `So make every score positive first, with exp (<a href="#sec-exp-log">section 3</a>). The order stays.`, step: 1, key: "exp" },
+        { math: SYM.sumJ, caption: "Add all of them: the total.", step: 2, key: "sum" },
+        { math: `${SYM.pi} = ${frac(pow(SYM.zi), SYM.sumJ)}`, caption: "Each one ÷ the total = its share. Shares are never negative and always add up to 1.", step: 3, key: "p" },
+      ],
+      figure: { kind: "softmaxFlow", data: () => ({ z: LIVE.sm(), labels: WORDS }), results: FLOW_RESULTS, label: "Softmax step by step: scores, exp, total, shares" },
+      steps: [
+        { stage: "logits", title: `${SYM.zi}: the raw scores`, html: `From the sliders below: {label1} {z1}, {label2} {z2}, {label3} {z3}, {label4} {z4}. The lowest is “{low}” ({low.z}). They do not add up to 1.` },
+        { stage: "exp", title: `${pow(SYM.zi)}: make them positive`, html: `“{top}”: e to the {top.z} = {top.e}. “{low}”: {low.e}. All above 0 now. The leader is {gap} ahead of the runner-up in score, so <b>{ratio}×</b> ahead after exp.` },
+        { stage: "sum", title: `${SYM.sigma}<sub>j</sub>: add them all`, html: `Lay the four amber values end to end: total <b>{total}</b>. That strip is the whole budget.` },
+        { stage: "divide", title: "÷ the total: shares", html: `“{top}”: {top.e} ÷ {total} = <b class="s-pred">{top.pct}</b>. “{low}”: {low.pct}. Together: {psum}. Same numbers as the green column below.` },
+      ],
+      whatIf: [
+        { label: "+2 to every logit", set: { add: 2 }, step: 3, html: `Every exp got 7.39× bigger: total {total.before} → {total}. Every share is unchanged: “{top}” is still <b class="s-pred">{top.pct}</b>. Only the gaps between scores matter.` },
+        { label: "Double every logit", set: { scale: 2 }, step: 3, html: `Gaps doubled, so ratios got squared. “{top}”: {top.pct.before} → <b class="s-pred">{top.pct}</b>. The winner takes more. (This is temperature 0.5, section 5.)` },
+        { label: "All logits equal", set: { equal: true }, step: 3, html: `Same score → same exp → same share: <b class="s-pred">{pct1}</b> each. The model has no idea.` },
+        { label: "Raise “moon” by 4", set: { raise: { i: 3, by: 4 } }, step: 3, html: `“{label4}”: {pct4.before} → <b class="s-pred">{pct4}</b>. And “{label1}” fell from {pct1.before} to {pct1}, although its own score did not move. One budget of 1: they compete.` },
+      ],
+      whatIfReset: "Back to the sliders",
+      why: [
+        `<b>Why exp?</b> Positive for any score, order kept, smooth. And a fixed gap in score = a fixed ratio in probability.`,
+        `<b>Why divide by the sum?</b> To make the total exactly 1. This is called normalizing.`,
+        `<b>Why not just pick the biggest?</b> A hard max has no slope, so there is nothing to learn from. Softmax is the smooth version.`,
+      ],
+      again: [
+        { href: `${HERE}#sec-temperature`, label: "Section 5 · Temperature", note: "one extra knob inside this formula." },
+        { href: "../05-transformers/05-01-attention.html", label: "05-01 · Attention", note: "attention weights are a softmax over match scores." },
+        { href: "../05-transformers/05-03-generating-text.html", label: "05-03 · Generating text", note: "an LLM's last step: softmax over ~50,000 tokens, then pick one." },
+        { href: "../06-using-llms/06-01-text-classification.html", label: "06-01 · Text classification", note: "class scores → class probabilities." },
+      ],
+    });
+
+    /* 4. Softmax with temperature. Uses the fixed logits of the sampling widget and its T slider. */
+    EX.temp = AiLab.explain($("temp-formula"), {
+      says: `Divide every score by T before softmax. <b>Small T = bold (one clear winner). Big T = flat (everything gets a chance).</b>`,
+      readAloud: [{ say: "p i", key: "p" }, "equals", { say: "e to the z i over T", key: "exp" }, "over", { say: "the sum over j of e to the z j over T", key: "sum" }],
+      symbols: [
+        { symbol: SYM.T, name: "temperature", say: "T (or “tau”)", key: "T", means: "A setting you choose. Not learned. Must be above 0.",
+          example: "The <code>temperature</code> field of every LLM API. Many texts write τ (tau), as lesson 05-03 does. Same thing." },
+        { symbol: `${SYM.zi} / ${SYM.T}`, name: "scaled logit", say: "z i over T", key: "zt", means: "The score, divided by T. T below 1 makes it bigger.", example: "÷ 0.5 is the same as × 2." },
+        DICT.p, DICT.z, DICT.power, DICT.sum,
+      ],
+      symbolsRule: `<b>Careful with “/” in the small raised part:</b> first divide ${SYM.zi} by ${SYM.T}, then take e to that power.`,
+      parts: [
+        { key: "p", fig: "p", means: "The probability of word i, after the reshaping.", depends: "every logit and T" },
+        { key: "z", fig: "z", means: "The raw score. Temperature never changes it.", depends: "the model" },
+        { key: "T", fig: "temp", means: "How much to stretch (T below 1) or squeeze (T above 1) the scores.", depends: "you" },
+        { key: "zt", fig: "temp", means: "The stretched or squeezed score. Dashed = before.", depends: "the logit and T" },
+        { key: "exp", fig: "exp", means: "exp of the scaled score.", depends: "its own logit and T" },
+        { key: "sum", fig: "sum", means: "The total of all exp values.", depends: "every logit and T" },
+      ],
+      buildSteps: [
+        { math: `${SYM.pi} = ${frac(pow(SYM.zi), SYM.sumJ)}`, caption: `Start from plain softmax (<a href="#sec-softmax">section 4</a>). Wanted: a knob for how bold the choice is.`, step: 0 },
+        { math: `${SYM.zi} + c &nbsp;✗`, caption: "Adding the same number to every logit? You saw it: nothing moves. Only gaps matter." },
+        { math: `k · ${SYM.zi}`, caption: "Multiplying every logit by k does work: every gap gets k times bigger, so every ratio grows." },
+        { math: `k = ${frac("1", SYM.T)} &nbsp;→&nbsp; ${frac(SYM.zi, SYM.T)}`, caption: "Write the multiplier as 1 / T. Then “hot” (big T) means small gaps = flat, like hot particles moving at random.", step: 1, key: "zt" },
+        { math: `${SYM.pi} = ${frac(pow(`${SYM.zi} / ${SYM.T}`), `${SYM.sigma}<sub>j</sub> ${pow(`${SYM.zj} / ${SYM.T}`)}`)}`, caption: "The rest is softmax as before.", step: 3, key: "p" },
+      ],
+      figure: { kind: "softmaxFlow", data: () => ({ z: WORD_LOGITS, labels: WORDS, T: LIVE.temp() }),
+        results: [{ token: "top.p", label: "p of the top word", kind: "pred" }, { token: "low.p", label: "p of the last word", kind: "pred" }],
+        label: "Softmax with temperature: scores, divided by T, exp, total, shares" },
+      steps: [
+        { stage: "logits", title: "The same four scores", html: `“The cat sat on the ___”: {label1} {z1}, {label2} {z2}, {label3} {z3}, {label4} {z4}. Temperature never touches these.` },
+        { stage: "temper", title: `÷ ${SYM.T}: stretch or squeeze`, html: `${SYM.T} = {T} (the slider below). “{top}”: {top.z} ÷ {T} = {s1}. “{low}”: {low.z} ÷ {T} = {s4}. Dashed = before. With T = 1 nothing moves.` },
+        { stage: "exp", title: "Then softmax as before: exp", html: `The gap between the top two is now {gap}, so after exp the leader is <b>{ratio}×</b> ahead. “{top}”: {top.e}.` },
+        { stage: "divide", title: "÷ the total: the reshaped bars", html: `“{top}”: <b class="s-pred">{top.pct}</b>. “{low}”: <b class="s-pred">{low.pct}</b>. The dice of the widget below roll on these bars.` },
+      ],
+      whatIf: [
+        { label: "T = 0.2 (focused)", set: { T: 0.2 }, step: 3, html: `Every score × 5. The gap of the top two: {gap}, a ratio of {ratio}×. “{top}” gets <b class="s-pred">{top.pct}</b> (before: {top.pct.before}); “{low}” {low.pct}. Almost always the same word.` },
+        { label: "T = 2.5 (wild)", set: { T: 2.5 }, step: 3, html: `Every score ÷ 2.5. Gaps shrink: the leader is only {ratio}× ahead. “{top}” {top.pct.before} → <b class="s-pred">{top.pct}</b>; “{low}” {low.pct.before} → <b class="s-pred">{low.pct}</b>.` },
+        { label: "T = 100", set: { T: 100 }, step: 3, html: `All scaled scores are almost 0, so all exp values are almost 1. Nearly uniform: {pct1}, {pct2}, {pct3}, {pct4}. Pure dice.` },
+        { label: "T = 0.05", set: { T: 0.05 }, step: 3, html: `Scores × 20. The top exp is {top.e}. “{top}” gets <b class="s-pred">{top.pct}</b>. This is where “T = 0” in an API leads: always the top word (greedy).` },
+      ],
+      whatIfReset: "Back to the T slider",
+      why: [
+        `<b>Why divide, not add?</b> Softmax ignores shifts. Only scaling the gaps changes the shape.`,
+        `<b>Why is the order never changed?</b> Dividing by a positive T keeps bigger scores bigger. Temperature changes confidence, not ranking.`,
+        `<b>Why a setting, not a learned knob?</b> The model is trained at T = 1. You reshape its answer afterwards, per request, with no retraining.`,
+      ],
+      again: [
+        { href: "../05-transformers/05-03-generating-text.html", label: "05-03 · Generating text", note: "temperature (written τ there) next to top-k and top-p." },
+        { href: "../06-using-llms/06-03-prompt-engineering.html", label: "06-03 · Prompt engineering", note: "which temperature for which job." },
+        { href: "../05-transformers/05-01-attention.html", label: "05-01 · Attention", note: "the ÷ √d there is a built-in temperature for attention scores." },
+      ],
+    });
+
+    /* 5. Cross-entropy and 6. the push p − y. Both use the training demo: its live logits and its correct word. */
+    const trainData = () => { const { z, correct } = LIVE.train(); return { z, labels: WORDS, correct }; };
+    EX.ce = AiLab.explain($("ce-formula"), {
+      says: `Look only at the probability the model gave to the right answer. <b>The smaller it is, the bigger the loss, with no ceiling.</b>`,
+      readAloud: [{ say: "L", key: "L" }, "equals", { say: "minus", key: "neg" }, { say: "log of", key: "log" }, { say: "p correct", key: "pc" }],
+      symbols: [
+        { ...DICT.L, name: "cross-entropy loss", example: "Also called log loss or negative log-likelihood. <code>nn.CrossEntropyLoss</code> in PyTorch." },
+        { symbol: SYM.pc, name: "p of the correct class", say: "p correct (or “p sub correct”)", key: "pc", means: "One of the model's probabilities: the one on the right answer.",
+          example: "<code>p[label]</code>: index the output with the label." },
+        { symbol: `▫<sub class="s-data">correct</sub>`, name: "subscript", say: "… sub correct", means: "A small label that says which one. Not a power, not a multiplication.", example: "An array index or a dict key." },
+        DICT.log,
+        { symbol: "−", name: "minus", say: "minus", key: "neg", means: "Flip the sign.", example: "log of a probability is 0 or below. The minus makes the loss 0 or above." },
+      ],
+      symbolsRule: `<b>Read from the inside out:</b> first pick ${SYM.pc}, then take its log, then flip the sign.`,
+      parts: [
+        { key: "L", fig: "loss", means: "The loss for this one example. The red bar.", depends: "only the probability on the correct word" },
+        { key: "pc", fig: "correct p", means: "The green bar of the ✓ word. The other bars are ignored.", depends: "every logit (through softmax), and the label" },
+        { key: "log", fig: "loss", means: "Stretches the low end: 0.1 → −2.3, 0.001 → −6.9.", depends: "only that one probability" },
+        { key: "neg", symbol: "−", fig: "loss", means: "Makes it positive: smaller is better.", depends: "nothing" },
+      ],
+      buildSteps: [
+        { math: SYM.pc, caption: "The model spreads its belief over all words. How much landed on the right one? Higher = better.", step: 1, key: "pc" },
+        { math: `1 − ${SYM.pc} &nbsp;?`, caption: "First idea for a loss. It works, but it is too gentle: “1% sure” costs 0.99 and “0.001% sure” costs 1.00. Almost the same." },
+        { math: `log( ${SYM.pc} )`, caption: `Take the log instead (<a href="#sec-exp-log">section 3</a>). It stretches the low end: every “10× less sure” moves it down by the same 2.3.`, key: "log" },
+        { math: `${SYM.L} = − log( ${SYM.pc} )`, caption: "Flip the sign, because a loss should go down as the model improves. p = 1 → loss 0.", step: 2, key: "L" },
+        { math: `${SYM.L} = − ${SYM.sigma}<sub>i</sub> ${SYM.yi} · log ${SYM.pi}`, caption: "How books write it. y is 1 for the correct word and 0 for the rest, so only one term survives. Same thing." },
+        { math: `${frac("1", "<i>n</i>", "s-neutral")} ${SYM.sigma} − log( ${SYM.pc} )`,
+          caption: `Many examples (every word of a text): average the losses, as MSE did in <a href="../00-big-picture/00-02-how-a-machine-learns.html">00-02</a>.` },
+      ],
+      figure: { kind: "softmaxFlow", data: trainData, label: "Cross-entropy: the probabilities, the correct word, minus log of its probability",
+        results: [{ token: "p.correct", label: "p of the correct word", kind: "pred" }, { token: "loss", label: "L", kind: "loss" }] },
+      steps: [
+        { stage: "logits", title: "The model's scores", html: `The logits of the training demo below, right now: {z1}, {z2}, {z3}, {z4}. Press Step or Train there and this picture follows.` },
+        { stage: "divide", title: "Softmax: its four probabilities", html: `The model's favorite is “{top}” with {top.pct}. So far the label plays no role.` },
+        { stage: "loss", title: `${SYM.pc}, then − log`, html: `The label says “{correct}” (✓). Its bar: {p.correct}. The other bars fade: they are not in the formula. −log({p.correct}) = <b class="s-loss">{loss}</b>.` },
+      ],
+      whatIf: [
+        { label: "Label = the model's favorite", set: { correct: "top" }, step: 2, html: `The right answer is “{correct}”, where the model put {pct.correct}. Loss: {loss.before} → <b class="s-loss">{loss}</b>. Same model, other label, other loss.` },
+        { label: "Label = its least likely word", set: { correct: "low" }, step: 2, html: `The right answer is “{correct}”: only {pct.correct}. Loss = <b class="s-loss">{loss}</b>.` },
+        { label: "Confident and wrong", set: { z: [0.5, 1, 0.2, 6], correct: 0 }, step: 2, html: `The model is {top.pct} sure of “{top}”. The label says “{correct}” ({pct.correct}). Loss = <b class="s-loss">{loss}</b>, and it keeps growing the more sure the model is.` },
+        { label: "Confident and right", set: { z: [6, 1, 0.2, 0.5], correct: 0 }, step: 2, html: `“{correct}” has {pct.correct}. −log of almost 1 is almost 0: loss = <b class="s-loss">{loss}</b>. Nothing to fix.` },
+        { label: "Clueless (all equal)", set: { equal: true }, step: 2, html: `Every word gets {pct1}. Loss = log(4) = <b class="s-loss">{loss}</b>. A fresh model should start near log(number of choices). For a 50,000-token LLM: about 10.8.` },
+      ],
+      whatIfReset: "Back to the demo's numbers",
+      why: [
+        `<b>Why only one bar?</b> The bars add up to 1. Belief on the right word can only grow by taking it from the wrong ones.`,
+        `<b>Why log?</b> No ceiling for confident mistakes. And over a whole text, the losses of the words simply add up (log turns × into +).`,
+        `<b>Why not squared error?</b> Its push on a confidently wrong model is almost zero. With −log the push is p − y: strongest exactly there.`,
+      ],
+      again: [
+        { href: "../02-classic-ml/02-04-logistic-regression.html", label: "02-04 · Logistic regression", note: "the same loss for yes / no questions." },
+        { href: "../03-neural-networks/03-05-training-loop-in-pytorch.html", label: "03-05 · Training loop in PyTorch", note: "<code>nn.CrossEntropyLoss</code>: softmax and this formula in one call." },
+        { href: "../05-transformers/05-03-generating-text.html", label: "05-03 · Generating text", note: "LLMs are trained on exactly this: −log p of the real next token, averaged over billions of tokens." },
+      ],
+    });
+
+    EX.push = AiLab.explain($("push-formula"), {
+      says: `How should each logit move? <b>By “what I said minus what was true”.</b> The right word is pushed up, all others down.`,
+      readAloud: [{ say: "partial L over partial z i", key: "dz" }, "equals", { say: "p i", key: "p" }, "minus", { say: "y i", key: "y" }],
+      symbols: [
+        { symbol: `<span class="s-grad">∂</span>`, name: "partial", say: "partial (or “del”)", means: "A tiny nudge to one thing, all else frozen.", example: "Change one config value, watch one metric." },
+        { symbol: SYM.dLdz, name: "partial derivative", say: "partial L over partial z i", key: "dz", means: "How much the loss changes when logit i gets a tiny nudge up. A slope.",
+          example: "Not a division. Read it as “loss per unit of this logit”." },
+        DICT.p,
+        { symbol: SYM.yi, name: "target", say: "y i", key: "y", means: "The truth as a one-hot list: 1 for the correct word, 0 for all others.", example: "<code>[1, 0, 0, 0]</code>. A boolean mask." },
+        DICT.z,
+      ],
+      symbolsRule: `<b>The sign tells the direction:</b> training does z ← z − η · (p − y). A negative push makes the logit go <b>up</b>.`,
+      parts: [
+        { key: "dz", fig: "push", means: "The push on logit i: the purple numbers under the bars.", depends: "the model's probability for word i, and whether i is the label" },
+        { key: "p", fig: "p", means: "What the model said: its green bar.", depends: "every logit" },
+        { key: "y", fig: "correct", means: "What was true: the dashed full-height box on the ✓ word, nothing on the others.", depends: "the label" },
+      ],
+      buildSteps: [
+        { math: `${SYM.L} = − log( ${SYM.pc} )`, caption: "The loss from above. It depends on the logits through softmax.", step: 0 },
+        { math: `nudge the correct ${SYM.z} up &nbsp;→&nbsp; ${SYM.pc} up &nbsp;→&nbsp; ${SYM.L} down`, caption: "So its slope must be negative. The less belief it has, the more there is to gain." },
+        { math: `nudge a wrong ${SYM.z} up &nbsp;→&nbsp; it takes budget away &nbsp;→&nbsp; ${SYM.L} up`, caption: "So its slope must be positive. A wrong word with a big bar steals the most." },
+        { math: `correct: ${SYM.p} − 1 &emsp; wrong: ${SYM.p} − 0`,
+          caption: `Do the chain rule (<a href="01-05-gradients-and-chain-rule.html">01-05</a>) through −log and softmax, and exactly that comes out. The steps for two choices are at the end of <a href="#sec-sigmoid">section 7</a>.`, step: 1 },
+        { math: `${SYM.dLdz} = ${SYM.pi} − ${SYM.yi}`, caption: "One formula for both cases, because y is 1 for the correct word and 0 for the others.", step: 1, key: "dz" },
+      ],
+      figure: { kind: "softmaxFlow", data: trainData, label: "The push on each logit: probability minus target",
+        results: [{ token: "push.correct", label: "push on the correct logit", kind: "grad", digits: 2 }, { token: "loss", label: "L", kind: "loss" }] },
+      steps: [
+        { stage: "loss", title: "The loss to bring down", html: `Training demo below, right now: the label is “{correct}”, the model gives it {pct.correct}. Loss = {loss}.` },
+        { stage: "push", title: `${SYM.pi} − ${SYM.yi}: one push per logit`, html: `Dashed box = the target (100% on ✓). “{correct}”: {p.correct|2} − 1 = <b class="s-grad">{push.correct}</b> → ↑ up. The others: their own p − 0 → ↓ down. All four pushes: {g1|+}, {g2|+}, {g3|+}, {g4|+}. They add up to 0.` },
+      ],
+      whatIf: [
+        { label: "Confident and wrong", set: { z: [0.5, 1, 0.2, 6], correct: 0 }, step: 1, html: `“{top}” has {top.pct}, wrongly. Push on ✓ “{correct}”: <b class="s-grad">{push.correct}</b>, almost the full −1. Push on “{top}”: {g4|+}. The biggest mistake gets the biggest correction.` },
+        { label: "Nearly perfect", set: { z: [6, 1, 0.2, 0.5], correct: 0 }, step: 1, html: `“{correct}” has {pct.correct}. Its push: <b class="s-grad">{push.correct}</b>. All pushes are close to 0, so learning slows down by itself.` },
+        { label: "Another label", set: { correct: "top" }, step: 1, html: `Now ✓ = “{correct}”. The probabilities did not change, but the pushes did: {g1|+}, {g2|+}, {g3|+}, {g4|+}. Only the ✓ one is negative.` },
+      ],
+      whatIfReset: "Back to the demo's numbers",
+      why: [
+        `<b>Why so simple?</b> Softmax ends in exp, the loss starts with log. They undo each other, and the leftovers cancel.`,
+        `<b>Why does it matter?</b> This runs for every token of every training step. Cheap and never zero when the model is wrong.`,
+      ],
+      again: [
+        { href: "../02-classic-ml/02-04-logistic-regression.html", label: "02-04 · Logistic regression", note: "the same “p − y”, times the input, for each weight." },
+        { href: "../03-neural-networks/03-04-backpropagation.html", label: "03-04 · Backpropagation", note: "this is where the backward pass starts: at the logits." },
+      ],
+    });
+
+    /* 7. Sigmoid. Uses the z slider of the sigmoid widget. */
+    const sigAt = (z) => ({ x: z, ez: Math.exp(z), no: 1 - sigmoid(z) });
+    EX.sig = AiLab.explain($("sig-formula"), {
+      says: `Squash any score into a number between 0 and 1: <b>the probability of “yes”.</b> It is softmax with only two choices.`,
+      readAloud: [{ say: "sigma of z", key: "sig" }, "equals", { say: "e to the z, over e to the z plus e to the zero", key: "soft" }, "equals", { say: "one over, one plus e to the minus z", key: "short" }],
+      symbols: [
+        { symbol: SYM.sig, name: "sigma (lowercase)", say: "sigma of …", key: "sig", means: "The name of this function: the sigmoid. Output = p(yes).",
+          example: "Not the same as the capital Σ (sum). <code>torch.sigmoid(z)</code>." },
+        { symbol: SYM.z, name: "logit", say: "z", key: "z", means: "The one raw score: how much “yes” beats “no”.", example: "0 = a tie. +3 = clearly yes. −3 = clearly no." },
+        { ...DICT.power, key: "soft" },
+        { symbol: `<i>e</i><sup>0</sup>`, name: "e to the zero", say: "e to the zero", key: "soft", means: "Exactly 1. The exp of the “no” score, which is fixed at 0.", example: "Anything to the power 0 is 1." },
+        { symbol: pow(`−${SYM.z}`), name: "e to the minus z", say: "e to the minus z", key: "short", means: "1 divided by e to the z.", example: "A minus in the power = “one over”." },
+        DICT.bar,
+      ],
+      symbolsRule: `<b>Two “=” signs:</b> three ways to write the same number. Left = the name, middle = where it comes from, right = the short form used in code.`,
+      parts: [
+        { key: "sig", fig: "curve point y", means: "p(yes): the height of the S-curve.", depends: "only z" },
+        { key: "z", fig: "x", means: "The score. Where you stand on the bottom axis.", depends: "the model (here: the slider)" },
+        { key: "soft", fig: "point", means: "Softmax over the two scores [z, 0]: the share of “yes”.", depends: "only z" },
+        { key: "short", fig: "point", means: "The same number, with top and bottom divided by e to the z.", depends: "only z" },
+      ],
+      buildSteps: [
+        { math: `${SYM.p}<sub>yes</sub> = ${frac(pow(`${SYM.z}<sub>yes</sub>`), `${pow(`${SYM.z}<sub>yes</sub>`)} + ${pow(`${SYM.z}<sub>no</sub>`)}`)}`,
+          caption: `Softmax (<a href="#sec-softmax">section 4</a>) with two choices: yes and no.` },
+        { math: `[ ${SYM.z}<sub>yes</sub>, ${SYM.z}<sub>no</sub> ] &nbsp;→&nbsp; [ ${SYM.z}, 0 ]`, caption: "Only the gap matters. So subtract the “no” score from both: “no” becomes 0, and z is the gap." },
+        { math: `${SYM.sig}(${SYM.z}) = ${frac(pow(SYM.z), `${pow(SYM.z)} + ${pow("0")}`)}`, caption: "Put that in. This is the middle form.", step: 1, key: "soft" },
+        { math: `= ${frac(pow(SYM.z), `${pow(SYM.z)} + 1`)}`, caption: "e to the 0 is 1." },
+        { math: `= ${frac("1", `1 + ${pow(`−${SYM.z}`)}`)}`, caption: "Divide top and bottom by e to the z. Same number, shorter to type.", step: 1, key: "short" },
+        { math: `${SYM.p}<sub>no</sub> = 1 − ${SYM.sig}(${SYM.z})`, caption: "Two shares add up to 1, so “no” needs no formula of its own." },
+      ],
+      figure: { kind: "curve", fns: [{ key: "sig", f: (x) => sigmoid(x), df: (x) => sigmoid(x) * (1 - sigmoid(x)), label: "σ(z) = p(yes)", kind: "pred" }],
+        data: () => sigAt(LIVE.sig()),
+        plot: { xMin: -6, xMax: 6, yMin: 0, yMax: 1, xTicks: [-6, -4, -2, 0, 2, 4, 6], yTicks: [0, 0.5, 1], xLabel: "z (the logit)", yLabel: "p(yes)" },
+        xName: "z", digits: 3, label: "The sigmoid S-curve, the point for the current z, and its tangent",
+        results: [{ token: "y", label: "σ(z) = p(yes)", kind: "pred" }, { token: "no", label: "p(no)", kind: "neutral" }, { token: "tangent", label: "slope σ′", kind: "grad" }] },
+      steps: [
+        { stage: "curve", title: "The S-curve", html: "Far left: almost 0 (“no”). Far right: almost 1 (“yes”). In the middle it crosses 0.5. It never leaves the band between 0 and 1." },
+        { stage: "point", title: `${SYM.z} = {x|1}: read the height`, html: `e to the {x|1} = {ez|2}. Share of “yes”: {ez|2} ÷ ({ez|2} + 1) = <b class="s-pred">{y}</b>. So p(no) = {no|3}. This is the slider of the widget below.` },
+        { stage: "slope", title: "Its slope: steep in the middle, flat at the ends", html: `Slope at ${SYM.z} = {x|1}: <b class="s-grad">{tangent}</b> = p(yes) × p(no) = {y} × {no|3}. A flat end means: nudging z changes almost nothing.` },
+      ],
+      whatIf: [
+        { label: "z = 0 (a tie)", set: sigAt(0), step: 2, html: `e to the 0 = 1, so 1 ÷ (1 + 1) = <b class="s-pred">{y}</b>. Exactly 50 / 50. And the slope is at its biggest: <b class="s-grad">{tangent}</b>.` },
+        { label: "z = 5 (clearly yes)", set: sigAt(5), step: 2, html: `σ = <b class="s-pred">{y}</b>. The curve is flat here: slope {tangent}. This is called saturation.` },
+        { label: "z = −5 (clearly no)", set: sigAt(-5), step: 2, html: `σ = <b class="s-pred">{y}</b>. The mirror image: p(no) = {no|3}. Flat again: slope {tangent}.` },
+        { label: "Flip the sign of z", set: { fn: (d) => sigAt(-d.x) }, step: 1, html: `σ(−z) = <b class="s-pred">{y}</b>. That is the old p(no): before, σ was {y.before}, and {y} + {y.before} = 1. Yes and no just swap.` },
+      ],
+      whatIfReset: "Back to the slider",
+      why: [
+        `<b>Why one logit, not two?</b> Softmax only sees the gap. For two choices the gap is one number.`,
+        `<b>Why this shape?</b> A score can be any number, a probability must stay between 0 and 1. The S-curve does that smoothly, and keeps the order.`,
+        `<b>Why care about the flat ends?</b> Slope near 0 = almost no learning signal. With cross-entropy the push becomes p − 1, which fixes it (end of this section).`,
+      ],
+      again: [
+        { href: "../02-classic-ml/02-04-logistic-regression.html", label: "02-04 · Logistic regression", note: "σ(w·x + b): a line, then this curve." },
+        { href: "../03-neural-networks/03-02-activation-functions.html", label: "03-02 · Activation functions", note: "the sigmoid inside a neuron, and what its flat ends do to deep networks." },
+        { href: "../06-using-llms/06-01-text-classification.html", label: "06-01 · Text classification", note: "yes / no classifiers end in a sigmoid." },
+      ],
+    });
+  }
+</script>
+</body>
+</html>
