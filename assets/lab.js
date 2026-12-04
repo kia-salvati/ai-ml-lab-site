@@ -58,9 +58,18 @@
  *                                       rows: [[f1, f2], …] = what each knob is multiplied by.  y = w·x + b → rows = [[x, 1], …]
  *                                       returns { best, lossMin, loss(u, v), grad(u, v), ring(level, t) → [u, v],
  *                                                 q, limit (η must stay below it), kappa (how stretched the bowl is) }
- *   AiLab.heatUrl(cols, rows, win, f, shade)
+ *   AiLab.heatUrl(cols, rows, win, f, shade, colors)
  *                                       paints f(x, y) into a small canvas → image URL.  win: { xMin, xMax, yMin, yMax }
  *                                       shade(value) → 0 (dark blue) … 1 (red)
+ *                                       colors: { low: [r, g, b], high: [r, g, b] } for other ends (optional): { high: [38, 122, 62] } = dark → green
+ *   AiLab.heatLayer(svg, plot, win, cols, rows, colors)
+ *                                       a <canvas> heatmap BEHIND the plot area of an <svg> (wraps the svg in a position: relative <div>).
+ *                                       returns paint(f): paints f(x, y) in 0 … 1 (clamped), dark → green. Cheap enough for every frame
+ *                                       (no data URL is rebuilt). plot = the AiLab.plot object; win as for heatUrl
+ *                                       colors: { low: [r, g, b], high: [r, g, b] } (optional)
+ *   AiLab.heatColor(w)  AiLab.heatInk(w)   an attention weight 0 … 1 → a CSS color between --heat0 (dark gray) and --heat1 (white) of style.css,
+ *                                       and the text color that is readable on it
+ *   AiLab.px(v)                         an SVG coordinate with 1 decimal as a plain string: "-3.2" (fmt() writes a typographic minus)
  *   AiLab.contourMap(svg, bowl, options)
  *                                       AiLab.plot + heat image + one ellipse per level + ★ at the best point
  *                                       options: every AiLab.plot option, plus
@@ -70,6 +79,21 @@
  *                                         labels: { angles: [0, Math.PI], inset: { left, right, top, bottom } }   "L=3" tags (optional)
  *                                       returns the plot, plus toData(event) → [u, v] and pt([u, v]) → "x,y"
  *                                       CSS: .contour .contour-label .best-mark in style.css
+ *
+ * TINY NETWORK — the fully-connected net of 03-03 and 03-04 (no DOM):
+ *   AiLab.Net                           hidden layers use one activation, the output neuron is a sigmoid. A net is { sizes, hidden, W, b };
+ *                                       W[l][i][j] = weight from input j to neuron i of layer l
+ *     Net.create(sizes, random, hidden = "tanh", scale = 1)   sizes = [2, 3, 1]; random = AiLab.rng(seed) (needs .normal())
+ *     Net.forward(net, x) → [x, h¹, …, ŷ]    Net.predict(net, x) → ŷ    Net.loss(net, data)   mean cross-entropy, data = [{ x: […], y: 0 | 1 }]
+ *     Net.grads(net, data) → { loss, dW, db }  (backprop, averaged over the data)    Net.count(sizes) → number of parameters
+ *     Net.acts = { tanh, sigmoid, relu }: each { f(z), d(a) } with the slope written with the OUTPUT a = f(z)
+ *
+ * STATISTICS and DATA — separate files, loaded only by the pages that need them (after lab.js):
+ *   assets/stat.js                      AiLab.stat: t and F distributions, least squares (lgamma, ibeta, tTwoSided, tStar, fUpper, fCrit, ols …).
+ *                                       Its header lists every function. Used by 10-04, 10-05, 10-06, 13-03
+ *   assets/data/credit.js  hitters.js  wage.js  usarrests.js
+ *                                       ISLP data sets as AiLabData.credit / .hitters / .wage / .usarrests (each header says what is in it).
+ *                                       They do not need lab.js, so a page's "core" script still runs in node
  *
  * FORMULA EXPLAINERS — every key formula gets one. You write DATA (the spec), not drawing code.
  *   AiLab.explain(formulaEl, spec)      adds a "👁 See it" button under a .formula; it opens a panel with these layers (each is optional):
@@ -215,7 +239,9 @@
  *   Figure kind "ladder": a recipe. A short list of named quantities, each computed from the page's numbers and from the rows above it.
  *     (z-score: x → x − μ → ÷ σ · momentum and Adam: g → m → s → m̂ → ŝ → step → new w · precision / recall / F1 from the four counts ·
  *      ridge loss = MSE + λ‖w‖² · bias² + variance + noise · R² · parameter count · memory = params × bytes · a gradient check …)
- *     Picture: one row per quantity: its name · a bar (it can point left for a negative value) · its value. Rows appear one per step.
+ *     Picture: one row per quantity: its name · a bar (it points left of the zero line for a negative value; a row or unit with only
+ *       negative values has its zero line in the middle of the track) · its value. Rows appear one per step.
+ *       The result line under the steps shows a row with the row's own format (the same text as in the picture).
  *     figure: { kind: "ladder", data: () => ({ g: 0.8, m: 0.1, beta: 0.9 }),            LIVE numbers (any names)
  *               rows: [ { key: "m", label: "m (memory)", kind: "grad", unit: "g", digits: 3, total: false,
  *                         calc: (d, v) => d.beta * d.m + (1 - d.beta) * d.g,             d = data, v = the rows above, by key
@@ -237,6 +263,20 @@
  *       go(step, animate, fromStep) → Promise<finished>,  stop(),  refresh(),  highlight(layerNames),  apply(set, animate),
  *       values() → { token: number | string },  results() → [{ label, kind, value, before, digits }] })
  *     ui.calc and ui.item are two text lines under the picture. Only go, stop and refresh are required.
+ *   HTML FIGURES — your own figure whose picture is an HTML string, drawn again for every stage (no SVG tweens). Give the result as spec.figure.
+ *     Mark parts with data-fig="name": they glow when a symbol / part with that fig is hovered, the others dim. step.stage picks the stage;
+ *     a what-if's set object is handed to you as it is. Five dialects (they were page-local copies; every one is kept as it was):
+ *     AiLab.explain.html.figure({ order, base, draw(c) → html, calc(c) → text, values(set) → tokens, results(set, changed) })
+ *                                       c = { stage, at (its index in order), set (base + the what-if), f }. Wrapper .xfig. Take this one for a new page.
+ *     AiLab.explain.html.staged({ stages, render({ at, stage, set }) → html, calc({ at, stage, set }) → text, values(set), results(set) })
+ *                                       set = {} without a what-if. Wrapper .xfig (08-03, 08-04)
+ *     AiLab.explain.html.xf({ order, calc(set) → c, html(c, at), caption(c, at), values(c, before), results(c, before, changed) })
+ *                                       set = null without a what-if. Wrapper .xf, plus .xf-grow on a new stage or what-if (04-01, 04-03, 04-04)
+ *     AiLab.explain.html.paint({ stages, calc(set) → c, draw(c, at, set) → html, caption(c, at), values(c, before, set), results(c, before, set) })
+ *                                       wrapper .xf, plus .xf-new on a new stage or what-if (06-03, 06-04, 06-05)
+ *     AiLab.explain.html.panel({ stages, scenario(set) → S, render(S, k, cls) → { html, calc, item }, values(S, base), results(S, base) })
+ *                                       cls(n) → " pf-off" before stage n, " pf-new" when n is new. Wrapper .pf (08-01, 08-02)
+ *     CSS: .xfig and the shared .xf rules are in style.css (SHARED LESSON PIECES); the rest of each picture is page CSS.
  *   AiLab.fillTokens(html, values)      the {token} filler on its own
  *   CSS: FORMULA EXPLAINER in style.css (everything is .ex-…).
  *
@@ -694,10 +734,24 @@ const AiLab = (() => {
    *   tick labels: 17 units, monospace = 10.2 per character, right-aligned 7 left of the axis
    *   y title: 18 units, rotated, baseline at x = 13: its right edge (the descenders) is at about 17.4
    * The usual 46 stays while the two keep at least 1 unit apart (ticks of 1–2 characters, or up to 3 with no title);
-   * wider ticks get their width + a gap of 3. Counted from the text, not measured: it also works in a hidden panel. */
+   * wider ticks get their width + a gap of 3. Counted from the text (one monospace cell per character, also for superscripts and
+   * subscripts: 10⁻⁸ = 4), so it also works in a hidden panel. Where the reader's monospace font has no glyph for a character
+   * (⁻ ⁸ ₂ √ … then come from a fallback font, often wider), the label is also measured on a canvas and the wider value counts. */
   const PLOT_PAD_LEFT = 46, TICK_CHAR = 17 * 0.6, TICK_GAP = 7, Y_TITLE_RIGHT = 17.4;
+  let tickRuler;     // a 2-D canvas context set to the phone tick font; null where there is no canvas (Node)
+  function tickWidth(label) {
+    const text = String(label ?? ""), counted = [...text].length * TICK_CHAR;
+    if (/^[\x20-\x7e]*$/.test(text)) return counted;                     // plain ASCII: every monospace font has it
+    if (tickRuler === undefined) {
+      try {
+        tickRuler = document.createElement("canvas").getContext("2d");
+        tickRuler.font = `17px ${getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "monospace"}`;
+      } catch (error) { tickRuler = null; }
+    }
+    return tickRuler ? Math.max(counted, tickRuler.measureText(text).width) : counted;
+  }
   function autoPadLeft(tickLabels, yLabel) {
-    const widest = Math.max(0, ...tickLabels.map((label) => [...String(label ?? "")].length)) * TICK_CHAR;
+    const widest = Math.max(0, ...tickLabels.map(tickWidth));
     const tight = (yLabel ? Y_TITLE_RIGHT : 0) + widest + TICK_GAP;
     return tight + 1 <= PLOT_PAD_LEFT ? PLOT_PAD_LEFT : Math.round(tight + 3);
   }
@@ -805,11 +859,11 @@ const AiLab = (() => {
     return { q, best, lossMin, loss, grad, ring, limit: 1 / q.big, kappa: q.big / q.small };
   }
 
-  function heatUrl(cols, rows, win, f, shade) {
+  function heatUrl(cols, rows, win, f, shade, colors = {}) {
     const canvas = document.createElement("canvas");
     canvas.width = cols; canvas.height = rows;
     const ctx = canvas.getContext("2d"), image = ctx.createImageData(cols, rows);
-    const low = [12, 18, 28], high = [140, 38, 44];
+    const low = colors.low || [12, 18, 28], high = colors.high || [140, 38, 44];
     for (let row = 0; row < rows; row += 1) for (let col = 0; col < cols; col += 1) {
       const x = win.xMin + (col + 0.5) / cols * (win.xMax - win.xMin), y = win.yMax - (row + 0.5) / rows * (win.yMax - win.yMin);
       const t = clamp(shade(f(x, y)), 0, 1), k = (row * cols + col) * 4;
@@ -819,6 +873,98 @@ const AiLab = (() => {
     ctx.putImageData(image, 0, 0);
     return canvas.toDataURL();
   }
+
+  /* SVG coordinate with 1 decimal, as a plain string (fmt() would write a typographic minus). */
+  const px = (v) => String(Math.round(v * 10) / 10);
+  /* attention weight (a softmax output, 0 … 1) → heat color: --heat0 (dark gray) … --heat1 (white); heatInk = readable text color on it */
+  const heatColor = (weight) => `color-mix(in srgb, var(--heat1) ${(clamp(weight, 0, 1) * 100).toFixed(1)}%, var(--heat0))`;
+  const heatInk = (weight) => (weight > 0.45 ? "#0d1117" : "#e6edf3");
+
+  /* Paints f(x, y) in 0 … 1 as a heatmap (dark → green; colors: { low, high } for other RGB ends) on a <canvas> that sits behind the plot area of the <svg>. Returns paint(f).
+     (A canvas, not an <image href="data:…">: no big data URL to rebuild on every frame.) */
+  function heatLayer(svgNode, p, win, cols, rows, colors = {}) {
+    const wrap = document.createElement("div"), canvas = document.createElement("canvas");
+    wrap.style.position = "relative";
+    svgNode.parentNode.insertBefore(wrap, svgNode);
+    canvas.width = cols; canvas.height = rows;
+    const left = p.x(win.xMin), top = p.y(win.yMax), percent = (value, whole) => `${value / whole * 100}%`;
+    Object.assign(canvas.style, { position: "absolute", left: percent(left, p.width), top: percent(top, p.height),
+      width: percent(p.x(win.xMax) - left, p.width), height: percent(p.y(win.yMin) - top, p.height) });
+    wrap.append(canvas, svgNode);
+    svgNode.style.position = "relative";
+    const ctx = canvas.getContext("2d"), pixels = ctx.createImageData(cols, rows);
+    const LOW = colors.low || [12, 18, 28], HIGH = colors.high || [38, 122, 62];
+    return (f) => {
+      for (let row = 0; row < rows; row += 1) for (let col = 0; col < cols; col += 1) {
+        const x = win.xMin + (col + 0.5) / cols * (win.xMax - win.xMin), y = win.yMax - (row + 0.5) / rows * (win.yMax - win.yMin);
+        const t = clamp(f(x, y), 0, 1), k = (row * cols + col) * 4;
+        for (let ch = 0; ch < 3; ch += 1) pixels.data[k + ch] = LOW[ch] + (HIGH[ch] - LOW[ch]) * t;
+        pixels.data[k + 3] = 255;
+      }
+      ctx.putImageData(pixels, 0, 0);
+    };
+  }
+
+  /* ── AiLab.Net: tiny fully-connected network: hidden layers use one activation, the output neuron is a sigmoid. */
+  const Net = {
+    /* each activation: f(z), and its slope d(a) written with the OUTPUT a = f(z) */
+    acts: {
+      tanh: { f: Math.tanh, d: (a) => 1 - a * a },
+      sigmoid: { f: (z) => 1 / (1 + Math.exp(-z)), d: (a) => a * (1 - a) },
+      relu: { f: (z) => Math.max(0, z), d: (a) => (a > 0 ? 1 : 0) },
+    },
+    /* sizes = [2, 3, 1]. W[l][i][j] = weight from input j to neuron i of layer l. */
+    create(sizes, random, hidden = "tanh", scale = 1) {
+      const W = [], b = [];
+      for (let l = 1; l < sizes.length; l += 1) {
+        const spread = scale * Math.sqrt(1 / sizes[l - 1]);
+        W.push(Array.from({ length: sizes[l] }, () => Array.from({ length: sizes[l - 1] }, () => random.normal() * spread)));
+        b.push(new Array(sizes[l]).fill(0));
+      }
+      return { sizes, hidden, W, b };
+    },
+    /* forward pass → [x, h¹, h², …, ŷ]  (every layer's output) */
+    forward(net, x) {
+      const outs = [x], last = net.W.length - 1;
+      for (let l = 0; l <= last; l += 1) {
+        const f = l === last ? Net.acts.sigmoid.f : Net.acts[net.hidden].f, input = outs[l];
+        outs.push(net.W[l].map((row, i) => f(row.reduce((sum, w, j) => sum + w * input[j], net.b[l][i]))));
+      }
+      return outs;
+    },
+    predict: (net, x) => { const outs = Net.forward(net, x); return outs[outs.length - 1][0]; },
+    /* mean cross-entropy over data [{ x: [..], y: 0 | 1 }] */
+    loss(net, data) {
+      let total = 0;
+      for (const row of data) {
+        const p = Math.min(1 - 1e-12, Math.max(1e-12, Net.predict(net, row.x)));
+        total -= row.y * Math.log(p) + (1 - row.y) * Math.log(1 - p);
+      }
+      return total / data.length;
+    },
+    /* backprop → { loss, dW, db }, averaged over the data */
+    grads(net, data) {
+      const dW = net.W.map((layer) => layer.map((row) => row.map(() => 0))), db = net.b.map((layer) => layer.map(() => 0));
+      const slope = Net.acts[net.hidden].d;
+      for (const row of data) {
+        const outs = Net.forward(net, row.x);
+        let delta = [outs[outs.length - 1][0] - row.y];           // sigmoid + cross-entropy: δ = ŷ − y
+        for (let l = net.W.length - 1; l >= 0; l -= 1) {
+          const input = outs[l], before = new Array(input.length).fill(0);
+          for (let i = 0; i < delta.length; i += 1) {
+            db[l][i] += delta[i] / data.length;
+            for (let j = 0; j < input.length; j += 1) {
+              dW[l][i][j] += delta[i] * input[j] / data.length;     // dL/dW = δ · inputᵀ
+              before[j] += net.W[l][i][j] * delta[i];               // Wᵀ δ
+            }
+          }
+          delta = l > 0 ? before.map((value, j) => value * slope(input[j])) : before;   // ⊙ act′
+        }
+      }
+      return { loss: Net.loss(net, data), dW, db };
+    },
+    count: (sizes) => sizes.slice(1).reduce((sum, n, l) => sum + n * sizes[l] + n, 0),
+  };
 
   function contourMap(svgNode, theBowl, options) {
     const { levels, steps = 160, heat = "", labels = null, ...plotOptions } = options;
@@ -1152,7 +1298,7 @@ const AiLab = (() => {
       find('[data-ex="back"]').disabled = index === 0;
       find('[data-ex="next"]').disabled = index >= steps.length - 1;
       find(".ex-results").innerHTML = (figure.results ? figure.results() : []).map((r) =>
-        `<span>${r.label} = <b class="s-${r.kind}">${fmt(r.value, r.digits)}</b>${r.before === undefined ? "" : ` <small>before: ${fmt(r.before, r.digits)}</small>`}</span>`).join("");
+        `<span>${r.label} = <b class="s-${r.kind}">${r.text === undefined ? fmt(r.value, r.digits) : esc(r.text)}</b>${r.before === undefined ? "" : ` <small>before: ${r.beforeText === undefined ? fmt(r.before, r.digits) : esc(r.beforeText)}</small>`}</span>`).join("");
       const text = find(".ex-whatif-text");
       if (text) text.innerHTML = activeIf >= 0 ? fillTokens(whatIfs[activeIf].html || "", values) : (spec.whatIfHint || "Pick one. The figure and the result change.");
     }
@@ -2607,6 +2753,9 @@ const AiLab = (() => {
         const name = row.unit || `#${i}`, value = S.v[row.key], full = row.full ? safe(Number(row.full(S.d, S.v))) : 0, r = range[name] || (range[name] = { low: 0, high: 0 });
         r.low = Math.min(r.low, value, full); r.high = Math.max(r.high, value, full);
       });
+      /* a scale with only negative values: zero in the middle of the track, so the bar visibly points LEFT from the zero line.
+         (With zero at the right end, a full-width negative bar looked just like a full-width positive one.) */
+      for (const name in range) if (range[name].low < 0 && range[name].high <= 0) range[name].high = -range[name].low;
       rows.forEach((row, i) => {
         const r = range[row.unit || `#${i}`], span = r.high - r.low > 1e-12 ? r.high - r.low : 1, grown = clamp(V.k - i, 0, 1), value = S.v[row.key];
         const X = (v) => xL + (v - r.low) / span * (xR - xL), x0 = X(0), x1 = X(value * grown);
@@ -2644,8 +2793,10 @@ const AiLab = (() => {
       const list = f.results || (n ? [{ token: rows[n - 1].key, label: rows[n - 1].label, kind: rows[n - 1].kind }] : []);
       return list.map((r) => {
         const row = rows.find((one) => one.key === r.token), pick = (T) => safe(Number(r.token in T.v ? T.v[r.token] : T.d[r.token]));
+        /* a row with its own format: the result line shows the same text as the row (7,850 · 2.2 × 10⁻⁸), not the bare number */
+        const own = row && row.format ? (T) => String(row.format(pick(T))) : null;
         return { label: r.label || r.token, kind: r.kind || (row && row.kind) || "pred", digits: r.digits === undefined ? (row ? digitsOf(row) : digits) : r.digits,
-          value: pick(S), before: base ? pick(base) : undefined };
+          value: pick(S), before: base ? pick(base) : undefined, text: own ? own(S) : undefined, beforeText: own && base ? own(base) : undefined };
       });
     }
     engine.paint();
@@ -2662,6 +2813,132 @@ const AiLab = (() => {
   explain.figures.softmaxFlow = softmaxFlowFigure;
   explain.figures.ladder = ladderFigure;
   explain.stagedFigure = stagedFigure;
+
+  /* ── HTML figures: a page-local explainer figure whose picture is an HTML string, drawn again for every stage.
+   * Five dialects that were born on the pages (same job, different def shapes). Each returns a figure function for spec.figure.
+   * Docs: "HTML FIGURES" in the header. For a new page take html.figure. ── */
+  function htmlFigBase(stageEl, delay) {
+    let timer = 0, pending = null;
+    const finish = (value) => { clearTimeout(timer); if (pending) { const resolve = pending; pending = null; resolve(value); } };
+    return {
+      finish,
+      wait: (animate) => (animate ? new Promise((resolve) => { pending = resolve; timer = setTimeout(() => finish(true), delay); }) : Promise.resolve(true)),
+      glow: (names) => stageEl.querySelectorAll("[data-fig]").forEach((node) => node.classList.toggle("ex-glow", node.dataset.fig.split(" ").some((name) => names.includes(name)))),
+    };
+  }
+  const htmlFig = {
+    /* 05-01, 05-02 (was htmlFigure). def = { order, base, draw(c) → html, calc(c) → text, values(set), results(set, changed) }   c = { stage, at, set, f } */
+    figure(def) {
+      return function (stageEl, f, ui) {
+        let set = null, stage = def.order[0], glow = [];
+        const base = htmlFigBase(stageEl, 800);
+        const ctx = () => ({ stage, at: Math.max(0, def.order.indexOf(stage)), set: { ...(def.base || {}), ...(set || {}) }, f });
+        function draw() {
+          stageEl.innerHTML = `<div class="xfig${glow.length ? " ex-dim" : ""}">${def.draw(ctx())}</div>`;
+          base.glow(glow);
+          ui.calc.innerHTML = def.calc ? def.calc(ctx()) : "";
+        }
+        return {
+          go(step, animate) { base.finish(false); stage = step.stage || def.order[0]; draw(); return base.wait(animate); },
+          stop() { base.finish(false); }, refresh: draw,
+          highlight(layers) { glow = layers; draw(); },
+          apply(change) { set = change; draw(); },
+          values: () => (def.values ? def.values(ctx().set) : {}),
+          results: () => (def.results ? def.results(ctx().set, set !== null) : []),
+        };
+      };
+    },
+    /* 08-03, 08-04 (was stagedFig). def = { stages, render({ at, stage, set }) → html, calc({ at, stage, set }) → text, values(set), results(set) }   set = {} without a what-if */
+    staged(def) {
+      return (stageEl, _spec, ui) => {
+        let set = {}, stage = def.stages[0], glow = [];
+        const base = htmlFigBase(stageEl, 900);
+        const draw = () => {
+          const at = def.stages.indexOf(stage);
+          stageEl.innerHTML = `<div class="xfig${glow.length ? " ex-dim" : ""}">${def.render({ at, stage, set })}</div>`;
+          base.glow(glow);
+          ui.calc.innerHTML = def.calc ? def.calc({ at, stage, set }) : "";
+        };
+        return {
+          go(step, animate) { base.finish(false); stage = step.stage || def.stages[0]; draw(); return base.wait(animate); },
+          stop() { base.finish(false); }, refresh: draw,
+          highlight(layers) { glow = layers || []; draw(); },
+          apply(change) { set = change || {}; draw(); },
+          values() { return def.values(set); },
+          results() { return def.results ? def.results(set) : []; },
+        };
+      };
+    },
+    /* 04-01, 04-03, 04-04 (was stageFig). def = { order, calc(set) → c, html(c, at), caption(c, at), values(c, before), results(c, before, changed) }
+       wrapper .xf, plus .xf-grow on a new stage or what-if */
+    xf(def) {
+      return function (stageEl, f, ui) {
+        let set = null, stage = def.order[0], glow = [], grow = false;
+        const base = htmlFigBase(stageEl, 900);
+        function draw() {
+          const c = def.calc(set), at = Math.max(0, def.order.indexOf(stage));
+          stageEl.innerHTML = `<div class="xf${glow.length ? " ex-dim" : ""}${grow ? " xf-grow" : ""}">${def.html(c, at)}</div>`;
+          base.glow(glow);
+          ui.calc.innerHTML = def.caption ? def.caption(c, at) : "";
+          grow = false;
+        }
+        return {
+          go(step, animate) { base.finish(false); stage = step.stage || def.order[0]; grow = !!animate; draw(); return base.wait(animate); },
+          stop() { base.finish(false); }, refresh: draw,
+          highlight(layers) { glow = layers; draw(); },
+          apply(change) { set = change; grow = true; draw(); },
+          values() { return def.values(def.calc(set), def.calc(null)); },
+          results() { return def.results ? def.results(def.calc(set), def.calc(null), !!set) : []; },
+        };
+      };
+    },
+    /* 06-03, 06-04, 06-05 (was stageFig). def = { stages, calc(set) → c, draw(c, at, set) → html, caption(c, at), values(c, before, set), results(c, before, set) }
+       wrapper .xf, plus .xf-new on a new stage or what-if (class "nw" in your html = what this stage adds) */
+    paint: ({ stages, calc, draw, caption, values, results }) => (stageEl, f, ui) => {
+      let set = null, at = 0, glow = [];
+      const base = htmlFigBase(stageEl, 900);
+      function paint(fresh) {
+        const c = calc(set);
+        stageEl.innerHTML = `<div class="xf${glow.length ? " ex-dim" : ""}${fresh ? " xf-new" : ""}">${draw(c, at, set)}</div>`;
+        base.glow(glow);
+        ui.calc.innerHTML = caption ? caption(c, at) : "";
+      }
+      return {
+        go(step, animate) { base.finish(false); at = Math.max(0, stages.indexOf(step.stage)); paint(animate); return base.wait(animate); },
+        stop() { base.finish(false); }, refresh() { paint(false); },
+        highlight(layers) { glow = layers; paint(false); },
+        apply(change) { set = change || null; paint(true); },
+        values() { return values ? values(calc(set), calc(null), set) : {}; },
+        results() { return results ? results(calc(set), calc(null), set) : []; },
+      };
+    },
+    /* 08-01, 08-02 (was panelFigure). def = { stages, scenario(set) → S, render(S, k, cls) → { html, calc, item }, values(S, base), results(S, base) }
+       cls(n) → the class for a part that appears at stage n: " pf-off" before, " pf-new" when it is new. Wrapper .pf */
+    panel(def) {
+      return (stageEl, f, ui) => {
+        let set = null, k = 0, glow = [];
+        const base = htmlFigBase(stageEl, 900);
+        const S = () => def.scenario(set);
+        function draw(fresh) {
+          const cls = (n) => (k < n ? " pf-off" : fresh && k === n ? " pf-new" : "");
+          const out = def.render(S(), k, cls);
+          stageEl.innerHTML = `<div class="pf${glow.length ? " ex-dim" : ""}">${out.html}</div>`;
+          base.glow(glow);
+          ui.calc.innerHTML = out.calc || ""; ui.item.innerHTML = out.item || "";
+        }
+        draw(false);
+        return {
+          go(step, animate) { base.finish(false); k = Math.max(0, def.stages.indexOf(step.stage)); draw(Boolean(animate)); return base.wait(animate); },
+          stop() { base.finish(false); }, refresh() { draw(false); },
+          highlight(layers) { glow = layers; draw(false); },
+          apply(change) { set = change || null; draw(false); },
+          values() { return def.values(S(), def.scenario(null)); },
+          results() { return def.results ? def.results(S(), set ? def.scenario(null) : null) : []; },
+        };
+      };
+    },
+  };
+  explain.html = htmlFig;
 
   /* ══ SCENE ════════════════════════════════════════════════════════════════════════════════════════
    * AiLab.scene(container, spec): a stepped system scene. One fixed picture of components (nodes) joined by wires;
@@ -3221,7 +3498,7 @@ const AiLab = (() => {
   /* ══ end of SCENE ══ */
 
   return { math, sleep, fmt, num, signed, clamp, smoothstep, $, setText, setHtml, el, svg, rng, shuffled,
-    stepper, slider, plot, fitPicture, vecGrid, arrowhead, pointerToSvg, pointerToData, bowl, heatUrl, contourMap,
+    stepper, slider, plot, fitPicture, vecGrid, arrowhead, pointerToSvg, pointerToData, bowl, heatUrl, heatLayer, heatColor, heatInk, px, Net, contourMap,
     replay, wireAnimations, ticker, tween, player, pressOne, markCurrentNav, keepCase, esc, chip, explain, fillTokens, scene };
 })();
 

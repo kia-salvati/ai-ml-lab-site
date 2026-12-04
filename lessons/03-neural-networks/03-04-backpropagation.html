@@ -49,10 +49,6 @@
     .mat span { min-width: 2.9em; text-align: center; padding: 3px 5px; border-radius: 6px; transition: background .2s, opacity .2s; }
     .mat span.hl { background: color-mix(in srgb, var(--c) 30%, transparent); box-shadow: 0 0 0 1.5px var(--c); }
     .mat.clicky span { cursor: pointer; }
-    .mat-row { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
-    .mat-row .op { font: 700 20px var(--mono); color: var(--text-dim); }
-    .mat-label { display: block; text-align: center; font: 12px var(--mono); color: var(--text-dim); margin-top: 4px; }
-    .mat-wrap { text-align: center; }
     .shape { font: 600 .8em var(--mono); color: var(--text-dim); }
 
     /* Gradient check + training plots */
@@ -494,67 +490,7 @@ delta_prev = (W.T @ delta) * act_slope(z_prev) # (in,)      hand it to the layer
   }
   /* TINY-END */
 
-  /* NET-BEGIN  Tiny fully-connected network: hidden layers use one activation, the output neuron is a sigmoid. */
-  const Net = {
-    /* each activation: f(z), and its slope d(a) written with the OUTPUT a = f(z) */
-    acts: {
-      tanh: { f: Math.tanh, d: (a) => 1 - a * a },
-      sigmoid: { f: (z) => 1 / (1 + Math.exp(-z)), d: (a) => a * (1 - a) },
-      relu: { f: (z) => Math.max(0, z), d: (a) => (a > 0 ? 1 : 0) },
-    },
-    /* sizes = [2, 3, 1]. W[l][i][j] = weight from input j to neuron i of layer l. */
-    create(sizes, random, hidden = "tanh", scale = 1) {
-      const W = [], b = [];
-      for (let l = 1; l < sizes.length; l += 1) {
-        const spread = scale * Math.sqrt(1 / sizes[l - 1]);
-        W.push(Array.from({ length: sizes[l] }, () => Array.from({ length: sizes[l - 1] }, () => random.normal() * spread)));
-        b.push(new Array(sizes[l]).fill(0));
-      }
-      return { sizes, hidden, W, b };
-    },
-    /* forward pass → [x, h¹, h², …, ŷ]  (every layer's output) */
-    forward(net, x) {
-      const outs = [x], last = net.W.length - 1;
-      for (let l = 0; l <= last; l += 1) {
-        const f = l === last ? Net.acts.sigmoid.f : Net.acts[net.hidden].f, input = outs[l];
-        outs.push(net.W[l].map((row, i) => f(row.reduce((sum, w, j) => sum + w * input[j], net.b[l][i]))));
-      }
-      return outs;
-    },
-    predict: (net, x) => { const outs = Net.forward(net, x); return outs[outs.length - 1][0]; },
-    /* mean cross-entropy over data [{ x: [..], y: 0 | 1 }] */
-    loss(net, data) {
-      let total = 0;
-      for (const row of data) {
-        const p = Math.min(1 - 1e-12, Math.max(1e-12, Net.predict(net, row.x)));
-        total -= row.y * Math.log(p) + (1 - row.y) * Math.log(1 - p);
-      }
-      return total / data.length;
-    },
-    /* backprop → { loss, dW, db }, averaged over the data */
-    grads(net, data) {
-      const dW = net.W.map((layer) => layer.map((row) => row.map(() => 0))), db = net.b.map((layer) => layer.map(() => 0));
-      const slope = Net.acts[net.hidden].d;
-      for (const row of data) {
-        const outs = Net.forward(net, row.x);
-        let delta = [outs[outs.length - 1][0] - row.y];           // sigmoid + cross-entropy: δ = ŷ − y
-        for (let l = net.W.length - 1; l >= 0; l -= 1) {
-          const input = outs[l], before = new Array(input.length).fill(0);
-          for (let i = 0; i < delta.length; i += 1) {
-            db[l][i] += delta[i] / data.length;
-            for (let j = 0; j < input.length; j += 1) {
-              dW[l][i][j] += delta[i] * input[j] / data.length;     // dL/dW = δ · inputᵀ
-              before[j] += net.W[l][i][j] * delta[i];               // Wᵀ δ
-            }
-          }
-          delta = l > 0 ? before.map((value, j) => value * slope(input[j])) : before;   // ⊙ act′
-        }
-      }
-      return { loss: Net.loss(net, data), dW, db };
-    },
-    count: (sizes) => sizes.slice(1).reduce((sum, n, l) => sum + n * sizes[l] + n, 0),
-  };
-  /* NET-END */
+  const Net = AiLab.Net;        /* the tiny fully-connected network, shared with 03-03: "TINY NETWORK" in the assets/lab.js header */
 
   /* ── 1. The graph ── */
   {
@@ -930,7 +866,7 @@ delta_prev = (W.T @ delta) * act_slope(z_prev) # (in,)      hand it to the layer
       const p = AiLab.plot(node, { xMin: 0.4, xMax: depth + 0.6, yMin: LOW, yMax: HIGH, yLog: true,
         xTicks: Array.from({ length: depth }, (_, l) => ({ at: l + 1, label: l === 0 ? "1" : l === depth - 1 ? `${depth} (last)` : String(l + 1) })),
         yTicks: [1e-8, 1e-6, 1e-4, 0.01, 1, 100, 1e4].map((at) => ({ at, label: at === 1 ? "1" : pow10(Math.round(Math.log10(at))) })),
-        xLabel: "layer (the gradient travels right → left)", yLabel: "size of the gradient", pad: { left: 80 } });      /* kept: the superscript ticks (10⁻⁸) are wider than the auto pad counts */
+        xLabel: "layer (the gradient travels right → left)", yLabel: "size of the gradient" });
       const barWidth = Math.min(40, (p.x(2) - p.x(1)) * 0.6);
       grads.forEach((g, l) => {
         const size = clamp(Math.abs(g), LOW, HIGH), top = p.y(size), bottom = p.y(LOW);
@@ -960,14 +896,7 @@ delta_prev = (W.T @ delta) * act_slope(z_prev) # (in,)      hand it to the layer
     const curve = AiLab.plot($("tr-loss"), { xMin: 0, xMax: MAX_STEPS, yMin: 0.01, yMax: 1, yLog: true, xTicks: [0, 1000, 2000, 3000], yTicks: [0.01, 0.1, 1],
       xLabel: "step", yLabel: "loss", pad: { right: 18, top: pad.top, bottom: pad.bottom } });
     /* heatmap on a <canvas> behind the plot area (no data URL to rebuild every frame) */
-    const canvas = document.createElement("canvas"), wrap = document.createElement("div"), mapNode = $("tr-map"), COLS = 56, ROWS = 56;
-    wrap.style.position = "relative"; mapNode.parentNode.insertBefore(wrap, mapNode);
-    canvas.width = COLS; canvas.height = ROWS;
-    const percent = (value, whole) => `${value / whole * 100}%`;
-    Object.assign(canvas.style, { position: "absolute", left: percent(map.x(WIN.xMin), map.width), top: percent(map.y(WIN.yMax), map.height),
-      width: percent(map.x(WIN.xMax) - map.x(WIN.xMin), map.width), height: percent(map.y(WIN.yMin) - map.y(WIN.yMax), map.height) });
-    wrap.append(canvas, mapNode); mapNode.style.position = "relative";
-    const ctx = canvas.getContext("2d"), pixels = ctx.createImageData(COLS, ROWS), LOW = [12, 18, 28], HIGH = [38, 122, 62];
+    const paintHeat = AiLab.heatLayer($("tr-map"), map, WIN, 56, 56);
     const cuts = [svg("line", { class: "cut" }, map.layer), svg("line", { class: "cut second" }, map.layer)];
     const rings = XOR.map((row) => svg("circle", { class: "pt-wrong", r: 13, cx: map.x(row.x[0]), cy: map.y(row.x[1]) }, map.layer));
     XOR.forEach((row) => svg("circle", { class: row.y ? "pt-yes" : "pt-no", r: 8, cx: map.x(row.x[0]), cy: map.y(row.x[1]) }, map.layer));
@@ -977,13 +906,7 @@ delta_prev = (W.T @ delta) * act_slope(z_prev) # (in,)      hand it to the layer
     let net, step = 0, history = [], seed = 4, token = 0, lastLoss = 0;
 
     function paint() {
-      for (let row = 0; row < ROWS; row += 1) for (let col = 0; col < COLS; col += 1) {
-        const x = WIN.xMin + (col + 0.5) / COLS * (WIN.xMax - WIN.xMin), y = WIN.yMax - (row + 0.5) / ROWS * (WIN.yMax - WIN.yMin);
-        const t = Net.predict(net, [x, y]), k = (row * COLS + col) * 4;
-        for (let ch = 0; ch < 3; ch += 1) pixels.data[k + ch] = LOW[ch] + (HIGH[ch] - LOW[ch]) * t;
-        pixels.data[k + 3] = 255;
-      }
-      ctx.putImageData(pixels, 0, 0);
+      paintHeat((x, y) => Net.predict(net, [x, y]));
       cuts.forEach((line, i) => {
         const w = net.W[0][i], b = net.b[0][i], size = w[0] * w[0] + w[1] * w[1];
         if (size < 1e-6) { line.style.display = "none"; return; }

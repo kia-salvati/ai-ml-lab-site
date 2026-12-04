@@ -20,10 +20,6 @@
     .mat span { min-width: 2.6em; text-align: center; padding: 3px 5px; border-radius: 6px; transition: background .2s, opacity .2s; }
     .mat span.hl { background: color-mix(in srgb, var(--c) 30%, transparent); box-shadow: 0 0 0 1.5px var(--c); }
     .mat span.dim { opacity: .3; }
-    .mat-row { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
-    .mat-row .op { font: 700 20px var(--mono); color: var(--text-dim); }
-    .mat-label { display: block; text-align: center; font: 12px var(--mono); color: var(--text-dim); margin-top: 4px; }
-    .mat-wrap { text-align: center; }
 
     /* Network diagram */
     .net-edge { stroke: var(--param); opacity: .5; fill: none; transition: opacity .2s; }
@@ -45,7 +41,7 @@
     .net-col { font: 600 13px var(--sans); fill: var(--text-dim); }
     .net-dot { stroke: #0d1117; stroke-width: 1.5; }
     .pick-layout .stage { max-width: 640px; margin-left: auto; margin-right: auto; }
-    .calc { font: 14px var(--mono); line-height: 1.9; min-height: 7.6em; margin: 8px 0; overflow-wrap: anywhere; }
+    .calc { font: 14px var(--mono); line-height: 1.9; min-height: 7.6em; margin: 8px 0; overflow-wrap: anywhere; color: inherit; }   /* page variant of the shared .calc: not dimmed */
     .calc div { opacity: .25; transition: opacity .3s; }
     .calc div.on { opacity: 1; }
 
@@ -448,92 +444,9 @@
   const LIVE = {}, EX = {};                                // the widgets' live numbers, and the formula explainers that read them (end of this script)
   const follow = (name, numbers) => { LIVE[name] = numbers; if (EX[name]) EX[name].refresh(); };
 
-  /* NET-BEGIN  Tiny fully-connected network: hidden layers use one activation, the output neuron is a sigmoid. */
-  const Net = {
-    /* each activation: f(z), and its slope d(a) written with the OUTPUT a = f(z) */
-    acts: {
-      tanh: { f: Math.tanh, d: (a) => 1 - a * a },
-      sigmoid: { f: (z) => 1 / (1 + Math.exp(-z)), d: (a) => a * (1 - a) },
-      relu: { f: (z) => Math.max(0, z), d: (a) => (a > 0 ? 1 : 0) },
-    },
-    /* sizes = [2, 3, 1]. W[l][i][j] = weight from input j to neuron i of layer l. */
-    create(sizes, random, hidden = "tanh", scale = 1) {
-      const W = [], b = [];
-      for (let l = 1; l < sizes.length; l += 1) {
-        const spread = scale * Math.sqrt(1 / sizes[l - 1]);
-        W.push(Array.from({ length: sizes[l] }, () => Array.from({ length: sizes[l - 1] }, () => random.normal() * spread)));
-        b.push(new Array(sizes[l]).fill(0));
-      }
-      return { sizes, hidden, W, b };
-    },
-    /* forward pass → [x, h¹, h², …, ŷ]  (every layer's output) */
-    forward(net, x) {
-      const outs = [x], last = net.W.length - 1;
-      for (let l = 0; l <= last; l += 1) {
-        const f = l === last ? Net.acts.sigmoid.f : Net.acts[net.hidden].f, input = outs[l];
-        outs.push(net.W[l].map((row, i) => f(row.reduce((sum, w, j) => sum + w * input[j], net.b[l][i]))));
-      }
-      return outs;
-    },
-    predict: (net, x) => { const outs = Net.forward(net, x); return outs[outs.length - 1][0]; },
-    /* mean cross-entropy over data [{ x: [..], y: 0 | 1 }] */
-    loss(net, data) {
-      let total = 0;
-      for (const row of data) {
-        const p = Math.min(1 - 1e-12, Math.max(1e-12, Net.predict(net, row.x)));
-        total -= row.y * Math.log(p) + (1 - row.y) * Math.log(1 - p);
-      }
-      return total / data.length;
-    },
-    /* backprop → { loss, dW, db }, averaged over the data */
-    grads(net, data) {
-      const dW = net.W.map((layer) => layer.map((row) => row.map(() => 0))), db = net.b.map((layer) => layer.map(() => 0));
-      const slope = Net.acts[net.hidden].d;
-      for (const row of data) {
-        const outs = Net.forward(net, row.x);
-        let delta = [outs[outs.length - 1][0] - row.y];           // sigmoid + cross-entropy: δ = ŷ − y
-        for (let l = net.W.length - 1; l >= 0; l -= 1) {
-          const input = outs[l], before = new Array(input.length).fill(0);
-          for (let i = 0; i < delta.length; i += 1) {
-            db[l][i] += delta[i] / data.length;
-            for (let j = 0; j < input.length; j += 1) {
-              dW[l][i][j] += delta[i] * input[j] / data.length;     // dL/dW = δ · inputᵀ
-              before[j] += net.W[l][i][j] * delta[i];               // Wᵀ δ
-            }
-          }
-          delta = l > 0 ? before.map((value, j) => value * slope(input[j])) : before;   // ⊙ act′
-        }
-      }
-      return { loss: Net.loss(net, data), dW, db };
-    },
-    count: (sizes) => sizes.slice(1).reduce((sum, n, l) => sum + n * sizes[l] + n, 0),
-  };
-  /* NET-END */
+  const Net = AiLab.Net;        /* the tiny fully-connected network, shared with 03-04: "TINY NETWORK" in the assets/lab.js header */
 
-  /* Paints f(x, y) in 0 … 1 as a green heatmap on a <canvas> that sits behind the plot area of the <svg>. Returns paint(f).
-     (A canvas, not an <image href="data:…">: no big data URL to rebuild on every frame.) */
-  function heatLayer(svgNode, p, win, cols, rows) {
-    const wrap = document.createElement("div"), canvas = document.createElement("canvas");
-    wrap.style.position = "relative";
-    svgNode.parentNode.insertBefore(wrap, svgNode);
-    canvas.width = cols; canvas.height = rows;
-    const left = p.x(win.xMin), top = p.y(win.yMax), percent = (value, whole) => `${value / whole * 100}%`;
-    Object.assign(canvas.style, { position: "absolute", left: percent(left, p.width), top: percent(top, p.height),
-      width: percent(p.x(win.xMax) - left, p.width), height: percent(p.y(win.yMin) - top, p.height) });
-    wrap.append(canvas, svgNode);
-    svgNode.style.position = "relative";
-    const ctx = canvas.getContext("2d"), pixels = ctx.createImageData(cols, rows);
-    const LOW = [12, 18, 28], HIGH = [38, 122, 62];
-    return (f) => {
-      for (let row = 0; row < rows; row += 1) for (let col = 0; col < cols; col += 1) {
-        const x = win.xMin + (col + 0.5) / cols * (win.xMax - win.xMin), y = win.yMax - (row + 0.5) / rows * (win.yMax - win.yMin);
-        const t = clamp(f(x, y), 0, 1), k = (row * cols + col) * 4;
-        for (let ch = 0; ch < 3; ch += 1) pixels.data[k + ch] = LOW[ch] + (HIGH[ch] - LOW[ch]) * t;
-        pixels.data[k + 3] = 255;
-      }
-      ctx.putImageData(pixels, 0, 0);
-    };
-  }
+  const heatLayer = AiLab.heatLayer;        /* green heatmap on a <canvas> behind the plot area: assets/lab.js header */
 
   /* ── The 2-3-1 network of sections 1 and 2 (ReLU hidden, sigmoid output) ── */
   const DEMO = { W1: [[1, -1], [0.5, 1], [-1.5, 0.5]], b1: [0, -0.5, 1], W2: [[2, -1, 1.5]], b2: [0.3] };
