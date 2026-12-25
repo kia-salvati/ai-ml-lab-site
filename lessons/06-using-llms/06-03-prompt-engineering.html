@@ -153,6 +153,32 @@
   <p class="lede">The model's weights are frozen. The only thing you control is the <b>text you send</b> and a few <b>sampling settings</b>.
     This lesson: what a chat prompt really looks like, what to put in it, how to make the model "think", and how to make sure the output is usable by code.</p>
 
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Read the string that a chat template makes, and say what the model really gets</li>
+      <li>Build a prompt from its parts, and find out which part is missing</li>
+      <li>Choose between zero-shot, few-shot and a chain of prompts</li>
+      <li>Say when chain-of-thought and self-consistency help, and what they cost</li>
+      <li>Make output safe for a program: examples, a grammar, a check afterwards</li>
+      <li>Calculate what a grammar does to the probabilities of the next token</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../05-transformers/05-03-generating-text.html#decoding">05-03</a> temperature, top_p, the end token, max_new_tokens</li>
+      <li><a href="../04-tokens-and-embeddings/04-01-tokenization.html#special">04-01</a> special tokens</li>
+      <li><a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#base-instruct">04-04</a> what makes an instruct model follow instructions</li>
+      <li><a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html">01-06</a> softmax</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="#chat-template">chat template</a>: turns a list of messages into the one string that the model was trained on</li>
+      <li><a href="#chat-template">system prompt</a>: the standing instructions for the whole chat</li>
+      <li><a href="#in-context">few-shot</a>: a few solved examples in the prompt, without any training</li>
+      <li><a href="#chain-prompting">chain prompting</a>: the output of one prompt goes into the next one</li>
+      <li><a href="#cot">chain-of-thought</a>: write down the steps first, then the answer</li>
+      <li><a href="#self-consistency">self-consistency</a>: ask several times, take the most common answer</li>
+      <li><a href="#constrained">constrained sampling</a>: tokens that break the format can't be picked</li>
+    </ul></div>
+  </div>
+
   <div class="colorkey">
     <span class="chip c-data">data: the prompt you send · the user turn</span>
     <span class="chip c-pred">output: what the model generates · the assistant turn · logits</span>
@@ -806,6 +832,10 @@ print(lm[<span class="k-data">"label"</span>])
     <b>Next in the book:</b> ch 7, memory and tools (<a href="06-04-advanced-text-generation.html">06-04</a>).
     <a href="https://github.com/HandsOnLLM/Hands-On-Large-Language-Models">Chapter notebooks</a>
   </div>
+
+  <h2 id="check-yourself">8. Check yourself</h2>
+  <p>Thirteen questions on this lesson. Choose an answer, then read the explanation of <b>every</b> option: the wrong ones are mistakes people really make. For the last one, think first, then compare.</p>
+  <div id="quiz"></div>
 
   <div class="recap">
     <h2>Recap</h2>
@@ -1673,6 +1703,85 @@ print(lm[<span class="k-data">"label"</span>])
   }
 
   AiLab.wireAnimations();
+
+  /* ── Check yourself ── */
+  AiLab.quiz($("quiz"), [
+    { tag: "what", prompt: "You send three messages with the roles system, user and assistant. In which form does the model get them?", options: [
+      { text: "As one string in which special tokens mark who is speaking", correct: true, explain: "The chat template glues them together, then the string is tokenized. For the model, a chat is just a text that it continues." },
+      { text: "As three separate inputs, and system has a higher priority", explain: "There is only one input. That the system part carries weight is something the model has learned in its training." },
+      { text: "As a list in JSON, from which it reads role and content", explain: "The list exists in your code. Before it reaches the model, the template has turned it into a string." },
+      { text: "As one string without any marks, in the order of the list", explain: "Without marks the model could not tell question from answer. The marks are exactly what it was trained with." },
+    ] },
+    { tag: "scenario", prompt: "You change from model A to model B and keep the string with <code>&lt;|user|&gt;</code> that you once built by hand for A. B does answer, but noticeably worse than in its demo. What do you do?", options: [
+      { text: "Pass the messages to B's own <code>apply_chat_template</code>", correct: true, explain: "Each model was trained with its own marks. Foreign marks are ordinary text to B: no error, just worse answers. In the pipeline, <code>pipe(messages)</code> does it for you." },
+      { text: "Raise <code>max_new_tokens</code>, so that B has more room", explain: "That helps against answers that are cut off. Here the start is wrong, not the end." },
+      { text: "Set the temperature to 0, so that B sticks to the prompt", explain: "B then gives the same bad answer every time. It still reads the prompt in the wrong format." },
+      { text: "Put more examples into the string, so that B learns the marks", explain: "A few examples don't replace the training. The right marks cost nothing." },
+    ] },
+    { tag: "how", prompt: "A prompt says: \"Summarize this report.\" The answer is a long, chatty text for experts. You need three bullet points for customers. What do you add?", options: [
+      { text: "Format and audience: \"three bullet points, for customers without technical knowledge\"", correct: true, explain: "What the prompt leaves open, the model has to guess. These two parts close exactly the two gaps you see." },
+      { text: "Persona and tone: \"you are a friendly expert who likes to explain things\"", explain: "This changes the voice. Neither the number of points nor the readers would be fixed by it." },
+      { text: "Context and data: \"the report is about the outage on Monday\", plus the full report", explain: "The data is there already, or there would be no summary. The content was not the problem." },
+      { text: "An emotional note: \"this is very important for my career\"", explain: "It sometimes helps a little. But it doesn't tell the model what you want to have." },
+    ] },
+    { tag: "scenario", prompt: "A prompt has 30 pages of logs. On page 15, between two logs, stands: \"List only errors of the payment service.\" The model often ignores this. What do you try first?", options: [
+      { text: "Move the instruction to the beginning or to the end of the prompt", correct: true, explain: "The middle of a long prompt gets the least attention (\"lost in the middle\"). Moving a sentence costs nothing, so try it first." },
+      { text: "Raise <code>max_new_tokens</code>, so that the model gets through all the pages", explain: "This caps the length of the answer. The prompt is read completely in any case, or it doesn't fit into the context." },
+      { text: "Raise the temperature, so that the model also considers rare instructions", explain: "This only makes the choice of the next token more random. The instruction doesn't gain any weight by it." },
+      { text: "Add a persona, so that the model reads all the pages with the same care", explain: "A persona changes the role and the voice. Where the instruction stands, and how much it counts there, stays the same." },
+    ] },
+    { tag: "why", prompt: "Three examples in the prompt show alerts with the labels P1, P2 and P3. Why does this often work better than a description of the format?", options: [
+      { text: "The model continues patterns, and the examples show the format and all the labels at once", correct: true, explain: "It is still the same model: the examples are only context. That is also why they have to be sent along with each call." },
+      { text: "The model trains on the examples for a moment, and forgets them after the answer", explain: "No weight changes. The examples work through the attention, like any other text in the prompt." },
+      { text: "The model compares the new alert with each example and copies the most similar label", explain: "It is no table lookup. It can also give a label for an alert that resembles none of the three." },
+      { text: "The model reads examples first, and a description only when it finds no examples", explain: "It reads everything in the prompt at once. A description and examples work together well." },
+    ] },
+    { tag: "how", prompt: "A model gives these chances for the next token: \"The\" 0.40, \"yes\" 0.30, \"It\" 0.20, \"no\" 0.10. A grammar allows only \"yes\" and \"no\". With which chances are they picked now?", options: [
+      { text: "\"yes\" 0.75, \"no\" 0.25", correct: true, explain: "The other two get the logit −∞ and so the probability 0. What is left is shared out again: 0.30 ÷ 0.40 and 0.10 ÷ 0.40. The ratio of 3 to 1 stays." },
+      { text: "\"yes\" 0.30, \"no\" 0.10, else nothing", explain: "Then the sum would be 0.40. Softmax always shares out the full 1 among the tokens that are left." },
+      { text: "\"yes\" 0.60, \"no\" 0.40", explain: "Here the freed 0.60 were handed out half and half. But softmax keeps the ratio between the two." },
+      { text: "\"yes\" 0.50, \"no\" 0.50", explain: "A grammar says what is allowed, not what is more likely. The preference of the model stays." },
+    ] },
+    { tag: "what", prompt: "An answer comes out of JSON mode: <code>{\"severity\": 2, \"service\": \"billing\"}</code>. What has the grammar guaranteed?", options: [
+      { text: "That it is valid JSON, and nothing about whether it is true", correct: true, explain: "The shape is guaranteed, the content isn't. If the alert was about \"checkout\", this is a perfectly valid wrong answer." },
+      { text: "That the keys are the ones that you described in your prompt", explain: "Plain JSON mode only knows JSON. For fixed keys you need a grammar or a schema of your own, or a check afterwards." },
+      { text: "That the service exists, since the model may only pick known names", explain: "Only with a grammar that lists the names. And even then it could be the wrong one of them." },
+      { text: "That the answer is the same each time, since the format is fixed", explain: "Among the allowed tokens the dice still roll, as the temperature says." },
+    ] },
+    { tag: "why", prompt: "\"Think step by step\" helps a model with a calculation. What is the reason?", options: [
+      { text: "Each written step becomes input, so the work is spread over many small predictions", correct: true, explain: "Without the steps, everything has to happen within the few passes for the answer. So the steps must come <i>before</i> the answer." },
+      { text: "The model switches to a mode in which it calculates instead of guessing", explain: "There is no such switch. It still predicts one token after the other, only with better notes to read." },
+      { text: "The longer answer gives the model time to correct its first result", explain: "It has not given a result yet. And a token, once written, isn't changed any more." },
+      { text: "The phrase makes the temperature drop, so that fewer mistakes are made", explain: "Temperature is a setting of the call. No text in the prompt changes it." },
+    ] },
+    { tag: "scenario", prompt: "A colleague asks the model the same question 15 times at temperature 0 and takes the majority. \"Always the same answer, so it must be right.\" What do you say?", options: [
+      { text: "At 0, all 15 are the same by design: he paid 15 times for one single answer", correct: true, explain: "Voting needs different attempts, so a temperature above 0. In the widget of <a href='#self-consistency'>Section 6</a> you see it at τ = 0.1." },
+      { text: "15 are too few: with 50 votes at temperature 0 the majority would be reliable", explain: "At temperature 0, even 1,000 votes are the same one, 1,000 times." },
+      { text: "He is right: if the model were unsure, the answers would differ from each other", explain: "They can't differ here. A model can be unsure and still have the same favorite every time." },
+      { text: "He should vote on the way to the answer and not only on the final result", explain: "Only the result can be counted. The ways differ in wording even when they are all right." },
+    ] },
+    { tag: "where", prompt: "For which task is tree-of-thought worth its many calls?", options: [
+      { text: "Plan a move of 30 services, where an early choice can turn out to be a dead end later", correct: true, explain: "Several first steps are written down and rated, the weak ones are dropped, the good ones are followed further. A single line of thought would stick to its first idea." },
+      { text: "Add up the costs of six servers, where each step follows from the one before", explain: "There is one way, and no choice to weigh. Chain-of-thought in a single call is enough." },
+      { text: "Answer a short question 1,000 times per hour, where each answer must come fast", explain: "Many calls per question make it slow and expensive." },
+      { text: "Bring names and dates into a fixed format, where nothing may be left out", explain: "The format is a matter for an example or a grammar, not for more thinking." },
+    ] },
+    { tag: "where", prompt: "For which job is a chain of three prompts better than one large prompt?", options: [
+      { text: "Read a report, find the cause, then write a message to customers from it", correct: true, explain: "Each step has its own task and can be checked on its own. You also see which step went wrong." },
+      { text: "Decide whether a short comment is friendly or not", explain: "One question, one word as the answer. Three calls would only cost three times as much." },
+      { text: "Translate a sentence into French as fast as possible", explain: "A chain takes longer, since each prompt waits for the one before." },
+      { text: "Return a date from a mail in a fixed format", explain: "One prompt with an example or a grammar is enough for this." },
+    ] },
+    { tag: "notfor", prompt: "What does a chain of prompts <b>not</b> protect you from?", options: [
+      { text: "A mistake in the first step, which the later steps take as a fact", correct: true, explain: "Step 2 sees only what step 1 hands on. See <a href='#chain-breaks'>the scene</a>: a wrong summary leads to a wrong message. A check in between helps." },
+      { text: "A prompt that asks so many things that some of them are forgotten", explain: "Against this the chain does help: each call has just one task." },
+      { text: "Not knowing at which point of a long task the result went wrong", explain: "Here it helps too, since each output in between can be looked at." },
+      { text: "Settings that suit one step but not another, such as the length", explain: "Each call in the chain can have its own settings." },
+    ] },
+    { tag: "scenario", prompt: "A service reads invoices with an LLM and expects JSON with <code>number</code>, <code>date</code> and <code>total</code>. In 4% of the cases <code>json.loads</code> fails, and in 1% the total is wrong. The boss says: \"Turn on JSON mode, then both are solved.\" What do you answer, and what do you build?",
+      hint: "What does a grammar see: the shape or the invoice? And there is still one way to get broken JSON.",
+      reveal: "<b>The answer:</b> JSON mode solves the 4%, not the 1%. The grammar forbids tokens that would break the format. It knows nothing about the invoice, so a wrong total comes out in perfect JSON.<br><br><b>Look at the 4% first.</b> Is there text around the JSON (\"Here is your result:\"), or does it stop in the middle? If <code>max_new_tokens</code> is reached, the JSON is cut off, <i>with</i> a grammar too. So raise the limit and check why the answer ended.<br><br><b>What I would build:</b><br>1. A grammar or a schema with exactly the three keys, and one example in the prompt.<br>2. A check in code: are all keys there, is the date a real date, is the total a number above 0?<br>3. A check of the <i>content</i>: does the total really appear in the text of the invoice? Do the items add up to it?<br>4. If a check fails: one more try with the error message in the prompt. After that a person looks at it.<br><br><b>And measure it:</b> 200 invoices with known values, before and after each change. A temperature of 0 makes the runs easier to compare." },
+  ]);
 </script>
 </body>
 </html>

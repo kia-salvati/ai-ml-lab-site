@@ -88,6 +88,33 @@
   <p class="lede">You know capacity planning for CPU, RAM and disk. A GPU box needs the same three questions:
     <b>does it fit</b> (VRAM), <b>how fast is one user</b> (tokens/s), and <b>how many users at once</b> (batching). All three come from a few multiplications.</p>
 
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Estimate the tokens per second of one chat from bandwidth and size of the weights</li>
+      <li>Tell memory-bound from compute-bound, and predict what batching changes</li>
+      <li>Add up a VRAM budget, and find out how many chats fit</li>
+      <li>Calculate the latency of an answer from TTFT and TPOT</li>
+      <li>Find the slowest hop when a model loads</li>
+      <li>Read <code>nvidia-smi</code> without falling for "97% busy"</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../05-transformers/05-03-generating-text.html#kv-cache">05-03</a> prefill, decode, the KV cache and its size</li>
+      <li><a href="../05-transformers/05-02-multi-head-attention-and-transformer-block.html#gqa">05-02</a> grouped-query attention: fewer K/V heads</li>
+      <li><a href="../06-using-llms/06-04-advanced-text-generation.html#quantization">06-04</a> bits per weight</li>
+      <li><a href="../01-math-toolkit/01-03-matrices.html#gpus">01-03</a> a matrix product is many independent dot products</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="#hierarchy">bandwidth</a>: how many GB per second a memory can hand over</li>
+      <li><a href="#bound">memory-bound</a>: the cores wait for data</li>
+      <li><a href="#bound">compute-bound</a>: the data waits for the cores</li>
+      <li><a href="#intensity">arithmetic intensity</a>: calculations per byte that is read</li>
+      <li><a href="#batching">TTFT</a>: time until the first token</li>
+      <li><a href="#batching">TPOT</a>: time for each further token</li>
+      <li><a href="#batching">throughput</a>: tokens per second, all users together</li>
+      <li><a href="#vram">OOM</a>: out of memory; on a GPU there is no swap to save you</li>
+    </ul></div>
+  </div>
+
   <div class="colorkey">
     <span class="chip c-data">data: tokens and requests going in</span>
     <span class="chip c-param">parameters: the model's weights</span>
@@ -363,6 +390,10 @@ watch -n 1 nvidia-smi                        <span class="cm"># the classic</spa
 torch.cuda.mem_get_info()                    <span class="cm"># (free, total) bytes, as the driver sees them</span>
 torch.cuda.memory_allocated()                <span class="cm"># bytes held by live tensors</span>
 torch.cuda.memory_reserved()                 <span class="cm"># bytes PyTorch's allocator keeps (≥ allocated). nvidia-smi shows this + the CUDA context (~0.3 to 0.5 GB)</span></pre>
+
+  <h2 id="check-yourself">7. Check yourself</h2>
+  <p>Thirteen questions on this lesson. Choose an answer, then read the explanation of <b>every</b> option: the wrong ones are mistakes people really make. For the last one, think first, then compare.</p>
+  <div id="quiz"></div>
 
   <div class="recap">
     <h2>Recap</h2>
@@ -1021,6 +1052,85 @@ torch.cuda.memory_reserved()                 <span class="cm"># bytes PyTorch's 
   }
 
   AiLab.wireAnimations();
+
+  /* ── Check yourself ── */
+  AiLab.quiz($("quiz"), [
+    { tag: "how", prompt: "A model has 5 GB of weights. The GPU reads 650 GB/s. What is the upper limit for <b>one</b> chat, in tokens per second?", options: [
+      { text: "130", correct: true, explain: "For each token, all weights are read once: 650 ÷ 5. Real speed is often 50 to 80% of it." },
+      { text: "650", explain: "Then one token would take reading 1 GB. But it takes all 5 GB, each time." },
+      { text: "3,250", explain: "Here it was multiplied. More weights make it slower, not faster." },
+      { text: "12", explain: "This is the value for normal RAM with 60 GB/s: what you get if the model runs on the CPU." },
+    ] },
+    { tag: "scenario", prompt: "One chat runs too slowly for you. You can choose between a card with twice as many cores and one with twice the memory bandwidth, all else equal. Which one do you take?", options: [
+      { text: "The one with twice the bandwidth: with one chat, the cores mostly wait for the weights", correct: true, explain: "Decode of a single chat is memory-bound. In the measurement of the lesson the cores are about 99% idle." },
+      { text: "The one with twice the cores: more cores compute each of the tokens faster", explain: "They would only wait in greater numbers. More cores help with prefill and with large batches." },
+      { text: "Either one: both double the number of calculations per second in the same way", explain: "Bandwidth doesn't change how fast the cores compute. And that isn't the narrow point here." },
+      { text: "Neither one: a single chat is limited by the network on the way to the user", explain: "A token is a few bytes. The way through the GPU is the slow part." },
+    ] },
+    { tag: "why", prompt: "Why does the throughput grow almost for free when 16 chats are decoded together instead of one?", options: [
+      { text: "The weights are read once per step and used for all 16", correct: true, explain: "Reading is what takes the time. The additional calculations fall into the time in which the cores would have waited." },
+      { text: "The weights are split up, so that each chat reads only a sixteenth", explain: "Each chat needs all the weights. They are just read together." },
+      { text: "The 16 chats share one KV cache, so the memory is read less often", explain: "Each chat has a cache of its own. That is why the memory limits the batch in the end." },
+      { text: "The 16 chats take turns, so that no chat has to wait for long", explain: "Taking turns would give each one a sixteenth of the speed. In a batch they run in the same step." },
+    ] },
+    { tag: "what", prompt: "In the chart of <a href='#batching'>Section 5</a>, the total speed flattens beyond a certain batch size, and the time per token climbs. What has happened there?", options: [
+      { text: "The cores are now full: the calculations take longer than reading the weights", correct: true, explain: "Before the knee it was memory-bound, after it compute-bound. From there on, each further chat slows down the others." },
+      { text: "The memory is full: the KV cache no longer fits and moves to the RAM", explain: "When the memory is full, there is an error and no slope. That is the red zone in the chart." },
+      { text: "The bandwidth is used up: with more chats, the weights are read more often", explain: "They are still read once per step. This is just what makes the batch cheap." },
+      { text: "The queue is full: new chats wait until an earlier one has finished", explain: "Queues arise in the server, when the batch is capped. Here all chats are in the batch." },
+    ] },
+    { tag: "how", prompt: "32 chats are decoded together, with weights in 16 bits. How many FLOPs are done per byte of weights that is read, and what limits the RTX 3080 (<a href='#intensity'>ridge at about 90</a>)?", options: [
+      { text: "32 FLOPs per byte: still the memory, since 32 is less than 90", correct: true, explain: "Each weight is 2 bytes and is used 32 times, with 2 FLOPs each: 64 ÷ 2 = 32. A larger batch would still be nearly free, if the cache fits." },
+      { text: "64 FLOPs per byte: still the memory, since 64 is less than 90", explain: "64 is the number of FLOPs per weight. But a weight in 16 bits has 2 bytes. In 8 bits, 64 would be right." },
+      { text: "1 FLOP per byte: the memory, since a batch reads each weight 32 times", explain: "This is the value for a single chat. In a batch, a weight is read once and used for all 32." },
+      { text: "32 FLOPs per byte: the cores, since a single chat needs only 1", explain: "The number is right. But you have to compare it with what the card can do per byte, and that is about 90." },
+    ] },
+    { tag: "how", prompt: "On a card with 9.6 usable GB, the weights take 4 GB, and a desktop 1.3 GB. The overhead is 0.5 GB, activations 0.25 GB plus 0.05 GB per chat, the cache 0.5 GB per chat. How many chats fit?", options: [
+      { text: "6", correct: true, explain: "9.6 − 4 − 1.3 − 0.5 − 0.25 = 3.55 GB. Each chat takes 0.55 GB: 3.55 ÷ 0.55 = 6.5." },
+      { text: "8", explain: "Here the desktop was forgotten: 4.85 ÷ 0.55. It draws on the same card." },
+      { text: "7", explain: "Here the 10 GB on the box were used. The driver keeps about 0.4 GB for itself." },
+      { text: "11", explain: "Here only the weights and the cache were counted: 5.6 ÷ 0.5. The other lines are small, but there are several of them." },
+    ] },
+    { tag: "how", prompt: "The first token comes after 0.4 s, each further one after 25 ms. How long does an answer of 201 tokens take?", options: [
+      { text: "5.4 s", correct: true, explain: "0.4 + 200 · 0.025. The first token is already in the TTFT." },
+      { text: "5.0 s", explain: "Here the TTFT is missing: the time in which the prompt is read and the request may wait." },
+      { text: "80.4 s", explain: "This is 201 · 0.4. Only the first token takes that long, since the whole prompt goes before it." },
+      { text: "0.4 s", explain: "This is when the answer <i>begins</i>. For a user who sees it streaming, this number often matters more." },
+    ] },
+    { tag: "what", prompt: "<code>nvidia-smi</code> shows GPU-Util 97% while one user chats. What do you conclude about more users?", options: [
+      { text: "Nothing yet: it only says that something was running nearly all the time", correct: true, explain: "One chat is enough for this. The card may still serve 30 times as many tokens. Look at tokens per second and at the queue." },
+      { text: "There is no room: at 97%, a second user would get only 3% of the card", explain: "With a CPU one could think so. Here the cores mostly wait for memory while the number is 97%." },
+      { text: "There is no room: at 97%, the memory is almost used up", explain: "Memory has a field of its own, Memory-Usage. The two are independent." },
+      { text: "There is a fault: a single chat must not use the card so heavily", explain: "That is the normal picture in decoding." },
+    ] },
+    { tag: "where", prompt: "Where does a new model server lose the most time at the start, if the 15 GB of weights are on a network drive with 0.2 GB/s?", options: [
+      { text: "On the network drive: 75 s, while all other hops together take about a second", correct: true, explain: "The slowest hop sets the pace. A copy on a local NVMe would bring it down to about 5 s." },
+      { text: "On the PCIe bus: it is the narrow point between the RAM and the graphics card", explain: "15 ÷ 25 = 0.6 s. It is narrow for each <i>token</i>, but for loading once it is quick." },
+      { text: "In the VRAM: 15 GB have to be written, and the card can only read quickly", explain: "It takes hundreds of GB per second in both directions." },
+      { text: "In the cores: they have to convert the weights before the first token", explain: "That takes a moment at most. The data must be there first." },
+    ] },
+    { tag: "why", prompt: "Why does halving the bits per weight help twice?", options: [
+      { text: "The weights take half the space, and each token has only half as many bytes to read", correct: true, explain: "More room for chats, and a higher limit for tokens per second. The price is a small loss in quality." },
+      { text: "The weights take half the space, and the cache of each chat is halved with them", explain: "The cache has its own number format, usually 16 bits. It stays as large as it was." },
+      { text: "Each token has half as many bytes to read, and half as many weights to multiply", explain: "The number of weights stays the same. Each one is just stored more coarsely." },
+      { text: "The cores calculate with half as many bits, and so they get twice as hot and fast", explain: "The calculation usually still runs in 16 bits. The gain is in reading." },
+    ] },
+    { tag: "scenario", prompt: "A model has 15 GB of weights, the card 9.6 GB of usable memory. Thanks to <code>device_map=\"auto\"</code> it starts all the same, but it writes only about 4 tokens per second. What is going on, and what helps?", options: [
+      { text: "A part of the weights lies in the RAM and crosses PCIe for each token; fewer bits, so that all fits", correct: true, explain: "More than 5 GB lie in the RAM. At 25 GB/s they take over 0.2 s for each token, many times as long as the larger part in the VRAM. If the weights are in 16 bits now, 8 bits make 7.5 GB of them, and all of it fits." },
+      { text: "All the weights lie in the VRAM, but it is so full that it gets slow; fewer chats at once", explain: "A full VRAM isn't slower. If there is too little of it, there is an error, or parts go to the RAM as here." },
+      { text: "A part of the weights is loaded from the disk for each token; a faster disk", explain: "After the start the disk is no longer in use." },
+      { text: "A part of the tokens is computed by the CPU; a CPU with more cores", explain: "The CPU doesn't lack cores either. The slow part is moving the weights." },
+    ] },
+    { tag: "notfor", prompt: "For which goal is a larger batch the <b>wrong</b> means?", options: [
+      { text: "That a single user gets his answer faster than now", correct: true, explain: "Up to the knee it stays as it is, beyond it gets slower. For this you need fewer bytes per token or more bandwidth." },
+      { text: "That a night job with 50,000 texts is done sooner", explain: "Here only the total counts, so make the batch as large as the memory allows." },
+      { text: "That one GPU can serve more users in the same hour", explain: "This is the main benefit: more tokens per second for the same money." },
+      { text: "That the cores of the GPU wait less for the memory", explain: "More calculations per byte read: this is just what a batch does." },
+    ] },
+    { tag: "scenario", prompt: "You have an RTX 3080 (9.6 GB usable, 650 GB/s) without a desktop on it. An 8-billion model in 4 bits takes 3.7 GB, its cache 0.5 GB per 4,096 tokens. The plan: an internal chat for 12 people at once, each with up to 4,096 tokens and at least 20 tokens per second. Does it fit, is it fast enough, and where would you turn a knob first?",
+      hint: "First the memory with the rules of Section 4, then the time per step with those of Section 5. Which of the two gives way first?",
+      reveal: "<b>Memory:</b> 3.7 + 12 · 0.5 = 9.7 GB. Overhead 0.5 and activations 0.25 + 12 · 0.05 come on top: about 11 GB. It doesn't fit. By this calculation it is 9.6 − 3.7 − 0.5 − 0.25 = 5.15 GB, divided by 0.55: 9 chats at most.<br><br><b>Speed:</b> reading the weights takes 3.7 ÷ 650 = 5.7 ms. Calculating for 12 chats: 2 · 8 × 10⁹ · 12 ÷ 63 × 10¹² = 3 ms. Less than reading, so still memory-bound. With 2 ms of fixed work, a step takes about 8 ms, and that is about 130 tokens per second <i>for each</i>. Even if reality reaches only half of it, it is far above 20.<br><br><b>So the memory gives way first, not the speed.</b> The knobs, in this order:<br>1. <b>Tokens per chat:</b> with at most 2,048 tokens each one takes 0.25 GB, and all 12 fit: 3.7 + 3 + 0.5 + 0.85 = 8.1 GB. Most chats are shorter anyway.<br>2. <b>Cap the batch</b> at 9, and let further ones wait. At this speed the wait is short.<br>3. Only then a smaller model or a second card.<br><br><b>In any case:</b> set the limits in the server, so that the worst case fits. Out of memory hits everyone, not just the last one to come. And measure it with a load test before the 12 people come." },
+  ]);
 </script>
 </body>
 </html>

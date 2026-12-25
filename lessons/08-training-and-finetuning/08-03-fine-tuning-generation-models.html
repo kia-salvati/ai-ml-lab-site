@@ -131,6 +131,35 @@
   <p class="lede">A pretrained LLM only <b>continues text</b>. Fine-tuning turns it into a model that <b>follows instructions</b>, or one that speaks your domain.
     Updating all 1.1 billion weights is expensive. <b>LoRA</b> trains a few small matrices instead, and <b>QLoRA</b> also squeezes the frozen model into 4 bits so it fits a small GPU.</p>
 
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Name the three training steps of an LLM, and the data that each one needs</li>
+      <li>Count the weights that LoRA trains for a matrix, and say what r and α do</li>
+      <li>Explain why B starts with zeros, and what happens when the adapter is merged</li>
+      <li>Quantize a small block by hand, and see what an outlier does to it</li>
+      <li>Estimate the memory for full fine-tuning, LoRA and QLoRA</li>
+      <li>Calculate the number of update steps from batch size, accumulation and epochs</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#chatgpt">04-04</a> base model, instruct model, the way to a chat model</li>
+      <li><a href="../06-using-llms/06-04-advanced-text-generation.html#quantization">06-04</a> quantization: levels and rounding error</li>
+      <li><a href="../06-using-llms/06-03-prompt-engineering.html#chat-template">06-03</a> the chat template</li>
+      <li><a href="../01-math-toolkit/01-03-matrices.html#shape-rule">01-03</a> matrix products and their shapes</li>
+      <li><a href="../02-classic-ml/02-03-gradient-descent-deep-dive.html">02-03</a> Adam keeps two extra numbers per weight</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="#three-steps">SFT</a>: supervised fine-tuning on instruction → answer</li>
+      <li><a href="#peft">PEFT</a>: train a tiny part, freeze the rest</li>
+      <li><a href="#peft">adapter</a>: a small trained add-on for one task, which can be swapped</li>
+      <li><a href="#lora">LoRA</a>: the change of a matrix, stored as two thin matrices B and A</li>
+      <li><a href="#lora">rank r</a>: the width of B and A, so how rich the change can be</li>
+      <li><a href="#lora">merge</a>: add the change into W for good</li>
+      <li><a href="#blockwise">NF4</a>: 16 levels, packed close together near 0, where most weights are</li>
+      <li><a href="#qlora">QLoRA</a>: LoRA on top of a base model in 4 bits</li>
+      <li><a href="#training-args">gradient accumulation</a>: add up several small batches, then update once</li>
+    </ul></div>
+  </div>
+
   <div class="colorkey">
     <span class="chip c-data">data: text, instructions, training examples</span>
     <span class="chip c-param">trained weights 🔥: LoRA's B, A and ΔW = B·A</span>
@@ -738,6 +767,10 @@ print(pipe(prompt)[0][<span class="k-data">"generated_text"</span>])</pre>
     QLoRA: Dettmers et al., <i>"QLoRA: Efficient finetuning of quantized LLMs"</i> (2023) ·
     the UltraChat data: Ding et al., <i>"Enhancing chat language models by scaling high-quality instructional conversations"</i> (2023).
   </div>
+
+  <h2 id="check-yourself">7. Check yourself</h2>
+  <p>Thirteen questions on this lesson. Choose an answer, then read the explanation of <b>every</b> option: the wrong ones are mistakes people really make. For the last one, think first, then compare.</p>
+  <div id="quiz"></div>
 
   <div class="recap">
     <h2>Recap</h2>
@@ -1523,6 +1556,85 @@ print(pipe(prompt)[0][<span class="k-data">"generated_text"</span>])</pre>
   }
 
   AiLab.wireAnimations();
+
+  /* ── Check yourself ── */
+  AiLab.quiz($("quiz"), [
+    { tag: "what", prompt: "What does supervised fine-tuning change compared with pretraining?", options: [
+      { text: "The data: the model still predicts the next token, but on instructions with their answers", correct: true, explain: "Same loss, same way of training. After enough such texts, an answer is the most likely continuation of a question." },
+      { text: "The loss: the model no longer predicts tokens but learns whether an answer is right", explain: "There is no \"right or wrong\" here. Which of two answers is better comes only in step ③." },
+      { text: "The architecture: a new part for questions is placed in front of the blocks", explain: "The model stays the same. Even with LoRA, only a small patch is added to existing layers." },
+      { text: "The amount: the model reads the same web texts once more, only more slowly", explain: "Much less data is used, and quite different data." },
+    ] },
+    { tag: "how", prompt: "LoRA with r = 16 is put on a matrix of 4,096 × 4,096. How many weights are trained, and what share is it of the full matrix?", options: [
+      { text: "131,072, about 0.8%", correct: true, explain: "B has 4,096 · 16 and A has 16 · 4,096 weights. The full matrix has 16.8 million." },
+      { text: "65,536, about 0.4%", explain: "This is only one of the two matrices. The change is the product of both." },
+      { text: "256, far below 0.1%", explain: "This is 16 · 16. But B and A have to reach from 4,096 inputs to 4,096 outputs." },
+      { text: "16,777,216, exactly 100%", explain: "So many numbers does the finished change B · A have. It is stored, and trained, as the two thin matrices." },
+    ] },
+    { tag: "why", prompt: "B starts with zeros and A with small random numbers. What is this good for?", options: [
+      { text: "At step 0 the change B · A is zero, so the training starts at the untouched model", correct: true, explain: "Nothing is broken at the start. As soon as B gets its first update, the change begins to grow." },
+      { text: "At step 0 the gradient of B is zero too, so that only A is trained at first", explain: "It is the other way round: the gradient of <i>A</i> is zero at first, since it passes through B. B learns from the first step on." },
+      { text: "At step 0 both matrices are the same then, so they start from equal conditions", explain: "They have different values and different shapes. Equal starting values are not the aim." },
+      { text: "At step 0 the zeros need no memory, and it is only used up in the training", explain: "Zeros take the same space as other numbers." },
+    ] },
+    { tag: "scenario", prompt: "A LoRA run with r = 4 stays stuck at a mediocre loss, on the training data as well. r = 32 with otherwise equal settings gets much lower. How do you read this?", options: [
+      { text: "The change that is needed doesn't fit into 4 directions; a higher rank gives it room", correct: true, explain: "As in the widget of <a href='#lora'>Section 4</a> with r = 1: the error can't fall further, however long you train. The price is more weights." },
+      { text: "The run with r = 4 was overfitting, and the higher rank works against that", explain: "Overfitting shows up as a <i>low</i> loss on the training data. Here it is high there too." },
+      { text: "The run with r = 4 has not merged yet, and only the merge brings the loss down", explain: "Merging changes no result. It only puts the same change into W." },
+      { text: "The run with r = 4 also changed W, and this has damaged the base model", explain: "W is frozen in both runs, whatever the rank." },
+    ] },
+    { tag: "how", prompt: "A LoRA run uses r = 64 and α = 32. You lower r to 16 and leave α as it is. What happens to the scale by which the change B · A is added?", options: [
+      { text: "It rises from 0.5 to 2, so the same B · A counts four times as much", correct: true, explain: "The scale is α ÷ r: 32 ÷ 64 before, 32 ÷ 16 now. If you change r, look at α too, or you change two things at once." },
+      { text: "It falls from 2 to 0.5, so the same B · A counts only a quarter as much", explain: "Here it was calculated as r ÷ α. The rank stands below the line, so a smaller rank makes the scale larger." },
+      { text: "It stays at 0.5, since r only sets the size of the two matrices B and A", explain: "r does set their size: a quarter of the weights now. But it is also in the scale α ÷ r." },
+      { text: "It falls from 0.5 to 0.125, since a quarter of the weights adds a quarter", explain: "The scale doesn't follow the number of the weights. It is α ÷ r, and it moves against r." },
+    ] },
+    { tag: "how", prompt: "A block of weights is quantized to 4 bits by <code>s = max |w| ÷ 7</code>. The largest weight in the block is an outlier of 2.1. What do 0.28 and 0.37 become?", options: [
+      { text: "Both become 0.3", correct: true, explain: "s = 0.3. Both divided by 0.3 are rounded to 1, and 1 · 0.3 = 0.3. The difference between them is gone: the outlier has stretched the grid." },
+      { text: "0.3 and 0.4", explain: "This is the grid of a block without the outlier, with s = 0.1. That is why weights are divided into blocks: then an outlier spoils only its own." },
+      { text: "0 and 0.3", explain: "Here 0.28 ÷ 0.3 = 0.93 was cut down to 0. It is rounded to the nearest whole number, and that is 1." },
+      { text: "0.28 and 0.42", explain: "This is a grid with 15 steps from 0 to 2.1. But the levels must also cover the negative side: 7 steps for each." },
+    ] },
+    { tag: "why", prompt: "NF4 puts its 16 levels closer together near 0. Why does this help?", options: [
+      { text: "Most weights lie near 0, so the fine steps are where they are needed most", correct: true, explain: "The few large weights get coarse steps. Over all weights the error becomes smaller, with the same 4 bits." },
+      { text: "Weights near 0 matter most for the output, so they need the finest steps", explain: "A small weight changes the output only a little. What counts is that there are so <i>many</i> of them." },
+      { text: "Levels near 0 need fewer bits, so the finished file gets smaller", explain: "Each weight takes 4 bits, whichever level it gets." },
+      { text: "Weights near 0 are set to exactly 0, so that they don't have to be computed", explain: "One of the levels is 0, but the others near it are there for just the opposite: to tell small weights apart." },
+    ] },
+    { tag: "what", prompt: "What does a QLoRA run save at the end, and what do you need to use it?", options: [
+      { text: "The adapter with B and A, and to use it the base model that it was trained on", correct: true, explain: "A file of some megabytes. On loading, the base is looked up by the name in the config. After the merge you have one ordinary model." },
+      { text: "The whole model in 4 bits, and to use it only a program that can read 4 bits", explain: "The 4-bit base was never changed, so it doesn't have to be saved." },
+      { text: "The whole model in 16 bits, and to use it nothing else", explain: "You get this only after the merge." },
+      { text: "The adapter with B and A, and to use it any other model that is large enough", explain: "B and A are corrections to particular matrices. On top of another model they mean nothing." },
+    ] },
+    { tag: "how", prompt: "You train on 1,600 examples for 2 epochs, with batch size 4 and <code>gradient_accumulation_steps=8</code>. How many times are the weights updated?", options: [
+      { text: "100", correct: true, explain: "Each update uses 4 · 8 = 32 examples. 1,600 ÷ 32 = 50 per epoch, times 2." },
+      { text: "800", explain: "These are the forward and backward passes. Only every eighth one is followed by an update." },
+      { text: "50", explain: "This is one epoch." },
+      { text: "6,400", explain: "Here it was multiplied by 8 and not divided. More accumulation means <i>fewer</i> updates." },
+    ] },
+    { tag: "why", prompt: "Full fine-tuning needs about 16 bytes per weight, while running a model takes 2. Where do the other ones come from?", options: [
+      { text: "The weight in 32 bits, its gradient, and two more numbers for Adam: 4 · 4 bytes", correct: true, explain: "These costs arise only for weights that are <i>trained</i>. This is why it helps so much to freeze the base." },
+      { text: "The weights of all 8 examples in the batch, at 2 bytes each", explain: "The weights are there only once. The batch costs memory too, but for activations, and these come on top." },
+      { text: "The keys and values of all tokens, which are kept for the way back", explain: "The KV cache is for generating and is switched off in training." },
+      { text: "The 4-bit version of each weight and the tables that belong to it", explain: "Quantization saves memory. It isn't part of a normal full fine-tuning." },
+    ] },
+    { tag: "where", prompt: "Which wish is fine-tuning with LoRA well suited for?", options: [
+      { text: "Always answer in the style and format of your reports, for which you have 2,000 examples", correct: true, explain: "Behavior, tone and format are learned well from examples. And it doesn't take a long prompt in each call any more." },
+      { text: "Always know the current prices, which are in a table that changes every day", explain: "You would have to train again each day. Look the prices up, and put them into the prompt." },
+      { text: "Never make a mistake again when adding up long columns of numbers", explain: "More examples make it better, not safe. A calculator as a tool is." },
+      { text: "Understand 100 pages of context, though the model can only read ten", explain: "LoRA changes the values of some matrices. The length that a model can handle doesn't grow by it." },
+    ] },
+    { tag: "notfor", prompt: "You merge the adapter into the base model. What does this <b>not</b> bring?", options: [
+      { text: "Better answers than with the separate adapter", correct: true, explain: "W · x + (α/r) · B · A · x is the same as (W + (α/r) · B · A) · x. Apart from tiny rounding differences, the output stays the same." },
+      { text: "Less computing for each token", explain: "The second way through B and A disappears, so one multiplication per layer is left." },
+      { text: "A model that runs without the <code>peft</code> package", explain: "The result is an ordinary model with ordinary matrices." },
+      { text: "A larger file for each task", explain: "This is the drawback: ten merged tasks are ten whole models. Separate adapters share one base." },
+    ] },
+    { tag: "scenario", prompt: "You want to teach a model with 7 billion weights the tone of your support team. You have 1,500 good answers and one RTX 3080 (9.6 GB usable). Calculate roughly what full fine-tuning, LoRA and QLoRA need for the weights and their training values (LoRA: 50 million trained weights). Which way do you take, which settings do you start with, and how do you notice that it went wrong?",
+      hint: "16 bytes per trained weight. The frozen part takes 2 bytes at 16 bits, and about half a byte at 4 bits.",
+      reveal: "<b>Full:</b> 7 × 10⁹ · 16 bytes ≈ 104 GB. Impossible.<br><b>LoRA:</b> base 7 × 10⁹ · 2 ≈ 13 GB, plus 50 million · 16 ≈ 0.75 GB. Even the frozen base is too large.<br><b>QLoRA:</b> base at about 4.1 bits ≈ 3.4 GB, plus 0.75 GB, so a good 4 GB. The rest is left for the activations. <b>This one it is.</b><br><br><b>Settings to start with:</b> r = 16 and α = 32, NF4 with double quantization, batch size 1 or 2 with accumulation up to 8, gradient checkpointing, η = 2e-4, texts cut at 512 tokens if your answers allow it, and <i>one</i> epoch. Start from a model that can already chat, and use exactly its chat template.<br><br><b>Before the training:</b> put 150 of the 1,500 answers aside.<br><br><b>Signs that it went wrong:</b><br>– The loss on the training data falls, on the 150 it rises: overfitting. Fewer epochs or a smaller r.<br>– The model answers and doesn't stop, or writes the user's next question: the template or the end token is wrong.<br>– The tone is right, but it invents policies: tone can be trained this way, facts can't. They belong in the prompt.<br>– It has become worse at other things: α or η is too high.<br><br>Compare the new model with the old one on the same 50 questions, without knowing which answer is from which." },
+  ]);
 </script>
 </body>
 </html>

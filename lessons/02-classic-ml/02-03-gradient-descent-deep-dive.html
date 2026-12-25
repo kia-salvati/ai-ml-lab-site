@@ -101,6 +101,31 @@
   <p class="lede">You know the basic rule: step against the gradient. Real training adds four upgrades:
     <b>batches</b>, a <b>learning-rate schedule</b>, <b>momentum</b> and <b>Adam</b>. Each one fixes a concrete problem you can see.</p>
 
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Calculate steps per epoch from the number of rows and the batch size</li>
+      <li>Explain when a noisy batch gradient is harmless, and when it makes the model jitter</li>
+      <li>Calculate one step with momentum, and say why zig-zags cancel in it</li>
+      <li>Explain what Adam divides away, and predict the length of its first step</li>
+      <li>Choose a learning-rate schedule for a run that rattles at the end or breaks at the start</li>
+      <li>Follow the early-stopping code by hand, and choose a patience</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../01-math-toolkit/01-05-gradients-and-chain-rule.html#descent">01-05</a> gradient descent on the contour map, the narrow valley</li>
+      <li><a href="../00-big-picture/00-02-how-a-machine-learns.html#learning-rate">00-02</a> the learning rate η</li>
+      <li><a href="02-01-linear-regression.html#matrix-form">02-01</a> many rows in one matrix multiply</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="#batches">epoch</a>: every row has been read once</li>
+      <li><a href="#batch-names">stochastic gradient descent (SGD)</a>: update after one row, or loosely after each mini-batch</li>
+      <li><a href="#schedules">schedule</a>: a plan that changes η during the training</li>
+      <li><a href="#momentum">momentum β</a>: the share of the old velocity that survives each step</li>
+      <li><a href="#adam">Adam</a>: an optimizer that divides each knob's step by the usual size of its gradient</li>
+      <li><a href="#landscapes">saddle point</a>: flat, but downhill in some direction</li>
+      <li><a href="#when-to-stop">early stopping</a>: stop when the validation loss brings no new best for a while</li>
+    </ul></div>
+  </div>
+
   <div class="colorkey">
     <span class="chip c-data">data / true label y</span>
     <span class="chip c-param">parameters (knobs) + their path</span>
@@ -619,6 +644,10 @@ load_checkpoint()                  # roll back to the best one</code></pre>
     Early stopping is a rollback policy. Keep an artifact of the best build, watch a health metric the build did not optimize for,
     and when it degrades for N checks in a row, stop the rollout and ship the last known good. Why validation loss rises at all is lesson 02-05.
   </div>
+
+  <h2 id="check-yourself">9. Check yourself</h2>
+  <p>Thirteen questions on this lesson. Choose an answer, then read the explanation of <b>every</b> option: the wrong ones are mistakes people really make. For the last one, think first, then compare.</p>
+  <div id="quiz"></div>
 
   <div class="recap">
     <h2 id="recap">Recap</h2>
@@ -1864,6 +1893,85 @@ load_checkpoint()                  # roll back to the best one</code></pre>
       ],
     });
   }
+
+  /* ── Check yourself ── */
+  AiLab.quiz($("quiz"), [
+    { tag: "how", prompt: "You train on 1,000 rows with a batch size of 64 for 10 epochs. How many times are the knobs updated?", options: [
+      { text: "160 times", correct: true, explain: "1,000 ÷ 64 = 15.6, rounded up: 16 steps per epoch, the last one with only 40 rows. Times 10 epochs: 160." },
+      { text: "150 times", explain: "Here 15.6 was rounded down. The 40 rows that are left over need a step of their own, or they would never be read in that epoch." },
+      { text: "10 times", explain: "This is one update per epoch, as in batch gradient descent with B = 1,000. Here an update comes after every 64 rows." },
+      { text: "10,000 times", explain: "This is one update per row: SGD with B = 1. With 64 rows per step there are far fewer." },
+    ] },
+    { tag: "where", prompt: "On the <a href='#noisy-vote'>map with the votes</a>, B is 1. Where can a single house send the model in quite a wrong direction?", options: [
+      { text: "Close to the ★, since there the votes of the houses point to all sides", correct: true, explain: "The average of all votes is almost 0 there, and each single one is not. That is the jitter at the end of an SGD run." },
+      { text: "Far from the ★, since there the votes of the houses are the longest", explain: "They are long, but they agree: nearly every house says the same direction. One vote is enough there." },
+      { text: "Everywhere equally, since a single house is always a random choice", explain: "The choice is random everywhere. But it does harm only where the opinions differ." },
+      { text: "Exactly on the ★, since there each house has the gradient zero", explain: "At the ★ only the <i>average</i> is zero. The single houses still pull, since no line hits all of them." },
+    ] },
+    { tag: "why", prompt: "Why are batches of, say, 256 rows more usual than single rows, when single rows give the most updates per epoch?", options: [
+      { text: "A GPU computes the 256 rows side by side, so a step costs little more time and is less noisy", correct: true, explain: "With B = 1 the thousands of cores have almost nothing to do. The usual rule: the biggest batch that fits into the memory." },
+      { text: "A GPU can't compute a single row, so at least one full block of memory has to be filled up", explain: "It can, it is only a waste. The limit works from above: too large a batch doesn't fit into the memory." },
+      { text: "A batch of 256 rows gives the exact gradient, so the path to the lowest point is a smooth one", explain: "It is still an estimate, only a better one. Exact is only the gradient of <i>all</i> rows." },
+      { text: "A batch of 256 rows makes the epoch shorter, since most of the rows are not read any more", explain: "An epoch always reads every row once. It has fewer <i>steps</i>, not fewer rows." },
+    ] },
+    { tag: "how", prompt: "A knob has the velocity <span class='mexpr'>v = −4</span>. The fresh gradient is <span class='mexpr'>+2</span>, with <span class='mexpr'>β = 0.9</span> and <span class='mexpr'>η = 0.1</span>. How does the knob move in this step?", options: [
+      { text: "Up by 0.16: the old velocity still wins against the fresh gradient", correct: true, explain: "v = 0.9 · (−4) + 2 = −1.6. Then w ← w − 0.1 · (−1.6) = w + 0.16. The ball rolls on, but it is being braked." },
+      { text: "Down by 0.20: the fresh gradient is positive, so the knob goes down", explain: "This is plain gradient descent, 0.1 · 2. Momentum doesn't follow the fresh gradient alone, it follows v." },
+      { text: "Down by 0.16: the velocity is negative, so the knob goes down", explain: "The size is right. But v is a sum of <i>gradients</i>, and the rule subtracts it: minus times minus moves the knob up." },
+      { text: "Up by 0.56: the old velocity and the gradient add up to −5.6", explain: "Here the sign of the gradient was lost: −3.6 + 2 = −1.6. The two point in opposite directions and partly cancel." },
+    ] },
+    { tag: "why", prompt: "In a narrow valley, plain gradient descent bounces from wall to wall. Why does momentum help with this, while a larger η does not?", options: [
+      { text: "The pushes across keep changing sign and cancel in v, those along the valley add up", correct: true, explain: "Momentum makes only the <i>steady</i> direction faster, up to 1 ÷ (1 − β) times. A larger η makes everything larger, also the bounces." },
+      { text: "The pushes across get a smaller η than those along the valley, so the path gets straight", explain: "An own step size for each knob is the idea of Adam. Momentum has one η for all, and its trick is the memory." },
+      { text: "The ball becomes slower in every direction, so it can't reach the other wall any more", explain: "Along the valley it gets <i>faster</i>. And with too much momentum (β = 0.95 in the demo) it even swings past the ★." },
+      { text: "The gradient is measured on more rows, so its direction is no longer a random one", explain: "This is what a larger batch does. The bounces in a narrow valley come from its shape, also with the exact gradient." },
+    ] },
+    { tag: "how", prompt: "Two knobs of a deep network have the gradients 50 and 0.02 in the very first step. The optimizer is Adam with <span class='mexpr'>η = 0.001</span>. How far do they move?", options: [
+      { text: "Both by about 0.001", correct: true, explain: "In the first step m̂ = g and √ŝ = |g|, so the quotient is 1 for both. Only the direction is left, times η." },
+      { text: "By 0.05 and by 0.00002", explain: "This is η · g, plain gradient descent. The first knob moves 2,500 times as far as the second. Adam was built to avoid just that." },
+      { text: "By 0.0001 and by 0.0001", explain: "Here the warm-up fix was made for s, but forgotten for m, which is only 0.1 · g in the first step. Both averages start at 0, so both need the fix." },
+      { text: "Both by about 1", explain: "The quotient m̂ ÷ √ŝ is about 1, but then it is multiplied by η." },
+    ] },
+    { tag: "how", prompt: "A step-decay schedule is <span class='mexpr'>η = 0.2 · ½<sup>⌊epoch / 5⌋</sup></span>. Which learning rate is used in epoch 12?", options: [
+      { text: "0.05", correct: true, explain: "12 ÷ 5 = 2.4, rounded down to 2. So η was halved twice: 0.2 → 0.1 → 0.05." },
+      { text: "0.1", explain: "This holds for the epochs 5 to 9, after one halving. At epoch 10 the next one comes." },
+      { text: "0.025", explain: "Here 2.4 was rounded up to 3. The brackets ⌊ ⌋ round down; ⌈ ⌉ would round up, as with the steps per epoch." },
+      { text: "0.04", explain: "This is 0.2 ÷ 5. The 5 says after how many epochs the next cut comes, not by how much." },
+    ] },
+    { tag: "scenario", prompt: "A run with small batches and a constant η brings the loss down quickly. For the last 30 epochs it has jumped up and down around the same value. What do you try first?", options: [
+      { text: "Let η shrink toward the end, by step decay or a cosine schedule", correct: true, explain: "The model rattles around the bottom on the noise of the batches. Smaller steps make each noisy push smaller, and the path settles." },
+      { text: "Add a warmup, so that η rises slowly during the first epochs", explain: "Warmup protects the <i>start</i>, when the first gradients are wild. This run started well." },
+      { text: "Raise η for the rest, so that the model gets out of the noise", explain: "Longer steps make the jumps larger. Section 4 shows it: at η₀ = 0.20 the constant schedule gets much worse." },
+      { text: "Make the batches smaller, so that there are more updates per epoch", explain: "Smaller batches are noisier, so it jumps more. Larger ones would be a way to calm it down." },
+    ] },
+    { tag: "scenario", prompt: "You train a transformer from random knobs. In the first 50 steps the loss shoots up, and the run never recovers. When you start from a good checkpoint, with the same η, the run stays calm. What do you change for the start from random knobs?", options: [
+      { text: "Add a warmup: η starts near 0 and rises during the first steps", correct: true, explain: "Random knobs give wild first gradients, and a full η turns them into wild steps. The checkpoint shows that this η is fine later. So only the start needs small steps." },
+      { text: "Add a step decay: η is cut in half after every five epochs", explain: "The first cut comes after five epochs, and the run breaks within 50 steps. Decay calms the end of a run, warmup protects its start." },
+      { text: "Add more momentum: with β = 0.99 the wild gradients cancel", explain: "They cancel only if they keep changing sign. If they point the same way, β = 0.99 makes the steps up to 100 times as long. And a wild gradient stays in v for a long time." },
+      { text: "Add early stopping: with patience 1 the run ends at the jump", explain: "This saves computing time, but what you keep is a model that has hardly learned anything. The cause of the jump is still there in the next run." },
+    ] },
+    { tag: "how", prompt: "The validation loss of the epochs 1 to 7 is <span class='mexpr'>0.90, 0.70, 0.60, 0.65, 0.62, 0.58, 0.61</span>. The code of <a href='#when-to-stop'>Section 8</a> runs with <code>patience = 2</code>. What do you ship?", options: [
+      { text: "The model of epoch 3, as the run stops after epoch 5", correct: true, explain: "Epochs 4 and 5 bring no new best, so <code>waited</code> reaches 2 and the loop ends. The checkpoint is from epoch 3. A patience of 3 would have found the better epoch 6." },
+      { text: "The model of epoch 6, as it has the smallest value of all", explain: "The run never gets there. Whoever stops after two bad epochs in a row doesn't see the third one." },
+      { text: "The model of epoch 5, as it is the last one that was trained", explain: "The last line of the code loads the <i>best</i> checkpoint. That is why it is saved with every new best." },
+      { text: "The model of epoch 7, as 0.62 is better than 0.65 before it", explain: "<code>waited</code> goes back to 0 only for a new <i>best</i>, below 0.60. Being better than the epoch before isn't enough." },
+    ] },
+    { tag: "scenario", prompt: "The training loss of a network falls, then stays flat for 20 epochs. The gradient is almost 0. A colleague wants to stop: \"It has converged.\" What do you suggest?", options: [
+      { text: "Go on for a while, with momentum or Adam: it may be a saddle or a plateau", correct: true, explain: "All flat places look alike from the inside. In Section 7 the curve lies flat for about 20 steps and then falls again. The validation loss tells better when to stop." },
+      { text: "Stop, since a gradient of almost 0 is found only at the lowest point of a loss", explain: "It is also found on plateaus, on passes and in small dips. With millions of knobs these are the common case." },
+      { text: "Start again with smaller steps, since the run has surely jumped over the lowest point", explain: "A run that jumps over the bottom shows a loss that goes up and down, not a flat one. Smaller steps would make this place last even longer." },
+      { text: "Go on with batch gradient descent, since only the exact gradient leads out of there", explain: "Exactly on a pass, the exact gradient is 0, and the model stays there. The <i>noise</i> of small batches helps to get off." },
+    ] },
+    { tag: "notfor", prompt: "In the race of <a href='#adam'>Section 6</a>, momentum gets to the bottom sooner than Adam. For which kind of problem is Adam's idea <b>no</b> great help?", options: [
+      { text: "A few knobs with gradients of about the same size, in a smooth bowl", correct: true, explain: "If all knobs have similar gradients, one η fits them all, and there is nothing to even out. Such is the bowl of the 12 houses." },
+      { text: "A deep network whose layers have gradients that differ by a factor of 1,000", explain: "This is the case Adam was made for: no single η can fit all of these knobs." },
+      { text: "A plateau, where all the gradients are tiny and the steps are too", explain: "Here it helps: a tiny gradient divided by its own tiny size is still about 1, so the steps stay useful." },
+      { text: "A large language model with billions of knobs and a long training run", explain: "Adam, in the form AdamW, is the usual choice for LLMs." },
+    ] },
+    { tag: "scenario", prompt: "A table of 100,000 orders is sorted by price. A colleague trains with batches of 100 and never shuffles. In each epoch the loss (measured on all rows) rises and falls in the same way. What happens, and what is the repair?",
+      hint: "What do the 100 rows of the first batch have in common? And those of the last one?",
+      reveal: "A batch should be a small, fair sample of all the data. Here the first batches hold only cheap orders, so they all pull the knobs the same way: toward a model for cheap orders. The last batches pull it back toward expensive ones. So the model wanders to and fro in every epoch, always in the same order, and at the end of an epoch it fits the <i>last</i> rows best. It is no longer random noise that averages out: it is a pull with a direction.<br><br><b>The repair:</b> shuffle all rows again before each epoch. Then every batch has cheap and expensive orders, and its gradient is an honest estimate of the true one.<br><br>A smaller learning rate would only hide the problem: the swings get smaller, and so does the progress. The order of the rows is still the cause." },
+  ]);
 </script>
 </body>
 </html>

@@ -155,6 +155,35 @@
   <p class="lede">Until now you <b>used</b> embedding models: for classification, clustering, search, RAG. Now you <b>train</b> one.
     The whole lesson is one idea: show the model <b>pairs</b>, pull the similar ones together, push the others apart.</p>
 
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Explain how the training pairs decide what "similar" means</li>
+      <li>Name anchor, positive and negative, and count the free negatives in a batch</li>
+      <li>Calculate mean pooling with a mask, and one row of the MNR loss</li>
+      <li>Decide between bi-encoder and cross-encoder by the number of model passes</li>
+      <li>Read a Pearson or Spearman score, and say what it is measured against</li>
+      <li>Pick a way to train that fits the data you have: scores, pairs, few labels, or none</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../04-tokens-and-embeddings/04-03-from-bag-of-words-to-contextual-embeddings.html#sentence">04-03</a> sentence embeddings, mean pooling, [CLS]</li>
+      <li><a href="../07-multimodal/07-01-vision-transformers-and-clip.html#loss">07-01</a> contrastive learning: each row is a multiple-choice question</li>
+      <li><a href="../06-using-llms/06-05-semantic-search-and-rag.html#reranking">06-05</a> why a cross-encoder only reranks</li>
+      <li><a href="../06-using-llms/06-01-text-classification.html#nli">06-01</a> NLI; the MTEB leaderboard</li>
+      <li><a href="../03-neural-networks/03-05-training-loop-in-pytorch.html#the-loop">03-05</a> the training loop</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="#contrastive">anchor, positive, negative</a>: a text, one that should be close to it, one that should be far</li>
+      <li><a href="#sbert">bi-encoder</a>: one model, called once per text, gives a vector for each</li>
+      <li><a href="#sbert">cross-encoder</a>: reads two texts together and gives only a score</li>
+      <li><a href="#mnr">MNR loss</a>: find the own partner among all candidates in the batch</li>
+      <li><a href="#mnr">in-batch negatives</a>: the partners of the others serve as wrong answers</li>
+      <li><a href="#hard-negatives">hard negative</a>: looks right and is wrong</li>
+      <li><a href="#evaluate">Spearman correlation</a>: do two lists have the same order?</li>
+      <li><a href="#augmented">gold, silver data</a>: labels from people, labels from a model</li>
+      <li><a href="#tsdae">TSDAE</a>: rebuild a damaged sentence from its vector; needs no labels</li>
+    </ul></div>
+  </div>
+
   <div class="colorkey">
     <span class="chip c-data">anchor text · embeddings (data)</span>
     <span class="chip c-pos">positive: should be close</span>
@@ -950,6 +979,10 @@ pooling_model = models.Pooling(word_embedding_model.get_word_embedding_dimension
     GPL: Wang et al., <i>"Generative Pseudo Labeling"</i> (2021) ·
     contrastive explanation ("why P and not Q?"): Garfinkel, <i>Forms of Explanation</i> (1982); Miller (2021).
   </div>
+
+  <h2 id="check-yourself">13. Check yourself</h2>
+  <p>Fourteen questions on this lesson. Choose an answer, then read the explanation of <b>every</b> option: the wrong ones are mistakes people really make. For the last one, think first, then compare.</p>
+  <div id="quiz"></div>
 
   <div class="recap">
     <h2>Recap</h2>
@@ -1769,6 +1802,91 @@ pooling_model = models.Pooling(word_embedding_model.get_word_embedding_dimension
       { href: "08-02-fine-tuning-for-classification.html#setfit", label: "08-02 · SetFit", note: "contrastive fine-tuning from a handful of labels." },
     ],
   });
+
+  /* ── Check yourself ── */
+  AiLab.quiz($("quiz"), [
+    { tag: "why", prompt: "You train the same BERT once with pairs that share a topic, once with pairs that share a mood. \"Great pizza\" and \"awful pizza\" end up close in the first model and far apart in the second. Why?", options: [
+      { text: "The pairs define what similar means, and both models have learned what they were shown", correct: true, explain: "There is no similarity as such. For a search you want the topic, for a mood classifier the mood. You choose it with the examples." },
+      { text: "The second training was longer, and with more steps the finer differences come out", explain: "More steps with topic pairs would only press the two pizzas closer together." },
+      { text: "The first model has seen too few negatives, or it would have noticed the word \"awful\"", explain: "As a topic pair, the two belong together. More negatives from other topics wouldn't change this." },
+      { text: "The two models started from different random weights, so their spaces can't agree", explain: "Both started from the same BERT. The difference comes from the data." },
+    ] },
+    { tag: "how", prompt: "A batch has 32 rows with anchor, positive and a third column with one negative each. How many wrong candidates does each anchor get with MNR loss?", options: [
+      { text: "63", correct: true, explain: "31 foreign positives plus all 32 texts of the third column. Every one of them is free: no extra model passes for each anchor." },
+      { text: "31", explain: "This would be right without the third column: the positives of the other rows." },
+      { text: "32", explain: "31 foreign positives and only the own negative. But the negatives of the other rows are candidates too." },
+      { text: "1", explain: "This would be a loss for single triplets. MNR takes the whole batch as candidates." },
+    ] },
+    { tag: "how", prompt: "An anchor has the cosine 0.8 with its own partner, and 0.7 and 0.5 with two others. The scale is 20. Which probability does the partner get in the MNR loss?", options: [
+      { text: "0.88", correct: true, explain: "Scaled: 16, 14 and 10. 1 ÷ (1 + e⁻² + e⁻⁶) = 1 ÷ 1.138. The loss of this row is −ln 0.88 = 0.13." },
+      { text: "0.38", explain: "This is softmax without the scale: gaps of 0.1 and 0.3 hardly matter, and all three get about a third." },
+      { text: "0.40", explain: "This is the plain share: 0.8 ÷ 2.0. Softmax works with powers of e, and on the scaled values." },
+      { text: "0.80", explain: "This is the cosine itself. A probability arises only by comparing it with the other candidates." },
+    ] },
+    { tag: "how", prompt: "A sentence has 3 real tokens and 2 [PAD] tokens. In the first dimension, the vectors have the values 2, 4, 9 and, for the padding, 0 and 0. What does mean pooling give with the attention mask?", options: [
+      { text: "5", correct: true, explain: "(2 + 4 + 9) ÷ 3. The mask keeps the padding out of the sum <i>and</i> out of the count." },
+      { text: "3", explain: "15 ÷ 5 counts the padding along. Then the same sentence would get another vector in each batch, depending on the longest neighbor." },
+      { text: "2", explain: "This is the first token alone, as in [CLS] pooling." },
+      { text: "15", explain: "This is the sum. Long sentences would get longer vectors just because they are long." },
+    ] },
+    { tag: "where", prompt: "You have 2,000 sentences and look for the two that are most alike. How many model passes does a cross-encoder need, how many a bi-encoder?", options: [
+      { text: "1,999,000 against 2,000", correct: true, explain: "The cross-encoder needs each pair once: 2,000 · 1,999 ÷ 2. The bi-encoder embeds each sentence once, and the cosines are quick arithmetic." },
+      { text: "4,000,000 against 4,000", explain: "2,000 · 2,000 counts each pair twice, and each sentence with itself. And the bi-encoder reads each sentence just once." },
+      { text: "2,000 against 2,000", explain: "A cross-encoder gives no vectors that one could keep. For each new pair it must run again." },
+      { text: "2,000 against 1,999,000", explain: "Swapped. It is the bi-encoder that gets by with one pass per sentence." },
+    ] },
+    { tag: "what", prompt: "In NLI data there are three labels. Which rows does the lesson use as positive pairs for MNR loss?", options: [
+      { text: "Only entailment: the second sentence follows from the first", correct: true, explain: "These two say nearly the same. For the cosine loss, neutral and contradiction both become 0." },
+      { text: "Entailment and neutral: only a contradiction is really different", explain: "Neutral means \"neither follows nor contradicts\": \"a man plays guitar\" and \"the man is famous\". This isn't the same meaning." },
+      { text: "Entailment and contradiction: both sentences are about the same", explain: "The topic is often the same, but the statement is the opposite. As a positive pair it would teach the wrong thing." },
+      { text: "All three: the loss sorts out the wrong ones with the label", explain: "MNR loss ignores the label. It takes every row that you give it as a positive pair." },
+    ] },
+    { tag: "how", prompt: "Four pairs of sentences are ranked by people as 1, 2, 3, 4, and by the model as 2, 1, 3, 4. What is Spearman's ρ?", options: [
+      { text: "0.80", correct: true, explain: "Σ d² = 1 + 1 = 2. ρ = 1 − 6 · 2 ÷ (4 · 15) = 1 − 0.2. Two neighbors have swapped places, the rest is right." },
+      { text: "0.50", explain: "Two of four ranks agree, but ρ is no count of hits. It also considers how <i>far</i> a pair has moved." },
+      { text: "0.20", explain: "This is only the part 12 ÷ 60. It has to be subtracted from 1." },
+      { text: "0.97", explain: "Here the factor 6 is missing: 1 − 2 ÷ 60." },
+    ] },
+    { tag: "why", prompt: "Why does the batch size matter more for MNR loss than for the cosine loss?", options: [
+      { text: "Each row more is also a wrong candidate more for all the other anchors", correct: true, explain: "The task gets harder, and so more useful. With the cosine loss, each pair stands alone and is compared only with its own score." },
+      { text: "Each row more makes the gradient smaller, and MNR loss needs small steps", explain: "The size of the steps is set by the learning rate. What changes is the task." },
+      { text: "Each row more fills up the third column, which would stay empty otherwise", explain: "The third column is optional, and it comes from your data, not from the batch size." },
+      { text: "Each row more raises the scale, and only then does the softmax get confident", explain: "The scale is a fixed setting, 20 by default." },
+    ] },
+    { tag: "where", prompt: "You have 20,000 pairs of sentences. People have rated the similarity of each pair from 0 to 5. Which loss fits this data best?", options: [
+      { text: "The cosine similarity loss, with the ratings divided by 5", correct: true, explain: "It wants just this: a pair and a score from 0 to 1. The cosine is trained to hit the score, so the steps in between are used too." },
+      { text: "The MNR loss, with all the pairs as anchor and positive", explain: "MNR ignores a score and takes each pair for a true one. The pairs with a 0 would be pulled together as well." },
+      { text: "The softmax loss, with one class for each rating", explain: "Classes have no order: a 4 instead of a 5 would be as wrong as a 0. And the vectors improve only as a side effect." },
+      { text: "The loss of TSDAE, with the ratings as the noise level", explain: "TSDAE needs no pairs and no ratings, only single sentences. It would leave the work of the raters unused." },
+    ] },
+    { tag: "scenario", prompt: "To get hard negatives, a colleague takes for each question the text that is most similar to it in the whole archive. After this training, the search is worse than before. What is the likely reason?", options: [
+      { text: "Many of these texts were right answers, and the model learned to push them away", correct: true, explain: "The most similar text is often a second good answer. Skip the very first hits, or have them checked." },
+      { text: "Many of these texts were too easy, so there was hardly anything to learn", explain: "The most similar texts are the hardest there are. Easy ones come from chance." },
+      { text: "Many of these texts were longer than the question, and that confuses the pooling", explain: "Answers are nearly always longer than questions. The pooling averages over any number of tokens." },
+      { text: "Many of these texts appeared twice, and so the batch got smaller than planned", explain: "Repeats can hurt, but the batch keeps its size. The serious damage comes from wrong labels." },
+    ] },
+    { tag: "scenario", prompt: "You have 5,000 pairs labeled by people and 200,000 without a label. There is no money for more labels. What does the lesson suggest?", options: [
+      { text: "Train a cross-encoder on the 5,000, let it label the rest, and train the bi-encoder on both", correct: true, explain: "That is Augmented SBERT. In the book, 10,000 human labels came to 0.71 this way, and 50,000 human ones to 0.72." },
+      { text: "Train a bi-encoder on the 5,000, let it label the rest, and train the same one again on both", explain: "Then it mostly learns its own opinion once more. The helper should be the more exact one, and that is the cross-encoder." },
+      { text: "Train a cross-encoder on the 5,000 and use it for the search, since it is more exact anyway", explain: "It would have to read every document for each query, and it leaves no vectors for an index." },
+      { text: "Train the bi-encoder on the 200,000 with TSDAE and put the labels aside, as they are too few", explain: "TSDAE is for the case without any labels. 5,000 good ones are worth using, at the latest for the fine-tuning after it." },
+    ] },
+    { tag: "what", prompt: "In TSDAE, a sentence loses about 60% of its words, and the model has to rebuild it. Why does this give good sentence embeddings?", options: [
+      { text: "The decoder sees only the one vector, so everything that matters has to be in it", correct: true, explain: "The vector is the bottleneck. The better it holds the meaning, the better the rebuilt sentence. After the training only the encoder is kept." },
+      { text: "The decoder sees the damaged sentence too, so it learns which words belong together", explain: "Then it could do without the vector, and the vector wouldn't have to hold much." },
+      { text: "The encoder learns to mark the holes, so it knows where something is missing", explain: "The words are removed and not masked. The model doesn't know where the holes are." },
+      { text: "The encoder sees each sentence twice with other holes, and both should be close", explain: "This is nearer to SimCSE, which uses two noisy versions as a positive pair. TSDAE compares with the original sentence." },
+    ] },
+    { tag: "notfor", prompt: "The scoreboard shows 0.85 for the fine-tuned MiniLM, the best value. What does this number <b>not</b> prove?", options: [
+      { text: "That fine-tuning with this data brought the gain, as MiniLM had already seen all of it", correct: true, explain: "The model was trained on MNLI long before. The example shows <i>how</i> it is done. For a proof you compare it with MiniLM without the fine-tuning." },
+      { text: "That the finished model agrees better with people on STSB than the other five", explain: "This is just what is measured there, and it is the highest value." },
+      { text: "That it scores higher than the BERT that was trained with MNR loss from scratch", explain: "0.85 against 0.80, on the same test." },
+      { text: "That a small model with 384 numbers per text can come out ahead of one with 768", explain: "It does so here: MiniLM has 384, BERT base 768." },
+    ] },
+    { tag: "scenario", prompt: "Your company has 80,000 internal documents full of its own terms, and a search with a general embedding model. For questions with these terms it is weak. There are no labels, but the search log holds 9,000 questions with the document that was opened afterwards. Write a plan: which data, which loss, which start, and how do you find out if it helped?",
+      hint: "What is a positive pair here? What do you get for free? And which part of the log must the training never see?",
+      reveal: "<b>Data:</b> each question with the opened document (or better, the fitting paragraph) is a positive pair. A click is not a proof, so drop those where the user came back at once and searched again.<br><br><b>Start:</b> the general embedding model you already have, not a plain BERT. It knows the language, only your terms are missing.<br><br><b>Loss:</b> MNR. You have pairs and no scores, and the negatives come from the batch. Take the batch as large as the memory allows. Later add hard negatives: documents that rank high for a question but weren't opened. Check a sample, since some of them are good answers too.<br><br><b>Optional before it:</b> TSDAE or masked language modeling on the 80,000 documents, so that the model gets to know the terms. This needs no labels.<br><br><b>Did it help?</b> Put 1,000 questions aside <i>before</i> the training, the newest ones. Measure for the old and the new model: how often is the opened document among the first ten? Look at questions with internal terms separately, and check that the ordinary ones didn't get worse.<br><br><b>And don't forget:</b> with a new model, all 80,000 documents must be embedded anew." },
+  ]);
 </script>
 </body>
 </html>

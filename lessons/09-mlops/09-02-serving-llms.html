@@ -79,6 +79,32 @@
   <p class="lede">A model in a notebook serves one person. A <b>server</b> puts an HTTP API in front of it, keeps the GPU's batch full, streams tokens, and scales.
     It is a stateful, slow-starting, GPU-pinned backend service. You know how to run those.</p>
 
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Pick a way to serve a model by the number of users and the kind of traffic</li>
+      <li>Follow a request from HTTP to the last token, and say where it can get stuck</li>
+      <li>Explain why continuous batching suits answers of different lengths</li>
+      <li>Calculate with Little's law how many requests are in the system at once</li>
+      <li>Add up a cold start, and choose a signal for scaling that means something</li>
+      <li>Order a prompt for the prefix cache, and compare your own GPU with an API by price</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="09-01-gpus-memory-and-throughput.html#batching">09-01</a> TTFT, TPOT, batching, the VRAM budget</li>
+      <li><a href="../05-transformers/05-03-generating-text.html#kv-cache">05-03</a> prefill, decode, the KV cache</li>
+      <li><a href="../06-using-llms/06-03-prompt-engineering.html#chat-template">06-03</a> messages and the chat template</li>
+      <li><a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#open">04-04</a> a model of your own or an API</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="#batching">continuous batching</a>: after each step, finished requests leave and waiting ones join</li>
+      <li><a href="#paged">PagedAttention</a>: the KV cache in small blocks, like the pages of an operating system</li>
+      <li><a href="#littles-law">Little's law</a>: in the system = arrivals per second × seconds of stay</li>
+      <li><a href="#lifecycle">SSE</a>: one long HTTP response that brings token after token</li>
+      <li><a href="#cold-start">cold start</a>: the time until a new replica can answer</li>
+      <li><a href="#autoscaling">queue depth</a>: how many requests are waiting for a place</li>
+      <li><a href="#caching">prefix cache</a>: reuse of the KV blocks when prompts begin alike</li>
+    </ul></div>
+  </div>
+
   <div class="colorkey">
     <span class="chip c-data">data: requests, prompt tokens</span>
     <span class="chip c-param">parameters: the model's weights</span>
@@ -453,6 +479,10 @@ spec:
     Self-hosting wins when <b>utilization is high</b> and a small model is good enough. APIs win for spiky or low traffic and for the strongest models.
     Other reasons to self-host are not about price: data must not leave, a fine-tuned adapter (<a href="../08-training-and-finetuning/08-03-fine-tuning-generation-models.html#lora">08-03 §4</a>), latency control, no vendor rate limits (<a href="../04-tokens-and-embeddings/04-04-the-llm-landscape.html#open">04-04 §9</a>).
   </div>
+
+  <h2 id="check-yourself">8. Check yourself</h2>
+  <p>Thirteen questions on this lesson. Choose an answer, then read the explanation of <b>every</b> option: the wrong ones are mistakes people really make. For the last one, think first, then compare.</p>
+  <div id="quiz"></div>
 
   <div class="recap">
     <h2>Recap</h2>
@@ -1214,6 +1244,85 @@ llama-server -m model-Q4_K_M.gguf -ngl 99 -c 4096 --port 8080 --parallel 4
   }
 
   AiLab.wireAnimations();
+
+  /* ── Check yourself ── */
+  AiLab.quiz($("quiz"), [
+    { tag: "where", prompt: "200 employees are to use a model on one GPU at the same time. Which server fits by <a href='#options'>the table of Section 1</a>?", options: [
+      { text: "vLLM: continuous batching and a paged cache are made for many users at once", correct: true, explain: "One pass over the weights serves many chats, and the cache is handed out in small blocks." },
+      { text: "llama.cpp: it runs anywhere, and so also with 200 users at the same time", explain: "It is made for one user, laptops and small devices, with a few parallel slots." },
+      { text: "HF pipeline: it is the simplest, and the same code runs in the notebook already", explain: "It is a Python call without HTTP and without a queue. Good for tests and batch jobs." },
+      { text: "TGI: it was made for servers, and it has continuous batching as well", explain: "That is right, but it has been archived since March 2026. One wouldn't start anything new on it." },
+    ] },
+    { tag: "why", prompt: "Why does static batching waste so much with LLMs, and hardly anything with an image classifier?", options: [
+      { text: "Answers have very different lengths, so finished slots wait for the longest one", correct: true, explain: "An image takes one pass, always. An answer takes 10 passes or 1,000. With continuous batching the slot is filled again after each step." },
+      { text: "Answers need more memory than images, so fewer of them fit into one batch", explain: "Memory limits the size of the batch for both ways alike. The waste is in empty slots." },
+      { text: "Answers are streamed, so the server has to wait for the slowest network", explain: "The GPU doesn't wait for the network of a user." },
+      { text: "Answers must stay in order, so a short one can't be sent before a long one", explain: "Each request has a connection of its own. No order is needed between them." },
+    ] },
+    { tag: "how", prompt: "A paged KV cache has blocks of 16 tokens. A chat holds 50 tokens. How many blocks does it take, and how much is empty?", options: [
+      { text: "4 blocks, 14 places are empty", correct: true, explain: "50 ÷ 16 = 3.1, so 4 blocks with 64 places. At most one block per chat is partly empty." },
+      { text: "3 blocks, no place is empty", explain: "In 3 blocks there is room for only 48 tokens. The last two need another one." },
+      { text: "50 blocks, no place is empty", explain: "One block holds 16 tokens and not one." },
+      { text: "1 block, no place is empty", explain: "This would be a single piece for the whole chat. The point of the pages is that a chat gets a new block only when it grows." },
+    ] },
+    { tag: "how", prompt: "6 requests arrive per second, and each one stays 8 seconds in the system. How many are there at the same time on average?", options: [
+      { text: "48", correct: true, explain: "Little's law: 6 · 8. So with a batch of 32 places on one GPU, a queue builds up that grows and grows." },
+      { text: "6", explain: "As many <i>arrive</i> each second. But those of the last 8 seconds are all still there." },
+      { text: "14", explain: "Requests per second and seconds can't be added." },
+      { text: "0.75", explain: "6 ÷ 8 would mean that long answers empty the system. The longer each one stays, the more there are." },
+    ] },
+    { tag: "scenario", prompt: "Users say: \"First nothing for 10 seconds, then the whole text at once.\" In the log of the model server, the first token is out after 0.3 s. Where do you look?", options: [
+      { text: "At the proxy in between: it collects the stream and passes it on in one piece", correct: true, explain: "With nginx: <code>proxy_buffering off</code>. The server does its work, but the tokens get stuck on the way." },
+      { text: "At the prefill: a prompt that is too long delays the first token", explain: "Then the server too would have its first token late. It has it after 0.3 s." },
+      { text: "At the batch: it is so full that each token takes too long", explain: "Then the text would come slowly, but word by word." },
+      { text: "At the autoscaler: a new replica is still loading its weights", explain: "Then the request would wait at the server, and the log would show it." },
+    ] },
+    { tag: "scenario", prompt: "A stream breaks off after 40 tokens because of an error in the server. Your monitoring counts only HTTP codes. What does it show?", options: [
+      { text: "A success: the code 200 was sent before the first token", correct: true, explain: "An error after that comes inside the running response. So also count how the stream ended." },
+      { text: "A 500: the server changes the code as soon as the error occurs", explain: "The code is at the beginning of the response and long gone." },
+      { text: "A 429: the request was turned away because of the error", explain: "429 means \"too many requests\", and it is sent <i>instead of</i> a start." },
+      { text: "Nothing: streams don't appear in the log before they have ended", explain: "It does appear, only as a success." },
+    ] },
+    { tag: "why", prompt: "Why is GPU-Util a bad signal for adding replicas?", options: [
+      { text: "It is near 100% with a single request already, so it can't tell little load from much", correct: true, explain: "Take what is waiting and running instead: that is demand you can count." },
+      { text: "It is measured only once per minute, so it comes too late for a rise in traffic", explain: "It can be read every second. It just says the wrong thing." },
+      { text: "It shows the CPU part of the server, so it doesn't see the work of the GPU", explain: "It does measure the GPU, but only whether <i>something</i> is running." },
+      { text: "It falls when the batch gets larger, so replicas would be removed under load", explain: "It stays up. And that is just the trouble: it doesn't move." },
+    ] },
+    { tag: "how", prompt: "A new pod needs a new node (150 s). The image (8 GB) comes at 100 MB/s, the weights (15 GB) at 0.25 GB/s, and at the end there are 30 s for the start. How long does it take, and what helps against a sudden rush?", options: [
+      { text: "About 320 s, and against a rush a spare replica or a limited queue helps", correct: true, explain: "150 + 82 + 60 + 30. No autoscaler is faster than its cold start. It follows the course of the day, not a spike." },
+      { text: "About 320 s, and against a rush a lower threshold for scaling is enough", explain: "The sum is right. But a spike of one minute is over before the pod is ready, whatever the threshold." },
+      { text: "About 150 s, since image and weights are loaded while the node starts", explain: "Without the node, there is nothing that could load anything. The steps come one after the other." },
+      { text: "About 90 s, since only the weights and the start of the server count", explain: "60 + 30 leaves out the node and the image. On a node that is new, nothing is cached." },
+    ] },
+    { tag: "what", prompt: "You ask Kubernetes for <code>nvidia.com/gpu: 1</code>. What does the scheduler check for you?", options: [
+      { text: "That a node has a whole free GPU, but not if your model fits into its memory", correct: true, explain: "It counts pieces, not GB. Choose the right type of GPU with a <code>nodeSelector</code>, and calculate the memory yourself." },
+      { text: "That a node has a free GPU with enough memory for the weights", explain: "It knows neither the weights nor the size of the card's memory in this calculation." },
+      { text: "That a node has a GPU with enough computing time left for one more pod", explain: "By default, a GPU belongs to one pod alone. Sharing has to be set up separately." },
+      { text: "That a node has a driver that fits the CUDA version in your image", explain: "This shows only at the start. The driver comes from the host, and CUDA from the image." },
+    ] },
+    { tag: "scenario", prompt: "Your system prompt has 3,000 tokens and begins with \"Current time: 14:32:07\". The prefix cache hardly ever hits. What do you change?", options: [
+      { text: "Move the time to the end, behind everything that stays the same", correct: true, explain: "The cache reuses only what is the same from the <i>first token</i> on. One other digit in line 1, and all 3,000 tokens are computed again." },
+      { text: "Make the system prompt shorter, so that it fits into the cache", explain: "It fits. The trouble is that it is a different one every second." },
+      { text: "Raise the size of the cache, so that there is room for all times", explain: "Each second brings a new version. None of them comes again." },
+      { text: "Use a semantic cache, so that similar times count as the same", explain: "This one returns whole <i>answers</i> to similar questions, with the danger of mixing up users." },
+    ] },
+    { tag: "how", prompt: "A rented GPU costs $1.20 per hour and makes 800 tokens per second when fully loaded. Over the day it is used to 25%. What does a million tokens cost?", options: [
+      { text: "About $1.67", correct: true, explain: "800 · 3,600 · 0.25 = 720,000 tokens per hour. 1.20 ÷ 0.72 = 1.67." },
+      { text: "About $0.42", explain: "This is the price at full load. The three quarters without work are paid for as well." },
+      { text: "About $0.10", explain: "Here it was multiplied by 0.25. Idle time makes each token more expensive, not cheaper." },
+      { text: "About $6.67", explain: "Here the 25% were counted twice." },
+    ] },
+    { tag: "notfor", prompt: "For which case does serving the model yourself <b>not</b> pay off, if only the price counts?", options: [
+      { text: "An assistant with 300 requests per day, all between 9 and 10 in the morning", correct: true, explain: "For 23 hours, the GPU costs money without a token. An API bills only what is used." },
+      { text: "A pipeline that sorts documents day and night, for which a small model is enough", explain: "High load all the time and a small model: this is the best case for your own GPU." },
+      { text: "A translation service with steady traffic that fills the batch most of the day", explain: "The fuller the batch over the day, the cheaper each token." },
+      { text: "A weekly job of 40 hours at full load on a GPU that is rented only for that time", explain: "Then you pay for 40 full hours. Idle time doesn't arise." },
+    ] },
+    { tag: "scenario", prompt: "A chatbot runs on one pod with 32 places. On average 2 requests per second come in, and each takes 10 seconds. Next week there is a campaign: 7 per second are expected, for four hours, and in the first minutes perhaps 15. A cold start takes 5 minutes. How do you prepare?",
+      hint: "Little's law for the three cases. What can the autoscaler do, and what must be there before?",
+      reveal: "<b>In flight by Little's law:</b> today 2 · 10 = 20, that fits into 32. In the campaign 7 · 10 = 70. At the start 15 · 10 = 150.<br><br><b>Replicas:</b> with a target of 24 per pod (some room below 32) the campaign needs 70 ÷ 24, so 3 pods. For the first minutes it would be 7, which hardly pays off for so short a time.<br><br><b>Before it begins:</b> set the minimum to 3 or 4 pods half an hour earlier, by plan. The autoscaler can't help at the start, since a new pod takes 5 minutes. Check that the GPUs can really be had, and load image and weights onto the nodes in advance.<br><br><b>For the first minutes:</b> a queue with an upper limit. 4 pods have 128 places, so about 22 more would wait for a short time. If the queue is full, answer with 429 and <code>Retry-After</code>, rather than let everyone wait without end. Shorter answers (<code>max_tokens</code>) also help: at 5 instead of 10 seconds, only half as many are in the system.<br><br><b>During it:</b> scale by running plus waiting requests, up to 6 pods for example, and down slowly, with a window of 10 minutes.<br><br><b>And before:</b> a load test with real lengths of prompts and answers. The 10 seconds hold for today's batch. With a fuller one, each token can take longer, and then all of the numbers above grow." },
+  ]);
 </script>
 </body>
 </html>

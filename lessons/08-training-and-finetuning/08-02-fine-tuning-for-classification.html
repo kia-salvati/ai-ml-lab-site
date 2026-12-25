@@ -133,6 +133,34 @@
   <p class="lede">In <a href="../06-using-llms/06-01-text-classification.html">06-01</a> the models stayed <b>frozen</b>: you only used them.
     Now the weights <b>move</b>. Four ways to fine-tune a representation model, from "lots of labels" to "no labels", from one label per text to one label per token.</p>
 
+  <div class="grid lesson-head">
+    <div class="card"><h4>Goals</h4><ul>
+      <li>Decide how many layers to train, and say what freezing saves</li>
+      <li>Recognize from the loss that a classifier has learned nothing yet</li>
+      <li>Count the pairs that SetFit makes from a few labels</li>
+      <li>Say what happens to 1,000 tokens in masked language modeling</li>
+      <li>Bring word labels in line with the pieces of a tokenizer</li>
+      <li>Score named entities as whole spans, and choose the way that fits your labels</li>
+    </ul></div>
+    <div class="card"><h4>Needs</h4><ul>
+      <li><a href="../06-using-llms/06-01-text-classification.html#embeddings">06-01</a> the frozen way: embeddings and a classifier; F1</li>
+      <li><a href="08-01-creating-text-embedding-models.html#contrastive">08-01</a> contrastive training with pairs</li>
+      <li><a href="../03-neural-networks/03-05-training-loop-in-pytorch.html#the-loop">03-05</a> the training loop, backward pass and optimizer</li>
+      <li><a href="../04-tokens-and-embeddings/04-01-tokenization.html#families">04-01</a> word pieces with <code>##</code>, [CLS], [PAD], [MASK]</li>
+      <li><a href="../01-math-toolkit/01-06-probability-softmax-cross-entropy.html#sec-cross-entropy">01-06</a> cross-entropy</li>
+    </ul></div>
+    <div class="card"><h4>New words</h4><ul>
+      <li><a href="#supervised">classification head</a>: a small new layer on top of the pretrained model</li>
+      <li><a href="#collator">dynamic padding</a>: fill up only to the longest text of the batch</li>
+      <li><a href="#setfit">SetFit</a>: turns a few labels into many pairs, then trains a small classifier</li>
+      <li><a href="#mlm">masked language modeling</a>: hide some tokens, guess them from both sides</li>
+      <li><a href="#mlm">continued pretraining</a>: more of this on your own texts, before the fine-tuning</li>
+      <li><a href="#ner">NER</a>: find names of people, places and organizations: one label per token</li>
+      <li><a href="#ner-data">BIO tags</a>: B begins an entity, I continues it, O is none</li>
+      <li><a href="#align">label −100</a>: "leave this position out of the loss"</li>
+    </ul></div>
+  </div>
+
   <div class="colorkey">
     <span class="chip c-data">text · tokens (data)</span>
     <span class="chip c-param">trainable weights</span>
@@ -785,6 +813,10 @@ token_classifier(<span class="k-data">"My name is Maarten."</span>)
     the <code>tner/mit_restaurant</code> dataset the book suggests: Liu et al., <i>"Asgard: A portable architecture for multilingual dialogue systems"</i> (2013).
   </div>
 
+  <h2 id="check-yourself">7. Check yourself</h2>
+  <p>Twelve questions on this lesson. Choose an answer, then read the explanation of <b>every</b> option: the wrong ones are mistakes people really make. For the last one, think first, then compare.</p>
+  <div id="quiz"></div>
+
   <div class="recap">
     <h2>Recap</h2>
     <ul>
@@ -1326,6 +1358,79 @@ token_classifier(<span class="k-data">"My name is Maarten."</span>)
       { href: "08-01-creating-text-embedding-models.html#tsdae", label: "08-01 · TSDAE", note: "a harder cousin: words deleted, whole sentence rebuilt." },
     ],
   });
+
+  /* ── Check yourself ── */
+  AiLab.quiz($("quiz"), [
+    { tag: "what", prompt: "You freeze all of BERT and train only the head. Which part of a training step does this save, and which not?", options: [
+      { text: "It saves the backward pass through BERT, but the forward pass still runs through all layers", correct: true, explain: "The head needs BERT's output in each step. Gradients are only needed down to the lowest layer that is trained." },
+      { text: "It saves the forward pass through BERT, but the backward pass still runs through all layers", explain: "Without the forward pass, the head would have no input. What ends early is the way back." },
+      { text: "It saves both passes through BERT, since frozen layers don't have to be computed any more", explain: "Frozen means that the weights don't change. They are still used to compute the output." },
+      { text: "It saves no computing at all, only the space for the finished model on the disk", explain: "The finished model is just as large. The saving is in computing time and in the memory for gradients." },
+    ] },
+    { tag: "scenario", prompt: "You fine-tune a model for 4 classes. After the first epoch the evaluation loss is 1.38. What does this number tell you?", options: [
+      { text: "The model is hardly better than guessing: ln 4 is 1.386", correct: true, explain: "If each of 4 classes gets 25%, the loss is −ln 0.25. In the lesson, \"head only\" had 0.682 with two classes: just below ln 2." },
+      { text: "The model is worse than guessing: with a coin the loss would be 0.693", explain: "ln 2 belongs to two classes. With four, guessing costs more." },
+      { text: "The model is right in about 38% of the cases, since the loss is above 1", explain: "Loss is no share of hits. It is the average of −ln of the probability for the right class." },
+      { text: "The model is well trained: a loss is only bad when it goes above 4", explain: "There is no such limit. It depends on the number of classes where guessing lies." },
+    ] },
+    { tag: "where", prompt: "You have 8,000 labeled texts, but a slow GPU. Training everything takes too long. What is the best first try by <a href='#freezing'>the experiment in Section 3</a>?", options: [
+      { text: "Freeze the lower blocks and train the last few with the head", correct: true, explain: "In the book, the last two blocks plus the head bring back 0.80 of 0.85, with 14% of the weights. From about five blocks on, more helps little." },
+      { text: "Freeze the last blocks and train the lower ones with the head", explain: "Then the way back must still go through the frozen blocks down to the lowest one. That saves much less." },
+      { text: "Freeze everything but the head, and train for one epoch", explain: "This is the fastest, but it came to only 0.63: a fresh head hardly moves in one epoch at such small steps." },
+      { text: "Freeze the head and train all the blocks below it", explain: "The head is the one part with random weights. If it stays random, the training has to bend all of BERT to fit it." },
+    ] },
+    { tag: "how", prompt: "A batch contains texts of 12, 20, 8 and 16 tokens. How many [PAD] tokens does <code>DataCollatorWithPadding</code> add?", options: [
+      { text: "24", correct: true, explain: "All are filled up to 20, the longest one of <i>this</i> batch: 8 + 0 + 12 + 4." },
+      { text: "1,992", explain: "This is padding to 512, the maximum of BERT: 4 · 512 − 56. It would cost over 25 times as much computing." },
+      { text: "56", explain: "These are the real tokens in the batch. The rectangle has 80 places, and 80 − 56 are left over." },
+      { text: "0", explain: "Without padding, the four rows would have different lengths, and that is no tensor." },
+    ] },
+    { tag: "how", prompt: "With 10 labeled sentences for each of 2 classes: how many different positive and negative pairs can SetFit draw from?", options: [
+      { text: "90 positive and 100 negative ones", correct: true, explain: "Within a class 10 · 9 ÷ 2 = 45, twice. Across the classes 10 · 10. So 20 labels turn into 190 examples." },
+      { text: "45 positive and 100 negative ones", explain: "The 45 are the pairs within <i>one</i> class. The other class has just as many." },
+      { text: "180 positive and 100 negative ones", explain: "Here each positive pair was counted in both directions: 10 · 9 in each class." },
+      { text: "10 positive and 10 negative ones", explain: "This would use each sentence just once. Each can be combined with every other one." },
+    ] },
+    { tag: "why", prompt: "SetFit gets nearly as far with 32 labeled reviews as the full fine-tuning with 8,530. Where does the strength come from?", options: [
+      { text: "It starts with a good embedding model and turns the few labels into many pairs", correct: true, explain: "The model knows already which texts are alike. The pairs only shift what counts as alike for this task." },
+      { text: "It writes thousands of new reviews from the 32 and trains on those", explain: "It makes new <i>pairs</i> of the same sentences. Only the variant without any labels creates sentences from the label names." },
+      { text: "It leaves the embedding model as it is, so that 32 labels are enough for the head", explain: "That would be path 2 of 06-01. SetFit changes the embedding model too, with the contrastive step." },
+      { text: "It trains for so many epochs that each review is seen thousands of times", explain: "In the example it takes 3 epochs and 240 steps. Endless repetition of 32 texts would only be memorizing." },
+    ] },
+    { tag: "how", prompt: "A text of 1,000 tokens goes through masked language modeling with <code>mlm_probability=0.15</code>. How many [MASK] does the model see on average, and how many positions count for the loss?", options: [
+      { text: "120 [MASK], and 150 positions count", correct: true, explain: "150 are picked. 80% of them become [MASK], 10% a random token, and 10% stay as they are. All 150 have to be guessed." },
+      { text: "150 [MASK], and 150 positions count", explain: "Only 80% of the picked ones are masked. For the others the model can't tell that they were picked." },
+      { text: "120 [MASK], and 120 positions count", explain: "The 15 random and the 15 unchanged ones belong to the task as well: the model has to give the original token there too." },
+      { text: "150 [MASK], and 1,000 positions count", explain: "All positions that were not picked have the label −100 and are left out." },
+    ] },
+    { tag: "where", prompt: "Your texts are repair reports full of technical terms: 300,000 without a label and 2,000 with one. Where does continued pretraining belong?", options: [
+      { text: "Before the fine-tuning: first masked modeling on the 300,000, then the 2,000 labels", correct: true, explain: "So the model gets to know the terms, without any labels. The fine-tuning then starts from this adapted model." },
+      { text: "After the fine-tuning: first the 2,000 labels, then masked modeling on the 300,000", explain: "The long training at the end would partly overwrite what the labels had taught. And the head isn't used in it." },
+      { text: "In place of the fine-tuning: masked modeling on the 300,000 makes labels unnecessary", explain: "It teaches the language of the reports, but not your classes. For those you need the labels." },
+      { text: "In place of BERT's pretraining: the 300,000 reports alone, from random weights", explain: "That throws away all the general language. \"Continued\" means that you build on it." },
+    ] },
+    { tag: "how", prompt: "The words are <code>[\"In\", \"Reykjavik\"]</code> with the tags <code>[0, 5]</code>. The tokenizer makes <code>[CLS] In Re ##yk ##ja ##vik [SEP]</code> of it. Which labels come out by the book's rule? (5 = B-LOC, 6 = I-LOC)", options: [
+      { text: "[−100, 0, 5, 6, 6, 6, −100]", correct: true, explain: "The first piece keeps B, the later pieces of the same word get I. Special tokens don't count." },
+      { text: "[−100, 0, 5, 5, 5, 5, −100]", explain: "Four times B would mean four places, one after the other." },
+      { text: "[−100, 0, 5, 0, 0, 0, −100]", explain: "0 means \"no entity\". The model would learn that a name ends in the middle of the word." },
+      { text: "[0, 0, 5, 6, 6, 6, 0]", explain: "The rule for the pieces is right. But [CLS] and [SEP] are not words and shouldn't be in the loss." },
+    ] },
+    { tag: "how", prompt: "A test text contains 10 names. The model reports 8, and 6 of these are right in border and type. What is the entity F1?", options: [
+      { text: "0.67", correct: true, explain: "Precision 6 ÷ 8 = 0.75, recall 6 ÷ 10 = 0.60. F1 = 2 · 0.75 · 0.60 ÷ 1.35." },
+      { text: "0.75", explain: "That is only the precision: of the reported ones, how many are right? The four missing names don't show up in it." },
+      { text: "0.60", explain: "That is only the recall: of the names that are there, how many were found?" },
+      { text: "0.80", explain: "8 ÷ 10 compares only the numbers. Two of the 8 are wrong." },
+    ] },
+    { tag: "notfor", prompt: "Why is token accuracy a <b>bad</b> measure for finding names?", options: [
+      { text: "Most tokens are no name, so even a model that finds nothing scores high", correct: true, explain: "If 90% of the tokens are O, \"always O\" has 90% accuracy and an entity F1 of 0. Try it in the widget of <a href='#seqeval'>Section 6</a>." },
+      { text: "Names are cut into pieces, so there are too many tokens to count them all", explain: "Counting many tokens is no problem. The trouble is what most of them are." },
+      { text: "The label −100 counts as wrong, so the accuracy is always far too low", explain: "Positions with −100 are taken out before the count." },
+      { text: "Accuracy only works with two classes, and here there are nine of them", explain: "It works with any number of classes. It just says little when one of them makes up nearly everything." },
+    ] },
+    { tag: "scenario", prompt: "A company wants to sort support requests into 12 teams. It has 150 labeled requests, 60,000 without a label, and one GPU. A colleague copies the listing of Section 2 and trains all of BERT on the 150. The F1 on the training data is 0.99, on new requests 0.41. What went wrong, and in which order would you try something else?",
+      hint: "How many examples does each team have? Which ways of this lesson get by with few labels, and which without any?",
+      reveal: "<b>What went wrong:</b> overfitting. 150 requests for 12 teams are about 12 per team, and 108 million weights can move. The model has memorized the requests. 0.99 against 0.41 shows exactly this.<br><br><b>1. A simple comparison first:</b> embeddings from a good frozen model and a logistic regression (path 2 of 06-01). That takes minutes and is the value to beat.<br><br><b>2. SetFit:</b> this is just the case it was made for. 12 examples per team give 66 positive pairs per team and thousands of negative ones.<br><br><b>3. More labels, cleverly:</b> let the best model so far sort some of the 60,000, and have people check the cases where it is unsure. With 50 to 100 per team, every method gets better.<br><br><b>4. Use the 60,000 without labels:</b> continued pretraining with masked language modeling, if the requests are full of terms of your own. After that fine-tune, perhaps with the lower blocks frozen.<br><br><b>For all of them:</b> put some labeled requests of each team aside for the test, and look at the F1 per team. With an average, a team with few requests can go wrong unnoticed." },
+  ]);
 </script>
 </body>
 </html>
